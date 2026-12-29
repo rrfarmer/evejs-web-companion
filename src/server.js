@@ -2,6 +2,7 @@
 
 const config = require("./config");
 const { flightHeaders, flightNavigation, localImage } = require("./localFlight");
+const { characterOrigins, characterArguments } = require("./gamePort/characterOrigins");
 const express = require("express");
 const fs = require("fs");
 const http = require("http");
@@ -5911,22 +5912,8 @@ async function dispatchPlaceChangeWrite(req, res, next, kind, service, method, a
 
 // --- charUnboundMgr WRITES (5) ----------------------------------------------
 
-/**
- * The world's own character-creation tables, off the retail read
- * charUnboundMgr.GetCharCreationInfo.
- *
- * ⚠ THE AUTHORITY ON WHAT IS CREATABLE. CreateCharacterWithDoll derives race,
- * character typeID, starter corporation, starting station and rookie ship from
- * the BLOODLINE (resolveCharacterCreationBloodlineProfile / the school lookup
- * beside it), so a bloodline this read does not name is one the writer cannot
- * honor. The create route validates against these rows for that reason, rather
- * than trusting the ids the browser sends.
- *
- * Wire shape: {type:"dict"} of "races" -> {type:"list"} of util.KeyVal, and
- * "bloodlines" -> the same. Decoded to plain rows here because the write path
- * needs to reason about them; the READ route ships the raw dict on to the
- * browser untouched, like every other bridge read.
- */
+const nativeCreation = config.localFlight || noGateway;
+/** Decode the compatibility gateway's creation tables for its seven-field write. */
 function decodeCharCreationTables(result) {
   const dictEntries =
     result && result.type === "dict" && Array.isArray(result.entries) ? result.entries : [];
@@ -5967,21 +5954,13 @@ function decodeCharCreationTables(result) {
   };
 }
 
-// GET /api/bridge/char-creation-info — everything the create-character screen
-// needs to offer a choice, from the TWO sources that actually have it.
-//
-// ACCOUNT-LEVEL, not character-level: this is the screen a player reaches with
-// no character online (and, on a fresh account, with no character at all), so it
-// must not sit behind a held session. See accountLevelCall.
-//
-// races + bloodlines come from the retail read (the world's own tables — the
-// authority on what CreateCharacterWithDoll will accept) and ship out raw, like
-// every other bridge read. ancestries come from the SDE, because this world has
-// no ancestry table at all: the writer stores ancestryID verbatim and never
-// validates it. Filtering the SDE's ancestries down to the bloodlines this world
-// actually has is the browser's job — it has both lists.
+// The native client uses its own tables before it has a character session.
 app.get("/api/bridge/char-creation-info", requireAuth, async (req, res, next) => {
   try {
+    if (nativeCreation) {
+      res.json({ ok: true, origins: characterOrigins(staticData), ancestries: staticData.listAncestries(), notifications: [] });
+      return;
+    }
     const outcome = await accountLevelCall(req, "charUnboundMgr", "GetCharCreationInfo", []);
     res.json({
       ok: true,
@@ -6009,7 +5988,7 @@ function creationBodyID(value) {
 
 // ⚠ EXTRA-CARE (creates a whole character) — confirm-gated.
 // POST /api/bridge/character/create-with-doll
-//   { name, raceID, genderID, bloodlineID?, ancestryID?, confirm: true }
+//   { name, raceID, genderID, bloodlineID?, ancestryID?, schoolID?, confirm: true }
 //
 // ACCOUNT-LEVEL (see accountLevelCall): creation necessarily precedes selection,
 // and on a new account there is nothing to select, so this cannot sit behind a
@@ -6017,37 +5996,9 @@ function creationBodyID(value) {
 // — the browser never names an account, and the handler itself reads
 // session.userid, so a body cannot aim this at someone else's account.
 //
-// TYPED BODY, NOT RAW ARGS. This used to forward `body.args` verbatim, which was
-// fine for a plumbing probe that never fired, but it means the browser composes
-// the retail tuple — including the doll payloads. The tuple is built here now,
-// from named fields, against the world's own tables:
-//
-//   • bloodlineID must belong to raceID. An unknown or mismatched one is
-//     REFUSED rather than silently corrected, because bloodline is what the
-//     writer derives race / corp / station / rookie ship from — quietly
-//     creating a different character than the one asked for is worse than
-//     saying no. Absent, it is rolled at random within the race.
-//   • ancestryID must belong to the resolved bloodline (checked against the SDE
-//     rows, since the world has no ancestry table). Absent, rolled at random.
-//   • schoolID is sent as 0 so the server picks a school for the race itself
-//     (resolveCharacterCreationSchoolIDForRace). School only chooses the starter
-//     CORPORATION here — every new character starts at the same station
-//     regardless (NEW_CHARACTER_START_OVERRIDE).
-//   • The two paperdoll payloads are hard nulls. This client renders no doll,
-//     and a null pair is what makes the handler record paperDollState 2 ("no
-//     doll") rather than claim an empty one exists.
-//
-// The 7-arg LEGACY signature is deliberate: resolveCreateCharacterSignature only
-// reads args[7] as a raceID for the 8-arg container shapes, and those require
-// both doll payloads to be present. With nulls there, a would-be 8th element is
-// never read — so passing raceID would be passing a number the handler ignores.
-// Race reaches the server through the bloodline, which is where it genuinely
-// lives.
-//
-// The NAME is not pre-validated here. validateCharacterName runs server-side on
-// every create and rejects with CharNameInvalid; the screen calls ValidateNameEx
-// as the player types so the refusal is not a surprise, and this route lets the
-// server have the last word.
+// The browser supplies named choices. Compose the native call here after
+// checking the same race, bloodline, ancestry and school tables as the picker.
+// The account service still validates the name and owns the creation result.
 app.post("/api/bridge/character/create-with-doll", requireAuth, async (req, res, next) => {
   if (!requireWriteConfirmation(req, res, "This creates a NEW character. This must be confirmed explicitly.")) {
     return;
@@ -6057,9 +6008,22 @@ app.post("/api/bridge/character/create-with-doll", requireAuth, async (req, res,
   const raceID = creationBodyID(body.raceID);
   const requestedBloodlineID = creationBodyID(body.bloodlineID);
   const requestedAncestryID = creationBodyID(body.ancestryID);
-  // 0 (female) is a legal gender, so an absent field defaults to 1 (male) the
-  // way the handler's own normalizeCreationGender does rather than to 0.
+  const requestedSchoolID = creationBodyID(body.schoolID);
+  // Only the compatibility gateway accepts an omitted gender.
   const genderID = body.genderID === 0 || body.genderID === "0" ? 0 : 1;
+  if (nativeCreation) {
+    for (const field of ["raceID", "bloodlineID", "ancestryID", "schoolID"]) {
+      const value = body[field];
+      if (value != null && (!Number.isSafeInteger(value) || value <= 0)) {
+        res.status(400).json({ ok: false, error: "ORIGIN_INVALID", message: `Invalid ${field} choice.` });
+        return;
+      }
+    }
+    if (body.genderID !== 0 && body.genderID !== 1) {
+      res.status(400).json({ ok: false, error: "GENDER_INVALID", message: "Choose a valid gender." });
+      return;
+    }
+  }
 
   if (!name) {
     res.status(400).json({ ok: false, error: "NAME_REQUIRED", message: "A character name is required." });
@@ -6071,7 +6035,7 @@ app.post("/api/bridge/character/create-with-doll", requireAuth, async (req, res,
   }
 
   try {
-    const tables = decodeCharCreationTables(
+    const tables = nativeCreation ? characterOrigins(staticData) : decodeCharCreationTables(
       (await accountLevelCall(req, "charUnboundMgr", "GetCharCreationInfo", [])).result,
     );
     if (!tables.races.some((race) => race.raceID === raceID)) {
@@ -6122,7 +6086,18 @@ app.post("/api/bridge/character/create-with-doll", requireAuth, async (req, res,
         bloodlineAncestries[Math.floor(Math.random() * bloodlineAncestries.length)].ancestryID;
     }
 
-    const args = [name, bloodline.bloodlineID, genderID, ancestryID, null, null, 0];
+    let schoolID = null;
+    if (nativeCreation) {
+      const school = tables.schools.find(s => s.raceID === raceID && (body.schoolID == null || s.schoolID === requestedSchoolID));
+      if (!school) {
+        res.status(400).json({ ok: false, error: "SCHOOL_INVALID", message: "Choose a starting school for this race." });
+        return;
+      }
+      schoolID = school.schoolID;
+    }
+    const args = nativeCreation
+      ? characterArguments({ name, raceID, bloodlineID: bloodline.bloodlineID, genderID, ancestryID, schoolID })
+      : [name, bloodline.bloodlineID, genderID, ancestryID, null, null, 0];
     const outcome = await characterCreation.create(req, name,
       () => accountLevelCall(req, "charUnboundMgr", "CreateCharacterWithDoll", args));
     const characterID = Number(outcome.result) || 0;

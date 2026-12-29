@@ -523,6 +523,7 @@ export interface CreateCharacterRequest {
   readonly bloodlineID?: number;
   /** Omit to have the server roll one within the bloodline. */
   readonly ancestryID?: number;
+  readonly schoolID?: number;
 }
 
 export interface CreateCharacterResult {
@@ -533,8 +534,7 @@ export interface CreateCharacterResult {
 }
 
 /**
- * The create screen's picker tables: the world's own races and bloodlines
- * (retail, authoritative) joined with the SDE's ancestries.
+ * Playable races, bloodlines, ancestries and starting schools.
  */
 export async function loadCharCreationInfo(
   options: ApiOptions = {},
@@ -564,6 +564,7 @@ export async function createCharacter(
       genderID: request.genderID,
       ...(request.bloodlineID ? { bloodlineID: request.bloodlineID } : {}),
       ...(request.ancestryID ? { ancestryID: request.ancestryID } : {}),
+      ...(request.schoolID ? { schoolID: request.schoolID } : {}),
       confirm: true,
     },
     options,

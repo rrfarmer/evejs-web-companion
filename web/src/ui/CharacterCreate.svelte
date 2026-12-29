@@ -1,26 +1,7 @@
 <script lang="ts">
   import { untrack } from "svelte";
-  // Create a character. Reached from the select screen, and the only way off it
-  // on an account with no characters at all.
-  //
-  // THE PLAYER PICKS FOUR THINGS: race, ancestry, gender, name. Everything else
-  // the server decides, and there is a great deal of it — starter corporation,
-  // station, rookie ship, 100k ISK, PLEX, 50k SP, attributes, employment
-  // history, welcome mail, tutorial state. This screen deliberately does not
-  // offer any of that, because none of it is a choice the world would honor.
-  //
-  // ANCESTRY, NOT BLOODLINE. Retail asks for both; the ancestries here are
-  // GROUPED under their bloodline, so picking one names the bloodline too. That
-  // is the id the write actually sends — CreateCharacterWithDoll derives race,
-  // corp, station and rookie ship from the bloodline — so the grouping is not
-  // decoration, it is the thing being chosen. An ancestry is preselected at
-  // random so a player who does not care can ignore the whole column.
-  //
-  // THE NAME IS THE SERVER'S CALL. ValidateNameEx runs as the player types
-  // (debounced) so a refusal — including "already taken", which no client-side
-  // rule could know — arrives before they commit rather than after. It is still
-  // only an early warning: the create runs the same validation server-side and
-  // has the last word.
+  // Select a bloodline and one of its ancestries. Only mapped starting
+  // schools are offered for the current race. The server validates names.
   import {
     loadCharCreationInfo,
     rollRandomCharacterName,
@@ -59,6 +40,9 @@
   let raceID = $state(0);
   let ancestryID = $state(0);
   let chosenBloodlineID = $state<number | null>(null);
+  let chosenSchoolID = $state<number | null>(null);
+  const schools = $derived(tables?.schools?.filter(s => s.raceID === raceID) ?? []);
+  const school = $derived(schools.find(s => s.schoolID === chosenSchoolID) ?? schools[0]);
   let genderID = $state(1);
   let name = $state(untrack(() => initialName));
 
@@ -94,7 +78,7 @@
   // these checks at creation time and never retries an ambiguous dispatch.
   const canCreate = $derived(
     !creating && !uncertain && creationState !== null && creationState.freeSlots > 0 && !creationState.pendingName &&
-      trimmedName.length > 0 && raceID > 0 && nameCode === 1,
+      trimmedName.length > 0 && raceID > 0 && nameCode === 1 && (!tables?.schools || !!school),
   );
 
   /**
@@ -124,6 +108,7 @@
     }
     raceID = nextRaceID;
     chosenBloodlineID = null;
+    chosenSchoolID = null;
     // The old ancestry belongs to the old race's bloodline, so it cannot stand.
     // Rolling rather than blanking keeps the form always-submittable.
     ancestryID = rollAncestryFor(nextRaceID);
@@ -233,6 +218,7 @@
         // preselected, so "random" already happened here where it is visible.
         ...(bloodline ? { bloodlineID: bloodline.bloodlineID } : {}),
         ...(ancestryID > 0 ? { ancestryID } : {}),
+        ...(school ? { schoolID: school.schoolID } : {}),
       });
       onCreated(created.characterID);
     } catch (cause) {
@@ -286,7 +272,7 @@
     {:else if tables === null}
       <p class="note">Loading the creation tables…</p>
     {:else if tables.races.length === 0}
-      <p class="empty">This server has no character-creation tables, so nothing can be created here.</p>
+      <p class="empty">No playable origins are available. Check the local character data and try again.</p>
       <p><button type="button" class="minor" onclick={onCancel}>Back to characters</button></p>
     {:else}
       {#if !flight}<p class="note">
@@ -399,6 +385,18 @@
             </div>
           </fieldset>
 
+          {#if tables.schools}
+            <label class="school-choice">Starting school
+              <select aria-label="Starting school" disabled={creating || !school} value={school?.schoolID ?? ""}
+                onchange={e => chosenSchoolID = Number(e.currentTarget.value)}>
+                {#each schools as option (option.schoolID)}
+                  <option value={option.schoolID}>{option.name}</option>
+                {:else}
+                  <option value="">No starting school available</option>
+                {/each}
+              </select>
+            </label>
+          {/if}
           <div class:name-control={flight}>
             <label>
               Name
@@ -524,7 +522,7 @@
   .flight-creator .create-group { padding: 0; margin: 0 0 1rem; min-width: 0; border: 0; }
   .flight-creator .create-group:last-child { margin-bottom: 0; }
   .flight-creator .create-group > legend,
-  .flight-creator .name-control label {
+  .flight-creator .school-choice, .flight-creator .name-control label {
     padding: 0;
     margin: 0 0 .42rem;
     color: #c9d7e2;
@@ -570,7 +568,9 @@
   .flight-creator .ancestry-card .detail { color: #b7c6d3; line-height: 1.35; }
   .name-control { display: flex; align-items: end; gap: .4rem; }
   .flight-creator .name-control label { flex: 1; min-width: 0; margin-bottom: 0; }
-  .name-control input {
+  .school-choice { display: block; }
+  .school-choice select { color: #e2eef2; padding: .48rem; border: 1px solid #485b65; }
+  .school-choice select, .name-control input {
     display: block;
     width: 100%;
     min-width: 0;

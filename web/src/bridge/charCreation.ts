@@ -1,30 +1,6 @@
-// The character-creation picker, decoded.
-//
-// GET /api/bridge/char-creation-info returns two things from two sources, and
-// the difference between them matters:
-//
-//   creationInfo — the RAW retail dict from charUnboundMgr.GetCharCreationInfo:
-//     {type:"dict"} of "races" -> {type:"list"} of util.KeyVal, and "bloodlines"
-//     -> the same. These are the world's OWN tables and they are AUTHORITATIVE:
-//     CreateCharacterWithDoll derives race, character typeID, starter
-//     corporation, starting station and rookie ship from the BLOODLINE, so a
-//     bloodline this read does not name is one the server will refuse.
-//
-//   ancestries — plain JSON rows off the SDE. This world has no ancestry table
-//     at all; the writer stores ancestryID verbatim and never validates it. So
-//     ancestry is pure flavor server-side, and the SDE is the only place its
-//     names and descriptions exist.
-//
-// ⚠ THE SDE IS WIDER THAN THE WORLD. ancestries covers bloodlines EveJS does not
-// have (Jove, Drifter). Only the retail read knows which bloodlines are real
-// here, so joining the two — and dropping the ancestries that fall outside — is
-// this module's job. `decodeCharCreationTables` does it once, at the boundary,
-// so nothing downstream can offer a choice the server would reject.
-//
-// The attribute bonuses on an ancestry are retail's, NOT this character's:
-// creation writes all five attributes at a flat 20. They are decoded so the
-// picker can show what an ancestry means, and must never be rendered as the
-// pilot's actual stats.
+// The ThreeJS client reads pilot origins from the local static export.
+// Ancestry attributes describe the choice. The pilot's actual attributes
+// arrive separately from the game service after character selection.
 
 import {
   isKeyValValue,
@@ -52,11 +28,7 @@ export interface CreationRace {
   readonly shipName: string;
 }
 
-/**
- * One bloodline. THE carrier of race on the create call — the write sends a
- * bloodlineID and the server derives the rest, so `raceID` here is what decides
- * which race a pick actually produces.
- */
+/** The associated race must match on the native create call. */
 export interface CreationBloodline {
   readonly bloodlineID: number;
   readonly bloodlineName: string;
@@ -64,7 +36,15 @@ export interface CreationBloodline {
   readonly corporationID: number;
 }
 
-/** One ancestry, off the SDE. Flavor only as far as the server is concerned. */
+export interface CreationSchool {
+  readonly schoolID: number;
+  readonly raceID: number;
+  readonly name: string;
+  readonly corporationID: number;
+  readonly solarSystemID: number;
+}
+
+/** One ancestry available to a particular bloodline. */
 export interface CreationAncestry {
   readonly ancestryID: number;
   readonly bloodlineID: number;
@@ -79,6 +59,7 @@ export interface CreationAncestry {
 export interface CharCreationTables {
   readonly races: readonly CreationRace[];
   readonly bloodlines: readonly CreationBloodline[];
+  readonly schools?: readonly CreationSchool[];
   /** Only ancestries whose bloodline this world actually has. */
   readonly ancestries: readonly CreationAncestry[];
 }
@@ -108,35 +89,37 @@ function listItems(dict: JsonValue | null | undefined, key: string): readonly Js
   return isListValue(value) ? value.items : [];
 }
 
-function decodeRace(row: JsonValue): CreationRace | null {
-  if (!isKeyValValue(row)) {
+function decodeRace(row: JsonValue, local: boolean): CreationRace | null {
+  if (!local && !isKeyValValue(row)) {
     return null;
   }
-  const raceID = asInt(readKeyVal(row, "raceID"));
+  const get = local ? readPlainJsonField : readKeyVal;
+  const raceID = asInt(get(row, "raceID"));
   if (raceID <= 0) {
     return null;
   }
   return {
     raceID,
-    raceName: asText(readKeyVal(row, "raceName")),
-    shipTypeID: asInt(readKeyVal(row, "shipTypeID")),
-    shipName: asText(readKeyVal(row, "shipName")),
+    raceName: asText(get(row, "raceName")),
+    shipTypeID: asInt(get(row, "shipTypeID")),
+    shipName: asText(get(row, "shipName")),
   };
 }
 
-function decodeBloodline(row: JsonValue): CreationBloodline | null {
-  if (!isKeyValValue(row)) {
+function decodeBloodline(row: JsonValue, local: boolean): CreationBloodline | null {
+  if (!local && !isKeyValValue(row)) {
     return null;
   }
-  const bloodlineID = asInt(readKeyVal(row, "bloodlineID"));
+  const get = local ? readPlainJsonField : readKeyVal;
+  const bloodlineID = asInt(get(row, "bloodlineID"));
   if (bloodlineID <= 0) {
     return null;
   }
   return {
     bloodlineID,
-    bloodlineName: asText(readKeyVal(row, "bloodlineName")),
-    raceID: asInt(readKeyVal(row, "raceID")),
-    corporationID: asInt(readKeyVal(row, "corporationID")),
+    bloodlineName: asText(get(row, "bloodlineName")),
+    raceID: asInt(get(row, "raceID")),
+    corporationID: asInt(get(row, "corporationID")),
   };
 }
 
@@ -169,19 +152,32 @@ function decodeAncestry(row: JsonValue): CreationAncestry | null {
 /**
  * Decode the char-creation-info envelope into the picker's tables.
  *
- * The join is the point: ancestries are kept only when the retail bloodline list
- * names their bloodline, so the SDE's Jove and Drifter rows never reach a
- * player. An empty result is a real answer (a world with no creation tables),
- * not an error — the screen says so rather than offering a broken picker.
+ * The local export covers NPCs too. Limit schools, bloodlines and ancestries
+ * to the playable origins selected by the bridge.
  */
 export function decodeCharCreationTables(response: JsonValue): CharCreationTables {
+  const origins = readPlainJsonField(response, "origins");
+  const local = origins != null;
   const creationInfo = readPlainJsonField(response, "creationInfo") ?? null;
-  const races = listItems(creationInfo, "races")
-    .map(decodeRace)
+  const rows = (key: string): readonly JsonValue[] => {
+    if (!local) return listItems(creationInfo, key);
+    const items = readPlainJsonField(origins, key);
+    return Array.isArray(items) ? items : [];
+  };
+  const races = rows("races")
+    .map(row => decodeRace(row, local))
     .filter((race): race is CreationRace => race !== null);
-  const bloodlines = listItems(creationInfo, "bloodlines")
-    .map(decodeBloodline)
-    .filter((bloodline): bloodline is CreationBloodline => bloodline !== null);
+  const bloodlines = rows("bloodlines")
+    .map(row => decodeBloodline(row, local))
+    .filter((bloodline): bloodline is CreationBloodline => bloodline !== null &&
+      (!local || races.some(r => r.raceID === bloodline.raceID)));
+  const schools = rows("schools").map(row => ({
+    schoolID: asInt(readPlainJsonField(row, "schoolID")),
+    raceID: asInt(readPlainJsonField(row, "raceID")),
+    name: asText(readPlainJsonField(row, "name")),
+    corporationID: asInt(readPlainJsonField(row, "corporationID")),
+    solarSystemID: asInt(readPlainJsonField(row, "solarSystemID")),
+  })).filter(s => s.schoolID > 0 && s.name && races.some(r => r.raceID === s.raceID));
 
   const worldBloodlineIDs = new Set(bloodlines.map((bloodline) => bloodline.bloodlineID));
   const rawAncestries = readPlainJsonField(response, "ancestries");
@@ -190,7 +186,7 @@ export function decodeCharCreationTables(response: JsonValue): CharCreationTable
     .filter((ancestry): ancestry is CreationAncestry => ancestry !== null)
     .filter((ancestry) => worldBloodlineIDs.has(ancestry.bloodlineID));
 
-  return { races, bloodlines, ancestries };
+  return { races, bloodlines, ancestries, ...(local ? { schools } : {}) };
 }
 
 /** The bloodlines of one race, in table order. */
@@ -204,9 +200,8 @@ export function bloodlinesForRace(
 /**
  * One race's bloodlines, each with its ancestries — what the picker draws.
  *
- * A bloodline with NO ancestries is kept, not dropped: it is still a legal
- * choice (the server rolls ancestry 0 for it), and hiding it would silently
- * shrink the player's options because of a gap in the SDE.
+ * A bloodline without matching ancestry rows can still be selected. The
+ * bridge uses the native no-ancestry value for this case.
  */
 export function bloodlineChoicesForRace(
   tables: CharCreationTables,

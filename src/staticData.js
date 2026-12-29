@@ -358,28 +358,6 @@ function getFactionName(factionID) {
 }
 
 /**
- * The character-creation ancestries, off the SDE.
- *
- * ⚠ THE ONLY SOURCE FOR THESE. Unlike races, bloodlines and schools — which
- * EveJS keeps in its own gameStore and serves through the retail read
- * charUnboundMgr.GetCharCreationInfo — the world has NO ancestry table at all.
- * CreateCharacterWithDoll takes an ancestryID, stores it verbatim on the
- * character record, and never validates it against anything; the reads that
- * echo it back (GetCharacterInfo, the paperdoll rows) just replay the stored
- * number. So the ancestry a player picks is pure flavor as far as the server
- * is concerned, and the SDE is where the names and descriptions live.
- *
- * That also means the attribute bonuses below are NOT applied: creation writes
- * all five attributes at a flat 20. They ship anyway so the picker can show
- * what an ancestry means in retail, but no caller should read them as this
- * character's actual stats.
- *
- * Rows are keyed by `_key` (the ancestryID) and carry a bloodlineID. The SDE
- * covers bloodlines this world does not have (Jove and Drifter); filtering to
- * the bloodlines EveJS actually names is the CALLER's job, because only the
- * retail read knows which those are.
- */
-/**
  * A type's picture as the client finds it (evePhotosvc.GetIconByType): a renderable type's is its graphic's picture
  * rendered ahead, GetRenderPath - the graphic's iconFolder and `<graphicID>_<64 or 128>.png`; any other type's is its
  * icon's file (typeHelpers.GetIcon: the type's iconID's iconFile). The res: paths to try, in that order: [] for none.
@@ -428,6 +406,7 @@ function getTypePictureResPaths(typeID, size = 64, blueprint = null) {
   return out;
 }
 
+/** Local ancestry rows. The creation picker limits these to the playable bloodlines. */
 function listAncestries() {
   const cacheKey = "ancestries:list";
   if (caches.has(cacheKey)) {

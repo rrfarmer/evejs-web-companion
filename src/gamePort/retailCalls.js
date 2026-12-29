@@ -2390,9 +2390,11 @@ const RETAIL_CALLS = Object.freeze({
     ([name, checked, ...rest], kwargs) => ({ args: [name, checked ?? 0, ...rest], kwargs }),
     "ValidateNameEx(charName, how many names the screen has checked before this one), the name the name field's, stripped (192), so unicode. The page's creation screen keeps the client's count (each name asked once, a rolled name kept as valid) and sends it; the BFF's own check of the one name it is about to create sends 0, as the client does with its first.",
   ), [0]),
-  "charUnboundMgr.CreateCharacterWithDoll": typing(differs(
+  "charUnboundMgr.CreateCharacterWithDoll": typing(judged(
     `${CC_SVC}:97`,
-    "The client sends ten: (name, raceID, bloodlineID, genderID, ancestryID, charInfo, portraitInfo, schoolID, None, qaStarterSystemID), with the doll and the portrait it drew, the name the name field's, so unicode. The web client draws neither, and the BFF sends the server's older seven: (name, bloodlineID, genderID, ancestryID, None, None, 0), the name unicode as the client's.",
+    (args, kwargs) => args.length === 10 && args[8] === null && !Object.keys(kwargs).length
+      ? {} : { status: "differs", note: "The compatibility gateway accepts a legacy signature without a race or school choice." },
+    "The ten native fields include race and school. Custom appearance and portrait data are still absent from the web form.",
   ), [0]),
 
   // ── saved fittings ─────────────────────────────────────────────────────────

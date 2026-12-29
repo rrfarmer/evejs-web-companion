@@ -641,21 +641,27 @@ test("the account's calls with no character chosen: what the client sends, and w
   const first = retailForm("charUnboundMgr", "ValidateNameEx", ["A Name"], null);
   assert.equal(first.status, "reshaped");
   assert.match(first.source, /steps\/sections\/chooseNameSection\.py:201$/);
-  assert.deepEqual(first.args, ["A Name", 0]);
+  const nameField = { type: "wstring", value: "A Name" };
+  assert.deepEqual(first.args, [nameField, 0]);
   assert.equal(first.kwargs, null);
   // A count that is given is the caller's to give, and whatever else came with it goes too.
-  assert.deepEqual(retailForm("charUnboundMgr", "ValidateNameEx", ["A Name", 3], null).args, ["A Name", 3]);
+  assert.deepEqual(retailForm("charUnboundMgr", "ValidateNameEx", ["A Name", 3], null).args, [nameField, 3]);
   const more = retailForm("charUnboundMgr", "ValidateNameEx", ["A Name", 0, "more"], { a: 1 });
-  assert.deepEqual(more.args, ["A Name", 0, "more"]);
+  assert.deepEqual(more.args, [nameField, 0, "more"]);
   assert.deepEqual(more.kwargs, { a: 1 });
 
-  // The client's ten, with a doll, are not the web client's to send.
+  // The ThreeJS picker uses the native order with optional appearance fields.
+  const ten = ["A Name", 1, 2, 1, 8, null, null, 17, null, null];
+  const native = retailForm("charUnboundMgr", "CreateCharacterWithDoll", ten, null);
+  assert.equal(native.status, "reshaped");
+  assert.deepEqual(native.args, [nameField, ...ten.slice(1)]);
+  assert.equal(native.moniker, false);
   const seven = ["A Name", 2, 1, 8, null, null, 0];
   const made = retailForm("charUnboundMgr", "CreateCharacterWithDoll", seven, null);
   assert.equal(made.status, "differs");
   assert.match(made.source, /ui\/services\/ccSvc\.py:97$/);
-  assert.deepEqual(made.args, seven);
-  assert.match(made.note, /raceID, bloodlineID, genderID, ancestryID, charInfo, portraitInfo, schoolID, None, qaStarterSystemID/);
+  assert.deepEqual(made.args, [nameField, ...seven.slice(1)]);
+  assert.match(made.note, /legacy signature/);
 
   // Asked of the service by name, as the client asks them: none is a moniker's.
   assert.deepEqual([info.moniker, first.moniker, made.moniker], [false, false, false]);

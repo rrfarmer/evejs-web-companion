@@ -99,6 +99,24 @@ const RESPONSE: JsonValue = {
   ancestries: ANCESTRIES,
 } as JsonValue;
 
+test("native origins expose schools and only allow the joined playable ancestry tree", () => {
+  const tables = decodeCharCreationTables({
+    origins: {
+      races: [{ raceID: 1, raceName: "Caldari" }],
+      bloodlines: [{ raceID: 1, bloodlineID: 2, bloodlineName: "Civire" }, { raceID: 16, bloodlineID: 30 }],
+      schools: [{ schoolID: 18, raceID: 1, name: "Academy", corporationID: 42, solarSystemID: 41 },
+        { schoolID: 87, raceID: 16, name: "NPC" }, { schoolID: 17, raceID: 1 }],
+    },
+    ancestries: [{ ancestryID: 8, bloodlineID: 2 }, { ancestryID: 80, bloodlineID: 30 }],
+  });
+  assert.deepEqual(tables.races.map(row => row.raceName), ["Caldari"]);
+  assert.deepEqual(tables.bloodlines.map(row => row.bloodlineName), ["Civire"]);
+  assert.deepEqual(tables.ancestries.map(row => row.ancestryID), [8]);
+  assert.deepEqual(tables.schools, [
+    { schoolID: 18, raceID: 1, name: "Academy", corporationID: 42, solarSystemID: 41 },
+  ]);
+});
+
 test("races and bloodlines decode off the retail util.KeyVal rows", () => {
   const tables = decodeCharCreationTables(RESPONSE);
 

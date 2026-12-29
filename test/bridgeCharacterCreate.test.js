@@ -225,7 +225,9 @@ function fakeGateway() {
 
 async function startTestServer(options = {}) {
   const app = createApp({
-    eveStore: options.store || fakeStore(),
+    eveStore: options.native ? undefined : options.store || fakeStore(),
+    heldCredentials: options.native ? new Map([[SESSION_ID, ACCOUNT]]) : undefined,
+    bridgeSessionStore: options.native ? new Map() : undefined,
     eveGatewayClient: options.gateway,
     gamePortPilots: options.gamePortPilots,
     pilotTransportFor: options.pilotTransportFor,
@@ -529,6 +531,44 @@ function fakeGamePort() {
 }
 
 const onGamePort = ({ userName }) => (userName === ACCOUNT.username ? "gameport" : "gateway");
+
+test("EveSharper uses local origins, validates a starting school, and sends one native account write", async () => {
+  const game = { ...fakeGamePort(), loginAccount() { throw new Error("Already signed in"); } };
+  const data = {
+    races: [{ _key: 1, name: { en: "Caldari" }, shipTypeID: 601 }, { _key: 16, name: { en: "Unavailable" } }],
+    bloodlines: [{ _key: 2, raceID: 1, name: { en: "Civire" }, corporationID: 1000009 }, { _key: 100, raceID: 16 }],
+    schools: [
+      { _key: 17, name: { en: "First" }, corporationID: 1000009, raceID: 1 },
+      { _key: 18, name: { en: "Second" }, corporationID: 1000010, raceID: 1 },
+      { _key: 19, name: { en: "Unmapped" }, raceID: 1 },
+    ],
+    schoolMap: [{ _key: 1, schoolID: 18, solarSystemID: 30000142 }, { _key: 2, schoolID: 17, solarSystemID: 30000141 }],
+  };
+  const staticData = { ...fakeStaticData(), buildJsonlIndex(file) {
+    return new Map(data[file.slice(0, -6)].map(row => [row._key, row]));
+  } };
+  const { baseUrl } = await startTestServer({ native: true, gamePortPilots: game, pilotTransportFor: onGamePort, staticData });
+  const info = await apiRequest(baseUrl, "/api/bridge/char-creation-info");
+  assert.equal(info.response.status, 200);
+  assert.deepEqual(info.payload.origins.races.map(r => r.raceID), [1]);
+  assert.deepEqual(info.payload.origins.bloodlines.map(b => b.bloodlineID), [2]);
+  assert.deepEqual(info.payload.origins.schools.map(s => s.schoolID), [17, 18]);
+  const body = { name: "Harbor Atlas", raceID: 1, genderID: 0, bloodlineID: 2, ancestryID: 8, schoolID: 18, confirm: true };
+  const create = changes => apiRequest(baseUrl, "/api/bridge/character/create-with-doll", { method: "POST", body: { ...body, ...changes } });
+  for (const changes of [
+    { schoolID: 19 }, { schoolID: 17.5 }, { ancestryID: 11 }, { bloodlineID: 100 }, { raceID: 16 },
+    { bloodlineID: -1 }, { ancestryID: 8.2 }, { raceID: 1.3 }, { genderID: 3 }, { genderID: null },
+  ]) {
+    assert.equal((await create(changes)).response.status, 400);
+  }
+  assert.deepEqual(game.calls.accountCall, []);
+  const { response, payload } = await create({});
+  assert.equal(response.status, 200);
+  assert.equal(payload.characterID, NEW_CHARACTER_ID);
+  assert.deepEqual(game.calls.accountCall.map(c => c.method),
+    ["GetCharacterSelectionData", "ValidateNameEx", "CreateCharacterWithDoll", "GetCharacterSelectionData"]);
+  assert.deepEqual(game.calls.accountCall[2].args, ["Harbor Atlas", 1, 2, 0, 8, null, null, 18, null, null]);
+});
 
 test("with the account on the game port, the picker read is asked there as the account", async () => {
   const gateway = fakeGateway();
