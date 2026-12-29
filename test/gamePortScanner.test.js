@@ -13,6 +13,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const { AU, FIRST_RANGE_STEP, MAX_PROBES, MAX_PROBE_DIST_FROM_SUN_SQUARED, PROBE_STATE, RANGE_STEPS, createPilotScanner, readProbe } = require("../src/gamePort/pilotScanner");
 const { ATTRIBUTE, createPilotDogma } = require("../src/gamePort/pilotDogma");
+const { retailForm } = require("../src/gamePort/retailCalls");
 const flight = require("./fixtures/probeFlight.json");
 const { answers, notifications } = require("./helpers/destinyRecording");
 
@@ -32,6 +33,31 @@ const told = (method, ...args) => ({ method, args });
 const states = (scanner) => scanner.probes().map((each) => [each.probeID, each.state]);
 
 // ── the client's constants ───────────────────────────────────────────────────
+
+test("RequestScans sends integer keys, the original probe bonuses and a utillib.KeyVal placement", () => {
+  const scanner = createPilotScanner({ typeAttribute });
+  const bonus = { type: "dict", entries: [["strength", { type: "dict", entries: [["ship", 0.25]] }]] };
+  const probeID = 1990000530;
+  const probe = { type: "object", name: "utillib.KeyVal", args: { type: "dict", entries: [
+    ["probeID", probeID], ["typeID", PROBE_TYPE], ["pos", [1, 2, 3]], ["expiry", 134359490166880000n],
+    ["delay", 4000000], ["maxScanRange", null], ["scanBonuses", bonus],
+  ] } };
+  scanner.feed({ method: "OnNewProbe", args: [probe] });
+  const placed = { ...scanner.activeProbes()[0], rangeStep: 4, destination: [-6, 2, 8], scanRange: AU * 2, scanBonuses: "ignored" };
+  const call = () => retailForm("scanMgr", "RequestScans", [{ [probeID]: placed }], null, { probeMetadata: scanner.probeMetadata });
+  const [[id, value]] = call().args[0].entries;
+  assert.equal(id, probeID);
+  assert.equal(value.name, "utillib.KeyVal");
+  const fields = new Map(value.args.entries);
+  assert.deepEqual(fields.get("destination"), [-6, 2, 8]);
+  assert.equal(fields.get("rangeStep"), 4);
+  assert.equal(fields.get("delay"), 4000000);
+  assert.equal(fields.get("maxScanRange"), null);
+  assert.deepEqual(fields.get("scanBonuses"), bonus);
+  assert.equal(scanner.activeProbes()[0].scanBonuses, undefined);
+  scanner.flush();
+  assert.equal(new Map(call().args[0].entries[0][1].args.entries).has("scanBonuses"), false);
+});
 
 test("the scanner's numbers are the client's", () => {
   assert.deepEqual(PROBE_STATE, { INACTIVE: 0, IDLE: 1, MOVING: 2, WARPING: 3, SCANNING: 4, RETURNING: 5 });

@@ -5,7 +5,7 @@ const { marshalDecode, getDecodedNumberKind } = require("../gameProtocol/marshal
 const { InventoryItems } = require("./inventoryItems");
 const { createGodmaInventoryRows } = require("./godmaInventoryRows");
 const { createGodmaNumericValues } = require("./godmaNumericValues");
-const { createGodmaNumericEffects } = require("./godmaNumericEffects");
+const { createGodmaNumericEffects, effectLine } = require("./godmaNumericEffects");
 const { createGodmaPrimeChannel } = require("./godmaPrimeChannel");
 const { createGodmaAttributeGetter } = require("./godmaAttributeGetter");
 const { GodmaAttributeDataNotReadyError } = require("./godmaAttributeData");
@@ -527,8 +527,9 @@ function createPilotDogma({
   function rememberEffectEnvironments(itemID, listed, merge) {
     if (!nativeEffectItem(itemID)) return;
     const held = new Map(merge ? effects.get(key(itemID)) ?? [] : []);
-    for (const [effectID, line] of listed?.entries ?? []) {
-      if (Array.isArray(line)) held.set(number(effectID), { environment: line.slice(0, 7) });
+    for (const [effectID, encoded] of listed?.entries ?? []) {
+      const line = effectLine(encoded);
+      if (line) held.set(number(effectID), { environment: line.slice(0, 7) });
     }
     effects.set(key(itemID), held);
   }
@@ -867,8 +868,9 @@ function createPilotDogma({
     // godma.RefreshItemEffects: the effects active on the item, each with when it began, how long a cycle is and how many are left.
     const active = new Map(nativeEffectItem(itemID) && mergeAttributes ? effects.get(key(itemID)) ?? [] : []);
     const listed = fields.get("activeEffects");
-    for (const [effectID, line] of listed && Array.isArray(listed.entries) ? listed.entries : []) {
-      if (!Array.isArray(line)) continue;
+    for (const [effectID, encoded] of listed && Array.isArray(listed.entries) ? listed.entries : []) {
+      const line = effectLine(encoded);
+      if (!line) continue;
       active.set(number(effectID), nativeEffectItem(itemID) ? { environment: line.slice(0, 7) }
         : { isActive: true, startTime: clock(line[7]), duration: number(line[8]), repeat: number(line[9]), targetID: line[ENV_IDX_TARGET] ?? null, line });
     }
@@ -1044,7 +1046,7 @@ function createPilotDogma({
     const current = nativeEffectItem(itemID) ? [...numericEffects.entries(itemID)].map(row => [Number(row.effectID), effectNow(itemID, Number(row.effectID))]) : held;
     for (const [effectID, effect] of current) {
       if (!effect.isActive) continue;
-      const line = effect.line ?? lineGiven.get(effectID);
+      const line = effect.line ?? effectLine(lineGiven.get(effectID));
       if (Array.isArray(line)) entries.push([effectID, line]);
     }
     return withField(withAttributes, "activeEffects", { type: "dict", entries });

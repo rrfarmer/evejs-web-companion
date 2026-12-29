@@ -4,6 +4,12 @@
 // the old active-effect projection and from clientDogmaLocation passive effects.
 // EffectWrapper964 writes through these fields; ItemWrapper does not.
 const REQUIRED = new Set([16, 11, 12, 13, 2663]);
+// The game port encodes tuples as arrays and PyLists as tagged lists.
+// DockDogmaRows sends the effect environment and timing as a PyList.
+function effectLine(value) {
+  if (Array.isArray(value)) return value;
+  return value?.type === "list" && Array.isArray(value.items) ? value.items : null;
+}
 const ACTIVE_CATEGORIES = new Set([1, 2, 3, 5]);
 const FIELDS = ["itemID", "effectID", "effectName", "effectCategory", "isDefault", "isActive", "isOffensive", "isAssistance", "description", "trackingSpeedAttributeID", "rangeAttributeID", "falloffAttributeID", "dischargeAttributeID", "durationAttributeID", "iconID", "targetID", "startTime", "duration", "repeat", "isDeactivating"];
 const bool = value => value === null ? null : Boolean(value);
@@ -73,7 +79,7 @@ function createGodmaNumericEffects({ data, fieldsOf, number, key, nativeStore = 
       const row = Object.fromEntries(FIELDS.map((name, index) => [name, values[index]]));
       generated.push(row);
       if (activeDict.has(id) && ACTIVE_CATEGORIES.has(category) && !REQUIRED.has(id)) {
-        const line = activeDict.get(id);
+        const line = effectLine(activeDict.get(id));
         if (!Array.isArray(line) || line.length < 10) throw new RangeError("Godma active effect has no complete environment/timing line.");
         if (!fields.has("time")) throw new TypeError("Godma active effect refresh requires time.");
         events.push({ effect, args: [itemID, id, fields.get("time"), true, true, line.slice(0, 7), line[7], line[8], line[9], null] });
@@ -102,4 +108,4 @@ function createGodmaNumericEffects({ data, fieldsOf, number, key, nativeStore = 
   };
 }
 
-module.exports = { createGodmaNumericEffects };
+module.exports = { createGodmaNumericEffects, effectLine };

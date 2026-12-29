@@ -2568,6 +2568,7 @@ test("in space the scanner is the launcher godma shows and the probes the server
     destination: [-107303380589.52992, -18744981743.58154, 436488992639.86847],
     scanRange: 2393565931200,
     rangeStep: 7,
+    rangeSteps: [0.25, 0.5, 1, 2, 4, 8, 16, 32].map(au => au * 149597870700),
     state: 1,
     expiry: "134359490166880000",
   });
@@ -2630,7 +2631,14 @@ test("what the scan service does after its own calls is done here: probes moving
   };
 
   // RequestScans with the probes as the BFF's route sends them, keyed by ID: those are moving.
-  await ask("RequestScans", [{ [String(first)]: { typeID: PROBE_TYPE }, [String(second)]: { typeID: PROBE_TYPE } }]);
+  const [left, right] = (await scanner()).probes;
+  await ask("RequestScans", [{ [String(first)]: left, [String(second)]: right }]);
+  const sent = session.boundCalls.find(call => call.method === "RequestScans").args[0];
+  assert.equal(sent.type, "dict");
+  assert.deepEqual(sent.entries.map(([id, probe]) => [id, probe.name]), [[first, "utillib.KeyVal"], [second, "utillib.KeyVal"]]);
+  const fields = new Map(sent.entries[0][1].args.entries);
+  assert.equal(fields.get("rangeStep"), 7);
+  assert.deepEqual(fields.get("destination"), left.destination);
   assert.deepEqual(await states(), [2, 2, 1, 1]);
   // ... and as a dict, as the client sends them.
   await ask("RequestScans", [{ type: "dict", entries: [[BigInt(third), keyVal([["probeID", BigInt(third)]])]] }]);

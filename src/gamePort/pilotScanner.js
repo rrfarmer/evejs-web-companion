@@ -93,6 +93,9 @@ function readProbe(value) {
 function createPilotScanner({ typeAttribute = () => null } = {}) {
   /** probeID -> probe, in the order they came. */
   const probes = new Map();
+  // Keep native profile fields with their probe. They can contain wire values
+  // and never need to travel through the browser's placement editor.
+  const metadata = new WeakMap();
   const stepsByType = new Map();
   let lastRangeStepUsed = FIRST_RANGE_STEP;
   /** scanHandler.scanningProbes: what was sent to scan, from the client's own asking until the scan stops; or null. */
@@ -122,6 +125,9 @@ function createPilotScanner({ typeAttribute = () => null } = {}) {
   function addProbe(value) {
     const probe = readProbe(value);
     if (!probe) return null;
+    const fields = fieldsOf(value);
+    metadata.set(probe, ["delay", "maxScanRange", "scanBonuses", "scanStrength", "maxDeviation"]
+      .filter(name => fields.has(name)).map(name => [name, fields.get(name)]));
     const steps = rangeSteps(probe.typeID);
     // With the type's attributes unknown the server's own step and range stand.
     if (steps) {
@@ -216,6 +222,7 @@ function createPilotScanner({ typeAttribute = () => null } = {}) {
     isScanning: () => scanning !== null && scanning.length > 0,
     /** Every probe held, in the order they came. */
     probes: () => [...probes.values()].map(copy),
+    probeMetadata: probeID => metadata.get(probes.get(probeID)) ?? [],
     /** GetActiveProbes: the ones that are not inactive. */
     activeProbes: () => [...probes.values()].filter((probe) => probe.state !== PROBE_STATE.INACTIVE).map(copy),
     /** GetProbesForScanning: the idle ones. */

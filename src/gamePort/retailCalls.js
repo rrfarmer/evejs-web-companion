@@ -2315,7 +2315,7 @@ const fittingsOf = (owner, whose) => ([ownerID, ...rest], kwargs, context) => {
   return { args: [known, ...rest], kwargs, status: ownerID === known ? "same" : "reshaped" };
 };
 
-const keyVal = (entries) => ({ type: "object", name: "util.KeyVal", args: { type: "dict", entries } });
+const keyVal = (entries, name = "util.KeyVal") => ({ type: "object", name, args: { type: "dict", entries } });
 /** The clock's 100 ns ticks, however a route spelt them: a long. */
 const filetime = (value) => {
   if (typeof value === "bigint") return value;
@@ -2327,11 +2327,11 @@ const point = (value) => (Array.isArray(value) ? value.slice(0, 3).map(Number) :
 
 /**
  * scanSvc.RequestScans: the client's idle probes, {probeID: probe}, each the
- * util.KeyVal the server sent with what the client has since changed on it;
+ * utillib.KeyVal the server sent with what the client has since changed on it;
  * or None when there are no probes at all. A route gives them as a plain
  * object keyed by the ID.
  */
-function scanProbes(given) {
+function scanProbes(given, probeMetadata) {
   if (given === null || given === undefined) return null;
   if (given.type === "dict") return given;
   if (typeof given !== "object" || Array.isArray(given)) return given;
@@ -2348,7 +2348,8 @@ function scanProbes(given) {
       ["rangeStep", Number(probe.rangeStep) || 0],
       ["state", Number(probe.state) || 0],
       ["expiry", filetime(probe.expiry)],
-    ])]);
+      ...(probeMetadata?.(id) ?? []),
+    ], "utillib.KeyVal")]);
   }
   return entries.length > 0 ? { type: "dict", entries } : null;
 }
@@ -2655,8 +2656,8 @@ const RETAIL_CALLS = Object.freeze({
   "scanMgr.SignalTrackerRegister": judged("eve/client/script/parklife/sensorSuiteService.py:173", sentWithNothing, "The overlay registers its current space session to receive local anomaly and signature notices."),
   "scanMgr.RequestScans": reshaped(
     `${SCAN_SVC}:195`,
-    (args, kwargs) => ({ args: [scanProbes(args[0])], kwargs }),
-    "RequestScans({probeID: probe}), each probe a util.KeyVal, or RequestScans(None). The client's probes also carry the scanBonuses the server sent; a route's do not.",
+    (args, kwargs, context) => ({ args: [scanProbes(args[0], context?.probeMetadata)], kwargs }),
+    "RequestScans({probeID: probe}), each probe a utillib.KeyVal with the server's original bonuses, or RequestScans(None).",
   ),
   "scanMgr.RecoverProbes": reshaped(
     `${SCAN_SVC}:341`,

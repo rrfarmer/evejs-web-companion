@@ -894,6 +894,18 @@ test("a rack's heat is the ship item's: kept while that ship is loaded again, go
   near(ship.heat(100).high, (20 * Math.exp(-0.6)) / 100);
 });
 
+test("EveSharper's list-encoded online effect is visible to fitting and undock", () => {
+  const module = fittedModule(5003, { flagID: 27 });
+  const line = [5003n, PILOT, 5001n, null, null, [], EFFECT_ONLINE, HEALTH_T, -1, 1];
+  module[1].args.entries.find(([name]) => name.toString() === "activeEffects")[1] =
+    attrs([[EFFECT_ONLINE, { type: "list", items: line }]]);
+  const dogma = loaded([shipRow(5001, HEALTHY), module]);
+  assert.deepEqual(dogma.onlineModules(5001), [[27, 5003]]);
+  assert.equal(dogma.effect(5003, EFFECT_ONLINE).isActive, true);
+  dogma.feed({ method: "OnGodmaShipEffect", args: [5003n, EFFECT_ONLINE, HEALTH_T, 0, 0, line.slice(0, 7), HEALTH_T, 0, 0, null] });
+  assert.deepEqual(dogma.onlineModules(5001), []);
+});
+
 test("the ship's online modules, by the slot each is in: fitted to this ship, with the online effect running", () => {
   const online = [EFFECT_ONLINE, [0n, PILOT, 5001n, null, null, [], EFFECT_ONLINE, HEALTH_T, -1, 1]];
   const lit = (row) => {

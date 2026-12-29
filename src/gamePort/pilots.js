@@ -6397,6 +6397,7 @@ function createGamePortPilots({
         return entry.dogmaLoaded && shipID !== null ? entry.dogma.onlineModules(shipID) : null;
       },
       // invCache: the item as a listing has it.
+      probeMetadata: entry.scanner.probeMetadata,
       stackSize: (itemID) => stackSizeOf(entry, itemID),
       // invCache: the item's own row, as a listing has it.
       itemRow: (itemID) => rowOfItem(entry, itemID),

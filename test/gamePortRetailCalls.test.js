@@ -186,7 +186,7 @@ test("the report lists each pair under the worst status it was seen with, and co
 
 // ── the scanner ──────────────────────────────────────────────────────────────
 
-test("RequestScans goes out as the client's {probeID: probe}, each probe a util.KeyVal, or as None", () => {
+test("RequestScans goes out as the client's {probeID: probe}, each probe a utillib.KeyVal, or as None", () => {
   const route = { 990000000005: { typeID: 30013, pos: [1.5, 2, 3], destination: [4, 5, 6], scanRange: 2393565931200, rangeStep: 7, state: 1, expiry: "134359490166880000" } };
   const shaped = form("scanMgr.RequestScans", [route]);
   assert.equal(shaped.status, "reshaped");
@@ -194,7 +194,7 @@ test("RequestScans goes out as the client's {probeID: probe}, each probe a util.
     type: "dict",
     entries: [[990000000005, {
       type: "object",
-      name: "util.KeyVal",
+      name: "utillib.KeyVal",
       args: { type: "dict", entries: [["probeID", 990000000005], ["typeID", 30013], ["pos", [1.5, 2, 3]], ["destination", [4, 5, 6]], ["scanRange", 2393565931200], ["rangeStep", 7], ["state", 1], ["expiry", 134359490166880000n]] },
     }]],
   }]);
