@@ -1,5 +1,6 @@
 <script lang="ts">
   import { getContext, onDestroy, onMount } from "svelte";
+  import { dragCharacter } from "./characterDrag.ts";
   import { isSessionLost } from "../app/flow.ts";
   import { nameKey, resolvedName } from "../store/names.ts";
   import type { AppFlow } from "../app/flow.ts";
@@ -435,7 +436,9 @@
 </script>
 
 {#snippet memberRow(member: FleetMember)}
-  <li class="member-row">
+  {@const pilot = positiveID(member.charID)}
+  <li class="member-row" draggable={pilot !== null}
+    ondragstart={event => { if (pilot !== null) dragCharacter(event, pilot, memberName(member)); }}>
     <div class="member-main">
       <strong>{memberName(member)}</strong>
       <span class="meta">

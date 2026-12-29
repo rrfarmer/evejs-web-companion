@@ -38,7 +38,7 @@ function keyVal(entries: readonly (readonly [string, unknown])[]) {
   return { type: "object", name: "util.KeyVal", args: { type: "dict", entries } };
 }
 
-function populatedFleet() {
+function populatedFleet(members: readonly number[] = []) {
   const emptyDict = { type: "dict", entries: [] };
   return {
     ok: true,
@@ -49,7 +49,7 @@ function populatedFleet() {
         result: keyVal([
           ["motd", "Ready up."],
           ["fleetID", 654500010000],
-          ["members", emptyDict],
+          ["members", { type: "dict", entries: members.map(id => [id, keyVal([["charID", id]])]) }],
           ["squads", emptyDict],
           ["wings", emptyDict],
         ]),
@@ -139,6 +139,7 @@ async function waitFor(predicate: () => boolean, message: string): Promise<void>
 
 async function onlineFleetFlow(
   fleetRead: (readNumber: number) => Promise<Response> | Response = () => json(populatedFleet()),
+  watch?: (method: string, args: unknown[]) => void | Promise<void>,
 ) {
   const store = createClientStore();
   const { factory, sources } = makeFakeEventSource();
@@ -171,7 +172,8 @@ async function onlineFleetFlow(
       }
     }
     if (url === "/api/bridge/call") {
-      const request = JSON.parse(String(init?.body)) as { service: string; method: string };
+      const request = JSON.parse(String(init?.body)) as { service: string; method: string; args: unknown[] };
+      if (request.service === "fleetMgr") await watch?.(request.method, request.args);
       return json({
         ok: true,
         service: request.service,
@@ -189,8 +191,83 @@ async function onlineFleetFlow(
   await flow.selectCharacter(140000005);
   const source = sources[0];
   assert.ok(source, "selecting a character must open the live Fleet event source");
-  return { store, source, state };
+  return { store, flow, source, state };
 }
+
+test("watchlist changes send the complete selection, or None when damage updates are disabled", async () => {
+  const calls: unknown[] = [];
+  const { store, flow } = await onlineFleetFlow(() => json(populatedFleet([11, 12])),
+    (method, args) => { calls.push([method, args]); });
+  await flow.loadFleet();
+  await Promise.all([flow.addToFleetWatchlist([11, 11, 99]), flow.addToFleetWatchlist([12])]);
+  assert.deepEqual(store.fleet.get().watchlist, [11, 12]);
+  await flow.setWatchDamage(false);
+  await flow.removeFromFleetWatchlist(11);
+  await flow.addToFleetWatchlist([11]);
+  await flow.setWatchDamage(true);
+  await flow.clearFleetWatchlist();
+  assert.deepEqual(store.fleet.get().watchlist, []);
+  assert.deepEqual(calls, [
+    ["AddToWatchlist", [[11], [11]]], ["AddToWatchlist", [[12], [11, 12]]],
+    ["RegisterForDamageUpdates", [null]], ["RemoveFromWatchlist", [11, null]], ["AddToWatchlist", [[11], null]],
+    ["RegisterForDamageUpdates", [[12, 11]]],
+  ]);
+});
+
+test("a new system registers the current selection once, including after local clear or disabling damage", async () => {
+  const calls: unknown[] = [];
+  const { flow, source } = await onlineFleetFlow(() => json(populatedFleet([11, 12])),
+    (method, args) => { if (method === "RegisterForDamageUpdates") calls.push(args); });
+  let sequence = 0;
+  const system = (before: number | null, after: number | null, extra = {}) => {
+    const frame = notificationFrame("OnSessionChanged", ++sequence, [{ solarsystemid: [before, after], ...extra }]);
+    frame.event.notification.kind = "sessionchange";
+    source.emit(frame);
+  };
+  await flow.loadFleet();
+  await flow.addToFleetWatchlist([11]);
+  system(null, 30002187);
+  await waitFor(() => calls.length === 1, "undocking should register current members");
+  system(30002187, null);
+  await flow.clearFleetWatchlist();
+  system(null, 30002187);
+  await waitFor(() => calls.length === 2, "cleared membership should stay empty on entry");
+  await flow.setWatchDamage(false);
+  system(30002187, 30002188);
+  await waitFor(() => calls.length === 4, "a jump must preserve disabled damage updates");
+  system(30002188, 30002187, { fleetid: [500, null] });
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.deepEqual(calls, [[[11]], [[]], [null], [null]]);
+});
+
+test("a late reply after leaving the fleet cannot re-populate its watchlist", async () => {
+  const gate = deferred<void>();
+  const called = deferred<void>();
+  const { store, flow } = await onlineFleetFlow(() => json(populatedFleet([11])), async () => {
+    called.resolve(); await gate.promise;
+  });
+  await flow.loadFleet();
+  const saving = flow.addToFleetWatchlist([11]);
+  await called.promise;
+  store.apply({ type: "fleet/cleared" });
+  gate.resolve();
+  await saving;
+  assert.deepEqual(store.fleet.get().watchlist, []);
+});
+
+test("only a successful roster refresh may prune a departed pilot", async () => {
+  let live = true, members = [11, 12];
+  const { store, flow } = await onlineFleetFlow(() => json(live ? populatedFleet(members) : null));
+  await flow.loadFleet();
+  await flow.addToFleetWatchlist(members);
+  live = false;
+  await flow.loadFleet();
+  assert.deepEqual(store.fleet.get().watchlist, [11, 12]);
+  live = true;
+  members = [12];
+  await flow.loadFleet();
+  assert.deepEqual(store.fleet.get().watchlist, [12]);
+});
 
 test("loadFleet preserves the verified FleetNotFound state", async () => {
   const store = createClientStore();

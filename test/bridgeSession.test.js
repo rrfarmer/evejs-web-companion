@@ -1206,7 +1206,7 @@ test("a launch's record removed is a write of the page's own: its ID goes as it 
   // (Its route, POST /api/bridge/planet/launch/delete, went on 2026-10-14 with the plumbing's other unasked writes.)
 });
 
-test("a fleet applied to and a broadcast to the bubble are writes of the page's own: each goes as it was sent", async () => {
+test("fleet applications, broadcasts and watch list writes require the selected pilot and explicit confirmation", async () => {
   const gateway = fakeGateway();
   const { baseUrl } = await startTestServer({ gateway });
   await apiRequest(baseUrl, "/api/bridge/select", { method: "POST", body: { characterID: 7 } });
@@ -1215,7 +1215,13 @@ test("a fleet applied to and a broadcast to the bubble are writes of the page's 
     // (The advert registered and taken down are the page's own since 2026-11-14, the Agency's Fleet Up.)
     ["fleetProxy", "AddFleetFinderAdvert", [{ type: "dict", entries: [["fleetName", "Ore"]] }], ["UpdateAdvertInfo"]],
     ["fleetProxy", "RemoveFleetFinderAdvert", [], ["UpdateAdvertInfo"]],
-    ["fleetMgr", "BroadcastToBubble", ["Target", 3, 200001, null], ["BroadcastToSystem", "ForceLeaveFleet", "AddToWatchlist", "RemoveFromWatchlist", "RegisterForDamageUpdates"]],
+    ["fleetMgr", "BroadcastToBubble", ["Target", 3, 200001, null], ["ForceLeaveFleet"]],
+    ["fleetMgr", "BroadcastToSystem", ["InPosition", 3, 200001, 34], []],
+    ["fleetMgr", "AddToWatchlist", [[101], [101]], []],
+    ["fleetMgr", "RemoveFromWatchlist", [101, null], []],
+    ["fleetMgr", "RegisterForDamageUpdates", [null], []],
+    ["fleetMgr", "RegisterForDamageUpdates", [[]], []],
+    ["fleetMgr", "RegisterForDamageUpdates", [[101, 102]], []],
   ]) {
     const call = (more) => apiRequest(baseUrl, "/api/bridge/call", { method: "POST", body: { service, method, args, kwargs: null, ...more } });
     const before = gateway.calls.call.length;
@@ -1236,6 +1242,34 @@ test("a fleet applied to and a broadcast to the bubble are writes of the page's 
     assert.deepEqual([sent.service, sent.method, sent.args, sent.kwargs, sent.bridgeSessionID, sent.sessionFields], [service, method, args, null, BRIDGE_SESSION_ID, { userid: 4 }]);
     // (Their routes went on 2026-10-14 with the plumbing's other unasked writes (the loop's item 62).)
   }
+});
+
+test("malformed watch list writes never reach the game port", async () => {
+  const gateway = fakeGateway();
+  const { baseUrl } = await startTestServer({ gateway });
+  await apiRequest(baseUrl, "/api/bridge/select", { method: "POST", body: { characterID: 7 } });
+  const before = gateway.calls.call.length;
+  for (const [method, args, more] of [
+    ["AddToWatchlist", [[], []]],
+    ["AddToWatchlist", [[101, 101], [101]]],
+    ["AddToWatchlist", [[100], [100, "101"]]],
+    ["RemoveFromWatchlist", [0, []]],
+    ["RemoveFromWatchlist", [[101], []]],
+    ["RemoveFromWatchlist", [101, [102, 102]]],
+    ["RegisterForDamageUpdates", []],
+    ["RegisterForDamageUpdates", [101]],
+    ["RegisterForDamageUpdates", [[[101]]]],
+    ["RegisterForDamageUpdates", [[-1, 101]]],
+    ["RegisterForDamageUpdates", [[101], null]],
+    ["RegisterForDamageUpdates", [Array.from({ length: 101 }, (_, i) => i + 1)]],
+    ["RegisterForDamageUpdates", [[101]], { kwargs: { force: true } }],
+    ["RegisterForDamageUpdates", [[101]], { of: 17 }],
+  ]) {
+    const body = { service: "fleetMgr", method, args, kwargs: null, pilot: true, confirm: true, ...more };
+    const refused = await apiRequest(baseUrl, "/api/bridge/call", { method: "POST", body });
+    assert.deepEqual([refused.response.status, refused.payload.error], [400, "INVALID_FLEET_WATCHLIST"], JSON.stringify(body));
+  }
+  assert.equal(gateway.calls.call.length, before);
 });
 
 test("a module overloaded and cooled, its repair begun and ended, the weapons linked and unlinked, one module taken out of its bank, a bank broken up, and weapons grouped by a drop are writes of the page's own, asked of the dogma service by its name: each goes as it was sent", async () => {

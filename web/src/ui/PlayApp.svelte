@@ -21,6 +21,7 @@
   import { createSignal } from "../store/signals.ts";
   import JumpBridgePanel from "./JumpBridgePanel.svelte";
   import { autoOpenWatchlist } from "./watchlistSettings.ts";
+  import Watchlist from "./Watchlist.svelte";
   import { splitResults, resultRows, SCAN_GROUP, PROBE_RESULT_WORD_LABELS, PROBE_RESULT_LABELS, MIN_WARP_DISTANCE, isAccurate } from "../bridge/probeResults.ts";
   import { romanLevel } from "../bridge/skills.ts";
   import { shortFormInterval, shortWrittenInterval, INTERVAL_WORD_LABELS } from "../bridge/timeInterval.ts";
@@ -2338,6 +2339,7 @@
   // view's own (overview, selected item, the scanner). The one last clicked or opened goes on top of all of them.
   let windowsEl = $state<HTMLDivElement | null>(null);
   let clientDialogs: ReturnType<typeof ClientDialogs> | undefined = $state();
+  let watchlistPanel: ReturnType<typeof Watchlist> | undefined = $state();
   /**
    * The windows' sounds as carbonui makes them (uiconst SOUND_*): Window.CloseByUser SOUND_CLOSE, the collapse
    * SOUND_COLLAPSE, a Button's or Tab's click SOUND_BUTTON_CLICK and hover SOUND_BUTTON_HOVER, a Checkbox
@@ -5046,6 +5048,7 @@
     // broadcast icons cleared (the page's watch list draws none) and CustomNotify UI/Fleet/BroadcastIconsCleared
     if (cmd === "CmdClearFleetBroadcastIcons") {
       if (s.store.fleet.get().availability === "ready" && wins.some((w) => w.id === "watchlist")) {
+        s.store.apply({ type: "fleet/watch-icons-cleared" });
         const t = s.store.words.get().templates["UI/Fleet/BroadcastIconsCleared"];
         const text = typeof t === "string" && t !== "" ? plainText(t) : "Broadcast icons cleared";
         s.flow.sayDialog("CustomNotify", { type: "dict", entries: [["notify", text]] }, text);
@@ -7624,7 +7627,7 @@
         {@const collapsedWidth = Math.min(396, flightDesktopSize().w)}
         <DesktopWindow
           win={sheetCollapsed ? { ...win, w: collapsedWidth } : win}
-          title={win.id === "systemLocations" ? locationsCaption : win.id === "drones" ? ($dronesCompact ? "" : dronesTitle) : win.id === "scanner" && !docked && $scannerCompact ? "" : win.id === "inventory" && !docked ? (inventoryPrimary ? captions[win.id] ?? tabLabel(win.id) : activeShipCaption) : (win.id === "market" && marketCaption) || (captions[win.id] ?? tabLabel(win.id))}
+          title={win.id === "watchlist" ? `${captions[win.id] ?? tabLabel(win.id)} [${$fleet?.watchlist?.length ?? 0}]` : win.id === "systemLocations" ? locationsCaption : win.id === "drones" ? ($dronesCompact ? "" : dronesTitle) : win.id === "scanner" && !docked && $scannerCompact ? "" : win.id === "inventory" && !docked ? (inventoryPrimary ? captions[win.id] ?? tabLabel(win.id) : activeShipCaption) : (win.id === "market" && marketCaption) || (captions[win.id] ?? tabLabel(win.id))}
           caption={win.id === "drones" ? dronesTitle : win.id === "scanner" ? captions[win.id] ?? tabLabel(win.id) : null}
           frame={windowFrame(win.id)}
           showTitle={win.id !== "fitting" && win.id !== "chat" && win.id !== "marketOrders"}
@@ -7668,10 +7671,13 @@
               onOpenWallet={() => open("wallet")} onCaption={(caption) => (marketCaption = caption)} />{/if}
             {#if win.id === "marketOrders"}<MarketOrdersHeader part="menu" id={win.id} store={session.store} flow={session.flow} offers={windowActions(win.id)} />{/if}
             {#if win.id === "miningScan"}<MiningScanWindowActions store={session.store} flow={session.flow} />{/if}
-            {#if !OWN_WINDOW_MENUS.has(win.id) || (win.id === "scanner" && docked)}<WindowMenuButton id={win.id} store={session.store} flow={session.flow} offers={windowActions(win.id)} />{/if}
+            {#if !OWN_WINDOW_MENUS.has(win.id) || (win.id === "scanner" && docked)}<WindowMenuButton id={win.id} store={session.store} flow={session.flow} offers={windowActions(win.id)}
+              own={win.id === "watchlist" ? () => watchlistPanel?.watchlistMenu() ?? [] : undefined} />{/if}
           {/snippet}
           <!-- (the drones window in the client's layout: FlyDronesWindow; the workspace keeps DronesPanel) -->
-          {#if win.id === "drones"}
+          {#if win.id === "watchlist"}
+            <Watchlist store={session.store} flow={session.flow} bind:this={watchlistPanel} framed />
+          {:else if win.id === "drones"}
             <FlyDronesWindow store={session.store} flow={session.flow} {spaceSelected} settingsReady={!undockPending && entry === null} onSelect={(id) => view?.selectObjectiveTarget(id)} onLock={(id) => void session?.flow.lockTarget(id).catch(() => {})} />
           {:else if win.id === "inventory" && !inventoryVaultRequested}
             <!-- the Neocom's Inventory in the client's layout: in space the active ship's (ActiveShipCargo), docked InventoryPrimary's

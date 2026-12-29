@@ -2113,7 +2113,23 @@ export class SpaceView {
     addEventListener("companion:open-space-menu", menuFor);
     // invWindow.OnTreeViewClick / OnTreeViewMouseEnter / OnTreeViewMouseExit: an inventory tree entry of an object in the
     // ballpark (not the station docked at) sets its selected state on a click and its mouse-over state while under the mouse
-    const selectFor = (ev: Event) => { const id = (ev as CustomEvent<{ itemID: number }>).detail.itemID; if (this.snapshot?.ship?.itemID === id || this.snapshot?.entities.some((x) => x.itemID === id)) this.setSelectedState(id); };
+    const selectFor = (ev: Event) => {
+      const { itemID, watchlist, shiftKey } = (ev as CustomEvent<{ itemID: number; watchlist?: boolean; shiftKey?: boolean }>).detail;
+      if (this.snapshot?.ship?.itemID !== itemID && !this.snapshot?.entities.some(e => e.itemID === itemID)) return;
+      if (watchlist) {
+        const command = this.combat?.cmd ?? this.modifierCombat();
+        if (command === "CmdLockTargetItem" && this.locked.has(itemID)) {
+          this.activeTarget = itemID;
+          return;
+        }
+        if (command && command !== "CmdSelectTargetItem") {
+          this.runCombat(command, itemID);
+          return;
+        }
+        if (shiftKey) return;
+      }
+      this.setSelectedState(itemID);
+    };
     const hoverFor = (ev: Event) => { const d = (ev as CustomEvent<{ itemID: number; on: boolean }>).detail; if (d.on) this.setHovered(d.itemID); else if (this.hoveredID === d.itemID) this.setHovered(null); };
     addEventListener("companion:select-space-item", selectFor);
     addEventListener("companion:hover-space-item", hoverFor);

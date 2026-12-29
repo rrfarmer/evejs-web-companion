@@ -1321,7 +1321,8 @@ export interface WalletSharesRead {
 }
 import { readAllianceFittings, readCharacterFittings, readCorporationFittings } from "../bridge/fittingReads.ts";
 import type { FleetFinderRead } from "../nav/fleetJoinWatch.ts";
-import { acceptFleetInvite as acceptFleetInviteCall, applyToJoinFleet as applyToJoinFleetCall, advertData, basicAdvertData, createFleetBroadcasts, declineFleetInvite as declineFleetInviteCall, formFleet as formFleetCall, inviteToFleet as inviteToFleetCall, kickFleetMember as kickFleetMemberCall, leaveFleet as leaveFleetCall, makeFleetLeader as makeFleetLeaderCall, moveFleetMember as moveFleetMemberCall, tagFleetTarget, updateFleetMemberInfo as updateFleetMemberInfoCall, addToWatchlist as addToWatchlistCall, removeFromWatchlist as removeFromWatchlistCall, type FleetAdvertAdvanced, type FleetAdvertBasics, type FleetApplyOutcome } from "../bridge/fleetWrites.ts";
+import { acceptFleetInvite as acceptFleetInviteCall, applyToJoinFleet as applyToJoinFleetCall, advertData, basicAdvertData, createFleetBroadcasts, declineFleetInvite as declineFleetInviteCall, formFleet as formFleetCall, inviteToFleet as inviteToFleetCall, kickFleetMember as kickFleetMemberCall, leaveFleet as leaveFleetCall, makeFleetLeader as makeFleetLeaderCall, moveFleetMember as moveFleetMemberCall, tagFleetTarget, updateFleetMemberInfo as updateFleetMemberInfoCall, addToWatchlist as addToWatchlistCall, registerForDamageUpdates, removeFromWatchlist as removeFromWatchlistCall, type FleetAdvertAdvanced, type FleetAdvertBasics, type FleetApplyOutcome } from "../bridge/fleetWrites.ts";
+import { MAX_WATCHLIST, readWatchlist, saveWatchlist } from "./fleetWatchlist.ts";
 import { BOOKMARK_EXPIRY, bookmarkScanResult as bookmarkScanResultCall, addFolder as addFolderCall, addToKnownFolders as addToKnownFoldersCall, copyBookmarks as copyBookmarksCall, moveBookmarks as moveBookmarksCall, removeFromKnownFolders as removeFromKnownFoldersCall, type MovedOrCopied, bookmarkLocation as bookmarkLocationCall, bookmarkStaticLocation as bookmarkStaticLocationCall, createSubfolder as createSubfolderCall, updateFolder as updateFolderCall, type FolderAccess, deleteBookmarks as deleteBookmarksCall, deleteFolder as deleteFolderCall, deleteSubfolder as deleteSubfolderCall, setFolderActive as setFolderActiveCall, updateBookmark as updateBookmarkCall, updateSubfolder as updateSubfolderCall } from "../bridge/bookmarkWrites.ts";
 import { giveIskFromWallet as giveIskFromWalletCall, giveMoney as giveMoneyCall, transferValue, transferReason } from "../bridge/giveMoney.ts";
 import { afterArriving, destinationValid, isPlayerItemID, isWaypointPlace, keepWaypoints, movedWaypoint, readWaypoints, withWaypoint, withoutWaypoint, type DestinationFacts, type PilotPlace } from "../nav/waypoints.ts";
@@ -3291,6 +3292,8 @@ export interface AppFlow {
   addToFleetWatchlist(characterIDs: readonly number[]): Promise<"added" | "unchanged" | "not-in-fleet" | "too-many">;
   /** Remove Pilot from Watchlist, from the same menu: the pilot taken off and the server told; refused out of a fleet. */
   removeFromFleetWatchlist(characterID: number): Promise<"removed" | "not-in-fleet">;
+  setWatchDamage(enabled: boolean): Promise<void>;
+  clearFleetWatchlist(): Promise<void>;
   /** The fleet window's History cleared of its broadcasts (BroadcastHistoryPanel.ClearHistory): nothing is asked. */
   clearFleetBroadcastHistory(): void;
   clearFleetLootHistory(): void;
@@ -9286,6 +9289,17 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     }
     if (method === "OnCorpLPChange") corporationWalletLpSignal.update(revision => revision + 1);
     const sessionNames = sessionChangeNames(method, args);
+    // fleetSvc.ProcessSessionChange. Registration follows entry into space, including
+    // an undock in the same system. A simultaneous departure invalidates the old list.
+    if (sessionNames?.includes("solarsystemid") && Number(wholeDigits(sessionChangeValue(method, args, "solarsystemid"))) > 0) {
+      const fleetID = store.fleet.get().authoritativeFleetID;
+      if (fleetID && (!sessionNames.includes("fleetid") || Number(wholeDigits(sessionChangeValue(method, args, "fleetid"))) === fleetID)) {
+        void watchChange(async () => {
+          const state = store.fleet.get();
+          await registerForDamageUpdates(bridgeDo, state.watchDamage === false ? null : state.watchlist ?? []);
+        }).catch(() => { /* A session transition can overtake registration. */ });
+      }
+    }
     if (sessionNames?.some(name => name === "stationid" || name === "structureid" || name === "solarsystemid")) {
       const online = store.station.get().online;
       const station = sessionNames.includes("stationid") ? sessionChangeValue(method, args, "stationid") : online?.stationID;
@@ -15535,12 +15549,22 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     // (An invitation kept from before the page knew of a fleet: looked at before the read is applied, which
     // takes it out of the window where the pilot is found in a fleet.)
     const kept = store.fleet.get().pendingInvite;
+    const previousFleet = store.fleet.get().authoritativeFleetID;
     store.apply({
       type: "fleet/loaded",
       ...snapshot,
       readError,
       refreshedAtMs: Date.now(),
     });
+    if (snapshot.availability === "ready") {
+      const members = authoritativeFleetMemberCharacterIDs(snapshot);
+      if (members) await syncWatchesOnRoster(previousFleet, members).catch(error => {
+        if (isSessionLost(error)) throw error;
+        if (store.fleet.get().authoritativeFleetID === snapshot.fleet.fleetID) {
+          sayDialog("CustomNotify", null, `Watch List could not be restored. ${errorWords(error)}`);
+        }
+      });
+    }
     // The pilot is found in a fleet, and the invitation kept is another fleet's: the client would have turned it
     // down when it came (fleetSvc.py 1179), and the page does as soon as it knows. The invitation of the fleet
     // the pilot is in was taken, and is nothing to turn down.
@@ -21156,56 +21180,100 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     sayTravelToRefusal(outcome);
   }
 
-  /** evefleet MAX_DAMAGE_SENDERS: the most pilots a watchlist holds. */
-  const MAX_WATCHLIST = 100;
-
-  // fleetSvc.AddFavorite (640 to 682): CheckIsInFleet (FleetNotInFleet); the list full
-  // already refused (FleetTooManyFavorites); of the rest, the fleet's members not on it yet are added while there is
-  // room; then fleetMgr.AddToWatchlist(newCharsAdded, favorites), every favourite after the adding. The list is kept
-  // whatever the call comes to, as the client keeps its set.
-  async function addToFleetWatchlist(characterIDs: readonly number[]): Promise<"added" | "unchanged" | "not-in-fleet" | "too-many"> {
-    const state = store.fleet.get();
-    if (state.availability !== "ready" || state.fleet === null) {
-      return "not-in-fleet";
-    }
-    if (characterIDs.length === 0) {
-      return "unchanged";
-    }
-    const favorites = [...(state.watchlist ?? [])];
-    if (favorites.length >= MAX_WATCHLIST) {
-      return "too-many";
-    }
-    const members = new Set(state.fleet.initState.value.members.map((member) => Number(member.charID)));
-    const added: number[] = [];
-    for (const id of characterIDs) {
-      if (!members.has(id) || favorites.includes(id)) {
-        continue;
-      }
-      if (favorites.length >= MAX_WATCHLIST) {
-        break;
-      }
-      favorites.push(id);
-      added.push(id);
-    }
-    if (added.length === 0) {
-      return "unchanged";
-    }
-    store.apply({ type: "fleet/watchlist", members: favorites });
-    await addToWatchlistCall(bridgeDo, added, favorites);
-    return "added";
+  function retainWatches(members: readonly number[]): void {
+    const pilot = onlineCharacterID(), id = store.fleet.get().authoritativeFleetID;
+    store.apply({ type: "fleet/watchlist", members });
+    if (pilot && id) saveWatchlist(pilot, id, members);
   }
 
-  // fleetSvc.RemoveFavorite (715 to 723): CheckIsInFleet; the pilot taken off; fleetMgr.RemoveFromWatchlist(charID,
-  // favs), every favourite left.
-  async function removeFromFleetWatchlist(characterID: number): Promise<"removed" | "not-in-fleet"> {
+  async function syncWatchesOnRoster(previousID: number | null, roster: readonly number[]): Promise<void> {
     const state = store.fleet.get();
-    if (state.availability !== "ready" || state.fleet === null) {
-      return "not-in-fleet";
+    const pilot = onlineCharacterID(), id = state.authoritativeFleetID;
+    if (!pilot || !id || state.availability !== "ready") return;
+    const members = new Set(roster);
+    if (previousID === id) {
+      const list = state.watchlist ?? [];
+      if (list.some(member => !members.has(member))) retainWatches(list.filter(member => members.has(member)));
+      return;
     }
-    const favorites = (state.watchlist ?? []).filter((id) => id !== characterID);
-    store.apply({ type: "fleet/watchlist", members: favorites });
-    await removeFromWatchlistCall(bridgeDo, characterID, favorites);
-    return "removed";
+    const saved = readWatchlist(pilot, id);
+    if (!saved) return;
+    const present = saved.members.filter(member => members.has(member));
+    if (!present.length) saveWatchlist(pilot, id, []);
+    else await addToFleetWatchlist(present);
+  }
+
+  // Each call sends the complete desired set. Serialize changes so a second
+  // action sees the first reply and a late reply cannot affect another fleet.
+  let watchTail = Promise.resolve();
+  function watchChange<T>(action: (current: () => boolean) => Promise<T>): Promise<T> {
+    const pilot = onlineCharacterID(), fleet = store.fleet.get().authoritativeFleetID, generation = sessionCloseGeneration;
+    const current = () => generation === sessionCloseGeneration && !sessionClosing && onlineCharacterID() === pilot &&
+      store.fleet.get().authoritativeFleetID === fleet;
+    const change = watchTail.then(() => {
+      if (!current()) throw new Error("Your fleet changed. Check the current roster.");
+      return action(current);
+    });
+    watchTail = change.then(() => {}, () => {});
+    return change;
+  }
+
+  function addToFleetWatchlist(characterIDs: readonly number[]): Promise<"added" | "unchanged" | "not-in-fleet" | "too-many"> {
+    return watchChange(async current => {
+      const state = store.fleet.get();
+      if (state.availability !== "ready" || !state.fleet) return "not-in-fleet" as const;
+      if (!characterIDs.length) return "unchanged" as const;
+      const favorites = [...(state.watchlist ?? [])];
+      if (favorites.length >= MAX_WATCHLIST) return "too-many" as const;
+      const members = new Set(state.fleet.initState.value.members.map(m => Number(m.charID)));
+      const added: number[] = [];
+      for (const id of characterIDs) {
+        if (id === onlineCharacterID() || !members.has(id) || favorites.includes(id)) continue;
+        if (favorites.length >= MAX_WATCHLIST) break;
+        favorites.push(id);
+        added.push(id);
+      }
+      if (!added.length) return "unchanged" as const;
+      await addToWatchlistCall(bridgeDo, added, state.watchDamage === false ? null : favorites);
+      if (current()) {
+        const refreshed = store.fleet.get();
+        const present = refreshed.availability === "ready" && refreshed.fleet
+          ? new Set(refreshed.fleet.initState.value.members.map(m => Number(m.charID))) : members;
+        retainWatches(favorites.filter(id => present.has(id)));
+      }
+      return "added" as const;
+    });
+  }
+
+  function removeFromFleetWatchlist(characterID: number): Promise<"removed" | "not-in-fleet"> {
+    return watchChange(async current => {
+      const state = store.fleet.get();
+      if (state.availability !== "ready" || !state.fleet) return "not-in-fleet" as const;
+      const favorites = (state.watchlist ?? []).filter(id => id !== characterID);
+      await removeFromWatchlistCall(bridgeDo, characterID, state.watchDamage === false ? null : favorites);
+      if (current()) retainWatches((store.fleet.get().watchlist ?? []).filter(id => id !== characterID));
+      return "removed" as const;
+    });
+  }
+
+  function setWatchDamage(enabled: boolean): Promise<void> {
+    return watchChange(async current => {
+      const state = store.fleet.get();
+      if (state.availability !== "ready" || !state.fleet) throw new Error("Join a fleet to change damage updates.");
+      await registerForDamageUpdates(bridgeDo, enabled ? state.watchlist ?? [] : null);
+      if (current()) store.apply({ type: "fleet/watch-damage", enabled });
+    });
+  }
+
+  function clearFleetWatchlist(): Promise<void> {
+    return watchChange(async current => {
+      const state = store.fleet.get();
+      if (state.availability !== "ready" || !state.fleet || !state.watchlist?.length) return;
+      // The game port also remembers the subscribed IDs across system changes.
+      // fleetSvc.RemoveAllFavorites only clears local state. The next session
+      // change registers the empty set, unless damage updates are disabled.
+      if (current()) retainWatches([]);
+    });
   }
 
   async function readFleetFinder(inAFleet: boolean | null = null): Promise<FleetFinderRead> {
@@ -44740,6 +44808,8 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     broadcastTravelToLocation,
     addToFleetWatchlist,
     removeFromFleetWatchlist,
+    setWatchDamage,
+    clearFleetWatchlist,
     clearFleetBroadcastHistory() {
       store.apply({ type: "fleet/broadcast-history-cleared" });
     },

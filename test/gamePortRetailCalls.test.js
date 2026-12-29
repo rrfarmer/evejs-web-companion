@@ -13,6 +13,33 @@ const { keywordOrder } = require("../src/gamePort/py27");
 const { pilotCallSet } = require("../src/gamePort/callPolicy");
 const { isBridgeWritePair, isPageWritePair } = require("../src/bridgeCallPolicy");
 
+test("fleet damage calls distinguish a disabled subscription from an empty or populated Python set", () => {
+  for (const [method, prefix] of [
+    ["RegisterForDamageUpdates", []],
+    ["AddToWatchlist", [[37]]],
+    ["RemoveFromWatchlist", [31]],
+  ]) {
+    assert.ok(pilotCallSet().has("fleetMgr." + method));
+    assert.ok(isBridgeWritePair("fleetMgr", method));
+    assert.ok(isPageWritePair("fleetMgr", method));
+    const call = (ids, fleetID = 5) => retailForm("fleetMgr", method, [...prefix, ids], null, { fleetID });
+    for (const ids of [null, [], [37, 38, 37]]) {
+      const form = call(ids);
+      assert.equal(form.status, "same", method);
+      const set = form.args[prefix.length];
+      if (ids === null) assert.equal(set, null);
+      else {
+        assert.equal(set.type, "objectex1");
+        assert.equal(set.header[0].value, "__builtin__.set");
+        assert.deepEqual(set.header[1][0].items.slice().sort(), [...new Set(ids)]);
+      }
+      if (method === "AddToWatchlist") assert.deepEqual(form.args[0], { type: "list", items: [37] });
+    }
+    assert.equal(call([], null).status, "differs");
+    for (const ids of [[0], ["38"], [[37]], [-1], false, 37]) assert.equal(call(ids).status, "differs");
+  }
+});
+
 test("implant changes use a confirmed write to the selected pilot's dogma moniker", () => {
   for (const method of ["InjectImplant", "DestroyImplant"]) {
     assert.ok(pilotCallSet().has("dogmaIM." + method));

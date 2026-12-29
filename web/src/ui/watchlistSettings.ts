@@ -1,3 +1,15 @@
+const columnsKey = (pilot: number) => `companion:watchlist:two-columns:${pilot}`;
+
+export function watchlistTwoColumns(pilot: number): boolean {
+  try { return localStorage.getItem(columnsKey(pilot)) === "true"; }
+  catch { return false; }
+}
+
+export function setWatchlistTwoColumns(pilot: number, two: boolean): void {
+  try { localStorage.setItem(columnsKey(pilot), String(two)); }
+  catch { /* Keep the selection in memory if browser storage is unavailable. */ }
+}
+
 export const WATCHLIST_AUTO_OPEN = "UI/Fleet/FleetWindow/AutoOpenWatchlist";
 const storageKey = (characterID: number) => `companion:watchlist:auto-open:${characterID}`;
 

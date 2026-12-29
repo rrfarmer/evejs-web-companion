@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { fetchTypeDogma, type TypeMetaFacts } from "../app/api.ts";
+  import { dragCharacter } from "./characterDrag.ts";
   import { isSessionLost, type AppFlow } from "../app/flow.ts";
   import { formatTemplate, plainText, type TemplateArguments } from "../bridge/clientWords.ts";
   import { FLEET_JOB_CREATOR, isFleetCommander } from "../bridge/fleetCommand.ts";
@@ -181,7 +182,7 @@
         </tr></thead>
         <tbody>
           {#each filtered as row (row.id)}
-            <tr class:selected={selected.has(row.id)} oncontextmenu={event => { event.preventDefault(); menuFor = menuFor === row.id ? null : row.id; }}>
+            <tr draggable="true" ondragstart={event => dragCharacter(event, row.id, row.pilot)} class:selected={selected.has(row.id)} oncontextmenu={event => { event.preventDefault(); menuFor = menuFor === row.id ? null : row.id; }}>
               <td><label><input type="checkbox" checked={selected.has(row.id)} onchange={() => toggleSelected(row.id)} /> {row.pilot}</label>
                 <button type="button" class="minor" aria-label={"Actions for " + row.pilot} aria-expanded={menuFor === row.id} onclick={() => menuFor = menuFor === row.id ? null : row.id}>▾</button>
               </td>

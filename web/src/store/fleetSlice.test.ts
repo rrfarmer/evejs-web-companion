@@ -212,6 +212,26 @@ test("fleet broadcasts and target tags start null and last-write-wins", () => {
   assert.deepEqual([...(store.get().fleet.targetTags ?? new Map())], [[90000001, "Primary"]]);
 });
 
+test("the watch list only shows the latest icon from a watched sender and clears it independently of history", () => {
+  const store = createClientStore();
+  store.apply({ type: "fleet/loaded", ...readyFleet(900000001), readError: null, refreshedAtMs: 10 });
+  const sender = 90000001;
+  store.apply({ type: "fleet/watchlist", members: [sender] });
+  store.apply({ type: "fleet/broadcast", broadcast: targetBroadcast(11) });
+  store.apply({ type: "fleet/broadcast", broadcast: targetBroadcast(12) });
+  store.apply({ type: "fleet/broadcast", broadcast: { ...targetBroadcast(13), senderCharID: sender + 1 } });
+  assert.deepEqual(store.fleet.get().watchBroadcasts, { [sender]: targetBroadcast(12) });
+  store.apply({ type: "fleet/watch-icons-cleared" });
+  assert.deepEqual(store.fleet.get().watchBroadcasts, {});
+  assert.equal(store.fleet.get().broadcastHistory?.length, 3);
+  store.apply({ type: "fleet/broadcast", broadcast: targetBroadcast(14) });
+  store.apply({ type: "fleet/watchlist", members: [] });
+  assert.deepEqual(store.fleet.get().watchBroadcasts, {});
+  store.apply({ type: "fleet/watch-damage", enabled: false });
+  store.apply({ type: "fleet/loaded", ...readyFleet(900000002), readError: null, refreshedAtMs: 15 });
+  assert.equal(store.fleet.get().watchDamage, true);
+});
+
 test("fleet/loaded clears the broadcast and tags only when the fleetID actually switches", () => {
   const store = createClientStore();
   store.apply({

@@ -157,17 +157,20 @@ export async function applyToJoinFleet(act: Ask, fleetID: number, autoAccept: bo
 //   fleetMgr.AddToWatchlist(newCharsAdded, favorites)     AddFavorite (640 to 682)
 //   fleetMgr.RemoveFromWatchlist(charID, favorites)       RemoveFavorite (715 to 723)
 //
-// the favourites every one after the change, the client's set (the transport makes the page's list one). Neither is
-// in a Tranquility recording.
+// Damage tracking is enabled for a set of IDs (including an empty set), disabled for None.
 
 /** Tells the server of pilots added to the watchlist, and of every favourite with them. Fails as the call fails. */
-export async function addToWatchlist(act: Ask, added: readonly number[], favorites: readonly number[]): Promise<void> {
-  await act("fleetMgr", "AddToWatchlist", [[...added], [...favorites]]);
+export async function addToWatchlist(act: Ask, added: readonly number[], favorites: readonly number[] | null): Promise<void> {
+  await act("fleetMgr", "AddToWatchlist", [[...added], favorites === null ? null : [...favorites]]);
 }
 
 /** Tells the server of a pilot taken off the watchlist, and of every favourite left. Fails as the call fails. */
-export async function removeFromWatchlist(act: Ask, characterID: number, favorites: readonly number[]): Promise<void> {
-  await act("fleetMgr", "RemoveFromWatchlist", [characterID, [...favorites]]);
+export async function removeFromWatchlist(act: Ask, characterID: number, favorites: readonly number[] | null): Promise<void> {
+  await act("fleetMgr", "RemoveFromWatchlist", [characterID, favorites === null ? null : [...favorites]]);
+}
+
+export async function registerForDamageUpdates(act: Ask, favorites: readonly number[] | null): Promise<void> {
+  await act("fleetMgr", "RegisterForDamageUpdates", [favorites === null ? null : [...favorites]]);
 }
 
 /** The broadcasts the client sends to its bubble, by the names it sends them with (evefleet/const.py). */

@@ -1322,6 +1322,19 @@ app.post("/api/bridge/call", requireAuth, async (req, res, next) => {
     res.status(400).json({ ok: false, error: "INVALID_REPACKAGE_ITEMS", message: "Select items in a single personal hangar." });
     return;
   }
+  if (body.service === "fleetMgr" && ["AddToWatchlist", "RemoveFromWatchlist", "RegisterForDamageUpdates"].includes(body.method)) {
+    const register = body.method === "RegisterForDamageUpdates";
+    const args = body.args;
+    const ids = args?.[register ? 0 : 1];
+    const pilotID = id => Number.isSafeInteger(id) && id > 0;
+    const watchIDs = list => Array.isArray(list) && list.length <= 100 && list.every(pilotID) && new Set(list).size === list.length;
+    if (!Array.isArray(args) || args.length !== (register ? 1 : 2) || body.kwargs != null || body.of != null ||
+        !(ids === null || watchIDs(ids)) ||
+        (body.method === "AddToWatchlist" && (!watchIDs(args[0]) || !args[0].length)) ||
+        (body.method === "RemoveFromWatchlist" && !pilotID(args[0]))) {
+      return res.status(400).json({ ok: false, error: "INVALID_FLEET_WATCHLIST", message: "Expected fleet member IDs and a watch list or disabled damage updates." });
+    }
+  }
   if (body.service === "dogmaIM" && (body.method === "InjectImplant" || body.method === "DestroyImplant")) {
     const ids = body.args;
     if (!Array.isArray(ids) || ids.length !== 1 || !Number.isSafeInteger(ids[0]) || ids[0] <= 0 || body.of != null || body.kwargs != null) {

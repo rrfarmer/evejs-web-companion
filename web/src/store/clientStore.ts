@@ -412,6 +412,8 @@ const INITIAL_FLEET: FleetCenterState = Object.freeze({
   lastBroadcast: null,
   targetTags: null,
   watchlist: [],
+  watchDamage: true,
+  watchBroadcasts: {},
   broadcastHistory: [],
   lootHistory: [],
   memberHistory: [],
@@ -1726,6 +1728,8 @@ export function createClientStore(): ClientStore {
             ? [] : current.respawnPoints,
           targetTags: switchedFleet ? null : current.targetTags,
           watchlist: switchedFleet || event.availability === "not-in-fleet" ? [] : current.watchlist,
+          watchDamage: switchedFleet ? true : current.watchDamage,
+          watchBroadcasts: switchedFleet ? {} : current.watchBroadcasts,
           // Only an authoritative read moves the basis; a blip leaves it alone.
           authoritativeFleetID: authoritative
             ? event.fleet.fleetID
@@ -1761,9 +1765,12 @@ export function createClientStore(): ClientStore {
         }
         break;
       case "fleet/broadcast": {
-        // fleetSvc.AddBroadcast (1493 to 1496): the newest first, and the oldest let go past five hundred.
-        const history = [event.broadcast, ...(fleet.get().broadcastHistory ?? [])].slice(0, MAX_BROADCAST_HISTORY);
-        fleet.set({ ...fleet.get(), lastBroadcast: event.broadcast, broadcastHistory: history });
+        const current = fleet.get();
+        const history = [event.broadcast, ...(current.broadcastHistory ?? [])].slice(0, MAX_BROADCAST_HISTORY);
+        const sender = event.broadcast.senderCharID;
+        const watchBroadcasts = sender && current.watchlist?.includes(sender)
+          ? { ...current.watchBroadcasts, [sender]: event.broadcast } : current.watchBroadcasts;
+        fleet.set({ ...current, lastBroadcast: event.broadcast, broadcastHistory: history, watchBroadcasts });
         break;
       }
       case "fleet/broadcast-history-cleared":
@@ -1788,8 +1795,19 @@ export function createClientStore(): ClientStore {
       case "fleet/target-tags":
         fleet.set({ ...fleet.get(), targetTags: event.tags });
         break;
-      case "fleet/watchlist":
-        fleet.set({ ...fleet.get(), watchlist: event.members });
+      case "fleet/watchlist": {
+        const current = fleet.get();
+        const included = new Set(event.members);
+        const watchBroadcasts = Object.fromEntries(Object.entries(current.watchBroadcasts ?? {})
+          .filter(([id]) => included.has(Number(id))));
+        fleet.set({ ...current, watchlist: event.members, watchBroadcasts });
+        break;
+      }
+      case "fleet/watch-damage":
+        fleet.set({ ...fleet.get(), watchDamage: event.enabled });
+        break;
+      case "fleet/watch-icons-cleared":
+        fleet.set({ ...fleet.get(), watchBroadcasts: {} });
         break;
       case "fleet/respawn-points": {
         fleet.set({ ...fleet.get(), respawnPoints: event.points });

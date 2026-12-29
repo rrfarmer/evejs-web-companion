@@ -1472,16 +1472,20 @@ const bountyTargets = (combined) => (args, kwargs) => {
   }
   return { args: combined ? [owners, args[1]] : [owners], kwargs };
 };
+// GetWatchlistMembers returns None when damage updates are off. An empty
+// collection while enabled is still a Python set. Keep malformed input distinct.
+const watchlistSet = ids => ids === null ? null : integerIDSet(ids) ?? undefined;
+
 /**
  * fleetSvc.AddFavorite (640 to 682): fleetMgr.AddToWatchlist(newCharsAdded, fav), the pilots just added (a list) and
- * every favourite with them (GetWatchlistMembers, 788: the set; None with damage updates off, which the page never is);
+ * every favourite with them (GetWatchlistMembers, 788: the set; None with damage updates off);
  * from a session in a fleet (CheckIsInFleet, 641). No recording has one.
  */
 const addingToWatchlist = (args, kwargs, context) => {
   const [added, favorites] = args;
-  const set = integerIDSet(favorites);
-  if (!(args.length === 2 && Array.isArray(added) && added.length > 0 && added.every((id) => Number.isSafeInteger(id) && id > 0) && set !== null && Object.keys(kwargs).length === 0)) {
-    return { args, kwargs, status: "differs", note: "The client sends the pilots it added, as a list, and every favourite, as its set: AddToWatchlist(newCharsAdded, favorites)." };
+  const set = watchlistSet(favorites);
+  if (!(args.length === 2 && Array.isArray(added) && added.length > 0 && added.every((id) => Number.isSafeInteger(id) && id > 0) && set !== undefined && Object.keys(kwargs).length === 0)) {
+    return { args, kwargs, status: "differs", note: "The client sends the pilots it added, as a list, and every favourite, as its set or None: AddToWatchlist(newCharsAdded, favorites)." };
   }
   if (context.fleetID === null) return { args, kwargs, status: "differs", note: "The client keeps a watchlist only in a fleet: in none it sends nothing." };
   // newCharsAdded is a list the client appends to (659 to 663); an array of the page's goes as a tuple else.
@@ -1490,23 +1494,22 @@ const addingToWatchlist = (args, kwargs, context) => {
 /** fleetSvc.RemoveFavorite (715 to 723): fleetMgr.RemoveFromWatchlist(charID, favs), the pilot taken off and every favourite left (the set). */
 const removingFromWatchlist = (args, kwargs, context) => {
   const [taken, favorites] = args;
-  const set = integerIDSet(favorites);
-  if (!(args.length === 2 && Number.isSafeInteger(taken) && taken > 0 && set !== null && Object.keys(kwargs).length === 0)) {
-    return { args, kwargs, status: "differs", note: "The client sends the pilot it took off and every favourite left, as its set: RemoveFromWatchlist(charID, favorites)." };
+  const set = watchlistSet(favorites);
+  if (!(args.length === 2 && Number.isSafeInteger(taken) && taken > 0 && set !== undefined && Object.keys(kwargs).length === 0)) {
+    return { args, kwargs, status: "differs", note: "The client sends the pilot it took off and every favourite left, as its set or None: RemoveFromWatchlist(charID, favorites)." };
   }
   if (context.fleetID === null) return { args, kwargs, status: "differs", note: "The client keeps a watchlist only in a fleet: in none it sends nothing." };
   return { args: [taken, set], kwargs };
 };
 
 /**
- * fleetSvc.RegisterForDamageUpdates (793 to 796): fleetMgr.RegisterForDamageUpdates(fav), every favourite (the set),
- * at a change of system in space in a fleet (ProcessSessionChange, 1688 to 1691); the client's own, which the game
- * port makes as it keeps the watchlist. No recording has one.
+ * fleetSvc.RegisterForDamageUpdates (793 to 796): fleetMgr.RegisterForDamageUpdates(fav), the set or None, on toggle
+ * or at a change of system in space in a fleet (ProcessSessionChange, 1688 to 1691).
  */
 const registeringForDamage = (args, kwargs, context) => {
-  const set = integerIDSet(args[0]);
-  if (!(args.length === 1 && set !== null && Object.keys(kwargs).length === 0)) {
-    return { args, kwargs, status: "differs", note: "The client sends every favourite, as its set: RegisterForDamageUpdates(favorites)." };
+  const set = watchlistSet(args[0]);
+  if (!(args.length === 1 && set !== undefined && Object.keys(kwargs).length === 0)) {
+    return { args, kwargs, status: "differs", note: "The client sends every favourite, as its set or None: RegisterForDamageUpdates(favorites)." };
   }
   if (context.fleetID === null) return { args, kwargs, status: "differs", note: "The client registers only in a fleet." };
   return { args: [set], kwargs };
@@ -3093,7 +3096,7 @@ const RETAIL_CALLS = Object.freeze({
     "michelle.GetRemotePark().CmdFleetTagTarget(itemID, tag): a fleet's tag on a thing in space, from the menu and from the shortcuts, on the ballpark's object. It answers nothing, set or not. No recording has one."),
   "fleetMgr.AddToWatchlist": judged(`${FLEET_SVC}:669`, addingToWatchlist, "sm.RemoteSvc('fleetMgr').AddToWatchlist(newCharsAdded, fav): the pilots added and every favourite, the client's set"),
   "fleetMgr.RemoveFromWatchlist": judged(`${FLEET_SVC}:719`, removingFromWatchlist, "sm.RemoteSvc('fleetMgr').RemoveFromWatchlist(charID, favs): the pilot taken off and every favourite left, the client's set"),
-  "fleetMgr.RegisterForDamageUpdates": judged(`${FLEET_SVC}:795`, registeringForDamage, "sm.RemoteSvc('fleetMgr').RegisterForDamageUpdates(fav): every favourite, the client's set, at a change of system in space in a fleet"),
+  "fleetMgr.RegisterForDamageUpdates": judged(`${FLEET_SVC}:795`, registeringForDamage, "sm.RemoteSvc('fleetMgr').RegisterForDamageUpdates(fav): set of favorites or None on toggle or a change of system"),
   "fleetMgr.BroadcastToBubble": judged(`${FLEET_SVC}:998`, oneBubbleBroadcast,
     "sm.RemoteSvc('fleetMgr').BroadcastToBubble(name, self.broadcastScope, itemID, typeID): the client's broadcasts to its bubble (the three calls for repair, Target and HealTarget), the type left at None, and none sent inside the client's own wait since its last broadcast. No recording has one."),
   "fleetMgr.ForceLeaveFleet": judged(`${FLEET_SVC}:367`, leavingByName, "sm.RemoteSvc('fleetMgr').ForceLeaveFleet(), no arguments: asked only where the client holds no object for a fleet the session is in"),

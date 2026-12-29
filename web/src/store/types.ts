@@ -1171,6 +1171,9 @@ export interface FleetCenterState {
    * page as the client keeps it, and gone with the fleet (ProcessSessionChange, 1671: favorites.clear()).
    */
   readonly watchlist?: readonly number[];
+  readonly watchDamage?: boolean;
+  /** Latest broadcast for each watched pilot, separate from the fleet history. */
+  readonly watchBroadcasts?: Readonly<Record<number, FleetBroadcast>>;
   /**
    * The members' cynos lit, by the member's number (fleetSvc.activeModuleBeacons: OnFleetJumpBeaconModuleChange, 209
    * to 216; a member that leaves takes its own with it, 1240), what Jump, Bridge and Conduit Jump To go by. Kept by
