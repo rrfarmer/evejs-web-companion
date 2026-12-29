@@ -47,6 +47,7 @@ interface Recorded {
  */
 function makeFakeBff(options: {
   inSpaceAfter: unknown[];
+  firstRead?: unknown[];
   /** The retail per-drone refusal dict, when the case is testing one. */
   result?: unknown;
 }) {
@@ -67,6 +68,9 @@ function makeFakeBff(options: {
     }
     // The reconnection is the page's own call too, since 2026-10-13: what the server says of each drone is its
     // answer, and the drones are read after by the read below.
+    if (path === "/api/bridge/call" && body.method === "LaunchDrones") {
+      return respond({ ok: true, service: "ship", method: "LaunchDrones", result: options.result ?? null, notifications: [] });
+    }
     if (path === "/api/bridge/call" && body.method === "CmdReconnectToDrones") {
       return respond({ ok: true, service: "entity", method: "CmdReconnectToDrones", result: options.result ?? null, notifications: [] });
     }
@@ -75,6 +79,9 @@ function makeFakeBff(options: {
       return respond({ ok: true, service: "ship", method: "ScoopDrone", result: options.result ?? null, notifications: [] });
     }
     if (path === "/api/bridge/drones") {
+      if (options.firstRead && requests.filter((r) => r.path === path).length === 1) {
+        return respond({ ok: true, bay: [], inSpace: options.firstRead, shipInfo: null, errors: {} });
+      }
       return respond({ ok: true, bay: [], inSpace: options.inSpaceAfter, shipInfo: null, errors: {} });
     }
     return respond({ ok: true });
@@ -99,11 +106,43 @@ test("reconnect is the page's own call of the entity service, and lands the re-r
   assert.equal(state.inSpace?.[0]?.controlled, true);
 });
 
+test("launch distinguishes an empty reply from a refused launch and does not repeat either order", async () => {
+  for (const items of [[], [["ShipInWarp", { type: "dict", entries: [] }]]]) {
+    const store = createClientStore();
+    const bff = makeFakeBff({ inSpaceAfter: [], result: { type: "dict", entries: [[DRONE_ID, { type: "list", items }]] } });
+    const flow = createAppFlow(store, { fetch: bff.fetch });
+    await flow.launchDrones([DRONE_ID]);
+    if (items.length) {
+      assert.equal(flow.dialogsSaid.get()[0]?.dialog, "ShipInWarp");
+      assert.equal(store.drones.get().silentDecline, null);
+    } else {
+      assert.match(store.drones.get().silentDecline ?? "", /no newly launched drones/i);
+    }
+    assert.equal(bff.requests.filter((r) => r.body.method === "LaunchDrones").length, 1);
+  }
+});
+
+test("reconnect waits for the next grid tick without resending the order", async () => {
+  const store = createClientStore();
+  const bff = makeFakeBff({ firstRead: [droneRow(DRONE_ID, false)], inSpaceAfter: [droneRow(DRONE_ID, true)] });
+  await createAppFlow(store, { fetch: bff.fetch }).reconnectDrones([DRONE_ID]);
+  assert.equal(store.drones.get().silentDecline, null);
+  assert.equal(store.drones.get().inSpace?.[0]?.controlled, true);
+  assert.equal(bff.requests.filter((r) => r.body.method === "CmdReconnectToDrones").length, 1);
+});
+
+test("a drone that disappears during reconnect is never reported as controlled", async () => {
+  const store = createClientStore();
+  const bff = makeFakeBff({ inSpaceAfter: [] });
+  await createAppFlow(store, { fetch: bff.fetch, reconnectWaitMs: 0 }).reconnectDrones([DRONE_ID]);
+  assert.match(store.drones.get().silentDecline ?? "", /none of them answered/i);
+});
+
 test("⚠ reconnect judges by CONTROL, not by presence — the drone was never missing", async () => {
   const store = createClientStore();
   // Still in space, still not ours: the call achieved nothing.
   const bff = makeFakeBff({ inSpaceAfter: [droneRow(DRONE_ID, false)] });
-  const flow = createAppFlow(store, { fetch: bff.fetch });
+  const flow = createAppFlow(store, { fetch: bff.fetch, reconnectWaitMs: 0 });
 
   await flow.reconnectDrones([DRONE_ID]);
 
@@ -167,8 +206,11 @@ test("⚠ when the server DID explain, the decline stays silent about silence", 
 
   const state = store.drones.get();
   // The server's words reached the player…
-  assert.equal(state.orderReports.length, 1);
-  assert.match(state.orderReports[0]!.text, /cannot currently be scooped/i);
+  const dialogs = flow.dialogsSaid.get();
+  assert.equal(dialogs.length, 1);
+  assert.equal(dialogs[0]?.dialog, "CustomNotify");
+  assert.match(dialogs[0]!.fallback, /cannot currently be scooped/i);
+  assert.equal(state.orderReports.length, 0, "the same refusal must not appear twice");
   // …so nothing claims it said nothing.
   assert.equal(
     state.silentDecline,

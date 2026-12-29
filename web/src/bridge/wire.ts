@@ -128,10 +128,10 @@ export type DictValue = {
   readonly entries: readonly DictEntry[];
 };
 
-/** util.KeyVal row: {type:"object", name:"util.KeyVal", args:{type:"dict", entries:[[k,v],...]}} */
+/** The game port uses both import paths for the same KeyVal record. */
 export type KeyValValue = {
   readonly type: "object";
-  readonly name: "util.KeyVal";
+  readonly name: "util.KeyVal" | "utillib.KeyVal";
   readonly args: DictValue;
 };
 
@@ -174,7 +174,7 @@ export function isKeyValValue(value: unknown): value is KeyValValue {
     return false;
   }
   const candidate = value as { type?: unknown; name?: unknown; args?: unknown };
-  if (candidate.type !== "object" || candidate.name !== "util.KeyVal") {
+  if (candidate.type !== "object" || (candidate.name !== "util.KeyVal" && candidate.name !== "utillib.KeyVal")) {
     return false;
   }
   const args = candidate.args as { type?: unknown; entries?: unknown } | null | undefined;
@@ -327,6 +327,24 @@ export function readCRowset(value: unknown): readonly PackedRowValue[] | null {
   if (type !== "objectex2" || !Array.isArray(header) || !Array.isArray(header[0]) ||
       tokenText(header[0][0]) !== "carbon.common.script.sys.crowset.CRowset") return null;
   return Array.isArray(list) && list.every(isPackedRowValue) ? list : null;
+}
+
+/** An indexed rowset carries its DBRows in the dictionary. A wrong class,
+ * missing index or malformed row is distinct from an empty result. */
+export function readCIndexedRowset(value: unknown, columnName: string): readonly (readonly [JsonValue, JsonValue])[] | null {
+  if (!value || typeof value !== "object") return null;
+  const { type, header, dict, list } = value as { type?: unknown; header?: unknown; dict?: unknown; list?: unknown };
+  if (type !== "objectex2" || !Array.isArray(header) || !Array.isArray(header[0]) ||
+      tokenText(header[0][0]) !== "carbon.common.script.sys.crowset.CIndexedRowset" ||
+      !Array.isArray(dict) || !Array.isArray(list) || list.length) return null;
+  const columns = readDictPairs(header[1]).filter(([key]) => tokenText(key) === "columnName");
+  if (columns.length !== 1 || tokenText(columns[0]![1]) !== columnName) return null;
+  const entries: [JsonValue, JsonValue][] = [];
+  for (const entry of dict) {
+    if (!Array.isArray(entry) || entry.length !== 2 || !isPackedRowValue(entry[1])) return null;
+    entries.push([entry[0], entry[1] as unknown as JsonValue]);
+  }
+  return entries;
 }
 
 /**

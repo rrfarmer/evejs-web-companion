@@ -1671,7 +1671,9 @@ test("a drone order is asked on a Moniker made for it, for the system the pilot 
   const ask = (method, args, context = inSpace) => retailForm("entity", method, args, null, context);
   for (const [method, line, given, sent] of [
     ["CmdEngage", 93, [[11, 12], 9001], [list([11, 12]), 9001]],
+    ["CmdReturnHome", 179, [[11, 12]], [list([11, 12])]],
     ["CmdReturnBay", 187, [[11]], [list([11])]],
+    ["CmdAbandonDrone", 205, [[11, 12]], [list([11, 12])]],
     ["CmdMineRepeatedly", 151, [[11, 12], 9002], [list([11, 12]), 9002]],
     ["CmdSalvage", 160, [[11, 12], 9003], [list([11, 12]), 9003]],
   ]) {

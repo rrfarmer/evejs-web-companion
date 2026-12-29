@@ -15,6 +15,7 @@
   import { droneSettings, droneSettingsFor, droneViewIcons, droneViewModeFor, droneWindowCompact, droneWarpWarning, droneWarpWarningFor, setDroneSetting } from "./droneSettings.ts";
   import { shortcutOf } from "../play/shortcutKeys.ts";
   import { getContext, onDestroy, onMount } from "svelte";
+  import { DroneBayTracker, droneHealth, invalidatedDrones } from "../play/droneDamage.ts";
   import type { SpaceView } from "../play/spaceView.ts";
   import { hideLabelShortcutTooltip, placePointerPanel, showDronesInSpaceTooltip, showIconValuesTooltip, showLabelShortcutTooltip, tooltipDue, panelDelay, notePanelClosed } from "../play/labelShortcutTooltip.ts";
   import { canMyShipOrderDrone } from "../space/overview.ts";
@@ -423,24 +424,45 @@
     // (a quantity of -1 is a singleton: one assembled drone, as invItem quantity says it)
     quantity: stack.quantity < 0 ? 1 : stack.quantity, itemIDs: [stack.itemID],
   })).sort((a, b) => a.label.toLowerCase().localeCompare(b.label.toLowerCase())));
-  /** The bay drones' damage (InBayDroneDamageTracker), asked once for each drone not yet known. */
-  let bayDamage = $state(new Map<number, readonly [number, number, number]>());
-  const asked = new Set<number>();
-  // (one not answered - an ask made as the session starts can fail - asked again 5 s on; the client's tracker has it
-  // from dogma at hand)
-  let askAgain = $state(0);
+  const simClock = getContext<(() => number | null) | undefined>("flightSimNow");
+  let damageRevision = $state(0);
+  const tracker = new DroneBayTracker(ids => flow.bayDroneDamage(ids), () => { damageRevision++; });
+  const bayHull = $derived(ship?.itemID ?? null);
   $effect(() => {
-    void askAgain;
-    const missing = bayRows.map((r) => r.itemID).filter((id) => !asked.has(id));
-    if (!missing.length) return;
-    for (const id of missing) asked.add(id);
-    const retry = (ids: readonly number[]) => {
-      if (!ids.length) return;
-      setTimeout(() => { for (const id of ids) asked.delete(id); askAgain += 1; }, 5000);
-    };
-    void flow.bayDroneDamage(missing)
-      .then((got) => { if (got.size) bayDamage = new Map([...bayDamage, ...got]); retry(missing.filter((id) => !got.has(id))); })
-      .catch(() => retry(missing));
+    tracker.setBay(bayHull, bayRows.map(r => r.itemID));
+  });
+  onMount(() => {
+    const seen = new WeakSet<object>(store.live.get().notifications);
+    return store.live.subscribe(live => {
+      const invalid: number[] = [];
+      for (const note of live.notifications) {
+        if (seen.has(note)) continue;
+        seen.add(note);
+        invalid.push(...invalidatedDrones(note.method, note.args));
+      }
+      if (invalid.length) tracker.invalidate(invalid);
+    });
+  });
+  onDestroy(() => tracker.clear());
+  const bayDamage = $derived.by(() => {
+    void damageRevision;
+    void bayHull;
+    const values = new Map<number, readonly [number, number, number]>();
+    let updating = false;
+    const now = simClock?.() ?? null;
+    for (const row of bayRows) {
+      const sample = tracker.sample(row.itemID);
+      if (!sample) continue;
+      const health = droneHealth(sample, now, attribute => flow.droneAttribute(row.typeID, attribute));
+      if (health) values.set(row.itemID, health);
+      if (!health || (sample.shieldSample?.tauMs && health[0] < 0.99999)) updating = true;
+    }
+    return { values, updating };
+  });
+  $effect(() => {
+    if (!bayDamage.updating) return;
+    const time = setInterval(() => damageRevision++, 500);
+    return () => clearInterval(time);
   });
   const bayCount = $derived(bayRows.reduce((n, r) => n + r.quantity, 0));
   /** A drone's inventory group (the groups' droneGroupID), by its group's name. */
@@ -1003,7 +1025,7 @@
         <span class="glyph" style:background-image={`url(${ICON.launch})`}></span>
       </button>
     </span>
-    {@render gauges(bayDamage.get(row.itemID) ?? null)}
+    {@render gauges(bayDamage.values.get(row.itemID) ?? null)}
   </div>
 {/snippet}
 

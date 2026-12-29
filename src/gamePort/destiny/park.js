@@ -236,7 +236,14 @@ class Park {
       // A marshalled list of entries, spliced in where it stood. One that
       // cannot be read is logged by the client and left out.
       try {
-        entries.push(...items(marshalDecode(action[1][1])));
+        // DestinyGrid packages additions as a list and removals as a tuple.
+        // PySubStream has already been decoded by the notification reader.
+        const packet = action[1][1];
+        const decoded = packet?.type === "substream" ? packet.value : marshalDecode(packet);
+        if (!Array.isArray(decoded) && !(decoded?.type === "list" && Array.isArray(decoded.items))) {
+          throw new TypeError("Invalid PackagedAction sequence");
+        }
+        entries.push(...items(decoded));
       } catch (error) {
         this._fail("PackagedAction", error);
       }

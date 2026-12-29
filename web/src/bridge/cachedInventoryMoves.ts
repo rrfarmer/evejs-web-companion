@@ -5,7 +5,7 @@ import type { Ask } from "./ask.ts";
 import { BridgeCallError } from "./callMethod.ts";
 import { inventoryRowList } from "./inventoryShip.ts";
 import { hashedSetOrder, wholeHashOf } from "./py27DictOrder.ts";
-import { isListValue, readDictPairs, readRowField, readRowsetRows, unwrapLong, type JsonValue } from "./wire.ts";
+import { isListValue, readCIndexedRowset, readDictPairs, readRowField, readRowsetRows, unwrapLong, type JsonValue } from "./wire.ts";
 
 interface Scope {
   readonly ask: Ask;
@@ -37,20 +37,30 @@ export function ordinaryMultiAddOrder(ids: readonly number[]): number[] {
   return hashedSetOrder(acquired, wholeHashOf, String);
 }
 
-function lockedIDs(value: JsonValue): ReadonlySet<string> {
+/** itemLocking.GetItemsByLocation. Never discard a malformed lock. */
+export function lockedItemEntries(value: JsonValue): readonly (readonly [JsonValue, JsonValue])[] {
+  const indexed = readCIndexedRowset(value, "itemID");
   const dict = value as { readonly type?: JsonValue; readonly entries?: JsonValue } | null;
-  if (!dict || typeof dict !== "object" || Array.isArray(dict) || dict.type !== "dict" || !Array.isArray(dict.entries)) {
+  const entries = indexed ?? (dict?.type === "dict" && Array.isArray(dict.entries) ? dict.entries : null);
+  if (!entries) {
     throw new Error("The locked-item dictionary could not be read.");
   }
-  const ids = new Set<string>();
-  for (const entry of dict.entries) {
+  const result: [JsonValue, JsonValue][] = [];
+  for (const entry of entries) {
     if (!Array.isArray(entry) || entry.length !== 2) throw new Error("A locked-item dictionary entry could not be read.");
     const raw = entry[0];
-    if (typeof raw === "number" && Number.isSafeInteger(raw)) ids.add(String(raw));
-    else if (raw && typeof raw === "object" && !Array.isArray(raw) && raw.type === "long" && typeof raw.value === "string" && /^-?\d+$/.test(raw.value)) ids.add(String(BigInt(raw.value)));
-    else throw new Error("A locked-item ID cannot be represented exactly.");
+    const id = exactID(raw) ? BigInt(raw) :
+      raw && typeof raw === "object" && !Array.isArray(raw) && raw.type === "long" && typeof raw.value === "string" && /^\d+$/.test(raw.value)
+        ? BigInt(raw.value) : null;
+    if (id === null || id <= 0n) throw new Error("A locked-item ID cannot be represented exactly.");
+    if (indexed && unwrapLong(readRowField(entry[1], "itemID")) !== id) throw new Error("A locked-item row disagrees with its index.");
+    result.push([raw, entry[1]]);
   }
-  return ids;
+  return result;
+}
+
+function lockedIDs(value: JsonValue): ReadonlySet<string> {
+  return new Set(lockedItemEntries(value).map(([key]) => String(unwrapLong(key))));
 }
 
 export function createCachedInventoryMoves(capture: () => Scope) {

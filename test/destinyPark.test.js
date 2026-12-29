@@ -16,7 +16,7 @@ const assert = require("node:assert/strict");
 const { Park, mergeStateIntoHistory } = require("../src/gamePort/destiny/park");
 const { Ballpark } = require("../src/gamePort/destiny/ballpark");
 const { MODE } = require("../src/gamePort/destiny/state");
-const { marshalEncode } = require("../src/gameProtocol/marshal");
+const { marshalDecode, marshalEncode } = require("../src/gameProtocol/marshal");
 const recording = require("./fixtures/destinyUndock.json");
 const { destinyUpdates } = require("./helpers/destinyRecording");
 
@@ -790,6 +790,24 @@ test("an update's names and ids arrive as the wire decodes them", () => {
   assert.equal(park.ballpark.ball(1).mode, MODE.GOTO);
   park.doDestinyUpdate([], false); // an empty update is nothing
   assert.deepEqual([park.history.length, park.fatalDesyncs], [0, 0]);
+});
+
+test("EveSharper packaged list and tuple substreams apply once in wire order", () => {
+  const park = simplePark();
+  const seen = [];
+  park.onEvent = (name) => seen.push(name);
+  const packet = (value) => [100, ["PackagedAction", { type: "substream", value }]];
+  const state = marshalDecode(marshalEncode({ type: "list", items: [
+    packet({ type: "list", items: [[100, ["SetBallMassive", [1, 1]]]] }),
+    packet(null),
+    packet([[100, ["GotoDirection", [2, 0, 1, 0]]]]),
+    [100, ["Stop", [1]]],
+  ] }));
+  park.doDestinyUpdate(state, false);
+  park.doPreTick();
+  assert.deepEqual(seen, ["SetBallMassive", "GotoDirection", "Stop"]);
+  assert.deepEqual([park.ballpark.ball(1).isMassive, park.ballpark.ball(2).mode], [true, MODE.GOTO]);
+  assert.deepEqual([...park.failed], [["PackagedAction", 1]]);
 });
 
 test("a packaged action is unpacked where it stands; one that cannot be read is left out", () => {

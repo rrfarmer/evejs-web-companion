@@ -33,10 +33,9 @@
 //  GetCharacterAttributes: dict[attributeID -> number] (20 entries).
 //  GetRequiredSkillLevels(typeID): dict[skillTypeID -> requiredLevel] — STATIC
 //     type metadata; typeID 0 -> EMPTY dict, type 597 -> [[3331,1]].
-//  GetLayerDamageValuesByItems([itemIDs]): dict[itemID -> util.KeyVal{shieldInfo:
-//     list[cur,max,recharge] (or a bare real when no shield), armorInfo, hullInfo,
-//     armorDamage, hullDamage, shieldRatio, armorRatio, hullRatio, armorMax,
-//     hullMax — all {type:"real"}}]. [[]] -> EMPTY dict.
+//  GetLayerDamageValuesByItems(set(itemIDs)): dict[itemID -> utillib.KeyVal].
+//     shieldInfo is (fraction, tauMs, simulation FILETIME). Damage is in HP.
+//     Earlier list samples [current, max, recharge] have different units.
 //  QueryAllAttributesForItem(itemID): dict[attributeID -> float] ([] -> own ship,
 //     471 entries).
 //  QueryAttributeValue(itemID, attributeID): a BARE number ([0,4] -> own-ship
@@ -472,8 +471,9 @@ export interface DogmaShieldLayer {
 
 export interface DogmaLayerDamage {
   readonly itemID: number | string | null;
-  /** [current, max, recharge] when the item has a shield, else null. */
+  /** Earlier list reply in hit points. The native tuple is in fractions and simulation time. */
   readonly shield: DogmaShieldLayer | null;
+  readonly shieldSample: { readonly fraction: number; readonly tauMs: number; readonly atMs: number | null } | null;
   readonly armorInfo: number | null;
   readonly hullInfo: number | null;
   readonly armorDamage: number | null;
@@ -498,6 +498,15 @@ function decodeShieldInfo(value: JsonValue | undefined): DogmaShieldLayer | null
   };
 }
 
+/** droneDamageTracker.ConvertDroneStateToCorrectFormat reads a tuple, not a list of HP. */
+function shieldSample(value: JsonValue | undefined): DogmaLayerDamage["shieldSample"] {
+  if (!Array.isArray(value) || value.length !== 3) return null;
+  const fraction = asFloat(value[0]), tauMs = asFloat(value[1]), sample = infoTimeMs(exactInt(value[2]));
+  if (fraction === null || tauMs === null || tauMs < 0) return null;
+  const atMs = sample !== null && Number.isFinite(sample) && sample > 0 ? sample : null;
+  return { fraction, tauMs, atMs };
+}
+
 /** Per-item shield/armor/hull layer values + absolute damage (drone-bay tracker). */
 export function decodeLayerDamageValues(
   result: JsonValue | undefined,
@@ -507,6 +516,7 @@ export function decodeLayerDamageValues(
     out.push({
       itemID: idData(key as JsonValue),
       shield: decodeShieldInfo(readKeyVal(kv, "shieldInfo")),
+      shieldSample: shieldSample(readKeyVal(kv, "shieldInfo")),
       armorInfo: asFloat(readKeyVal(kv, "armorInfo")),
       hullInfo: asFloat(readKeyVal(kv, "hullInfo")),
       armorDamage: asFloat(readKeyVal(kv, "armorDamage")),

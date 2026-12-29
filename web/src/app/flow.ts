@@ -1044,7 +1044,7 @@ import {
   decodeChatChannelName,
   decodeMessageEntry,
 } from "../bridge/chat.ts";
-import { decodeInstanceRows, decodeWeaponBanks, infoTimeMs, itemHasActivationCycle, decodeLayerDamageValues } from "../bridge/boundDogma.ts";
+import { decodeInstanceRows, decodeWeaponBanks, infoTimeMs, itemHasActivationCycle, decodeLayerDamageValues, type DogmaLayerDamage } from "../bridge/boundDogma.ts";
 import { combatFit, weaponHasCycle } from "../nav/combatFit.ts";
 import type { CombatWeapons } from "../nav/combatWeapons.ts";
 import { RAT_RESONANCE_ATTRIBUTE_IDS, ratResonancesFromAttributes, type RatResonances } from "../nav/ratResonances.ts";
@@ -1219,7 +1219,7 @@ import {
   type CustomsOfficeRead, type CustomsTransfer,
 } from "../bridge/customsWrites.ts";
 import { BAY_FLAGS, corpDivisionFlag, mergeStacks as mergeStacksCall, moveFlagOf, moveItems as moveItemsCall, officeAt, ordinaryContainerStackPlace, setLabel as setLabelCall, stackAll as stackAllCall, trashItems as trashItemsCall, TrashRefusedError, assembleCargoContainer as assembleCargoContainerCall, type MovePlace, type StackPlace } from "../bridge/inventoryWrites.ts";
-import { createCachedInventoryMoves } from "../bridge/cachedInventoryMoves.ts";
+import { createCachedInventoryMoves, lockedItemEntries } from "../bridge/cachedInventoryMoves.ts";
 import {
   buyMultipleItems,
   ordersListed,
@@ -1557,10 +1557,11 @@ export interface AppFlowOptions {
    */
   readonly agentTalkAgainWaitMs?: number;
   /**
-   * How long a scoop waits for its drones to be read as out of space no more (SCOOP_LEAVE_WAIT_MS). Tests
+   * How long a scoop waits for its drones to be read as out of space no more (DRONE_UPDATE_WAIT_MS). Tests
    * shorten it.
    */
   readonly scoopLeaveWaitMs?: number;
+  readonly reconnectWaitMs?: number;
   /**
    * How long after a read of a fleet whose composition lacks a member the fleet is read again
    * (FLEET_COMPOSITION_REREAD_MS). Tests shorten it.
@@ -3485,9 +3486,9 @@ export interface AppFlow {
   structureInfo(structureID: number, refresh?: boolean): Promise<{ readonly solarSystemID: number | null; readonly typeID: number | null; readonly ownerID: number | null } | null>;
   /**
    * InBayDroneDamageTracker.FetchInBayDroneDamageToServer: the bay drones' layers (dogmaLM.GetLayerDamageValuesByItems),
-   * each [shield, armor, structure] as fractions left; drones the answer has not, left out.
+   * including shield recharge samples and absolute armor and structure damage.
    */
-  bayDroneDamage(droneIDs: readonly number[]): Promise<Map<number, readonly [number, number, number]>>;
+  bayDroneDamage(droneIDs: readonly number[]): Promise<Map<number, DogmaLayerDamage>>;
   /** A dialog the client puts up with a custom box (CUSTOM_MESSAGE_BOXES): the dialog's title and buttons, this body. */
   askClientDialogBody(dialog: string, bodyMarkup: string, fallback: string, suppressYes?: boolean): Promise<boolean>;
   /** prompt_player_fsd_dialog('CustomWarning', {header, warning}, buttons=YESNO): true on Yes. */
@@ -6653,12 +6654,9 @@ const VIEW_SESSION_NAMES: ReadonlySet<string> = new Set(["solarsystemid", "stati
 /** dogma attributes: a module's hit points, and the hit points a character mends in a minute with nanite paste. */
 const ATTRIBUTE_HP = 9;
 const ATTRIBUTE_MODULE_REPAIR_RATE = 1267;
-/** How long a scoop waits for its drones to go out of space, and how often it looks: the launch's own two (src/server.js). */
-const SCOOP_LEAVE_WAIT_MS = 3000;
-const SCOOP_LEAVE_STEP_MS = 250;
-/** How long a launch's new drones are waited for in the drones' read, and how often it is made again. */
-const LAUNCH_ARRIVAL_WAIT_MS = 3000;
-const LAUNCH_ARRIVAL_STEP_MS = 250;
+/** The next Destiny tick can arrive after a successful drone command reply. */
+const DRONE_UPDATE_WAIT_MS = 3000;
+const DRONE_UPDATE_STEP_MS = 250;
 /**
  * How often an engagement's drones are read again while they are waited for on their target. How long: until an
  * update the server sent after the order is in the pilot's park, or ENGAGE_SERVER_WAIT_MS where a server that has
@@ -24356,7 +24354,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
   async function corporationLockedItems(locationID: number): Promise<readonly { readonly itemID: number; readonly typeID: number }[]> {
     const scope = captureMemberOperation();
     const answer = await scope.ask("itemLocking", "GetItemsByLocation", [locationID]); scope.current();
-    const items = readDictPairs(answer).map(([key, row]) => ({ itemID: Number(unwrapLong(key) ?? 0n), typeID: Number(memberInteger(row, "typeID") ?? 0n) })).filter(item => item.itemID > 0);
+    const items = lockedItemEntries(answer).map(([key, row]) => ({ itemID: Number(unwrapLong(key) ?? 0n), typeID: Number(memberInteger(row, "typeID") ?? 0n) })).filter(item => item.itemID > 0);
     await memberNames(scope, [...new Set(items.map(item => item.typeID))].flatMap(id => [{ kind: "type" as const, id }, { kind: "typeGroup" as const, id }]));
     return items;
   }
@@ -27648,7 +27646,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     const sags: readonly [number, number, bigint][] = [[115, 0, 1048576n], [116, 1, 2097152n], [117, 2, 4194304n], [118, 3, 8388608n], [119, 4, 16777216n], [120, 5, 33554432n], [121, 6, 67108864n], [184, 14, 4n]];
     const hangars = sags.filter(([, , bit]) => (role & bit) !== 0n).map(([f, division]) => ({ flag: f, name: divisionName(division + 1) }));
     const lockedAnswer = await scope.ask("itemLocking", "GetItemsByLocation", [locationID]); scope.current();
-    const locked = new Set(readDictPairs(lockedAnswer as JsonValue).map(([key]) => Number(unwrapLong(key) ?? 0n)));
+    const locked = new Set(lockedItemEntries(lockedAnswer as JsonValue).map(([key]) => Number(unwrapLong(key) ?? 0n)));
     // GetBlueprints(locked, flag).
     const blueprintsAnswer = await scope.ask("blueprintManager", "GetBlueprintDataByOwner", [online.corporationID, null]) as JsonValue; scope.current();
     const tupleParts = Array.isArray(blueprintsAnswer) ? blueprintsAnswer : [];
@@ -34525,23 +34523,36 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     await loadDrones().catch(() => {});
   }
 
+  /** Re-read the park until the requested change arrives. Never replay the write. */
+  async function readDroneUpdate(pending: (rows: readonly DroneInSpace[]) => boolean, waitMs = DRONE_UPDATE_WAIT_MS): Promise<JsonValue> {
+    for (let waited = 0; ; waited += DRONE_UPDATE_STEP_MS) {
+      const { inSpace } = await api.getDrones(callOptions);
+      const rows = decodeDronesInSpace(inSpace);
+      if (rows === null || waited >= waitMs || !pending(rows)) return inSpace;
+      await new Promise((resolve) => setTimeout(resolve, DRONE_UPDATE_STEP_MS));
+    }
+  }
+
   const itemLaunchListeners = new Set<(ids: ReadonlyMap<number, readonly number[]>) => void>();
   async function launchDrones(itemIDs: readonly number[]): Promise<void> {
     // The whole stack, as the retail client's Launch does: the panel picks
     // stacks, the bay it was drawn from says how many are in each.
     const request = wholeStackLaunch(itemIDs, droneStackSizes(store.drones.get().bay ?? []));
-    const requestedCount = request.reduce((sum, entry) => sum + entry.quantity, 0);
+    if (!request.length) return;
+    let explained = false;
     await runDroneAction(
       "Launch",
-      () => launchedThenRead(request),
+      async () => {
+        const read = await launchedThenRead(request);
+        explained = read.explained;
+        return read;
+      },
       (inSpace, launched) => {
+        if (explained) return null;
         if (inSpace === null || launched === null) {
-          return "The launch was accepted, but space could not be re-read, so what launched is unknown.";
+          return "Could not check which drones launched. Check the bay and space before trying again.";
         }
-        // The client says no more than the server's own refusals (raised above, LaunchFromShip): a drone left in the
-        // bay with no word is left so without one.
-        void requestedCount;
-        return null;
+        return launched.length ? null : "No newly launched drones appeared in space. Check the bay before trying again.";
       },
     );
   }
@@ -34557,6 +34568,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     readonly inSpace: JsonValue;
     readonly launched: JsonValue;
     readonly result: JsonValue;
+    readonly explained: boolean;
   }> {
     let before: JsonValue = null;
     try {
@@ -34581,15 +34593,10 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     if (decodedLaunch && decodedLaunch.byStack.size) for (const listener of itemLaunchListeners) { try { listener(decodedLaunch.byStack); } catch { /* a listener's fault is its own */ } }
     let inSpace: JsonValue = null;
     try {
-      inSpace = (await api.getDrones(callOptions)).inSpace;
-      const missing = (read: JsonValue): boolean => {
-        const out = new Set((decodeDronesInSpace(read) ?? []).map((drone) => drone.itemID));
+      inSpace = await readDroneUpdate((rows) => {
+        const out = new Set(rows.map((drone) => drone.itemID));
         return named.some((droneID) => !out.has(droneID));
-      };
-      for (let waited = 0; waited < LAUNCH_ARRIVAL_WAIT_MS && missing(inSpace); waited += LAUNCH_ARRIVAL_STEP_MS) {
-        await new Promise((resolve) => setTimeout(resolve, LAUNCH_ARRIVAL_STEP_MS));
-        inSpace = (await api.getDrones(callOptions)).inSpace;
-      }
+      });
     } catch {
       inSpace = null;
     }
@@ -34600,7 +34607,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
         const itemID = row !== null && typeof row === "object" && !Array.isArray(row) ? Number((row as Record<string, JsonValue>).itemID) : Number.NaN;
         return !already.has(itemID);
       });
-    return { inSpace, launched, result: null };
+    return { inSpace, launched, result: null, explained: saidLabels.size > 0 };
   }
 
   /** The three in-space orders share one verification: did we still see them? */
@@ -34786,15 +34793,18 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       // server says of each drone it would not take is the call's own answer.
       async () => {
         const result = await reconnectToDronesCall(bridgeDo, droneIDs);
-        const read = await api.getDrones(callOptions);
-        return { inSpace: read.inSpace, launched: null, result };
+        const refused = new Set(decodeDroneOrderRefusals(result).map((refusal) => refusal.droneID));
+        const awaited = droneIDs.filter((id) => !refused.has(id));
+        const inSpace = await readDroneUpdate((rows) => awaited.some((id) =>
+          !rows.some((drone) => drone.itemID === id && drone.controlled)), options.reconnectWaitMs);
+        return { inSpace, launched: null, result };
       },
       (inSpace, _launched, reports) => {
         if (inSpace === null) {
           return "The reconnect was accepted, but space could not be re-read.";
         }
-        const asked = new Set(droneIDs);
-        const stillLoose = inSpace.filter((drone) => asked.has(drone.itemID) && !drone.controlled);
+        const controlled = new Set(inSpace.filter((drone) => drone.controlled).map((drone) => drone.itemID));
+        const stillLoose = droneIDs.filter((id) => !controlled.has(id));
         if (stillLoose.length === 0 || reports.length > 0) {
           // Either it worked, or the server already explained itself per drone
           // and those sentences are on screen — adding "gave no reason" beside
@@ -34821,23 +34831,10 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       // server says of each drone it would not scoop is the call's own answer.
       async () => {
         const result = await scoopDronesCall(bridgeDo, droneIDs);
-        let read = await api.getDrones(callOptions);
-        // A scooped drone goes out of space with the ballpark's update that follows the call's answer, as a
-        // launched one comes with it (the launch's route waits for that: DRONE_ARRIVAL_WAIT_MS, src/server.js).
-        // This read is one round trip behind the call, which was enough each time it was measured on the game
-        // port (2026-10-11) and which nothing promises. So while a drone the server refused nothing of is still
-        // read as out, the drones are read again, a quarter of a second apart, three seconds at most; a drone
-        // the server gave its reason for is not waited for.
         const refused = new Set(decodeDroneOrderRefusals(result).map((refusal) => refusal.droneID));
-        const awaited = droneIDs.filter((droneID) => !refused.has(droneID));
-        const stillOut = (inSpace: JsonValue): boolean =>
-          (decodeDronesInSpace(inSpace) ?? []).some((drone) => awaited.includes(drone.itemID));
-        const waitMs = options.scoopLeaveWaitMs ?? SCOOP_LEAVE_WAIT_MS;
-        for (let waited = 0; waited < waitMs && stillOut(read.inSpace); waited += SCOOP_LEAVE_STEP_MS) {
-          await new Promise((resolve) => setTimeout(resolve, SCOOP_LEAVE_STEP_MS));
-          read = await api.getDrones(callOptions);
-        }
-        return { inSpace: read.inSpace, launched: null, result };
+        const awaited = new Set(droneIDs.filter((id) => !refused.has(id)));
+        const inSpace = await readDroneUpdate((rows) => rows.some((drone) => awaited.has(drone.itemID)), options.scoopLeaveWaitMs);
+        return { inSpace, launched: null, result };
       },
       (inSpace, _launched, reports) => {
         if (inSpace === null) {
@@ -44651,18 +44648,14 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     async askClientWarning(header: string, warning: string) {
       return askDialog("CustomWarning", { type: "dict", entries: [["header", header], ["warning", warning]] }, warning, "yesno");
     },
-    async bayDroneDamage(droneIDs: readonly number[]): Promise<Map<number, readonly [number, number, number]>> {
-      const out = new Map<number, readonly [number, number, number]>();
-      if (!droneIDs.length) return out;
-      const answer = await bridgeAsk("dogmaIM", "GetLayerDamageValuesByItems", [{ type: "list", items: [...droneIDs] } as JsonValue]);
+    async bayDroneDamage(droneIDs: readonly number[]): Promise<Map<number, DogmaLayerDamage>> {
+      const out = new Map<number, DogmaLayerDamage>();
+      const ids = new Set(droneIDs.filter(id => Number.isSafeInteger(id) && id > 0));
+      if (!ids.size) return out;
+      const answer = await bridgeAsk("dogmaIM", "GetLayerDamageValuesByItems", [{ type: "list", items: [...ids] } as JsonValue]);
       for (const d of decodeLayerDamageValues(answer)) {
         const id = Number(d.itemID);
-        if (!Number.isFinite(id)) continue;
-        // 1 - armorDamage / maxArmor, 1 - hullDamage / maxHull; the shield as its ratio (CalculateCurrentDamageStateValues)
-        const shield = d.shield && d.shield.max ? (d.shield.current ?? d.shield.max) / d.shield.max : d.shieldRatio ?? 1;
-        const armor = d.armorMax ? 1 - (d.armorDamage ?? 0) / d.armorMax : d.armorRatio ?? 1;
-        const hull = d.hullMax ? 1 - (d.hullDamage ?? 0) / d.hullMax : d.hullRatio ?? 1;
-        out.set(id, [shield, armor, hull]);
+        if (ids.has(id) && (d.shieldSample || d.shield || d.shieldRatio !== null)) out.set(id, d);
       }
       return out;
     },

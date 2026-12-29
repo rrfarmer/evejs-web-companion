@@ -1452,9 +1452,9 @@ const oneBubbleBroadcast = (args, kwargs, context) => {
  * src/Marshal.cpp WriteObjectReduce; set.__reduce_ex__(2) in the client's Python), its items in the set's own order.
  * The page says a list, of pilots' numbers. Null where what was given is no such list.
  */
-const integerIDSet = (given) => {
+const integerIDSet = (given, { nonempty = false } = {}) => {
   const listed = Array.isArray(given) ? given : given && given.type === "list" && Array.isArray(given.items) ? given.items : null;
-  if (listed === null || !listed.every((id) => Number.isSafeInteger(id) && id > 0)) return null;
+  if (listed === null || (nonempty && !listed.length) || !listed.every((id) => Number.isSafeInteger(id) && id > 0)) return null;
   return { type: "objectex1", header: [token("__builtin__.set"), [{ type: "list", items: dictOrder([...new Set(listed)]) }]], list: [], dict: [] };
 };
 
@@ -2671,7 +2671,11 @@ const RETAIL_CALLS = Object.freeze({
     "GetDogmaLM().ItemGetInfo(itemID)",
   ),
   "dogmaIM.GetTargeters": same(`${GODMA}:2364`, "GetDogmaLM().GetTargeters(), no arguments"),
-  "dogmaIM.GetLayerDamageValuesByItems": differs(`${DRONE_DAMAGE}:38`, "The client sends a set of the drones in the bay whose damage it does not know, and does not ask at all when there are none. The BFF sends a list, and sends it empty."),
+  "dogmaIM.GetLayerDamageValuesByItems": reshaped(`${DRONE_DAMAGE}:38`, (args, kwargs) => {
+    const drones = args.length === 1 && !Object.keys(kwargs).length ? integerIDSet(args[0], { nonempty: true }) : null;
+    return drones ? { args: [drones], kwargs } :
+      { args, kwargs, status: "differs", note: "Missing a nonempty set of drone IDs." };
+  }, "InBayDroneDamageTracker asks once for the set of uncached drones."),
   "dogmaIM.GetDroneSettingAttributes": webOnly(`${GODMA}:2357`, "The client never asks this: godma keeps the drone settings that GetAllInfo brought, and answers from those."),
   "dogmaIM.GetCharacterAttributes": webOnly(`${SKILL_SVC}:224`, "The client never asks dogma for these: its skills service asks the skill handler (GetSkillHandler().GetAttributes())."),
   "dogmaIM.GetRequiredSkillLevels": webOnly(`${DEV_TOOLS}/dna.py:584`, "Only a developer's tool in the client asks this (RemoteSvc('dogmaIM').GetRequiredSkillLevels(typeID), by the service's name). The client proper has a type's required skills in its own static data."),
@@ -2925,6 +2929,10 @@ const RETAIL_CALLS = Object.freeze({
   // ── drones: eveMoniker.GetEntityAccess(), a Moniker made for each order ──
   "entity.CmdEngage": reshaped(`${DRONE_FUNCTIONS}:93`, dronesListed,
     "eveMoniker.GetEntityAccess().CmdEngage(droneIDs, targetID): the drones a list and the active target, on a Moniker made for the order. Recorded on Tranquility so fifty times, each riding its own bind and answering the drones that could not, which was none."),
+  "entity.CmdReturnHome": reshaped(`${DRONE_FUNCTIONS}:179`, dronesListed,
+    "Return and orbit takes a list of launched drone IDs on a fresh entity binding."),
+  "entity.CmdAbandonDrone": reshaped(`${DRONE_FUNCTIONS}:205`, dronesListed,
+    "AbandonDrone sends a list of the confirmed drone IDs."),
   "entity.CmdReturnBay": reshaped(`${DRONE_FUNCTIONS}:187`, dronesListed,
     "eveMoniker.GetEntityAccess().CmdReturnBay(droneIDs): the drones a list. Recorded on Tranquility so eleven times, each riding its own bind."),
   "entity.CmdMineRepeatedly": reshaped(`${DRONE_FUNCTIONS}:151`, dronesListed,
