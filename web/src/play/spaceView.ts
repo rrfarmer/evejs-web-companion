@@ -113,6 +113,7 @@ import { directionalScannerSuppressed, ZARZAKH } from "../bridge/systemRestricti
 import { aggressorFlagHolds, gridBracketWanted, iconAndBackgroundFlags, type BracketOverride, type OverviewRelationships, stateFlagColor } from "./overviewFilters.ts";
 import { panelErrorWords } from "../bridge/refusals.ts";
 import { PlayWindow, clientTexture } from "./window.ts";
+import { actionPanelDefaults } from "./actionPanelDefaults.ts";
 import { StanceButtons } from "./stanceButtons.ts";
 import { alternateCamerasAllowed, cameraChoices, FlightCamera, type CameraMode } from "./flightCamera.ts";
 import { PovInstrument } from "./povInstrument.ts";
@@ -2294,7 +2295,10 @@ export class SpaceView {
     addEventListener("resize", resize);
     this.unhold.push(() => removeEventListener("resize", resize));
     if (this.legacyHud) {
-      const move = () => this.legacyHud?.placement.resize(neocomSideOffset());
+      const move = () => {
+        this.legacyHud?.placement.resize(neocomSideOffset());
+        this.layoutActionPanels();
+      };
       addEventListener(NEOCOM_POSITION_CHANGED, move);
       this.unhold.push(() => removeEventListener(NEOCOM_POSITION_CHANGED, move));
     }
@@ -2594,9 +2598,19 @@ export class SpaceView {
     }
   }
 
+  private panelsHaveTubes = false;
+  layoutActionPanels(carrier = this.panelsHaveTubes, top = hudSettingNow("shipuialigntop")) {
+    if (!this.legacyHud) return;
+    this.panelsHaveTubes = carrier;
+    const bounds = actionPanelDefaults({ width: innerWidth, height: innerHeight, ...neocomSideOffset() }, top, carrier);
+    this.selectedWin.placeDefault(bounds.selected);
+    this.overview.window.placeDefault(bounds.overview);
+  }
+
   private resize(): void {
     const w = innerWidth, h = innerHeight;
     this.legacyHud?.placement.resize(neocomSideOffset());
+    this.layoutActionPanels();
     this.renderer.setSize(w, h);
     this.bloom?.setSize(w, h);
     this.camera.aspect = w / h;

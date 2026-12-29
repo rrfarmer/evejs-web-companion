@@ -5546,6 +5546,7 @@
   let view = $state.raw<SpaceView | null>(null);
   const hudOffset = $derived(view?.legacyHud?.placement.offset);
   $effect(() => view?.legacyHud?.placement.setPilot($station?.online?.characterID ?? null));
+  $effect(() => view?.layoutActionPanels(tubeCount > 0, $hudTop));
   /** What is selected in space (the view's), for the drones window's entries. */
   let spaceSelected = $state<number | null>(null);
   const miningSurveyBusy = createSignal(false);

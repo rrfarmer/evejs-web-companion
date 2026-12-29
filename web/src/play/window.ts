@@ -59,10 +59,13 @@ export class PlayWindow {
   private minWidthNow: number;
 
   private readonly options: WindowOptions;
+  private placedByPilot: boolean;
 
   constructor(options: WindowOptions, onClose?: () => void) {
     this.options = options;
-    const at = { ...options, ...kept(options.id) };
+    const saved = kept(options.id);
+    this.placedByPilot = Number.isFinite(saved?.left);
+    const at = { ...options, ...saved };
     this.minWidthNow = options.minWidth ?? 180;
     this.root.className = options.chrome ? `pw pw-${options.chrome}` : "pw";
     try { const f = JSON.parse(localStorage.getItem(`companion-play-window-flags:${options.id}`) ?? "{}") as { locked?: boolean; lightOff?: boolean }; this.locked = !!f.locked; this.lightOff = !!f.lightOff; } catch { /* none kept */ }
@@ -117,6 +120,12 @@ export class PlayWindow {
 
   set caption(text: string) { (this.head.querySelector(".pw-caption") as HTMLElement).textContent = text; this.captionNow = text; }
   /** The caption as last set (kept while a compact window hides its header). */
+  /** Layout changes only move windows still following their desktop defaults. */
+  placeDefault({ left, top, width, height }: Pick<WindowOptions, "left" | "top" | "width" | "height">) {
+    if (this.locked || this.placedByPilot) return;
+    Object.assign(this.root.style, { left: left + "px", top: top + "px", width: width + "px", height: height + "px" });
+  }
+
   get caption(): string { return this.captionNow; }
   private captionNow = "";
 
@@ -165,6 +174,7 @@ export class PlayWindow {
   }
 
   private setFlags(change: { locked?: boolean; lightOff?: boolean }): void {
+    if (change.locked && !this.locked) this.keepPlace();
     if (change.locked !== undefined) this.locked = change.locked;
     if (change.lightOff !== undefined) this.lightOff = change.lightOff;
     this.root.classList.toggle("pw-locked", this.locked);
@@ -201,7 +211,8 @@ export class PlayWindow {
       const onUp = () => {
         removeEventListener("pointermove", onMove);
         removeEventListener("pointerup", onUp);
-        this.keepPlace();
+        const { left, top } = this.root.getBoundingClientRect();
+        if (left !== start.left || top !== start.top) this.keepPlace();
       };
       addEventListener("pointermove", onMove);
       addEventListener("pointerup", onUp);
@@ -209,6 +220,7 @@ export class PlayWindow {
   }
 
   private keepPlace(): void {
+    this.placedByPilot = true;
     const { left, top, width } = this.root.getBoundingClientRect();
     // A collapsed window keeps its expanded height when moved.
     const height = Number.parseFloat(this.root.style.height);

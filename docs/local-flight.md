@@ -35,6 +35,7 @@ The browser's Network tab should show only 127.0.0.1, including the image servic
 
 New browser profiles start with the classic round ship HUD. A saved preview choice is preserved. To leave the preview, choose **New Ship HUD (preview)** in its options and confirm the page reload while it is safe to reconnect.
 
+* By default, Selected Item and Overview share the right edge and leave space for the HUD. They adapt when you resize the browser or move the HUD to the top. Move, resize or lock either window to keep your own layout.
 * Click the bottom speed arc to set a fraction of maximum speed. The ends have stop and full-speed buttons. The center capacitor opens the ship menu on right-click. Drag the capacitor to move the HUD sideways. It snaps to center within eight pixels. The saved offset belongs to the current pilot. Moving the HUD also moves the attached fighter tray and the effect bar. If a window covers the rack, move either the window or the dial.
 * Use the utility cluster to the left for cargo, camera modes, the tactical overlay, autopilot and scanners. Right-click cargo to change the tracked hold. Right-click the orbit camera to change automatic tracking.
 * Press the scanner and drag toward an action, or click it and choose an icon. The top action is Moon Probe and Analysis, the right is directional scan, the bottom is the system map and the left is probe scan.
