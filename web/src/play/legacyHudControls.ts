@@ -1,0 +1,423 @@
+import { hudSetting, hudSettingNow, setHudSetting, type HudSettingName } from "../store/hudSettings.ts";
+import { plainText } from "../bridge/clientWords.ts";
+import { ContextMenu, type ContextEntry } from "./contextMenu.ts";
+import { hideLabelShortcutTooltip, showLabelShortcutTooltip, tooltipDue, type TooltipValue } from "./labelShortcutTooltip.ts";
+import { cameraChoices, type CameraMode } from "./flightCamera.ts";
+import { shortcutOf } from "./shortcutKeys.ts";
+import { gaugeSpeedFraction, healthReadout } from "./legacyHudLayout.ts";
+import type { HudHold, HudModule, ShipHudState } from "./shipHud.ts";
+import type { ModuleTooltipRow } from "./moduleTooltip.ts";
+import { playUiEvent } from "./uiAudio.ts";
+import { COMPASS_STYLE, LegacyCompass, siteKinds, siteLabels } from "./legacyCompass.ts";
+import { HudScannerMenu, scannerActions, SCANNER_STYLE } from "./hudScannerMenu.ts";
+
+const ship = "/client-res/ui/texture/classes/shipui/";
+const icons = "/client-res/ui/texture/icons/";
+const pools = ["Shield", "Armor", "Structure"] as const;
+const H = "UI/Inflight/HUDOptions/";
+export const LEGACY_HUD_WORDS = [
+  H + "DisplaySensorOverlay", H + "DisplayZoomButtons", H + "BlinkCargo", H + "LockOverloadState", H + "ReleaseControl",
+  "Tooltips/Hud/Scanners", "Tooltips/Hud/Scanners_description", ...scannerActions.map(a => a.path),
+  "UI/Inflight/Options", "Tooltips/Hud/CargoHold", "UI/Inflight/ShowTacticalOverlay",
+];
+
+export const LEGACY_CONTROL_STYLE = COMPASS_STYLE + SCANNER_STYLE + `
+.ship-hud-root [hidden] { display: none !important; }
+.ship-hud-root .legacy-button {
+  position: absolute; width: 36px; height: 36px; min-width: 0; min-height: 0; padding: 0; border: 0;
+  border-radius: 50%; pointer-events: auto; cursor: pointer; display: grid; place-items: center;
+  background: transparent url("${ship}utilbtnbaseandshadow.png") center / contain no-repeat;
+  color: #e8eef2; box-shadow: none; line-height: 1; clip-path: circle(50%);
+}
+.ship-hud-root .legacy-button img { pointer-events: none; width: 32px; height: 32px; }
+.ship-hud-root .legacy-button:is(:hover,:focus-visible) { filter: brightness(1.45); background-color: #8497a45e; }
+.ship-hud-root .legacy-button:is(:active,[aria-pressed="true"]) { background-color: #77cbff40; }
+.ship-hud-root .legacy-button[aria-pressed="true"]::before {
+  content: ""; position: absolute; inset: 2px; border-radius: 50%; border: 1px solid #73c9ff;
+  box-shadow: inset 0 0 8px #30b4efad; pointer-events: none;
+}
+.ship-hud-root .legacy-button:disabled { opacity: .38; cursor: default; }
+.ship-hud-root .legacy-button.safety { width: 24px; height: 24px; }
+.ship-hud-root .legacy-button.safety::after {
+  content: ""; width: 10px; height: 10px; border-radius: 50%; background: var(--led, #8dc169);
+  box-shadow: 0 0 7px var(--led, #8dc169), inset 0 2px 2px #fff8;
+}
+.ship-hud-root .legacy-button.options { background: transparent; width: 20px; height: 20px; }
+.ship-hud-root .legacy-button.options img { width: 16px; height: 16px; }
+.ship-hud-root .legacy-button.release {
+  width: 104px; height: 44px; clip-path: none; border-radius: 0;
+  background: url("${ship}buttonbody.png") center / contain no-repeat;
+}
+.ship-hud-root .legacy-button.release img { width: 104px; height: 44px; }
+.ship-hud-root .legacy-button .load { position: absolute; inset: 1px; border-radius: 50%;
+  background: conic-gradient(from 180deg, #9bcede var(--fill), transparent 0);
+  mask: radial-gradient(transparent 58%,#000 62%,#000 68%,transparent 71%); }
+.ship-hud-root .health-readout { position: absolute; top: 22px; right: 755px; font-size: 12px; line-height: 15px;
+  text-align: right; color: #efefef; text-shadow: 0 1px 2px #000; white-space: nowrap; }
+.ship-hud-root .health-readout > div::after { content: ""; display: inline-block; vertical-align: middle;
+  width: 55px; height: 1px; background: #a6b5bc80; margin-left: 4px; }
+.ship-hud-root .legacy-speed { cursor: pointer; clip-path: polygon(7% 72%,93% 72%,93% 100%,7% 100%); pointer-events: auto; }
+.ship-hud-root .legacy-health { pointer-events:auto; clip-path: polygon(0 0,100% 0,100% 100%,75% 100%,63% 63%,37% 63%,25% 100%,0 100%); }
+.ship-hud-root .legacy-buttons { position: absolute; right: 680px; top: 49px; width: 64px; height: 132px; }
+.ship-hud-root .legacy-buttons.zoom { width: 92px; }
+.ship-hud-root .legacy-buttons:not(.zoom) .zoom { display: none; }
+.ship-hud-root .legacy-button[data-tracking="true"]::after { content: ""; background: #68dfe8;
+  position: absolute; top: 5px; right: 5px; border-radius: 50%; width: 5px; height: 5px; }
+`;
+
+type Lines = readonly (string | TooltipValue)[];
+
+/** Controls arranged around ShipUI's 160 px gauges. The button group is anchored at its right edge. */
+export class LegacyHudControls {
+  readonly root = document.createElement("div");
+  readonly compass = new LegacyCompass(this.root);
+  onSetSpeed: (ratio: number) => void = () => {};
+  onOpenHold: (key: string) => void = () => {};
+  onDropOnCargo: (data: DataTransfer) => void = () => {};
+  onSafetySelector: (at: DOMRect | null) => void = () => {};
+  onCommand: (cmd: string) => void = () => {};
+  onRackDisabled: () => void = () => {};
+  overloadAllowed: () => boolean | null = () => null;
+  healthFacts: (index: number) => { hp: number; max: number; resists: readonly { icon: string | null; percent: number }[] } | null = () => null;
+  tooltipRows: ((module: HudModule) => readonly ModuleTooltipRow[] | null) | null = null;
+  word: (label: string) => string | null = () => null;
+  wordWith: ((label: string, args: Readonly<Record<string, unknown>>) => string | null) | null = null;
+  onDropSlot: ((toFlag: number, fromFlag: number, peel: boolean) => void) | null = null;
+  private readonly buttons = document.createElement("div");
+  private readonly menu = new ContextMenu();
+  private readonly scanner = new HudScannerMenu(cmd => this.onCommand(cmd), path => this.word(path));
+  private readonly cameras = new Map<CameraMode, HTMLButtonElement>();
+  private readonly off: (() => void)[] = [];
+  private readonly readout = document.createElement("div");
+  private readonly load = document.createElement("div");
+  private safety!: HTMLButtonElement;
+  private release!: HTMLButtonElement;
+  private autopilot!: HTMLButtonElement;
+  private cargo!: HTMLButtonElement;
+  private safetyTimer: ReturnType<typeof setTimeout> | null = null;
+  private closeTimer: ReturnType<typeof setTimeout> | null = null;
+  private lastLevel: number | null = -1;
+  private lastReadout = "";
+  private lastShip: number | null = null;
+  private holds: readonly HudHold[] = [];
+  private holdType: number | null = null;
+  private tracked = "cargo";
+  private used: number | null = null;
+  private state: ShipHudState | null = null;
+
+  get cameraButton(): HTMLButtonElement { return this.cameras.get("orbit")!; }
+
+  private button(parent: HTMLElement, x: number, y: number, name: string, path: string | null, click: (event: MouseEvent) => void): HTMLButtonElement {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "legacy-button";
+    b.dataset.name = name;
+    b.style.left = x + "px";
+    b.style.top = y + "px";
+    b.setAttribute("aria-label", name);
+    if (path) {
+      const img = document.createElement("img");
+      img.alt = "";
+      img.src = path;
+      b.append(img);
+    }
+    b.addEventListener("click", e => {
+      e.stopPropagation();
+      hideLabelShortcutTooltip();
+      void playUiEvent("ui_button_soft4_play");
+      click(e);
+    });
+    parent.append(b);
+    return b;
+  }
+
+  private tip(el: HTMLElement, title: string | (() => string), cmd = "", lines: () => Lines = () => []) {
+    el.addEventListener("mouseenter", () => tooltipDue(el, () => {
+      showLabelShortcutTooltip(el, typeof title === "string" ? title : title(), cmd ? shortcutOf(cmd) : "", lines(), hudSettingNow("shipuialigntop") ? "top" : "bottom", true);
+    }));
+    el.addEventListener("mouseleave", hideLabelShortcutTooltip);
+  }
+
+  protected buildControls(pick: HTMLElement, hp: HTMLElement, cap: HTMLElement): void {
+    this.tip(this.compass.filters, "Sensor Overlay", "CmdToggleSensorOverlay", () =>
+      siteKinds.map(kind => ({ label: siteLabels[kind], value: this.compass.includes(kind) ? "Visible" : "Hidden" })));
+    for (const type of ["contextmenu", "click"] as const) {
+      this.compass.filters.addEventListener(type, e => this.openFilters(e));
+    }
+    pick.classList.add("legacy-speed");
+    pick.setAttribute("aria-label", "Set speed");
+    const portion = (e: MouseEvent) => {
+      const rect = pick.getBoundingClientRect();
+      return gaugeSpeedFraction(e.clientX - rect.left - rect.width / 2, e.clientY - rect.top - rect.height / 2);
+    };
+    pick.addEventListener("click", e => {
+      e.stopPropagation();
+      if (!this.state?.warping && !this.state?.controllingStructure) this.onSetSpeed(portion(e));
+    });
+    pick.addEventListener("mousemove", e => {
+      const v = this.state?.maxSpeed;
+      pick.title = this.state?.warping ? "Cannot change speed while warping"
+        : "Set speed to " + (v ? Math.round(v * portion(e)) + " m/s" : Math.round(portion(e) * 100) + "%");
+    });
+    hp.classList.add("legacy-health");
+    this.tip(hp, "Ship health", "", () => {
+      const shown = this.state && healthReadout(this.state, true);
+      return pools.map((label, i) => {
+        const facts = this.healthFacts(i);
+        const amount = facts ? Math.round(facts.hp).toLocaleString("en-US") + " / " + Math.round(facts.max).toLocaleString("en-US") : "";
+        return { label: this.word("Tooltips/Hud/" + label) ?? label, value: [amount, shown?.[i]].filter(Boolean).join(" · ") };
+      });
+    });
+    this.tip(cap, "Capacitor", "", () => {
+      const ratio = this.state?.capacitorRatio, max = this.state?.capacitorMax;
+      return ratio == null || !max ? [] : [Math.round(ratio * max) + " / " + Math.round(max) + " GJ · " + Math.round(ratio * 100) + "%"];
+    });
+
+    this.buttons.className = "legacy-buttons";
+    this.root.append(this.buttons);
+    cameraChoices.forEach(({ mode, command, name }, i) => {
+      const icon = ["Grid", "Orbit", "FirstPerson"][i];
+      const b = this.button(this.buttons, 0, 16 + 32 * i, name, ship + "iconcamera" + icon!.toLowerCase() + ".png", () => this.onCommand(command));
+      this.cameras.set(mode, b);
+      this.tip(b, name, command);
+    });
+    this.cargo = this.button(this.buttons, 28, 0, "Holds & Bays", icons + "44_32_10.png", () =>
+      this.onOpenHold(this.state?.controllingStructure ? "cargo" : this.tracked));
+    this.load.className = "load";
+    this.cargo.append(this.load);
+    this.tip(this.cargo, () => this.word("Tooltips/Hud/CargoHold") ?? "Holds & Bays", "OpenCargoHoldOfActiveShip", () =>
+      this.holds.map(h => ({ label: h.label, value: h.capacity && h.used !== null ? (100 * h.used / h.capacity).toFixed(2) + "%" : "—" })));
+    this.cargo.addEventListener("contextmenu", e => {
+      e.preventDefault(); e.stopPropagation();
+      if (!this.holds.length) return;
+      this.menu.open(e.clientX, e.clientY, this.holds.map(hold => ({
+        label: hold.label, checked: this.tracked === hold.key, run: () => {
+          this.tracked = hold.key;
+          this.used = null;
+          try { if (this.holdType !== null) localStorage.setItem("companion.ui.trackedHold." + this.holdType, hold.key); }
+          catch { /* The selection lasts for this hull. */ }
+          this.updateCargo();
+        },
+      })));
+    });
+    this.cargo.addEventListener("dragover", e => { if (e.dataTransfer) e.preventDefault(); });
+    this.cargo.addEventListener("drop", e => {
+      if (!e.dataTransfer) return;
+      e.preventDefault(); e.stopPropagation();
+      this.onDropOnCargo(e.dataTransfer);
+    });
+    const tactical = this.button(this.buttons, 28, 32, "Tactical overlay", icons + "44_32_42.png",
+      () => setHudSetting("viewTactical", !hudSettingNow("viewTactical")));
+    this.tip(tactical, "Tactical overlay", "CmdToggleTacticalOverlay");
+    const scan: HTMLButtonElement = this.button(this.buttons, 28, 64, "Scanner", "/client-res/ui/texture/classes/sensorsuite/radar.png",
+      e => { if (e.detail === 0) this.scanner.open(scan); });
+    scan.classList.add("scanner");
+    scan.setAttribute("aria-haspopup", "menu");
+    scan.setAttribute("aria-expanded", "false");
+    scan.addEventListener("pointerdown", e => {
+      if (e.button !== 0) return;
+      e.stopPropagation();
+      this.menu.close();
+      this.scanner.open(scan, e.pointerId);
+    });
+    this.tip(scan, () => this.word("Tooltips/Hud/Scanners") ?? "Scanners", "", () =>
+      scannerActions.map(a => ({ label: this.word(a.path) ?? a.name, value: shortcutOf(a.command) ?? "" })));
+    this.autopilot = this.button(this.buttons, 28, 96, "Autopilot", icons + "44_32_12.png", () => this.onCommand("CmdToggleAutopilot"));
+    this.tip(this.autopilot, "Autopilot", "CmdToggleAutopilot");
+    for (const [name, command, icon, y] of [["Zoom in", "CmdZoomIn", 43, 16], ["Zoom out", "CmdZoomOut", 44, 48]] as const) {
+      const b = this.button(this.buttons, 56, y, name, icons + "44_32_" + icon + ".png", () => this.onCommand(command));
+      b.classList.add("zoom");
+      this.tip(b, name, command);
+    }
+
+    this.safety = this.button(this.root, 520, 10, "Safety", null, () => {
+      this.cancelSafetyTimers();
+      this.onSafetySelector(this.safety.getBoundingClientRect());
+    });
+    this.safety.classList.add("safety");
+    this.safety.addEventListener("mouseenter", () => {
+      this.cancelSafetyTimers();
+      this.safetyTimer = setTimeout(() => {
+        this.safetyTimer = null;
+        this.onSafetySelector(this.safety.getBoundingClientRect());
+      }, 250);
+    });
+    this.safety.addEventListener("mouseleave", () => this.safetyLeft());
+
+    this.release = this.button(this.root, 547, 127, "Release control", ship + "releasearrow.png",
+      () => this.onCommand("ReleaseControl"));
+    this.release.hidden = true;
+    this.release.classList.add("release");
+    this.tip(this.release, () => this.word(H + "ReleaseControl") ?? "Release control");
+
+    const gear: HTMLButtonElement = this.button(this.root, 659, 164, "HUD options", icons + "73_16_50.png", () => this.options(gear));
+    gear.classList.add("options");
+    this.tip(gear, () => this.word("UI/Inflight/Options") ?? "HUD options");
+    this.readout.className = "health-readout";
+    for (const name of pools) {
+      const value = document.createElement("div");
+      value.setAttribute("aria-label", name);
+      this.readout.append(value);
+    }
+    this.root.append(this.readout);
+    this.off.push(
+      hudSetting("showSensorOverlay").subscribe(on => this.compass.enabled(on)),
+      hudSetting("hudButtonsExpanded").subscribe(on => { this.buttons.hidden = !on; }),
+      hudSetting("showZoomBtns").subscribe(on => this.buttons.classList.toggle("zoom", on)),
+      hudSetting("viewTactical").subscribe(on => tactical.setAttribute("aria-pressed", String(on))),
+      hudSetting("showReadout").subscribe(on => { this.readout.hidden = !on; }),
+      hudSetting("shipuialigntop").subscribe(on => {
+        this.root.style.top = on ? "0" : "";
+        this.root.style.bottom = on ? "auto" : "";
+      }),
+    );
+  }
+
+  private openFilters(event: MouseEvent): void {
+    event.stopPropagation();
+    event.preventDefault();
+    this.menu.open(event.clientX, event.clientY, [
+      { label: "Sensor Overlay", checked: this.sensorVisible(), checkbox: true, run: () => this.onCommand("CmdToggleSensorOverlay") },
+      null,
+      ...siteKinds.map(kind => ({ label: siteLabels[kind], checked: this.compass.includes(kind),
+        checkbox: true, run: () => this.compass.toggle(kind) })),
+    ]);
+  }
+
+  sensorVisible: () => boolean = () => true;
+
+  private options(anchor: HTMLButtonElement): void {
+    const check = (key: HudSettingName, label: string, text: string, disabled?: string): ContextEntry => ({
+      label: this.word(H + label) ?? text, checked: hudSettingNow(key), checkbox: true, disabled,
+      run: () => setHudSetting(key, !hudSettingNow(key)),
+    });
+    const rect = anchor.getBoundingClientRect();
+    this.menu.open(rect.left, rect.top, [
+      check("showPassiveModules", "DisplayPassiveModules", "Display Passive Modules"),
+      check("showEmptySlots", "DisplayEmptySlots", "Display Empty Slots"),
+      check("showReadout", "DisplayReadout", "Display Readout"),
+      check("readoutType", "DisplayReadoutAsPercentage", "Display Readout as Percentage",
+        hudSettingNow("showReadout") ? undefined : "Enable Display Readout first"),
+      check("hudButtonsExpanded", "DisplayUtilityButtons", "Display Utility Buttons"),
+      check("showZoomBtns", "DisplayZoomButtons", "Display Zoom Buttons",
+        hudSettingNow("hudButtonsExpanded") ? undefined : "Enable Display Utility Buttons first"),
+      check("showModuleTooltips", "DisplayModuleTooltips", "Display Module Tooltips"),
+      check("showSensorOverlay", "DisplaySensorOverlay", "Display Sensor Overlay"),
+      null,
+      check("lockModules", "LockModulesInPlace", "Lock Modules in Place"),
+      check("BlinkCargoHudIcon", "BlinkCargo", "Blink Cargo Button"),
+      check("lockOverload", "LockOverloadState", "Lock Overload State"),
+      check("shipuialigntop", "AlignHUDToTop", "Align HUD to Top"),
+      null,
+      { label: this.word("UI/Inflight/NotifySettingsWindow/DamageAlertSettings") ?? "Configure Ship Health Alert Settings",
+        run: () => this.onCommand("OpenDamageAlertSettings") },
+      { label: this.word("UI/Accessories/Log/EnterMessageMovingMode") ?? "Enter Moving Mode for Messages",
+        run: () => this.onCommand("EnterMessageMovingMode") },
+      null,
+      { label: "Enable new HUD preview", run: () => this.onCommand("ToggleNewHud") },
+    ], anchor);
+  }
+
+  cameraChanged(mode: CameraMode, tracking: boolean, alternates: boolean): void {
+    for (const [id, button] of this.cameras) {
+      button.setAttribute("aria-pressed", String(id === mode));
+      button.disabled = !alternates && id !== "orbit";
+    }
+    this.cameraButton.dataset.tracking = String(tracking && mode === "orbit");
+  }
+
+  private cancelSafetyTimers(): void {
+    if (this.safetyTimer !== null) clearTimeout(this.safetyTimer);
+    if (this.closeTimer !== null) clearTimeout(this.closeTimer);
+    this.closeTimer = this.safetyTimer = null;
+  }
+
+  safetyHeld(): void { this.cancelSafetyTimers(); }
+  safetyLeft(): void {
+    this.cancelSafetyTimers();
+    this.closeTimer = setTimeout(() => { this.closeTimer = null; this.onSafetySelector(null); }, 300);
+  }
+  setSafetyLevel(level: 0 | 1 | 2 | null): void {
+    if (this.lastLevel === level) return;
+    this.lastLevel = level;
+    this.safety.style.setProperty("--led", level == null ? "#888" : ["#ff454b", "#f39058", "#8dc169"][level]!);
+    this.safety.setAttribute("aria-label", "Safety " + (level == null ? "unknown" : ["disabled", "partial", "enabled"][level]));
+  }
+  blinkSafety(): void {
+    this.safety.animate([{ filter: "brightness(3)" }, { filter: "brightness(1)" }], { duration: 320, iterations: 3 });
+  }
+
+  setHolds(holds: readonly HudHold[], shipTypeID: number | null): void {
+    this.holds = holds;
+    if (this.holdType !== shipTypeID) {
+      this.holdType = shipTypeID;
+      this.tracked = "cargo";
+      this.used = null;
+      try { this.tracked = localStorage.getItem("companion.ui.trackedHold." + shipTypeID) || "cargo"; }
+      catch { /* Keep the default hold. */ }
+    }
+    if (holds.length && !holds.some(h => h.key === this.tracked)) {
+      this.tracked = holds.find(h => h.key === "cargo")?.key ?? holds[0]!.key;
+      this.used = null;
+    }
+    this.updateCargo();
+  }
+
+  private updateCargo(): void {
+    const tracked = this.holds.find(h => h.key === this.tracked);
+    const used = tracked?.used ?? null;
+    const fill = used === null || !tracked?.capacity ? 0 : Math.min(1, Math.max(0, used / tracked.capacity));
+    this.load.style.setProperty("--fill", fill * 100 + "%");
+    if (used !== null && this.used !== null && used > this.used && hudSettingNow("BlinkCargoHudIcon")) {
+      this.cargo.animate([{ filter: "brightness(2.8)" }, { filter: "brightness(1)" }], { duration: 300, iterations: 2 });
+    }
+    this.used = used;
+  }
+
+  setAutopilot(on: boolean): void {
+    if (this.autopilot.getAttribute("aria-pressed") !== String(on)) this.autopilot.setAttribute("aria-pressed", String(on));
+  }
+
+  protected updateControls(state: ShipHudState): void {
+    this.state = state;
+    const fixed = !!state.controllingStructure;
+    if (this.release.hidden === fixed || this.lastShip !== (state.shipID ?? null)) {
+      this.lastShip = state.shipID ?? null;
+      this.autopilot.disabled = fixed;
+      this.release.hidden = !fixed;
+      for (const selector of ["StopButton", "MaxSpeedButton"]) {
+        const b = this.root.querySelector<HTMLElement>('[data-name="' + selector + '"]');
+        if (b) b.hidden = fixed;
+      }
+    }
+    if (this.readout.hidden) return;
+    const rows = healthReadout(state, hudSettingNow("readoutType"));
+    const text = rows.join("|");
+    if (text === this.lastReadout) return;
+    this.lastReadout = text;
+    rows.forEach((row, i) => { this.readout.children[i]!.textContent = row; });
+  }
+
+  protected moduleTip(el: HTMLElement, current: () => HudModule): void {
+    el.addEventListener("mouseenter", () => tooltipDue(el, () => {
+      if (!hudSettingNow("showModuleTooltips")) return;
+      const mod = current(), rows = this.tooltipRows?.(mod);
+      const title = rows?.[0];
+      const lines = rows?.slice(1).map(row => {
+        const label = plainText(row.text);
+        const value = row.values?.map(v => plainText(v.text)).join("  ") || row.value;
+        return value ? { label, value: plainText(value) } : label;
+      });
+      showLabelShortcutTooltip(el, title ? plainText(title.text) : mod.name ?? "Module", title?.shortcut ?? "", lines, hudSettingNow("shipuialigntop") ? "top" : "bottom", true);
+    }));
+    el.addEventListener("mouseleave", hideLabelShortcutTooltip);
+  }
+
+  protected disposeControls(): void {
+    this.cancelSafetyTimers();
+    this.scanner.close();
+    this.menu.close();
+    for (const off of this.off) off();
+    hideLabelShortcutTooltip();
+  }
+}

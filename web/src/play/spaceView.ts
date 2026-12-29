@@ -204,6 +204,8 @@ type MiningOverlayState = Pick<MiningState, "survey" | "surveyProgress" | "surve
  * thing in space (the radial menu's Show Info).
  */
 export interface SpaceViewOptions {
+  /** The flight shell supplies InfoPanelLocation and the other information panels. */
+  hasInfoPanels?: boolean;
   /** A full-frame secondary view owns the canvas and input while flight keeps its live feed. */
   covered?(): boolean;
   /** The star map is in front of space (its view takes CmdZoomIn / CmdZoomOut). */
@@ -1145,11 +1147,10 @@ export class SpaceView {
     return this.options.overviewRelationships?.(this.snapshot?.entities ?? []) ?? this.lastRelations;
   }
   safetyCheckFailed(): void {
-    if (this.shipHud instanceof NewShipHud) this.shipHud.blinkSafety();
+    this.shipHud.blinkSafety();
   }
   /** The safety selector (over the HUD badge) has the pointer, or has lost it. */
   safetySelectorHover(over: boolean): void {
-    if (!(this.shipHud instanceof NewShipHud)) return;
     if (over) this.shipHud.safetyHeld(); else this.shipHud.safetyLeft();
   }
 
@@ -1221,7 +1222,7 @@ export class SpaceView {
   neocomWalletBalanceUpdate(change: Parameters<Neocom["walletBalanceUpdate"]>[0]): void { this.neocom?.walletBalanceUpdate(change); }
   neocomSkillCompleted(): void { this.neocom?.playSkillCompletion(); }
   neocomPlanCompleted(): void { this.neocom?.playPlanCompletion(); }
-  private readonly shipHud: ShipHud | NewShipHud = hudSettingNow("shipHudNew_preview") ? new NewShipHud() : new ShipHud({ slots: { hi: 0, med: 0, low: 0 } });
+  private readonly shipHud: ShipHud | NewShipHud = hudSettingNow("shipHudNew_preview") ? new NewShipHud() : new ShipHud();
   private readonly stanceButtons?: StanceButtons;
   private readonly targetBar = new TargetBar();
   /** Lock requests awaiting a response, keyed by target ID and local start time. */
@@ -1755,10 +1756,11 @@ export class SpaceView {
     document.addEventListener("pointermove", moveTargetingCursor);
     this.unhold.push(() => document.removeEventListener("pointermove", moveTargetingCursor));
     this.root.insertAdjacentHTML("beforeend", `
-      <div class="hud-top-left"><div class="system">${where.system}<span class="sec">${where.security === null ? "" : where.security.toFixed(1)}</span></div><div class="sub"></div></div>
+      <div class="hud-top-left" hidden><div class="system"></div></div>
       <div class="ship-mode"></div>
       <div class="toast"></div>
-      <div class="feed-status"></div>`);
+      <div class="feed-status" hidden></div>`);
+    this.setFallbackLocation(where.system, where.security);
     this.flashEl.className = "jump-flash";
     this.root.appendChild(this.flashEl);
     this.seenResets = live.resets;
@@ -1766,15 +1768,19 @@ export class SpaceView {
     this.actions = actions;
     this.modeEl = this.root.querySelector(".ship-mode")!;
     this.root.insertBefore(this.shipHud.root, this.modeEl);
-    this.cameraButton = this.shipHud instanceof NewShipHud ? this.shipHud.cameraButton : document.createElement("button");
-    if (!(this.shipHud instanceof NewShipHud)) {
-      this.cameraButton.type = "button";
-      this.cameraButton.appendChild(document.createElement("img"));
-      this.shipHud.root.appendChild(this.cameraButton);
+    this.cameraButton = this.shipHud.cameraButton;
+    if (this.shipHud instanceof NewShipHud) {
+      this.cameraButton.classList.add("flight-camera-button");
+      this.cameraButton.setAttribute("aria-haspopup", "menu");
+      this.cameraButton.addEventListener("click", () => this.showCameras());
+      this.root.classList.add("new-hud-on");
+    } else {
+      this.shipHud.sensorVisible = () => this.sensorOverlayOn();
+      this.cameraButton.addEventListener("contextmenu", e => {
+        e.preventDefault(); e.stopPropagation();
+        this.showCameras();
+      });
     }
-    this.cameraButton.classList.add("flight-camera-button");
-    this.cameraButton.setAttribute("aria-haspopup", "menu");
-    this.cameraButton.addEventListener("click", () => this.showCameras());
     try { this.autoTracking = localStorage.getItem(this.trackingKey()) === "true"; } catch { /* session setting only */ }
     this.refreshCameraButton();
     if (options.stances) {
@@ -1797,29 +1803,30 @@ export class SpaceView {
       // ShowHairlinesForModule after ShowModuleRange (StopShowingModuleRange stops them)
       if (m) this.showHairlines(m.itemID, false); else this.stopHairlines();
     };
-    if (this.shipHud instanceof NewShipHud) {
-      this.shipHud.onSetSpeed = (ratio) => void this.setSpeedRatio(ratio);
-      this.shipHud.onOpenHold = (key) => this.actions.openShipHold?.(key);
-      this.shipHud.onDropOnCargo = (data) => this.actions.dropOnCargo?.(data);
-      this.shipHud.onSafetySelector = (at) => this.actions.safetySelector?.(at);
-      this.shipHud.healthFacts = (index) => this.actions.healthFacts?.(index) ?? null;
-      this.shipHud.overloadAllowed = () => this.actions.overloadAllowed?.() ?? null;
-      this.shipHud.onRackDisabled = () => this.sayDisabled();
-      this.shipHud.tooltipRows = (m) => this.options.rack?.tooltip?.(m) ?? null;
-      // ModuleController.ShowRange: bracketMgr.ShowModuleRange(maxRange + falloff) while a module is under the pointer
-      this.root.classList.add("new-hud-on");
-      // _AlignToScreenEdge: the indication goes to the top with the band
-      this.offHudTop = hudSetting("shipuialigntop").subscribe((top) => this.root.classList.toggle("new-hud-top", top));
-      const hudWords = this.options.indicationWords;
-      this.shipHud.word = (label) => { const t = hudWords?.()[label]; return typeof t === "string" && t !== "" ? plainText(t) : null; };
-      this.shipHud.wordWith = (label, args) => { const t = hudWords?.()[label]; return typeof t === "string" && t !== "" ? plainText(formatTemplate(t, args as never, { nameOf: () => null } as never)) : null; };
-      // the HUD's command buttons: the directional scanner and solar system map are this view's, the rest the page's
-      this.shipHud.onCommand = (cmd) => {
-        if (cmd === "OpenDirectionalScanner" && this.dscan) this.dscan.toggle();
-        else if (cmd === "CmdToggleSolarSystemMap") this.toggleSystemMap();
-        else this.actions.runCommand?.(cmd);
-      };
-    }
+    this.shipHud.onSetSpeed = (ratio) => void this.setSpeedRatio(ratio);
+    this.shipHud.onOpenHold = (key) => this.actions.openShipHold?.(key);
+    this.shipHud.onDropOnCargo = (data) => this.actions.dropOnCargo?.(data);
+    this.shipHud.onSafetySelector = (at) => this.actions.safetySelector?.(at);
+    this.shipHud.healthFacts = (index) => this.actions.healthFacts?.(index) ?? null;
+    this.shipHud.overloadAllowed = () => this.actions.overloadAllowed?.() ?? null;
+    this.shipHud.onRackDisabled = () => this.sayDisabled();
+    this.shipHud.tooltipRows = (m) => this.options.rack?.tooltip?.(m) ?? null;
+    this.offHudTop = hudSetting("shipuialigntop").subscribe((top) => this.root.classList.toggle("new-hud-top", top));
+    const hudWords = this.options.indicationWords;
+    this.shipHud.word = (label) => { const t = hudWords?.()[label]; return typeof t === "string" && t !== "" ? plainText(t) : null; };
+    this.shipHud.wordWith = (label, args) => { const t = hudWords?.()[label]; return typeof t === "string" && t !== "" ? plainText(formatTemplate(t, args as never, { nameOf: () => null } as never)) : null; };
+    this.shipHud.onCommand = (cmd) => {
+      const camera = cameraChoices.find(choice => choice.command === cmd);
+      if (camera) this.switchCamera(camera.mode);
+      else if (cmd === "CmdZoomIn" || cmd === "CmdZoomOut") this.zoomStep(cmd);
+      else if (cmd === "CmdToggleSensorOverlay") this.toggleSensorOverlay();
+      else if (cmd === "ReleaseControl") {
+        const id = this.snapshot?.ship?.itemID;
+        if (id && this.actions.controllingStructure?.()) this.actions.releaseGunnerSeat?.(id);
+      } else if (cmd === "OpenDirectionalScanner" && this.dscan) this.dscan.toggle();
+      else if (cmd === "CmdToggleSolarSystemMap") this.toggleSystemMap();
+      else this.actions.runCommand?.(cmd);
+    };
     this.shipHud.groupAll.word = (label, args) => this.actions.word?.(label, args) ?? null;
     this.modeHeader.className = "ship-mode-header";
     this.modeSub.className = "ship-mode-detail";
@@ -2920,7 +2927,21 @@ export class SpaceView {
     this.toast("Automatic camera tracking " + (this.autoTracking ? "on" : "off"));
   }
 
+  private setFallbackLocation(name: string, security: number | null): void {
+    if (this.options.hasInfoPanels) return;
+    const header = this.root.querySelector<HTMLElement>(".hud-top-left")!;
+    const sec = document.createElement("span");
+    sec.className = "sec";
+    sec.textContent = security === null ? "" : security.toFixed(1);
+    header.querySelector(".system")!.replaceChildren(name, sec);
+    header.hidden = false;
+  }
+
   private refreshCameraButton(): void {
+    if (this.shipHud instanceof ShipHud) {
+      this.shipHud.cameraChanged(this.flightCamera.mode, this.autoTracking, alternateCamerasAllowed(this.live.hello?.solarSystemID ?? null));
+      return;
+    }
     const active = cameraChoices.find(choice => choice.mode === this.flightCamera.mode)!;
     const button = this.cameraButton;
     button.dataset.camera = active.mode;
@@ -4068,6 +4089,23 @@ export class SpaceView {
   /** The types of the balls seen (for a ball blown up after it has left the snapshot). */
   private readonly typeOfID = new Map<number, number>();
 
+  private zoomStep(cmd: "CmdZoomIn" | "CmdZoomOut"): void {
+    // (with the star map in front its view takes the zoom: the page's own handler)
+    if (this.options.mapInFront?.()) return;
+    const direction = cmd === "CmdZoomIn" ? -1 : 1;
+    if (this.systemMap?.isActive) { this.systemMap.zoomStep(direction); return; }
+    if (this.flightCamera.mode === "pov") { this.flightCamera.zoomPOV(this.camera, direction); return; }
+    if (!this.controls.enabled || !this.controls.enableZoom) return;
+    const r = this.renderer.domElement.getBoundingClientRect();
+    this.renderer.domElement.dispatchEvent(new WheelEvent("wheel", { deltaY: direction * 100, deltaMode: 0, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2, bubbles: true, cancelable: true }));
+    this.zoomGesture?.(direction * 100);
+  }
+
+  private toggleSensorOverlay(): void {
+    try { localStorage.setItem(SENSOR_OVERLAY_KEY, String(!this.sensorOverlayOn())); } catch { /* Storage unavailable. */ }
+    void playUiEvent("ui_scanner_stop");
+  }
+
   /**
    * The client's in-space commands by their default shortcuts (shortcutKeys.ts commandForKey, eveCommands.py):
    * OpenDirectionalScanner (Alt+D) and CmdRefreshDirectionalScan (V); CmdActivate<Rack>PowerSlot1-8 (F1-F8, Alt+F,
@@ -4198,15 +4236,7 @@ export class SpaceView {
     // ZoomBy; in space OnClientMouseZoomIn/OutSpace (the camera tasks' zoom). Here a notch is the wheel's 100.
     if (cmd === "CmdZoomIn" || cmd === "CmdZoomOut") {
       e.preventDefault();
-      // (with the star map in front its view takes the zoom: the page's own handler)
-      if (this.options.mapInFront?.()) return;
-      const direction = cmd === "CmdZoomIn" ? -1 : 1;
-      if (this.systemMap?.isActive) { this.systemMap.zoomStep(direction); return; }
-      if (this.flightCamera.mode === "pov") { this.flightCamera.zoomPOV(this.camera, direction); return; }
-      if (!this.controls.enabled || !this.controls.enableZoom) return;
-      const r = this.renderer.domElement.getBoundingClientRect();
-      this.renderer.domElement.dispatchEvent(new WheelEvent("wheel", { deltaY: direction * 100, deltaMode: 0, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2, bubbles: true, cancelable: true }));
-      this.zoomGesture?.(direction * 100);
+      this.zoomStep(cmd);
       return;
     }
     if (cmd === "CmdSetShipFullSpeed") { e.preventDefault(); void this.fullSpeed(); return; }
@@ -4250,8 +4280,7 @@ export class SpaceView {
     // CmdToggleSensorOverlay (Ctrl-O): sensorSuite.ToggleOverlay - the overlay shown or hidden (ui_scanner_stop)
     if (cmd === "CmdToggleSensorOverlay") {
       e.preventDefault();
-      try { localStorage.setItem(SENSOR_OVERLAY_KEY, String(!this.sensorOverlayOn())); } catch { /* lasts the page */ }
-      void playUiEvent("ui_scanner_stop");
+      this.toggleSensorOverlay();
       return;
     }
     // CmdUnlockTargetItems: targetMgr.UnlockTargets - every locked target unlocked
@@ -4290,15 +4319,17 @@ export class SpaceView {
     if (!m) { this.sayDisabled(); return; }
     if (slot[1] === "Activate") {
       if (e.repeat) return;
-      const hud = this.shipHud instanceof NewShipHud ? this.shipHud : null;
-      if (hud?.overloadModeOn && m.overloadable === false) { this.sayDisabled(); return; }
-      if (hud?.refuseIfUnavailable(m.itemID)) return;
+      if (m.passive || (this.shipHud instanceof NewShipHud && this.shipHud.overloadModeOn && m.overloadable === false)) {
+        this.sayDisabled();
+        return;
+      }
+      if (this.shipHud.refuseIfUnavailable(m.itemID)) return;
       this.useRackModule(m);
       return;
     }
     // ToggleOverloadAtPosition: Disabled for an empty place or a module with no overload effect
     const overload = this.options.rack?.overload;
-    if (!overload || m.overloadable === false) { this.sayDisabled(); return; }
+    if (!overload || m.overloadable === false || (this.shipHud instanceof ShipHud && (hudSettingNow("lockOverload") || this.shipHud.overloadAllowed() === false))) { this.sayDisabled(); return; }
     // ModuleController.ToggleOverload -> SetOverload: SOUND_MODULE_OVERLOAD on, SOUND_MODULE_OVERLOAD_STOP off
     void playUiEvent(m.overloaded ? "hud_module_overload_stop" : "hud_module_overload_play");
     void this.act(m.name ?? "Module", () => overload.module(m.itemID, !m.overloaded));
@@ -5058,7 +5089,8 @@ export class SpaceView {
     // and the journal's mission bookmarks (MissionBracket: SensorSuite/missions, bracket_mission_N in SITE_COLOR_MISSION
     // (0, 255, 255), the label the mission's name, its menu the bookmark's)
     type Kind = "anomaly" | "signature" | "bookmark" | "sharedBookmark" | "mission";
-    const sites: (AnomalySite & { kind: Kind; accurate?: boolean; code?: string; bookmarkID?: number })[] = on
+    const compass = this.shipHud instanceof ShipHud ? this.shipHud.compass : null;
+    const sites: (AnomalySite & { kind: Kind; accurate?: boolean; code?: string; bookmarkID?: number })[] = on || (compass?.visible && this.snapshot?.ship)
       ? [...(this.actions.anomalies?.() ?? []).map((a) => ({ ...a, kind: "anomaly" as const })), ...(this.actions.signatures?.() ?? []).map((g) => ({ ...g, kind: "signature" as const })),
         ...(this.actions.bookmarkSites?.() ?? []).map((b) => ({ targetID: `bm:${b.bookmarkID}`, strength: 0, dungeonName: b.note, position: b.position, code: b.memo, bookmarkID: b.bookmarkID, kind: (b.shared ? "sharedBookmark" : "bookmark") as Kind })),
         ...(this.frameCount % 60 === 0 ? (this.actions.missionsMenu?.(), []) : []),
@@ -5078,7 +5110,9 @@ export class SpaceView {
     const sweep = this.sweep;
     const ego = this.snapshot?.ship?.position ?? null;
     const seen = new Set<string>();
-    for (const s of sites) {
+    const visibleSites = compass ? sites.filter(s => compass.includes(s.kind)) : sites;
+    for (const s of visibleSites) {
+      if (!on) break;
       if (!s.position) continue;
       seen.add(s.targetID);
       let el = this.sensorEls.get(s.targetID);
@@ -5184,6 +5218,9 @@ export class SpaceView {
       }
     }
     for (const [id, el] of this.sensorEls) if (!seen.has(id)) { el.remove(); this.sensorEls.delete(id); }
+    if (compass?.visible) {
+      compass.update(now, on, ego, this.camera.getWorldDirection(new THREE.Vector3()), visibleSites, sweep);
+    }
     // UpdateMouseTracking: over space, the closest pickable site within MAX_MOUSEOVER_RANGE (40 px) of the pointer with a
     // hover sound (anomalies, signatures) - as it becomes the one, its hoverSoundEvent, ui_scanner_state_difficulty_easy
     // and ui_scanner_mouseover; none left, ui_scanner_mouseover_stop (DisableMouseOverSound)
@@ -6351,9 +6388,7 @@ export class SpaceView {
     const info = await (await requestAsset(`/client-assets/scene/${solarSystemID}`, true)).json() as { name?: string; security?: number; maps?: Record<string, string> | null };
     if (this.stopped || this.sceneFor !== solarSystemID) return;
     this.options.onSystem?.(solarSystemID, typeof info.security === "number" ? info.security : null);
-    if (info.name) {
-      this.root.querySelector(".hud-top-left .system")!.innerHTML = `${info.name}<span class="sec">${typeof info.security === "number" ? info.security.toFixed(1) : ""}</span>`;
-    }
+    if (info.name) this.setFallbackLocation(info.name, info.security ?? null);
     const halfTurn = new THREE.Euler(0, Math.PI, 0);
     if (info.maps?.nebula) {
       const nebula = await loadDds(info.maps.nebula);
@@ -6842,28 +6877,26 @@ export class SpaceView {
         // them: the app's space snapshot, not this view's park)
         ...(() => { const h = this.options.rack?.heat?.(); return { heatLow: h?.low, heatMed: h?.mid, heatHi: h?.high }; })(),
       });
-      if (this.shipHud instanceof NewShipHud) {
-        this.shipHud.setSafetyLevel(this.actions.safetyLevel?.() ?? null);
-        // the cargo indicator's holds, as the mining read keeps them: read once for each ship flown (the client's
-        // HoldTracker reads the ship's holds as it loads), then kept by the item notices
-        if (this.holdsReadFor !== ego.itemID) {
-          this.holdsReadFor = ego.itemID;
-          void this.actions.loadShipHolds?.();
-        }
-        // the mining read's holds, and the ship's other bays from its bays read (the tracker holds every one)
-        const mined = (this.options.miningSurvey?.()?.holds ?? []).filter((h) => h.present);
-        const bays = (this.actions.shipBays?.(ego.itemID) ?? []).filter((b) => !mined.some((h) => h.key === b.key));
-        const holds = [...mined, ...bays.map((b) => ({ key: b.key, label: b.key, present: true, capacity: { used: b.used ?? 0, capacity: b.capacity ?? 0 } }))];
-        // the cargo indicator names each hold as the client does (invControllers.GetNameForFlag: "Mining Hold", "Cargo Hold")
-        const holdWords = this.options.indicationWords?.() ?? {};
-        const holdName = (key: string, own: string) => {
-          const hold = key === CARGO_HOLD.bayKey ? CARGO_HOLD : SHIP_HOLDS.find((x) => x.bayKey === key);
-          const t = hold ? holdWords[hold.label] : null;
-          return typeof t === "string" && t !== "" ? plainText(t) : own;
-        };
-        this.shipHud.setHolds(holds.map((h) => ({ key: h.key, label: holdName(h.key, h.label), used: h.capacity?.used ?? null, capacity: h.capacity?.capacity ?? null })), ego.typeID);
-        this.shipHud.setAutopilot(this.actions.autopilotOn?.() ?? false);
+      this.shipHud.setSafetyLevel(this.actions.safetyLevel?.() ?? null);
+      // the cargo indicator's holds, as the mining read keeps them: read once for each ship flown (the client's
+      // HoldTracker reads the ship's holds as it loads), then kept by the item notices
+      if (this.holdsReadFor !== ego.itemID) {
+        this.holdsReadFor = ego.itemID;
+        void this.actions.loadShipHolds?.();
       }
+      // the mining read's holds, and the ship's other bays from its bays read (the tracker holds every one)
+      const mined = (this.options.miningSurvey?.()?.holds ?? []).filter((h) => h.present);
+      const bays = (this.actions.shipBays?.(ego.itemID) ?? []).filter((b) => !mined.some((h) => h.key === b.key));
+      const holds = [...mined, ...bays.map((b) => ({ key: b.key, label: b.key, present: true, capacity: { used: b.used ?? 0, capacity: b.capacity ?? 0 } }))];
+      // the cargo indicator names each hold as the client does (invControllers.GetNameForFlag: "Mining Hold", "Cargo Hold")
+      const holdWords = this.options.indicationWords?.() ?? {};
+      const holdName = (key: string, own: string) => {
+        const hold = key === CARGO_HOLD.bayKey ? CARGO_HOLD : SHIP_HOLDS.find((x) => x.bayKey === key);
+        const t = hold ? holdWords[hold.label] : null;
+        return typeof t === "string" && t !== "" ? plainText(t) : own;
+      };
+      this.shipHud.setHolds(holds.map((h) => ({ key: h.key, label: holdName(h.key, h.label), used: h.capacity?.used ?? null, capacity: h.capacity?.capacity ?? null })), ego.typeID);
+      this.shipHud.setAutopilot(this.actions.autopilotOn?.() ?? false);
     }
     // The warp tunnel, along the ship's way (mirrored into three's handedness as positions are), as strong as the
     // client's binding of the ship's speed makes it.
@@ -7033,9 +7066,9 @@ export class SpaceView {
     if (rack && this.frameCount % 3 === 0) {
       const overload = rack.overload;
       const modules = rack.modules();
-      if (this.shipHud instanceof NewShipHud && rack.slotCounts) this.shipHud.setSlotCounts(rack.slotCounts());
-      if (this.shipHud instanceof NewShipHud && rack.slotOrder) this.shipHud.setSlotOrder(rack.slotOrder());
-      if (this.shipHud instanceof NewShipHud && rack.dropSlot && !this.shipHud.onDropSlot) {
+      if (rack.slotCounts) this.shipHud.setSlotCounts(rack.slotCounts());
+      if (rack.slotOrder) this.shipHud.setSlotOrder(rack.slotOrder());
+      if (rack.dropSlot && !this.shipHud.onDropSlot) {
         const drop = rack.dropSlot;
         this.shipHud.onDropSlot = (to, from, peel) => void this.act("Move module", () => drop(to, from, peel));
       }
@@ -7054,7 +7087,9 @@ export class SpaceView {
     }
     if (this.frameCount % 15 === 0) {
       this.renderSelected();
-      this.feedEl.textContent = `${this.live.status} · tick ${park.currentTime % 100000} · ${snap?.entities.length ?? 0} on grid · ${this.live.items} updates${this.live.failures.length ? ` · ${this.live.failures.length} failed` : ""}`;
+      const quiet = this.options.hasInfoPanels && this.live.status === "live" && !this.live.failures.length;
+      this.feedEl.hidden = !!quiet;
+      if (!quiet) this.feedEl.textContent = `${this.live.status} · tick ${park.currentTime % 100000} · ${snap?.entities.length ?? 0} on grid · ${this.live.items} updates${this.live.failures.length ? ` · ${this.live.failures.length} failed` : ""}`;
     }
     this.updateTargetBar();
     // target.GetActiveTargetID for the page's windows and shortcuts

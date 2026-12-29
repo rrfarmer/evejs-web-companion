@@ -15,6 +15,10 @@ export const HUD_SETTING_DEFAULTS = Object.freeze({
   readoutType: true,
   /** 641, shipUI.ToggleHudButtons: the HUD's utility buttons shown (HudButtons). */
   hudButtonsExpanded: true,
+  /** The extra zoom column on the legacy HUD. */
+  showZoomBtns: false,
+  /** The bearing ring on the classic HUD. Ctrl-O controls the sites themselves. */
+  showSensorOverlay: false,
   /** 644, shipmodulebutton.OnMouseEnter 1088: a module's tooltip shown. */
   showModuleTooltips: true,
   /** 657, shipmodulebutton.ToggleOverload 221 and GetMenu 467: the overload state locked. */
@@ -28,11 +32,8 @@ export const HUD_SETTING_DEFAULTS = Object.freeze({
    * view, its action indication under it (shipUI.UpdatePosition, _update_indicator_cont_top).
    */
   shipuialigntop: false,
-  /**
-   * hud/client/rollout.py new_hud_setting (hudConst.NEW_HUD_PREVIEW_SETTING): the 24.02 new HUD in place of the
-   * classic ship UI. The client defaults it off; the operator asked for it as the default (2026-11-20).
-   */
-  shipHudNew_preview: true,
+  /** The legacy ship UI is the default. Preserve an explicit preview preference. */
+  shipHudNew_preview: false,
   /** hudConst.HIDE_EMPTY_SLOTS_SETTING (moduleTray.ShowsEmptySlots): the new HUD's empty slots hidden. */
   shipHudNew_hideEmptySlots: true,
   /** tactical.IsTacticalOverlayActive (settings.user.overview viewTactical, False): the tactical overlay shown. */
@@ -94,7 +95,7 @@ const slotOrders = createSignal<Readonly<Record<string, readonly number[]>>>((()
     if (!kept || typeof kept !== "object" || Array.isArray(kept)) return {};
     const orders: Record<string, readonly number[]> = {};
     for (const [shipID, order] of Object.entries(kept)) {
-      if (Array.isArray(order) && order.length === DEFAULT_SLOT_ORDER.length && order.every((flag) => DEFAULT_SLOT_ORDER.includes(flag))) orders[shipID] = order;
+      if (Array.isArray(order) && order.length === DEFAULT_SLOT_ORDER.length && DEFAULT_SLOT_ORDER.every(flag => order.includes(flag))) orders[shipID] = order;
     }
     return orders;
   } catch {

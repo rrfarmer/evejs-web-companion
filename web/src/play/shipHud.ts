@@ -27,6 +27,10 @@
 
 import { fmtAmt } from "../bridge/pyNumbers.ts";
 import { WeaponGroupButton } from "./weaponGroupButton.ts";
+import { LegacyHudControls, LEGACY_CONTROL_STYLE } from "./legacyHudControls.ts";
+import { legacySlots, type RackCounts } from "./legacyHudLayout.ts";
+import { DEFAULT_SLOT_ORDER, hudSettingNow } from "../store/hudSettings.ts";
+import { hideLabelShortcutTooltip } from "./labelShortcutTooltip.ts";
 
 const res = (path: string): string => `/client-res/${path.replace(/^res:\//i, "").toLowerCase()}`;
 
@@ -151,8 +155,20 @@ function heatTextureIndex(v: number): number {
   return v <= 1 / 8 ? 0 : v <= 3 / 8 ? 1 : v <= 5 / 8 ? 2 : v <= 7 / 8 ? 3 : 4;
 }
 
+export interface HudHold {
+  readonly key: string;
+  readonly label: string;
+  readonly used: number | null;
+  readonly capacity: number | null;
+}
+
 export interface ShipHudState {
   readonly controllingStructure?: boolean;
+  shieldMax?: number | null;
+  armorMax?: number | null;
+  hullMax?: number | null;
+  desiredRatio?: number | null;
+  shipID?: number | null;
   shieldRatio: number | null;
   armorRatio: number | null;
   hullRatio: number | null;
@@ -294,8 +310,14 @@ const CSS = `
 .ship-hud-root img, .ship-hud-root canvas { display: block; }
 .ship-hud-root .add { mix-blend-mode: plus-lighter; }
 .ship-hud-root .shadow { filter: drop-shadow(0 1px 0 ${SHADOW}); }
-.ship-hud-root .btn { pointer-events: auto; }
-.ship-hud-root .module-icon.lit, .ship-hud-root .btn:hover > .module-icon { filter: brightness(1.3); }
+.ship-hud-root .legacy-hit { pointer-events: auto; cursor: pointer; }
+.ship-hud-root .module-slot { clip-path: circle(44%); cursor: pointer; }
+.ship-hud-root .module-slot :not([data-name="overloadBtn"]) { pointer-events: none; }
+.ship-hud-root .module-slot.drag-only { display: none; }
+.ship-hud-root .dragging .module-slot.drag-only { display: block; }
+.ship-hud-root .dragging .module-slot:hover { filter: brightness(1.7); }
+.ship-hud-root .slot-sweep.reloading { filter: drop-shadow(0 0 3px white); }
+.ship-hud-root .module-icon.lit, .ship-hud-root .legacy-hit:hover > .module-icon { filter: brightness(1.3); }
 .ship-hud-root .slot-readout { color: #fff; text-align: center; font: bold 10px/12px 'EVE Sans Neue','Segoe UI',sans-serif;
   pointer-events: none; z-index: 2; border-radius: 3px; background: rgba(0,0,0,.88); }
 .ship-hud-root .slot-readout.bank-size { background: #823431; }
@@ -329,8 +351,7 @@ interface Morph { shown: number; from: number; to: number; start: number; }
 
 // ── the HUD ─────────────────────────────────────────────────────────────────────────────────────────────
 
-export class ShipHud {
-  readonly root = document.createElement("div");
+export class ShipHud extends LegacyHudControls {
   readonly groupAll = new WeaponGroupButton(0, 9);
   onStop: () => void = () => {};
   onFullSpeed: () => void = () => {};
@@ -376,10 +397,11 @@ export class ShipHud {
   private readonly onPointer = (e: PointerEvent): void => this.light(e.clientX, e.clientY);
 
   constructor(options: ShipHudOptions = {}) {
+    super();
     if (!document.getElementById(STYLE_ID)) {
       const style = document.createElement("style");
       style.id = STYLE_ID;
-      style.textContent = CSS;
+      style.textContent = CSS + LEGACY_CONTROL_STYLE;
       document.head.appendChild(style);
     }
     const root = this.root;
@@ -467,19 +489,24 @@ export class ShipHud {
 
     // overlayContainer (on top): StopButton (minus) and MaxSpeedButton (plus), 12x12
     const stop = sprite(root, TEX.minus, OVERLAY.left + 75, OVERLAY.top + 155, 12, 12, "StopButton");
-    stop.className = "btn";
+    stop.className = "legacy-hit";
     stop.title = "Stop the ship";
     stop.addEventListener("click", (e) => { e.stopPropagation(); this.onStop(); });
     const max = sprite(root, TEX.plus, OVERLAY.left + 168, OVERLAY.top + 155, 12, 12, "MaxSpeedButton");
-    max.className = "btn";
+    max.className = "legacy-hit";
     max.title = "Set full speed";
     max.addEventListener("click", (e) => { e.stopPropagation(); this.onFullSpeed(); });
 
-    this.buildSlots(options.slots ?? { hi: 8, med: 8, low: 8 });
+    this.buildControls(pick, hp, cap);
+    if (options.slots) {
+      const { hi, med, low } = options.slots;
+      this.buildSlots({ high: hi, mid: med, low });
+    }
     this.setSpeed(0, null);
   }
 
   dispose(): void {
+    this.disposeControls();
     this.cancelAlerts();
     removeEventListener("pointermove", this.onPointer);
     this.root.remove();
@@ -516,6 +543,7 @@ export class ShipHud {
 
   /** Called every frame; work is done only where something changed. */
   update(s: ShipHudState): void {
+    this.updateControls(s);
     const now = performance.now();
     if (this.speedControl.hidden !== !!s.controllingStructure) this.speedControl.hidden = !!s.controllingStructure;
     if (!s.controllingStructure) this.setSpeed(s.speed, s.maxSpeed, s.warping === true);
@@ -711,25 +739,35 @@ export class ShipHud {
   private glows = new Map<number, HTMLElement>();
   private sweeps = new Map<number, HTMLElement>();
 
-  /**
-   * The ship's fitted modules into the rack (slotsContainer.FitSlot): each in its slot, a 48 px ModuleButton at
-   * (64 - 48) / 2, the type's icon filling it, and while the module is active the slot glow (InitGlow: slotGlow.png,
-   * padding 2, GLOWCOLOR (0.24, 0.67, 0.16, 0.75), blinking at 0.75 over a second). Empty slots are not drawn, as with
-   * the client's default. A click is the module's (onModule).
-   */
+  private slotCounts: RackCounts = { high: 0, mid: 0, low: 0 };
+  private slotOrder = DEFAULT_SLOT_ORDER;
+
+  setSlotCounts(counts: RackCounts): void { this.slotCounts = counts; }
+  setSlotOrder(order: readonly number[]): void { this.slotOrder = order; }
+
+  refuseIfUnavailable(itemID: number): boolean {
+    const module = this.overloadButtons.get(itemID)?.module;
+    const now = Date.now();
+    const busy = [module?.windingDown, module?.reload].some(w => w && now >= w.startedAtMs && now < w.startedAtMs + w.durationMs);
+    if (busy) this.slotElement(itemID)?.animate([{ filter: "brightness(2.3) sepia(1) saturate(6)" }, { filter: "none" }], { duration: 270 });
+    return busy;
+  }
+
   /**
    * slotsContainer.ToggleRackOverload (CmdOverloadHigh/Medium/LowPowerRack: Ctrl+3 / 2 / 1): the rack's overload
    * button clicked, where it has an activation; false where it has none (the client's "Disabled" notice).
    */
   toggleRackOverload(rack: "Hi" | "Med" | "Lo"): boolean {
     const b = this.rackButtons.get(rack);
-    if (!b || b.activationID === null || !this.overload) return false;
+    if (!b || b.activationID === null || !this.overload || hudSettingNow("lockOverload") || this.overloadAllowed() === false) return false;
     this.overload.rack(b.activationID, !b.active);
     return true;
   }
 
   setModules(modules: readonly HudModule[], onModule: (m: HudModule) => void, overload?: HudOverload): void {
-    const sig = modules.map((m) => `${m.family}${m.index}:${m.itemID}:${m.online}:${m.groupSize ?? 1}`).join("|");
+    const { high, mid, low } = this.slotCounts;
+    const layout = [high, mid, low, ...this.slotOrder, hudSettingNow("showPassiveModules"), hudSettingNow("showEmptySlots"), hudSettingNow("lockModules")];
+    const sig = layout.join(",") + "|" + modules.map((m) => `${m.family}${m.index}:${m.itemID}:${m.online}:${!!m.passive}:${m.groupSize ?? 1}`).join("|");
     if (sig !== this.modulesSig) {
       this.modulesSig = sig;
       if (this.slotsBox?.matches(":hover")) this.onModuleHover?.(null);
@@ -740,7 +778,7 @@ export class ShipHud {
       this.overloadButtons.clear();
       this.rackButtons.clear();
       this.damageStates.clear();
-      this.buildSlots({ hi: 0, med: 0, low: 0 }, modules, onModule);
+      this.buildSlots(this.slotCounts, modules, onModule);
     }
     this.overload = overload ?? null;
     this.checkOverload(modules);
@@ -753,15 +791,22 @@ export class ShipHud {
         if (slot.qty.textContent !== count) slot.qty.textContent = count;
         slot.qty.style.display = count ? "" : "none";
       }
+      const now = Date.now();
+      const window = m.windingDown;
+      const remaining = window && window.durationMs > 0 ? (now - window.startedAtMs) / window.durationMs : -1;
+      const winding = remaining >= 0 && remaining < 1;
       const g = this.glows.get(m.itemID);
       if (g) {
-        g.style.display = m.active || m.repair ? "" : "none";
-        g.classList.toggle("winding-down", !!m.windingDown);
+        g.style.display = m.active || m.repair || winding ? "" : "none";
+        g.classList.toggle("winding-down", winding);
       }
       // The cycle, as the client's ramps sweep round a running module (ShipModuleButtonRamps): a share of the ring.
       const sw = this.sweeps.get(m.itemID);
       if (sw) {
-        const p = m.active && typeof m.cycle === "number" ? Math.max(0, Math.min(1, m.cycle)) : null;
+        const reload = m.reload && m.reload.durationMs > 0 ? (now - m.reload.startedAtMs) / m.reload.durationMs : -1;
+        const reloading = reload >= 0 && reload < 1;
+        sw.classList.toggle("reloading", reloading);
+        const p = reloading ? reload : winding ? remaining : m.active && typeof m.cycle === "number" ? Math.max(0, Math.min(1, m.cycle)) : null;
         sw.style.display = p === null ? "none" : "";
         if (p !== null) sw.style.setProperty("--p", `${(p * 360).toFixed(1)}deg`);
       }
@@ -794,21 +839,21 @@ export class ShipHud {
       if (b.pending && (!!m.overloaded === b.pending.on || now > b.pending.until)) b.pending = null;
       b.img.classList.toggle("ol-pending-on", b.pending?.on === true);
       b.img.classList.toggle("ol-pending-off", b.pending?.on === false);
-      const state = m.overloadable ? (m.online ? (m.overloaded ? "On" : "Off") : "Disabled") : "Disabled";
+      const state = m.overloadable && !hudSettingNow("lockOverload") && this.overloadAllowed() !== false ? (m.online ? (m.overloaded ? "On" : "Off") : "Disabled") : "Disabled";
       const key = `${state}:${m.overloadable ? 5 : 6}`;
       if (key === b.state) continue;
       b.state = key;
       b.img.src = TEX.slotOverload(state as "On" | "Off" | "Disabled");
       b.img.style.top = `${m.overloadable ? 5 : 6}px`;
-      b.img.style.pointerEvents = state === "Disabled" ? "none" : "";
+      b.img.style.pointerEvents = state === "Disabled" ? "none" : "auto";
       b.img.title = state === "On" ? "Turn off overload" : state === "Off" ? "Turn on overload" : "";
     }
     for (const [key, family] of [["Hi", "high"], ["Med", "mid"], ["Lo", "low"]] as const) {
       const b = this.rackButtons.get(key);
       if (!b) continue;
       const rack = modules.filter((m) => m.family === family).sort((x, y) => x.index - y.index);
-      b.activationID = rack[0]?.itemID ?? null;
-      const withOverload = rack.filter((m) => m.overloadable);
+      const withOverload = rack.filter((m) => m.overloadable && m.online);
+      b.activationID = withOverload[0]?.itemID ?? null;
       const active = withOverload.length > 0 && withOverload.every((m) => m.overloaded);
       if (active === b.active) continue;
       b.active = active;
@@ -870,40 +915,68 @@ export class ShipHud {
     d.ramps.style.display = "";
   }
 
-  private buildSlots(counts: { hi: number; med: number; low: number }, modules: readonly HudModule[] = [], onModule?: (m: HudModule) => void): void {
+  private bindReorder(box: HTMLElement, slot: HTMLElement, flag: number, module: HudModule | null): void {
+    const kind = "application/x-companion-hud-slot";
+    slot.draggable = !!module && !hudSettingNow("lockModules");
+    slot.addEventListener("dragstart", e => {
+      if (!module || !this.onDropSlot || hudSettingNow("lockModules") || !e.dataTransfer) {
+        e.preventDefault();
+        return;
+      }
+      hideLabelShortcutTooltip();
+      e.dataTransfer.setData(kind, String(flag));
+      e.dataTransfer.effectAllowed = "move";
+      box.classList.add("dragging");
+    });
+    slot.addEventListener("dragend", () => box.classList.remove("dragging"));
+    slot.addEventListener("dragover", e => {
+      if (e.dataTransfer?.types.includes(kind) && !hudSettingNow("lockModules")) e.preventDefault();
+    });
+    slot.addEventListener("drop", e => {
+      box.classList.remove("dragging");
+      const from = Number(e.dataTransfer?.getData(kind));
+      if (flag === from || !DEFAULT_SLOT_ORDER.includes(from) || hudSettingNow("lockModules")) return;
+      e.preventDefault();
+      e.stopPropagation();
+      this.onDropSlot?.(flag, from, e.ctrlKey);
+    });
+  }
+
+  private buildSlots(counts: RackCounts, modules: readonly HudModule[] = [], onModule?: (m: HudModule) => void): void {
     const box = div(this.root, SLOTS_CONTAINER_LEFT - 8, mid(SHIP_UI_HEIGHT, SLOTS_CONTAINER_HEIGHT) + SLOTS_CONTAINER_TOP,
       SLOTS_CONTAINER_WIDTH, SLOTS_CONTAINER_HEIGHT, "slotsContainer");
     this.slotsBox = box;
     box.append(this.groupAll.el);
-    const fitted = new Map(modules.map((m) => [`${["high", "mid", "low"].indexOf(m.family)}:${m.index}`, m]));
+    const fitted = legacySlots(modules, counts, this.slotOrder, hudSettingNow("showPassiveModules"), !onModule || hudSettingNow("showEmptySlots"));
     // InitSlots: xstep = int(ICONSIZE * 1.6), ystep = int(ICONSIZE * 1.4), grid [[1, 0], [1.5, 1], [1, 2]]
     const ICONSIZE = 32;
     const xstep = Math.trunc(ICONSIZE * 1.6), ystep = Math.trunc(ICONSIZE * 1.4);
     const grid = [[1.0, 0.0], [1.5, 1.0], [1.0, 2.0]] as const;
-    const shown = [counts.hi, counts.med, counts.low].map((n) => Math.max(0, Math.min(8, Math.trunc(n))));
     const keys = ["F", "Alt-F", "Ctrl-F"];
     const hints = ["Empty high power slot", "Empty medium power slot", "Empty low power slot"];
     // Later children are drawn on top in the DOM; in the client the overload buttons come after the slots, so under them.
-    for (const [i, key] of ["Hi", "Med", "Lo"].entries()) {
+    for (const [i, key] of (["Hi", "Med", "Lo"] as const).entries()) {
       const [x, y] = ([[13, 52], [20, 66], [13, 80]] as const)[i]!;
       const b = sprite(box, TEX.overloadBtn(key), x, y, 20, 20, `overloadBtn${key}`);
-      b.className = "btn";
+      b.className = "legacy-hit";
       b.title = "Overload rack";
       const rack = { img: b, activationID: null as number | null, active: false };
       this.rackButtons.set(key, rack);
       b.addEventListener("click", (e) => {
         e.stopPropagation();
-        if (rack.activationID !== null) this.overload?.rack(rack.activationID, !rack.active);
+        if (!this.toggleRackOverload(key)) this.onRackDisabled();
       });
     }
     for (let r = 0; r < 3; r++) {
       const [x, y] = grid[r]!;
       for (let i = 0; i < 8; i++) {
-        const module = fitted.get(`${r}:${i}`) ?? null;
-        if (i >= shown[r]! && !module) continue;
+        const { module, visible, available, flag, family } = fitted[r * 8 + i]!;
+        if (!visible && (!available || module)) continue;
         const slot = div(box, Math.trunc((x + i) * xstep - 40), Math.trunc(ystep * y), 64, 64, `inFlight${["High", "Medium", "Low"][r]}Slot${i + 1}`);
-        slot.className = "btn";
-        slot.title = hints[r]!;
+        slot.className = visible ? "legacy-hit module-slot" : "legacy-hit module-slot drag-only";
+        slot.dataset.flag = String(flag);
+        slot.title = hints[["high", "mid", "low"].indexOf(family)]!;
+        this.bindReorder(box, slot, flag, module);
         sprite(slot, TEX.slotMain, 0, 0, 64, 64, "mainshape");
         const ol = sprite(slot, TEX.slotOverload("Disabled"), 16, 6, 32, 16, "overloadBtn");
         const hint = document.createElement("div");
@@ -914,8 +987,11 @@ export class ShipHud {
         place(hint, 0, 30, 64);
         slot.appendChild(hint);
         if (module) {
-          slot.title = module.name ?? "";
+          slot.removeAttribute("title");
+          slot.setAttribute("aria-label", module.name ?? hint.textContent);
+          hint.hidden = true;
           const button = document.createElement("img");
+          button.draggable = false;
           button.src = module.icon;
           button.alt = "";
           place(button, 8, 8, 48, 48);
@@ -946,7 +1022,13 @@ export class ShipHud {
           }
           // its overload button (ToggleOverload), above the slot's own click
           const entry = { img: ol, module, state: "", pending: null as { on: boolean; until: number } | null };
-          slot.addEventListener("click", () => onModule?.(entry.module));
+          this.moduleTip(slot, () => entry.module);
+          slot.addEventListener("click", e => {
+            e.stopPropagation();
+            const m = entry.module;
+            if (e.shiftKey && m.overloadable) { ol.click(); return; }
+            if (!m.passive && !this.refuseIfUnavailable(m.itemID)) onModule?.(m);
+          });
           slot.addEventListener("mouseenter", () => this.onModuleHover?.(entry.module));
           slot.addEventListener("mouseleave", () => this.onModuleHover?.(null));
           slot.addEventListener("contextmenu", (e) => {
@@ -959,7 +1041,10 @@ export class ShipHud {
           ol.addEventListener("click", (e) => {
             e.stopPropagation();
             const m = entry.module;
-            if (!m.overloadable || !m.online) return;
+            if (!m.overloadable || !m.online || hudSettingNow("lockOverload") || this.overloadAllowed() === false) {
+              this.onRackDisabled();
+              return;
+            }
             entry.pending = { on: !m.overloaded, until: performance.now() + 10_000 };
             this.overload?.module(m, !m.overloaded);
           });
@@ -983,7 +1068,7 @@ export class ShipHud {
           this.damageStates.set(module.itemID, { img: damage, damage: 0, ramps, turns, repair: null });
           continue;
         }
-        const icon = sprite(slot, TEX.emptySlotIcon[r]!, mid(64, 24), 13, 24, 24, "emptySlotIcon");
+        const icon = sprite(slot, TEX.emptySlotIcon[["high", "mid", "low"].indexOf(family)]!, mid(64, 24), 13, 24, 24, "emptySlotIcon");
         icon.style.opacity = "0.25";
       }
     }

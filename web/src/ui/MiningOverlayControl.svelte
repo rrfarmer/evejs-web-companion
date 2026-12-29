@@ -3,7 +3,7 @@
   import type { ClientStore } from "../store/clientStore.ts";
   import { INTEGRATED_MINING_SCANNER, MINING_SCANNER_UPGRADE, miningScanInWarp } from "../bridge/miningScanResults.ts";
   import type { FlightMiningSurvey } from "../play/miningSurveyWave.ts";
-  import { hudSettingNow } from "../store/hudSettings.ts";
+  import { hudSetting, hudSettingNow } from "../store/hudSettings.ts";
   import { plainText } from "../bridge/clientWords.ts";
   import { ContextMenu } from "../play/contextMenu.ts";
   import { onDestroy } from "svelte";
@@ -70,7 +70,7 @@
     const set = (next: boolean) => {
       if (next) {
         if (wave) return;
-        wave = node.animate([{ opacity: 0, easing: "cubic-bezier(0.3333, 0, 0.6667, 1)" }, { opacity: 0.2, easing: "cubic-bezier(0.3333, 0, 0.6667, 1)" }, { opacity: 0 }], { duration: 1600, iterations: Infinity });
+        wave = node.animate([{ opacity: 0, easing: "cubic-bezier(0.3333, 0, 0.6667, 1)" }, { opacity: newHud ? 0.2 : 0.9, easing: "cubic-bezier(0.3333, 0, 0.6667, 1)" }, { opacity: 0 }], { duration: 1600, iterations: Infinity });
       } else if (wave) {
         const from = Number(getComputedStyle(node).opacity);
         wave.cancel();
@@ -86,7 +86,8 @@
     ($fitting.shipAttributes?.[INTEGRATED_MINING_SCANNER] ?? 0) > 0);
   const detailed = $derived(($fitting.shipAttributes?.[MINING_SCANNER_UPGRADE] ?? 0) > 0);
   const active = $derived($mining.surveyAtMs !== null);
-  let menu = $state(false);
+  const compass = hudSetting("showSensorOverlay");
+  const hudTop = hudSetting("shipuialigntop");
   // The new HUD (hud/client/utility_buttons/mining_scanner_button.py): a 32 px utility button in the utility column at
   // band (25, 122), its glyph by the scanner upgrade tier; the classic HUD keeps its labelled control.
   const newHud = hudSettingNow("shipHudNew_preview");
@@ -98,7 +99,6 @@
   function run() {
     // UtilityButton.OnClick: SOUND_BUTTON_CLICK
     void playUiEvent("ui_button_soft4_play");
-    menu = false;
     void survey.scan().catch(() => {});
   }
 
@@ -119,10 +119,12 @@
   }
 </script>
 
-{#if supported && newHud}
-  <div class="new-hud-mining" class:busy={$busy} role="group" aria-label="Mining overlay controls">
-    <button type="button" class="util" onclick={run} oncontextmenu={(e) => { tipOff(); showOptions(e); }}
-      onmouseenter={tipOn} onmouseleave={tipOff} disabled={miningScanInWarp($space.snapshot)}>
+{#if supported}
+  <div class={newHud ? "new-hud-mining" : "flight-mining-control"} class:busy={$busy} class:active class:compass={$compass}
+    class:hud-top={$hudTop} role="group" aria-label="Mining overlay controls">
+    <button type="button" class="util mining-overlay-scan" onclick={run} oncontextmenu={(e) => { tipOff(); showOptions(e); }}
+      aria-label={detailed ? "Detailed mining scan" : "Basic mining scan"} aria-pressed={active} aria-busy={$busy}
+      onmouseenter={tipOn} onmouseleave={tipOff} disabled={(!newHud && $busy) || miningScanInWarp($space.snapshot)}>
       <span class="pulse" use:scanPulse={$busy}></span><img src={glyph} alt="" width="16" height="16" />
     </button>
     {#if tip}
@@ -142,36 +144,24 @@
       </div>
     {/if}
   </div>
-{:else if supported}
-  <div class="flight-mining-control" class:active aria-label="Mining overlay controls" role="group">
-    <button type="button" class="mining-overlay-scan" onclick={run} oncontextmenu={showOptions}
-      title={detailed ? "Detailed mining scan" : "Basic mining scan"} disabled={$busy || miningScanInWarp($space.snapshot)}>
-      {$busy ? "Scanning…" : "Mining Scan"}
-    </button>
-    <button type="button" aria-label="Mining scan options" aria-expanded={menu}
-      onclick={showOptions}
-      oncontextmenu={showOptions}>⋯</button>
-  </div>
 {/if}
 
 <style>
   .flight-mining-control {
-    position: absolute; left: max(56px, calc(50% - 137px)); bottom: 157px; z-index: 4;
-    display: flex; background: #141d24ee; border: 1px solid #54636a; border-radius: 4px;
+    position: absolute; left: calc(50% + 76px); bottom: 82px; z-index: 4;
+    width: 36px; height: 36px;
   }
-  .flight-mining-control.active { border-color: #81c6ac; }
-  button {
-    border: 0; padding: 5px 8px; background: transparent; color: #e6f1f2;
-    font: inherit; font-size: 12px; white-space: nowrap; cursor: pointer;
+  .flight-mining-control.compass { margin-left: 16px; }
+  .flight-mining-control.hud-top, .new-hud-mining.hud-top { bottom: auto; top: 82px; }
+  .flight-mining-control .util {
+    position: relative; display: grid; place-items: center; padding: 0; width: 36px; height: 36px;
+    border: 0; border-radius: 50%; pointer-events: auto; cursor: pointer;
+    background: transparent url("/client-res/ui/texture/classes/shipui/utilbtnbaseandshadow.png") center / contain no-repeat;
   }
-  button:disabled { opacity: .56; cursor: default; }
-  button:hover:not(:disabled) { background: #ffffff17; }
-  .flight-mining-actions {
-    position: absolute; bottom: calc(100% + 4px); left: 0; display: grid;
-    border: 1px solid #58666e; background: #111920f5; padding: 2px;
-  }
-  .flight-mining-actions button { text-align: left; }
-  .flight-mining-actions .sep { height: 1px; margin: 2px 4px; background: #ffffff22; }
+  .flight-mining-control .util img { width: 24px; height: 24px; }
+  .flight-mining-control.active .util { box-shadow: inset 0 0 9px #6ecde799; }
+  .flight-mining-control .util:hover:enabled { filter: brightness(1.5); }
+  .flight-mining-control .util:disabled { opacity: .6; cursor: default; }
   .mining-tip { position: fixed; z-index: 100000; pointer-events: none; padding: 16px; font: 14px var(--font); color: rgba(255, 255, 255, 0.75); }
   .mt-frame { position: absolute; inset: 0; opacity: 0.75; border-style: solid; border-width: 0; border-image-source: url(/client-res/ui/texture/classes/framewithpointer/background_04.png); border-image-slice: 19 fill; border-image-width: 19px; border-image-outset: 15px; }
   /* LoadGeneric2ColumnTemplate: cells 8 apart, EveLabelMedium / TextBody lines 18 high (the live client, gridcheck g232:
@@ -199,6 +189,5 @@
   .new-hud-mining .util:active:not(:disabled) img { opacity: 1; }
   .new-hud-mining .util img { opacity: .5; mix-blend-mode: plus-lighter; }
   .new-hud-mining .util:hover img { opacity: 1; }
-  .new-hud-mining .pulse { position: absolute; inset: 0; border-radius: 50%; background: url("/client-res/ui/texture/classes/shipui/utilbtnglow.png") center / 32px 32px; opacity: 0; mix-blend-mode: plus-lighter; }
-  .new-hud-mining .flight-mining-actions { bottom: calc(100% + 4px); left: 0; }
+  .new-hud-mining .pulse, .flight-mining-control .pulse { position: absolute; inset: 0; border-radius: 50%; background: url("/client-res/ui/texture/classes/shipui/utilbtnglow.png") center / 32px 32px; opacity: 0; mix-blend-mode: plus-lighter; }
 </style>

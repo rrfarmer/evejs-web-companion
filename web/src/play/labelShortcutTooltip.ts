@@ -119,7 +119,7 @@ export interface TooltipValue {
   readonly value: string;
 }
 
-export function showLabelShortcutTooltip(anchor: HTMLElement, label: string, shortcut: string, lines: readonly (string | { text: string; color: string } | TooltipValue)[] = [], pointer: "top" | "left" = "top", plain: boolean | "wrap" = false): void {
+export function showLabelShortcutTooltip(anchor: HTMLElement, label: string, shortcut: string, lines: readonly (string | { text: string; color: string } | TooltipValue)[] = [], pointer: "top" | "left" | "bottom" = "top", plain: boolean | "wrap" = false): void {
   if (!tip) {
     tip = document.createElement("div");
     tip.className = "label-shortcut-tooltip";
@@ -199,7 +199,7 @@ export function showLabelShortcutTooltip(anchor: HTMLElement, label: string, sho
   // PointerPanel.ShowPanel: from nothing to full over 0.05 s (ANIM_SMOOTH)
   tip.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 50, easing: "cubic-bezier(0.3333, 0, 0.6667, 1)" });
   // POINT_TOP_2: the panel below its anchor; POINT_LEFT_2: to its right
-  placeTip(tip, anchor, pointer === "top" ? POINT.TOP_2 : POINT.LEFT_2);
+  placeTip(tip, anchor, pointer === "top" ? POINT.TOP_2 : pointer === "bottom" ? POINT.BOTTOM_2 : POINT.LEFT_2);
 }
 
 /** What ButtonSkillsTooltipPanel shows of the skill in training. */

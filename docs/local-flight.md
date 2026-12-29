@@ -26,10 +26,21 @@ Open the [built flight page](http://127.0.0.1:26500/fly) or [Vite flight page](h
 
 1. Run `.\ThreeJS.cmd up` and `.\ThreeJS.cmd doctor`. A cold world can take a minute or more to load its static data.
 2. Sign in as `local-pilot`. Check that the station shows **Local Pilot** under **Guests** and the current ship under **Hangars**. A fresh world starts with an Ibis. Open **Inventory** and check the ship and item hangars.
-3. Choose **Undock**. Wait for the overview to populate and the grid counter to advance. Right-click **Amarr VIII – Emperor Family Academy** in the overview and choose **Dock**. The ship may need to approach the station first.
+3. Choose **Undock**. Wait for the overview to populate and the ship and legacy gauges to appear. Right-click **Amarr VIII – Emperor Family Academy** in the overview and choose **Dock**. The ship may need to approach the station first.
 4. Verify that the hangar returns. The test changes the saved pilot's location. If you close the page in space, sign in again and use the same Dock command.
 
 The browser's Network tab should show only 127.0.0.1, including the image service. The bridge reads the world's clock on the same game connection as the pilot's other messages. A missing overview or a dropped connection during undock warrants checking the bridge and world logs together.
+
+## Legacy flight controls
+
+New browser profiles start with the classic round ship HUD. A saved preview choice is preserved. To leave the preview, choose **New Ship HUD (preview)** in its options and confirm the page reload while it is safe to reconnect.
+
+* Click the bottom speed arc to set a fraction of maximum speed. The ends have stop and full-speed buttons. The center capacitor opens the ship menu on right-click.
+* Use the utility cluster to the left for cargo, camera modes, the tactical overlay, autopilot and scanners. Right-click cargo to change the tracked hold. Right-click the orbit camera to change automatic tracking.
+* Press the scanner and drag toward an action, or click it and choose an icon. The top action is Moon Probe and Analysis, the right is directional scan, the bottom is the system map and the left is probe scan.
+* Use the small menu at the lower right of the gauges to show hit points, zoom buttons, empty slots or the sensor compass. **Ctrl+O** toggles site brackets. Click the compass ring to filter site categories.
+* Drag a fitted module to another slot to move its shortcut. **Shift-click** an overloadable module to toggle heat. Module and overload locks are separate settings.
+* When operating an Astrahus, the release arrow replaces the speed arc. Structure weapons use the same shortcuts as the ship rack. Ship navigation is unavailable from that seat. Selected deployed fighters keep their own orders.
 
 ## Check a portrait
 

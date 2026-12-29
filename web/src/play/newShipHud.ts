@@ -7,7 +7,7 @@
 // counter-clockwise from +x on screen (the ring code's own convention: a point is (r cos a, -r sin a)).
 // Draw order: the canvas paints bottom to top in the client's order (carbonui draws its first child on top).
 
-import type { HudModule, HudOverload, ShipHudState } from "./shipHud.ts";
+import type { HudHold, HudModule, HudOverload, ShipHudState } from "./shipHud.ts";
 import { WeaponGroupButton } from "./weaponGroupButton.ts";
 import { fmtDist } from "../space/overview.ts";
 import { playUiEvent } from "./uiAudio.ts";
@@ -268,13 +268,7 @@ const TOOLTIP_COOLDOWN = 500;
 const TOOLTIP_MARGIN = 16;
 const TOOLTIP_GAP = 9;
 
-/** A ship hold the cargo indicator can track (the bays' keys: cargo, ore, drone ...). */
-export interface HudHold {
-  readonly key: string;
-  readonly label: string;
-  readonly used: number | null;
-  readonly capacity: number | null;
-}
+export type { HudHold } from "./shipHud.ts";
 
 /**
  * The HUD buttons' commands as their tooltips name them (the command callback's nameLabelPath and descriptionLabelPath,
@@ -306,16 +300,7 @@ const HOLD_GLYPH: Readonly<Record<string, string>> = {
 };
 const holdGlyph = (key: string): string => res(HOLD_GLYPH[key] ?? HOLD_GLYPH.cargo!);
 
-/** Extra readings the new HUD shows beyond the classic's state: each pool's max HP, for the ring's segment spans. */
-export interface NewShipHudState extends ShipHudState {
-  shieldMax?: number | null;
-  armorMax?: number | null;
-  hullMax?: number | null;
-  /** The ship's wanted speed fraction (activeShipController.GetDesiredSpeedPortion), when it is known. */
-  desiredRatio?: number | null;
-  /** The active ship's itemID (HudLayer.OnShipChanged). */
-  shipID?: number | null;
-}
+export type NewShipHudState = ShipHudState;
 
 export class NewShipHud {
   readonly root = document.createElement("div");

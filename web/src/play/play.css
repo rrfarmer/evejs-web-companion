@@ -406,6 +406,7 @@ button { font: inherit; color: inherit; }
    every button made the 24 / 32 / 16 px ones 33 tall */
 .new-hud-root :is(button, input) { min-height: 0; }
 .new-hud-speed-edit::selection { background: rgba(255, 255, 255, 0.35); color: #fff; }
+.new-hud-top .ship-mode { bottom: auto; top: 252px; }
 .new-hud-on.new-hud-top .ship-mode { bottom: auto; top: 300px; }
 .tactical-modes:not([hidden]) {
   display: flex; gap: 2px; position: absolute; left: 695px; bottom: calc(100% + 3px);
@@ -413,10 +414,6 @@ button { font: inherit; color: inherit; }
 }
 .new-hud-root .tactical-modes { left: 356px; }
 .new-hud-top .tactical-modes { top: calc(100% + 3px); bottom: auto; }
-.ship-hud-root .flight-camera-button {
-  position: absolute; left: 425px; bottom: 17px; padding: 0; pointer-events: auto; display: grid; place-items: center;
-  width: 32px; height: 32px; min-height: 0; border-radius: 50%; background: #0d1823bc; border: 1px solid #a8c2cd6b;
-}
 .flight-camera-button[data-auto-tracking="true"]::after {
   content: ""; width: 6px; height: 6px; border-radius: 50%; position: absolute; right: -1px; top: -1px; background: #66dfec;
 }
@@ -433,6 +430,28 @@ button { font: inherit; color: inherit; }
 .tactical-modes img { width: 21px; height: 21px; }
 .tactical-modes button:disabled { opacity: 0.76; cursor: default; }
 .tactical-modes button[aria-pressed="true"] { opacity: 1; color: #efffff; background: #205264; border-bottom: 2px solid #65d7ee; }
+/* The legacy stance column sits between the gauges and the rack. */
+.ship-hud-root .tactical-modes:not([hidden]) {
+  left: 666px; top: 41px; bottom: auto; flex-direction: column; gap: 4px; padding: 0;
+  width: 46px; height: 120px; background: transparent;
+}
+.ship-hud-root.with-compass .tactical-modes { translate: 16px 0; }
+.ship-hud-root .tactical-modes button {
+  position: relative; display: grid; place-items: center;
+  width: 36px; height: 36px; padding: 0; border: 0; border-radius: 50%;
+  background: transparent url("/client-res/ui/texture/classes/shipui/utilbtnbaseandshadow.png") center / contain no-repeat;
+}
+.ship-hud-root .tactical-modes button:nth-child(2) { margin-left: 10px; }
+.ship-hud-root .tactical-modes button img { width: 26px; height: 26px; }
+.ship-hud-root .tactical-modes button span { display: none; }
+.ship-hud-root .tactical-modes button:disabled:not([aria-pressed="true"]) span {
+  display: block; position: absolute; bottom: 0; padding: 1px 2px; background: #060a0ccd; color: #fff;
+  font: 10px/11px var(--font); white-space: nowrap;
+}
+.ship-hud-root .tactical-modes button[aria-pressed="true"] { box-shadow: inset 0 0 10px #6ecde788; outline: 1px solid #62cbe8; }
+.ship-hud-root .tactical-modes button:enabled:is(:hover,:focus-visible) { filter: brightness(1.5); }
+.ship-hud-root:has(.tactical-modes:not([hidden])) [data-name="slotsContainer"],
+.fly-space:has(~ .flight-mining-control) .ship-hud-root [data-name="slotsContainer"] { margin-left: 32px; }
 .tactical-modes button:enabled:is(:hover, :focus-visible) { background: #304a58; border-color: #accedd; }
 .ship-hud-vignette { position: absolute; inset: 0; z-index: 6; pointer-events: none; opacity: 0; }
 .ship-hud-vignette::before, .ship-hud-vignette::after { content: ""; position: absolute; left: 50%; width: min(1024px, 100%); height: 256px;
