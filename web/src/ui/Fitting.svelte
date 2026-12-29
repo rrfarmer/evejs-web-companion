@@ -90,6 +90,7 @@
   import { createSkillPlanButton } from "./skillPlanTemplate.ts";
   import { openShipHold } from "./shipHold.ts";
   import { GROUPABLE_GROUP_IDS } from "../bridge/fitModule.ts";
+  import { weaponTray } from "../play/weaponTray.ts";
   import { BAY_FLAGS } from "../bridge/inventoryWrites.ts";
   import { COMPARE_CATEGORIES } from "../bridge/dogmaAttributeGroups.ts";
   import { getShipTreeCatalogue, type TypeMetaFacts } from "../app/api.ts";
@@ -3137,18 +3138,8 @@
   const groupAll = $derived.by(() => {
     if (!retail || simulation) return null;
     const banks = $spaceState.snapshot?.ship?.weaponBanks ?? {};
-    const masterOf = (id: number): number | null => { for (const [master, slaves] of Object.entries(banks)) if (slaves.includes(id)) return Number(master); return null; };
-    const weapons = shownSlots.flatMap((slot) => (slot.family === "high" && slot.module?.online && GROUPABLE_GROUP_IDS.has(slot.module.groupID ?? -1) ? [slot.module] : []));
-    const count = new Map<number, number>();
-    for (const weapon of weapons) count.set(weapon.typeID, (count.get(weapon.typeID) ?? 0) + 1);
-    if (![...count.values()].some((each) => each > 1)) return null;
-    const groups = new Map<number, number>();
-    const canGroup = weapons.some((weapon) => {
-      const of = masterOf(weapon.itemID) ?? weapon.itemID;
-      if (!groups.has(weapon.typeID)) { groups.set(weapon.typeID, of); return false; }
-      return groups.get(weapon.typeID) !== of;
-    });
-    return { canGroup };
+    const canGroup = weaponTray(banks).canGroup(shownSlots);
+    return canGroup === null ? null : { canGroup };
   });
 
   // The ghost ship icon's picture: the hull's hologram (GetHoloIconPath), and its menu.

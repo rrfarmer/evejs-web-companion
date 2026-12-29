@@ -25,6 +25,9 @@
 // Stacking: in carbonui a container's first child is drawn on top, so the DOM order here is the reverse of the
 // client's construction order.
 
+import { fmtAmt } from "../bridge/pyNumbers.ts";
+import { WeaponGroupButton } from "./weaponGroupButton.ts";
+
 const res = (path: string): string => `/client-res/${path.replace(/^res:\//i, "").toLowerCase()}`;
 
 const SHIP_UI = "res:/UI/Texture/classes/ShipUI/";
@@ -73,6 +76,8 @@ export interface HudModule {
   overloadable?: boolean | null;
   /** Its overload effect is on (the snapshot's overloadedModuleIDs). */
   overloaded?: boolean;
+  /** Number of weapons controlled by this button, including the master. */
+  groupSize?: number;
   /** Its damage over its hp, 0..1 - its bank's worst (GetModuleGroupDamage); 0 or left out: none. */
   damage?: number;
   /** Its repair under way: when it began (Date.now()) and how long it runs (the damage over the repair rate). */
@@ -288,6 +293,10 @@ const CSS = `
 .ship-hud-root .add { mix-blend-mode: plus-lighter; }
 .ship-hud-root .shadow { filter: drop-shadow(0 1px 0 ${SHADOW}); }
 .ship-hud-root .btn { pointer-events: auto; }
+.ship-hud-root .module-icon.lit, .ship-hud-root .btn:hover > .module-icon { filter: brightness(1.3); }
+.ship-hud-root .slot-readout { color: #fff; text-align: center; font: bold 10px/12px 'EVE Sans Neue','Segoe UI',sans-serif;
+  pointer-events: none; z-index: 2; border-radius: 3px; background: rgba(0,0,0,.88); }
+.ship-hud-root .slot-readout.bank-size { background: #823431; }
 .ship-hud-root .label { position: absolute; white-space: nowrap; text-align: center; font-size: 10px; line-height: 12px;
   font-family: "EVE Sans Neue Expanded", "EveSansNeue-Expanded", "Eve Sans Neue", "Barlow Semi Condensed", "Segoe UI", sans-serif;
   text-shadow: 1px 1px 0 rgba(0,0,0,0.5); }
@@ -320,8 +329,20 @@ interface Morph { shown: number; from: number; to: number; start: number; }
 
 export class ShipHud {
   readonly root = document.createElement("div");
+  readonly groupAll = new WeaponGroupButton(0, 9);
   onStop: () => void = () => {};
   onFullSpeed: () => void = () => {};
+  onModuleMenu: ((m: HudModule, x: number, y: number) => void) | null = null;
+  onModuleHover: ((m: HudModule | null) => void) | null = null;
+  onShipMenu: ((x: number, y: number) => void) | null = null;
+
+  slotElement(moduleID: number): HTMLElement | null {
+    return this.slotIcons.get(moduleID)?.icon.parentElement ?? null;
+  }
+
+  highlightModule(moduleID: number | null): void {
+    for (const [id, slot] of this.slotIcons) slot.icon.classList.toggle("lit", id === moduleID);
+  }
 
   private readonly gauges: { ctx: CanvasRenderingContext2D; tex: ImageData | null; morph: Morph | null; drawn: number }[] = [];
   private fill: HTMLImageElement | null = null;
@@ -415,6 +436,9 @@ export class ShipHud {
 
     // CapacitorContainer: the cells on a canvas (redrawn only when the proportion changes), the blink as a sprite
     const cap = div(root, CAPACITOR.left, CAPACITOR.top, 60, 60, "CapacitorContainer");
+    cap.style.pointerEvents = "auto";
+    cap.style.borderRadius = "50%";
+    cap.addEventListener("contextmenu", (e) => { e.preventDefault(); e.stopPropagation(); this.onShipMenu?.(e.clientX, e.clientY); });
     this.capCtx = canvasBox(cap, 0, 0, 60, 60);
     this.capBlinkHost = div(cap, 0, 0, 60, 60, "powerblinkHost");
     void Promise.all([loadImage(TEX.capCell), loadImage(TEX.capGlow)]).then(([cell, glow]) => {
@@ -700,9 +724,10 @@ export class ShipHud {
   }
 
   setModules(modules: readonly HudModule[], onModule: (m: HudModule) => void, overload?: HudOverload): void {
-    const sig = modules.map((m) => `${m.family}${m.index}:${m.itemID}:${m.online}`).join("|");
+    const sig = modules.map((m) => `${m.family}${m.index}:${m.itemID}:${m.online}:${m.groupSize ?? 1}`).join("|");
     if (sig !== this.modulesSig) {
       this.modulesSig = sig;
+      if (this.slotsBox?.matches(":hover")) this.onModuleHover?.(null);
       this.slotsBox?.remove();
       this.glows.clear();
       this.slotIcons.clear();
@@ -715,7 +740,14 @@ export class ShipHud {
     this.overload = overload ?? null;
     this.checkOverload(modules);
     for (const m of modules) {
-      this.slotIcons.get(m.itemID)?.classList.toggle("slot-target-blink", !!m.waitingForTarget);
+      const slot = this.slotIcons.get(m.itemID);
+      if (slot) {
+        slot.icon.classList.toggle("slot-target-blink", !!m.waitingForTarget);
+        if (slot.icon.getAttribute("src") !== m.icon) slot.icon.src = m.icon;
+        const count = m.charge && !m.charge.crystal && m.charge.quantity > 0 ? fmtAmt(m.charge.quantity) : "";
+        if (slot.qty.textContent !== count) slot.qty.textContent = count;
+        slot.qty.style.display = count ? "" : "none";
+      }
       const g = this.glows.get(m.itemID);
       if (g) {
         g.style.display = m.active || m.repair ? "" : "none";
@@ -732,7 +764,7 @@ export class ShipHud {
   }
 
   /** The slots' overload buttons and the racks' (by "Hi" / "Med" / "Lo"), with what they stand for now. */
-  private readonly slotIcons = new Map<number, HTMLImageElement>();
+  private readonly slotIcons = new Map<number, { icon: HTMLImageElement; qty: HTMLDivElement }>();
   private readonly overloadButtons = new Map<number, { img: HTMLImageElement; module: HudModule; state: string; pending: { on: boolean; until: number } | null }>();
   /** The slots' damage states (DamageStateCont), with the damage they show. */
   private readonly damageStates = new Map<number, { img: HTMLImageElement; damage: number; ramps: HTMLDivElement; turns: { mask: HTMLDivElement; tex: HTMLImageElement }[]; repair: { startedAtMs: number; durationMs: number; share: number } | null }>();
@@ -837,6 +869,7 @@ export class ShipHud {
     const box = div(this.root, SLOTS_CONTAINER_LEFT - 8, mid(SHIP_UI_HEIGHT, SLOTS_CONTAINER_HEIGHT) + SLOTS_CONTAINER_TOP,
       SLOTS_CONTAINER_WIDTH, SLOTS_CONTAINER_HEIGHT, "slotsContainer");
     this.slotsBox = box;
+    box.append(this.groupAll.el);
     const fitted = new Map(modules.map((m) => [`${["high", "mid", "low"].indexOf(m.family)}:${m.index}`, m]));
     // InitSlots: xstep = int(ICONSIZE * 1.6), ystep = int(ICONSIZE * 1.4), grid [[1, 0], [1.5, 1], [1, 2]]
     const ICONSIZE = 32;
@@ -883,7 +916,10 @@ export class ShipHud {
           place(button, 8, 8, 48, 48);
           button.style.opacity = module.online ? "1" : "0.4";
           slot.appendChild(button);
-          this.slotIcons.set(module.itemID, button);
+          button.className = "module-icon";
+          const qty = div(slot, 26, 36, 26, 12, "quantityParent");
+          qty.className = "slot-readout";
+          this.slotIcons.set(module.itemID, { icon: button, qty });
           // slotGlow.png tinted GLOWCOLOR, as a mask over the colour
           const glow = document.createElement("div");
           place(glow, 10, 10, 44, 44);
@@ -898,9 +934,21 @@ export class ShipHud {
           sweep.style.display = "none";
           slot.appendChild(sweep);
           this.sweeps.set(module.itemID, sweep);
-          slot.addEventListener("click", () => onModule?.(module));
+          if ((module.groupSize ?? 1) > 1) {
+            const badge = div(slot, 13, 36, 13, 12, "weaponGroupSize");
+            badge.textContent = String(module.groupSize);
+            badge.className = "slot-readout bank-size";
+          }
           // its overload button (ToggleOverload), above the slot's own click
           const entry = { img: ol, module, state: "", pending: null as { on: boolean; until: number } | null };
+          slot.addEventListener("click", () => onModule?.(entry.module));
+          slot.addEventListener("mouseenter", () => this.onModuleHover?.(entry.module));
+          slot.addEventListener("mouseleave", () => this.onModuleHover?.(null));
+          slot.addEventListener("contextmenu", (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            this.onModuleMenu?.(entry.module, e.clientX, e.clientY);
+          });
           this.overloadButtons.set(module.itemID, entry);
           ol.style.zIndex = "2";
           ol.addEventListener("click", (e) => {

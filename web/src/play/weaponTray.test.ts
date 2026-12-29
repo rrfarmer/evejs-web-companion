@@ -1,0 +1,56 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { ammoMenu } from "../bridge/ammoMenu.ts";
+import type { DogmaStatic } from "../bridge/dogma/location.ts";
+import type { FittingSlot } from "../store/types.ts";
+import { weaponTray } from "./weaponTray.ts";
+
+const gun = (itemID: number, typeID = 561, online = true, groupID = 74): FittingSlot => ({
+  family: "high", index: itemID - 1, module: { itemID, typeID, online, groupID, charge: null },
+});
+
+test("group-all needs a pair of matching, online high-slot weapons", () => {
+  const tray = weaponTray({});
+  for (const slots of [[], [gun(1)], [gun(1), gun(2, 562)], [gun(1), gun(2, 561, false)],
+    [gun(1, 1, true, 999), gun(2, 1, true, 999)], [gun(1), { ...gun(2), family: "mid" as const }]]) {
+    assert.equal(tray.canGroup(slots), null);
+  }
+  assert.equal(tray.canGroup([gun(1), gun(2)]), true);
+  assert.equal(tray.size(1), 1);
+});
+
+test("a linked bank exposes only its master and unlinks even when the master is fitted last", () => {
+  const tray = weaponTray({ 3: [1, 2] });
+  const slots = [gun(1), gun(2, 561, false), gun(3), gun(4, 562)];
+  assert.equal(tray.canGroup(slots), false);
+  const visible = slots.map(s => s.module!.itemID).filter(id => !tray.isMember(id));
+  assert.deepEqual(visible, [3, 4]);
+  assert.deepEqual(visible.map(tray.size), [3, 1]);
+  assert.equal(weaponTray({}).canGroup(slots), true);
+});
+
+test("group-all remains available for a split type, but each different type gets its own bank", () => {
+  const guns = [gun(1), gun(2), gun(3), gun(4)];
+  assert.equal(weaponTray({ 1: [2], 3: [4] }).canGroup(guns), true);
+  assert.equal(weaponTray({ 1: [2, 3] }).canGroup(guns), true);
+  assert.equal(weaponTray({ 1: [2], 3: [4] }).canGroup([gun(1), gun(2), gun(3, 562), gun(4, 562)]), false);
+});
+
+test("the ammunition menu needs at least one compatible charge for each gun in the bank", () => {
+  const data: DogmaStatic = {
+    effects: {}, attributes: {},
+    types: {
+      561: { attributes: [[604, 85], [128, 1]], effects: [], groupID: 74, categoryID: 7, requiredSkills: [] },
+      221: { attributes: [[128, 1]], effects: [], groupID: 85, categoryID: 8, requiredSkills: [] },
+    },
+  };
+  const choices = (bankCount: number, stacksize: number) => ammoMenu(data, {
+    moduleTypeID: 561, charge: null, usedChargeTypeID: null, reloading: false, bankCount,
+    module: { maxRange: null, falloff: null },
+    cargo: [{ itemID: 4, typeID: 221, groupID: 85, stacksize, singleton: false }],
+    usable: () => true, nameOf: () => "Plutonium Charge S",
+  }).map(e => e.kind);
+  assert.deepEqual(choices(weaponTray({}).size(1), 1), ["load"]);
+  assert.deepEqual(choices(weaponTray({ 1: [2] }).size(1), 1), []);
+  assert.deepEqual(choices(weaponTray({ 1: [2] }).size(1), 2), ["load"]);
+});

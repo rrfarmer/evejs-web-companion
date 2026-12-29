@@ -8,6 +8,7 @@
 // Draw order: the canvas paints bottom to top in the client's order (carbonui draws its first child on top).
 
 import type { HudModule, HudOverload, ShipHudState } from "./shipHud.ts";
+import { WeaponGroupButton } from "./weaponGroupButton.ts";
 import { fmtDist } from "../space/overview.ts";
 import { playUiEvent } from "./uiAudio.ts";
 import type { ModuleTooltipRow } from "./moduleTooltip.ts";
@@ -462,15 +463,7 @@ export class NewShipHud {
   onModuleMenu: ((m: HudModule, x: number, y: number) => void) | null = null;
   /** The speedometer's and the capacitor core's GetMenu: ActiveShipController.GetMenu - the active ship's CelestialMenu. */
   onShipMenu: ((x: number, y: number) => void) | null = null;
-  /** GroupAllIcon.OnClick: GroupAll (link true) where some weapon can still be grouped (CanGroupAll), else UngroupAll. */
-  onGroupAll: ((link: boolean) => void) | null = null;
-  /**
-   * trayUtilities.GroupAllButton (hud/client/moduleTray/groupAllButton.py): 16 x 16 at the tray mount's (35, 14)
-   * (WIDTH 70 - TRAY_OVERLAP 15 - GROUP_ALL_GAP 4 - 16; 22 - 8), the band's (265, 14) for a ship without stances.
-   */
-  private readonly groupAllEl = document.createElement("div");
-  private readonly groupAllIcon = document.createElement("img");
-  private groupAllState: { canGroup: boolean; readiness: number } | null = null;
+  readonly groupAll = new WeaponGroupButton(265, 14);
   private readonly tooltip = document.createElement("div");
   private tipSlot: Slot | null = null;
   private tipTimer: ReturnType<typeof setTimeout> | null = null;
@@ -518,7 +511,7 @@ export class NewShipHud {
     this.buildMedallionInputs();
     this.buildCargoIndicator();
     this.buildButtons();
-    this.buildGroupAll();
+    this.root.append(this.groupAll.el);
 
     // speedometer.py _ConstructReadout: the 75x16 pill at medallion (-135..-60, 68..84), its text right-aligned 4 px in.
     const pill = document.createElement("div");
@@ -980,51 +973,6 @@ export class NewShipHud {
     document.addEventListener("mousedown", onPickerDown, true);
     this.unsubscribe.push(() => { document.removeEventListener("mousemove", onPickerMove); document.removeEventListener("mousedown", onPickerDown, true); });
     this.root.append(b, this.holdPicker);
-  }
-
-  /**
-   * GroupAllButton / GroupAllIcon: hidden without groupable weapons (HasGroupableWeapons: two online of a type in the
-   * high slots); 73_16_252 (UI/Inflight/GroupAllWeapons) where CanGroupAll, else 73_16_251 (UngroupAllWeapons), the hint
-   * in UI/Inflight/Locked with the modules locked in place. The icon TextColor.NORMAL, HIGHLIGHT hovered (ButtonIcon).
-   */
-  private buildGroupAll(): void {
-    const el = this.groupAllEl;
-    el.dataset.groupAll = "";
-    Object.assign(el.style, { position: "absolute", left: "265px", top: "14px", width: "16px", height: "16px", display: "none", pointerEvents: "auto", cursor: "pointer" });
-    Object.assign(this.groupAllIcon.style, { width: "16px", height: "16px", display: "block", opacity: "0.75" });
-    this.groupAllIcon.draggable = false;
-    el.append(this.groupAllIcon);
-    el.addEventListener("mouseenter", () => { this.groupAllIcon.style.opacity = "0.9"; void playUiEvent("ui_button_soft1_play"); });
-    el.addEventListener("mouseleave", () => { this.groupAllIcon.style.opacity = "0.75"; });
-    el.addEventListener("click", (e) => {
-      e.stopPropagation();
-      const s = this.groupAllState;
-      // GroupAllIcon.OnClick: nothing with the modules locked in place
-      if (!s || s.readiness <= 0.999 || hudSettingNow("lockModules")) return;
-      void playUiEvent("ui_button_soft4_play");
-      void playUiEvent(s.canGroup ? "hud_group_weapons_play" : "hud_ungroup_weapons_play");
-      this.onGroupAll?.(s.canGroup);
-    });
-    this.root.append(el);
-  }
-
-  /**
-   * GroupAllButton.Refresh and _ThrottleLoop: null hides it; while the last request of its kind is under two seconds
-   * old (GetGroupAllOpacity at or under 0.999) it takes no click and its opacity is 0.2 + readiness x 0.6.
-   */
-  setGroupAll(state: { canGroup: boolean; readiness: number } | null): void {
-    this.groupAllState = state;
-    const el = this.groupAllEl;
-    if (!state) { el.style.display = "none"; return; }
-    el.style.display = "";
-    const src = res(state.canGroup ? "res:/UI/Texture/Icons/73_16_252.png" : "res:/UI/Texture/Icons/73_16_251.png");
-    if (this.groupAllIcon.getAttribute("src") !== src) this.groupAllIcon.src = src;
-    let hint = state.canGroup ? this.word("UI/Inflight/GroupAllWeapons") ?? "Group All Weapons" : this.word("UI/Inflight/UngroupAllWeapons") ?? "Ungroup All Weapons";
-    if (hudSettingNow("lockModules")) hint = this.wordWith?.("UI/Inflight/Locked", { unit: hint }) ?? `${hint} (Locked)`;
-    if (el.title !== hint) el.title = hint;
-    const ready = state.readiness > 0.999;
-    el.style.opacity = ready ? "1" : String(0.2 + state.readiness * 0.6);
-    el.style.pointerEvents = ready ? "auto" : "none";
   }
 
   /**
@@ -2251,6 +2199,7 @@ export class NewShipHud {
         if (this.tipSlot === slot) this.hideTooltip(slot);
         slot.icon.style.display = "none";
         slot.qty.style.display = "none";
+        slot.badge.style.display = "none";
         if (slot.stateGlyph) slot.stateGlyph.style.display = "none";
         slot.shortcut.textContent = slot.empty ? shortcutOf(`CmdActivate${["High", "Medium", "Low"][row]}PowerSlot${(position % 8) + 1}`) || "_" : "";
         return;
@@ -2279,6 +2228,9 @@ export class NewShipHud {
       const count = m.charge && m.charge.quantity && !m.charge.crystal ? fmtAmt(m.charge.quantity) : "";
       if (slot.qty.textContent !== count) slot.qty.textContent = count;
       slot.qty.style.display = count && !greyed ? "" : "none";
+      const size = (m.groupSize ?? 1) > 1 ? String(m.groupSize) : "";
+      if (slot.badge.textContent !== size) slot.badge.textContent = size;
+      slot.badge.style.display = size ? "" : "none";
     });
     this.placeScannerGroup();
   }

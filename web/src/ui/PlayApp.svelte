@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { NewEdenStoreRequest } from "../bridge/newEdenStore.ts";
   import { BROADCAST_ICONS, BROADCAST_NAME_LABELS, FleetBroadcastStates } from "../bridge/fleetBroadcasts.ts";
-  import { GROUPABLE_GROUP_IDS } from "../bridge/fitModule.ts";
+  import { weaponTray } from "../play/weaponTray.ts";
   /** fleetSvc's broadcast state, fed from the history the store keeps (one per session). */
   const broadcastStates = new WeakMap<object, FleetBroadcastStates>();
   function fedBroadcasts(sess: { store: { fleet: { get(): import("../store/types.ts").FleetCenterState } } }): FleetBroadcastStates {
@@ -1665,8 +1665,9 @@
     const fit = s.store.fitting.get();
     const reload = (fit.reloads as Record<number, { startedAtMs: number; durationMs: number }> | undefined)?.[moduleID];
     const reloading = reload !== undefined && Date.now() < reload.startedAtMs + reload.durationMs;
+    const bankCount = weaponTray(s.store.space.get().snapshot?.ship?.weaponBanks ?? {}).size(moduleID);
     const [ammo, own] = await Promise.all([
-      s.flow.rackAmmoMenu(moduleID, { reloading, bankCount: 1 }).catch(() => null),
+      s.flow.rackAmmoMenu(moduleID, { reloading, bankCount }).catch(() => null),
       s.flow.rackModuleMenu(moduleID).catch(() => null),
     ]);
     // menuDataFactory.CreateMenuDataWithEntries: the entries sorted (stable) by their caption's menuUtil group's place
@@ -6670,6 +6671,7 @@
           // each module's damage over its hp, its bank's worst (GetModuleGroupDamage: a master's button stands for the bank)
           const damage = s.store.space.get().snapshot?.ship?.moduleDamage ?? {};
           const banks = s.store.space.get().snapshot?.ship?.weaponBanks ?? {};
+          const tray = weaponTray(banks);
           const damageOf = (id: number) => Math.max(damage[id] ?? 0, ...((banks[id] ?? []) as readonly number[]).map((slave) => damage[slave] ?? 0));
           const { moduleCycles: cycles, moduleStops } = s.store.targeting.get();
           const shipID = s.store.flight.get().status?.shipID;
@@ -6677,7 +6679,7 @@
           const out: HudModule[] = [];
           for (const slot of s.store.fitting.get().slots ?? []) {
             const m = slot.module;
-            if (!m || (slot.family !== "high" && slot.family !== "mid" && slot.family !== "low")) continue;
+            if (!m || tray.isMember(m.itemID) || (slot.family !== "high" && slot.family !== "mid" && slot.family !== "low")) continue;
             // The cycle's start and length are the server's effect notice's (OnGodmaShipEffect, riding an OnMultiEvent).
             const cycle = cycles[m.itemID] ?? null;
             const pct = cycleProgressPercent(cycle, now);
@@ -6704,6 +6706,7 @@
             const chargeGroup = charge ? factsOf(charge.typeID)?.groupID ?? null : null;
             out.push({ family: slot.family, index: slot.index, itemID: m.itemID, typeID: m.typeID, name: typeNames[String(m.typeID)]?.[0] ?? undefined, online: m.online, active: running, icon: typeIconUrl(charge ? charge.typeID : m.typeID) ?? "", cycle: pct === null ? null : pct / 100,
               overloadable: overloadable.get(m.typeID) ?? null, overloaded: overloaded.has(m.itemID), damage: damageOf(m.itemID),
+              groupSize: tray.size(m.itemID),
               repair: s.flow.moduleRepairOf(m.itemID),
               charge: charge ? { typeID: charge.typeID, quantity: charge.quantity, crystal: chargeGroup !== null && CRYSTAL_GROUPS.has(chargeGroup) } : null,
               windingDown,
@@ -6790,26 +6793,8 @@
         // turrets and launchers of the high slots by type; IsInWeaponBank: a bank's master or one of its slaves)
         groupAll: () => {
           const banks = s.store.space.get().snapshot?.ship?.weaponBanks ?? {};
-          const masterOf = (id: number): number | null => { for (const [k, v] of Object.entries(banks)) if (v.includes(id)) return Number(k); return null; };
-          const counts = new Map<number, number>();
-          const weapons: { itemID: number; typeID: number }[] = [];
-          for (const slot of s.store.fitting.get().slots ?? []) {
-            const m = slot.module;
-            if (!m || !m.online || !GROUPABLE_GROUP_IDS.has(m.groupID ?? -1)) continue;
-            weapons.push(m);
-            if (slot.family === "high") counts.set(m.typeID, (counts.get(m.typeID) ?? 0) + 1);
-          }
-          if (![...counts.values()].some((q) => q > 1)) return null;
-          let canGroup = false;
-          const groups = new Map<number, number>();
-          for (const m of weapons) {
-            const master = masterOf(m.itemID);
-            if (!(String(m.itemID) in banks) && master === null && (counts.get(m.typeID) ?? 0) > 1) { canGroup = true; break; }
-            const of = master ?? m.itemID;
-            if (!groups.has(m.typeID)) groups.set(m.typeID, of);
-            else if (groups.get(m.typeID) !== of) { canGroup = true; break; }
-          }
-          return { canGroup, readiness: s.flow.groupAllReadiness(canGroup) };
+          const canGroup = weaponTray(banks).canGroup(s.store.fitting.get().slots ?? []);
+          return canGroup === null ? null : { canGroup, readiness: s.flow.groupAllReadiness(canGroup) };
         },
         setGroupAll: (link) => s.flow.setWeaponBanks(link),
         overload: {

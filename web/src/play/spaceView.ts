@@ -748,7 +748,7 @@ export class SpaceView {
     const centre = (el: Element | null | undefined) => { if (!el) return null; const r = el.getBoundingClientRect(); return r.width || r.height ? [r.left + r.width / 2, r.top + r.height / 2] as const : null; };
     const line = this.hairlineSvg.querySelector<SVGPolylineElement>(".hl-line")!, trace = this.hairlineSvg.querySelector<SVGPolylineElement>(".hl-trace")!;
     const place = (): boolean => {
-      const a = centre(this.shipHud && "slotElement" in this.shipHud ? this.shipHud.slotElement(moduleID) : null), b = centre(this.bracketEls.get(targetID)), c = centre(this.targetBar.weaponElement(moduleID));
+      const a = centre(this.shipHud.slotElement(moduleID)), b = centre(this.bracketEls.get(targetID)), c = centre(this.targetBar.weaponElement(moduleID));
       if (!a || !b || !c || this.bracketEls.get(targetID)?.style.display === "none") { this.hairlineSvg.style.display = "none"; return false; }
       const pts = `${a[0]},${a[1]} ${b[0]},${b[1]} ${c[0]},${c[1]}`;
       line.setAttribute("points", pts);
@@ -1758,6 +1758,21 @@ export class SpaceView {
     }
     this.shipHud.onStop = () => void this.stopShip();
     this.shipHud.onFullSpeed = () => void this.fullSpeed();
+    this.shipHud.onModuleMenu = (m, x, y) => this.actions.moduleMenu?.(m.itemID, m.typeID, x, y);
+    this.shipHud.onShipMenu = (x, y) => { const id = this.snapshot?.ship?.itemID; if (id) dispatchEvent(new CustomEvent("companion:open-space-menu", { detail: { itemID: id, x, y, tail: [] } })); };
+    this.shipHud.onModuleHover = (m) => {
+      const [optimal, falloff] = m ? this.options.rack?.rangeParts?.(m) ?? [0, 0] : [0, 0];
+      const r = optimal + falloff;
+      this.moduleRange = r > 0 ? r : null;
+      // tactical.ShowModuleRange / ClearModuleRange (cleared 500 ms after the pointer leaves, unless another is shown):
+      // TacticalCompass.SetFiringRange(optimal, falloff) where the optimal is above 0
+      clearTimeout(this.firingRangeClear);
+      if (m) this.firingRange = optimal > 0 ? [optimal, falloff] : null;
+      else this.firingRangeClear = setTimeout(() => { this.firingRange = null; }, 500);
+      this.inRangeDue = true;
+      // ShowHairlinesForModule after ShowModuleRange (StopShowingModuleRange stops them)
+      if (m) this.showHairlines(m.itemID, false); else this.stopHairlines();
+    };
     if (this.shipHud instanceof NewShipHud) {
       this.shipHud.onSetSpeed = (ratio) => void this.setSpeedRatio(ratio);
       this.shipHud.onOpenHold = (key) => this.actions.openShipHold?.(key);
@@ -1768,21 +1783,6 @@ export class SpaceView {
       this.shipHud.onRackDisabled = () => this.sayDisabled();
       this.shipHud.tooltipRows = (m) => this.options.rack?.tooltip?.(m) ?? null;
       // ModuleController.ShowRange: bracketMgr.ShowModuleRange(maxRange + falloff) while a module is under the pointer
-      this.shipHud.onModuleMenu = (m, x, y) => this.actions.moduleMenu?.(m.itemID, m.typeID, x, y);
-      if ("onShipMenu" in this.shipHud) this.shipHud.onShipMenu = (x, y) => { const id = this.snapshot?.ship?.itemID; if (id) dispatchEvent(new CustomEvent("companion:open-space-menu", { detail: { itemID: id, x, y, tail: [] } })); };
-      this.shipHud.onModuleHover = (m) => {
-        const [optimal, falloff] = m ? this.options.rack?.rangeParts?.(m) ?? [0, 0] : [0, 0];
-        const r = optimal + falloff;
-        this.moduleRange = r > 0 ? r : null;
-        // tactical.ShowModuleRange / ClearModuleRange (cleared 500 ms after the pointer leaves, unless another is shown):
-        // TacticalCompass.SetFiringRange(optimal, falloff) where the optimal is above 0
-        clearTimeout(this.firingRangeClear);
-        if (m) this.firingRange = optimal > 0 ? [optimal, falloff] : null;
-        else this.firingRangeClear = setTimeout(() => { this.firingRange = null; }, 500);
-        this.inRangeDue = true;
-        // ShowHairlinesForModule after ShowModuleRange (StopShowingModuleRange stops them)
-        if (m) this.showHairlines(m.itemID, false); else this.stopHairlines();
-      };
       this.root.classList.add("new-hud-on");
       // _AlignToScreenEdge: the indication goes to the top with the band
       this.offHudTop = hudSetting("shipuialigntop").subscribe((top) => this.root.classList.toggle("new-hud-top", top));
@@ -1796,6 +1796,7 @@ export class SpaceView {
         else this.actions.runCommand?.(cmd);
       };
     }
+    this.shipHud.groupAll.word = (label, args) => this.actions.word?.(label, args) ?? null;
     this.modeHeader.className = "ship-mode-header";
     this.modeSub.className = "ship-mode-detail";
     this.modeProgress.className = "ship-mode-progress";
@@ -1957,7 +1958,7 @@ export class SpaceView {
     this.layer.appendChild(this.hairlineSvg);
     // Weapon.OnMouseEnterWeapon: the hairline drawn the other way (reverse), from the weapon icon back to the module
     this.targetBar.word = (label, args) => this.actions.word?.(label, args) ?? null;
-    this.targetBar.onWeaponHover = (moduleID) => { if (this.shipHud && "highlightModule" in this.shipHud) this.shipHud.highlightModule(moduleID); if (moduleID !== null) this.showHairlines(moduleID, true); else this.stopHairlines(); };
+    this.targetBar.onWeaponHover = (moduleID) => { this.shipHud.highlightModule(moduleID); if (moduleID !== null) this.showHairlines(moduleID, true); else this.stopHairlines(); };
     // The radial menu: held or right-clicked on a bracket, an overview row or an object in space.
     if (!document.getElementById("radial-css")) {
       const style = document.createElement("style");
@@ -6939,10 +6940,10 @@ export class SpaceView {
         this.shipHud.onDropSlot = (to, from, peel) => void this.act("Move module", () => drop(to, from, peel));
       }
       if (this.shipHud instanceof NewShipHud && rack.capacitorFlow) this.shipHud.setCapacitorFlow(rack.capacitorFlow());
-      if (this.shipHud instanceof NewShipHud && rack.groupAll) this.shipHud.setGroupAll(rack.groupAll());
-      if (this.shipHud instanceof NewShipHud && rack.setGroupAll && !this.shipHud.onGroupAll) {
+      if (rack.groupAll) this.shipHud.groupAll.refresh(rack.groupAll());
+      if (rack.setGroupAll && !this.shipHud.groupAll.onClick) {
         const group = rack.setGroupAll;
-        this.shipHud.onGroupAll = (link) => void this.act(link ? "Group all weapons" : "Ungroup all weapons", () => group(link));
+        this.shipHud.groupAll.onClick = (link) => void this.act(link ? "Group all weapons" : "Ungroup all weapons", () => group(link));
       }
       if (this.moduleTargetOrders.size) this.finishModuleTargetOrders(modules);
       for (const m of modules) m.waitingForTarget = !!this.moduleTargetOrders.get(m.itemID)?.mode;
