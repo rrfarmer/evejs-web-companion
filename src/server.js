@@ -3,6 +3,7 @@
 const config = require("./config");
 const { flightHeaders, flightNavigation, localImage } = require("./localFlight");
 const { characterOrigins, characterArguments } = require("./gamePort/characterOrigins");
+const { loyaltyCatalogue } = require("./gamePort/loyaltyCatalogue");
 const express = require("express");
 const fs = require("fs");
 const http = require("http");
@@ -15549,10 +15550,7 @@ app.get("/api/client-data/ship-classes", requireAuth, async (req, res, next) => 
 app.get("/api/client-data/lp-corporations", requireAuth, async (req, res, next) => {
   try {
     const table = await clientBuiltData.table("npcCorporations").catch(() => null);
-    if (!table) return res.json({ ok: true, available: false, corporationIDs: [] });
-    const filled = (v) => (Array.isArray(v) ? v.length > 0 : v && typeof v === "object" ? Object.keys(v).length > 0 : Boolean(v));
-    const ids = Object.entries(table).filter(([id, row]) => Number(id) > 0 && Number(id) !== 1000419 && row && typeof row === "object" && (filled(row.lpOfferTables) || filled(row.exchangeRates))).map(([id]) => Number(id));
-    res.json({ ok: true, available: true, corporationIDs: ids });
+    res.json({ ok: true, ...loyaltyCatalogue(table, () => staticData.buildJsonlIndex?.("npcCorporations.jsonl")) });
   } catch (error) { next(error); }
 });
 

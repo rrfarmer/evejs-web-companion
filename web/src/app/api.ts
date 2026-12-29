@@ -6672,6 +6672,11 @@ export async function loadLpCorporations(options: ApiOptions = {}): Promise<read
   return data.available && Array.isArray(data.corporationIDs) ? (data.corporationIDs as number[]) : null;
 }
 
+export async function loadConcordRates(options: ApiOptions = {}): Promise<unknown> {
+  const data = await getJson("/api/client-data/lp-corporations", options);
+  return data.available ? data.concordRates : null;
+}
+
 /** GET /api/client-data/archetype-titles: each archetype's title message id (null where none). */
 export async function loadArchetypeTitles(ids: readonly number[], options: ApiOptions = {}): Promise<Readonly<Record<string, number | null>>> {
   const data = await getJson(`/api/client-data/archetype-titles?ids=${ids.join(",")}`, options);

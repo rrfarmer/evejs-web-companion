@@ -1,22 +1,12 @@
-// R83 — decoding the allianceRegistry ALLIANCE-IDENTITY reads (PLUMBING ONLY — no UI).
-// Captured live on 2026-07-22: as Farmer (corp 98000001, ALLIANCE-LESS) the session
-// forms return the empty state (GetAlliance() -> null); the populated shapes come from
-// an explicit allianceID (Elysian 99000000) — an EVE-public identity lookup, safe even
-// for a foreign allianceID (verified live: only public info-panel fields are returned).
-//
-//   • GetAlliance([allianceID?]) / GetAlliancePublicInfo([allianceID?])
-//       -> a util.KeyVal of the alliance identity (allianceID/name/shortName/executor+
-//          creator corp/description/url/memberCount/sovereignty prime+capital info), or
-//          `null` when the alliance does not exist / the session is alliance-less.
-//   • GetRankedAlliances([maxLen]) -> a list of util.Row (name:"util.Row", args.dict of
-//       [header, line]) — the same 18-column identity scheme, no session needed.
+// The native alliance registry sends packed identity and public rows, and a
+// CRowset for rankings. Older saved reads can contain KeyVal or util.Row.
 //
 // ⚠ VALUE ENCODING: alliance / corp / char ids stay as data (R7d), plain numbers here
 // (all < 2^53). FILETIMEs (startDate, newPrimeHourValidAfter, newCapitalSystemValidAfter)
 // cross as {type:"long"} and EXCEED 2^53 (e.g. 134274243506850000) — kept as decimal
 // STRINGS, never coerced to a JS number. dictatorial/allowWar/deleted are 0/1 flags.
 
-import { isListValue, readKeyVal, type JsonValue } from "./wire.ts";
+import { isKeyValValue, isListValue, isPackedRowValue, readCRowset, readRowField, type JsonValue } from "./wire.ts";
 
 export function isRecord(value: unknown): value is Record<string, JsonValue> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -103,6 +93,7 @@ export interface AllianceInfoExtra extends AllianceInfo {
 type FieldReader = (key: string) => JsonValue | undefined;
 
 function buildAllianceInfo(read: FieldReader): AllianceInfo {
+  const flag = (key: string) => read(key) === true || toNum(read(key)) !== 0;
   return {
     allianceID: toNumOrNull(read("allianceID")),
     allianceName: toStr(read("allianceName")),
@@ -115,28 +106,23 @@ function buildAllianceInfo(read: FieldReader): AllianceInfo {
     url: typeof read("url") === "string" ? (read("url") as string) : null,
     startDate: longToDecimalString(read("startDate")),
     memberCount: toNum(read("memberCount")),
-    dictatorial: toNum(read("dictatorial")) !== 0,
-    allowWar: toNum(read("allowWar")) !== 0,
+    dictatorial: flag("dictatorial"),
+    allowWar: flag("allowWar"),
     currentCapital: toNumOrNull(read("currentCapital")),
     currentPrimeHour: toNum(read("currentPrimeHour")),
     newPrimeHour: toNum(read("newPrimeHour")),
     newPrimeHourValidAfter: longToDecimalString(read("newPrimeHourValidAfter")),
-    deleted: toNum(read("deleted")) !== 0,
+    deleted: flag("deleted"),
   };
 }
 
-/**
- * Decode allianceRegistry.GetAlliance / GetAlliancePublicInfo -> the alliance identity
- * KeyVal, plus the two sovereignty-capital fields. `null` when the value is not a
- * util.KeyVal (a real "no such alliance" / alliance-less-session answer).
- */
+/** Decode the alliance registry's single-row identity and public reads. */
 export function decodeAllianceInfo(
   result: JsonValue | null | undefined,
 ): AllianceInfoExtra | null {
-  if (!isRecord(result) || result.type !== "object" || result.name !== "util.KeyVal") {
-    return null;
-  }
-  const read: FieldReader = (key) => readKeyVal(result, key);
+  if (!isKeyValValue(result) && !isPackedRowValue(result)) return null;
+  const read: FieldReader = key => readRowField(result, key);
+  if (!toNumOrNull(read("allianceID"))) return null;
   return {
     ...buildAllianceInfo(read),
     currentCapitalSystem: toNumOrNull(read("currentCapitalSystem")),
@@ -183,6 +169,11 @@ function utilRowReader(row: JsonValue): FieldReader | null {
 export function decodeRankedAlliances(
   result: JsonValue | null | undefined,
 ): AllianceInfo[] {
+  const packed = readCRowset(result);
+  if (packed) {
+    return packed.map(row => buildAllianceInfo(key => readRowField(row, key)))
+      .filter(alliance => alliance.allianceID != null && alliance.allianceID > 0);
+  }
   if (!isListValue(result)) {
     return [];
   }

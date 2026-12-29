@@ -10,7 +10,6 @@ const services = {
   LPStoreMgr: ["GetAvailableOffersFromCorp", "TakeOfferForCharacter", "TakeOfferForCorporation"],
   LPSvc: [
     "ExchangeConcordLP", "GetAllMyCharacterWalletLPBalances", "GetAllMyCorporationWalletLPBalances",
-    "GetAvailableOffersFromCorp", "GetLPExchangeRates", "GetLPsForCharacter",
     "TransferLPFromMyCorpWalletToOtherCorp", "TransferLPFromMyWalletToOtherCorp",
   ],
   abyssalMgr: [

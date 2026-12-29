@@ -524,6 +524,7 @@ import { isRepairableItem, payRepairShop, quoteRepairs, repairItemsAtShop, repai
 import { insurancePrices, insuranceTerms, stationInsuranceContracts, type InsurancePackage, type StationInsuranceShip } from "../bridge/stationInsurance.ts";
 import { decodeStationLpOffers, npcStationLpIssuers, type StationLpOffer, type StationLpStore } from "../bridge/stationLpStore.ts";
 import { CONCORD_LP_ISSUER, decodeConcordLpRates } from "../bridge/concordLp.ts";
+import { allianceExecutor, allianceTenure, personalRecipients } from "../bridge/evermarkMembership.ts";
 import { ACTIVE_LP_FOB_STATES, PIRATE_LP_STORES, RESOURCE_WAR_LP_BY_FACTION, RESOURCE_WAR_LP_ISSUERS, resourceWarLpStations, type WalletLpStoreLocation } from "../bridge/walletLpStores.ts";
 import { CLONE_JUMP_COOLDOWN_ATTRIBUTE, cloneBayAvailable, cloneJumpCooldownEnd, decodeJumpClones, jumpCloneLocationKind, type CloneJumpQuote, type CloneJumpWarning, type JumpClone, type JumpCloneState } from "../bridge/jumpClones.ts";
 import { createSpacePoller, targetsReadIsDue, type SpacePoller } from "./spacePoll.ts";
@@ -10697,7 +10698,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
 
   let concordRates: Promise<ReadonlyMap<number, number>> | null = null;
   function concordLpExchangeRates() {
-    return concordRates ??= bridgeAsk("LPSvc", "GetLPExchangeRates", []).then(decodeConcordLpRates).catch(cause => {
+    return concordRates ??= api.loadConcordRates(callOptions).then(decodeConcordLpRates).catch(cause => {
       concordRates = null;
       throw cause;
     });
@@ -31029,15 +31030,8 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     const minimumDays = CORPORATION_EVERMARK_MIN_DAYS;
     const restricted = { minimumDays, recipients: [], executor: false };
     if (allianceID == null || !canUseCorporationWalletCurrency(online.corpRole, "evermarks")) return restricted;
-    async function daysInAlliance(id: number): Promise<number> {
-      const days = unwrapLong(await ask("allianceRegistry", "GetDaysInAlliance", [allianceID!, id]));
-      if (days === null || days < 0n || days > BigInt(Number.MAX_SAFE_INTEGER)) throw new Error("Alliance membership could not be read.");
-      return Number(days);
-    }
-    if (await daysInAlliance(corporationID) < minimumDays) return restricted;
-    const alliance = decodeAllianceInfo(await ask("allianceRegistry", "GetAlliancePublicInfo", [allianceID]));
-    const executorID = alliance?.executorCorpID ?? null;
-    if (executorID === null) throw new Error("The alliance executor could not be read.");
+    if (await allianceTenure(ask, allianceID, corporationID) < minimumDays) return restricted;
+    const executorID = await allianceExecutor(ask, allianceID);
     const executor = executorID === corporationID;
     let ids: readonly number[];
     if (executor) {
@@ -31046,7 +31040,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       ids = (isListValue(answer) ? answer.items : answer).map(value => Number(unwrapLong(value)))
         .filter(id => Number.isSafeInteger(id) && id > 0 && id !== corporationID && !isNpcCorporation(id));
     } else {
-      ids = await daysInAlliance(executorID) >= minimumDays ? [executorID] : [];
+      ids = await allianceTenure(ask, allianceID, executorID) >= minimumDays ? [executorID] : [];
     }
     const records = await Promise.all(ids.map(id => corporationRecords.get(ask, id, current)));
     current();
@@ -31056,18 +31050,11 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
   }
 
   async function personalEvermarkDonationEligibility() {
-    const reply = await bridgeAsk("LPSvc", "GetMyEvermarkDonationEligibility", []);
-    const days = unwrapLong(readKeyVal(reply, "minimumDays"));
-    const recipients = readKeyVal(reply, "recipients");
-    if (days === null || days < 0n || days > BigInt(Number.MAX_SAFE_INTEGER) || !isListValue(recipients)) {
-      throw new Error("EverMarks donation eligibility could not be read.");
-    }
-    const ids = recipients.items.map(value => Number(unwrapLong(value)));
-    if (!ids.every(id => Number.isSafeInteger(id) && id > 0)) {
-      throw new Error("EverMarks donation recipients could not be read.");
-    }
-    requestNames(ids.map(id => ({ kind: "corporation", id })));
-    return { minimumDays: Number(days), recipients: ids };
+    const { online, ask, current } = captureMemberOperation();
+    const result = await personalRecipients(ask, online, serverNow());
+    current();
+    requestNames(result.recipients.map(id => ({ kind: "corporation", id })));
+    return result;
   }
 
   async function loadWallet(how: { readonly fresh?: boolean } = {}): Promise<void> {
