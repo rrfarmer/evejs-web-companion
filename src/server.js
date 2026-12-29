@@ -14524,7 +14524,8 @@ app.get("/api/client-data/system-objects/:id", requireAuth, async (req, res, nex
     const GROUP_STARGATE = 10;
     const named = read.celestials.filter((row) => row.celestialNameID !== null && row.groupID !== GROUP_STARGATE);
     const names = named.length > 0 ? clientWords.messages(named.map((row) => Number(row.celestialNameID))) : {};
-    const position = (row) => req.query.position === "1" ? { position: [row.x, row.y, row.z] } : {};
+    const position = (row) => req.query.position === "1" && [row.x, row.y, row.z].every(Number.isFinite)
+      ? { position: [row.x, row.y, row.z] } : {};
     const objects = [
       ...read.celestials.map((row) => ({
         itemID: row.celestialID,

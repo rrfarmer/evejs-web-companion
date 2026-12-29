@@ -33,12 +33,14 @@ const station = 60000001;
 fs.mkdirSync(sdeDir);
 const tables = {
   mapStars: [{ _key: star, solarSystemID: system, typeID: 45041 }, { _key: 40000009, solarSystemID: neighbor, typeID: 45041 }],
-  mapPlanets: [{ _key: planet, solarSystemID: system, typeID: 11, orbitID: star, celestialIndex: 1 }],
+  mapPlanets: [{ _key: planet, solarSystemID: system, typeID: 11, orbitID: star, celestialIndex: 1,
+    position: { x: -432195568000, y: 1.25, z: 0 } }],
   mapMoons: [{ _key: moon, solarSystemID: system, typeID: 14, orbitID: planet, celestialIndex: 1, orbitIndex: 1,
     uniqueName: { de: "Benannter Mond", en: "Named moon" } }],
   mapAsteroidBelts: [{ _key: belt, solarSystemID: system, typeID: 15, orbitID: planet, celestialIndex: 1, orbitIndex: 2 }],
   mapStargates: [{ _key: gate, solarSystemID: system, typeID: 29624, destination: { solarSystemID: neighbor, stargateID: 50000002 } }],
-  npcStations: [{ _key: station, solarSystemID: system, typeID: 2502, orbitID: moon, celestialIndex: 1, orbitIndex: 1 }],
+  npcStations: [{ _key: station, solarSystemID: system, typeID: 2502, orbitID: moon, celestialIndex: 1, orbitIndex: 1,
+    position: { x: 42, y: -230.75, z: 3400 } }],
 };
 for (const [name, rows] of Object.entries(tables)) {
   fs.writeFileSync(path.join(sdeDir, `${name}.jsonl`), rows.map(row => JSON.stringify(row)).join("\n") + "\n");
@@ -82,6 +84,16 @@ test("the system-objects API preserves map fields from the SDE without a client"
   assert.deepEqual((await (await read(neighbor)).json()).objects, [object(40000009, 45041, 6)]);
   assert.deepEqual(await (await read(30000003)).json(), { ok: true, available: true, objects: [] });
   assert.equal((await read(42)).status, 400);
+});
+
+test("the position option returns finite SDE coordinates for the docked map", async () => {
+  const read = request();
+  const { objects } = await (await read(`${system}?position=1`)).json();
+  const coordinates = id => objects.find(row => row.itemID === id).position;
+  assert.deepEqual(coordinates(star), [0, 0, 0]);
+  assert.deepEqual(coordinates(planet), [-432195568000, 1.25, 0]);
+  assert.deepEqual(coordinates(station), [42, -230.75, 3400]);
+  assert.equal(coordinates(moon), undefined);
 });
 
 test("an available client map retains precedence and localized celestial names", async () => {

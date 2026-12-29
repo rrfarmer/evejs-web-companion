@@ -28,11 +28,15 @@ async function loadSystems(sdeDir) {
           system = { celestials: [], stations: [] };
           systems.set(row.solarSystemID, system);
         }
+        // Coordinates are system-local metres. The star defines the origin
+        // and is the only table without a position in the local export.
+        const position = row.position ?? (groupID === 6 ? { x: 0, y: 0, z: 0 } : null);
         const orbit = {
           typeID: row.typeID,
           orbitID: row.orbitID ?? null,
           orbitIndex: row.orbitIndex ?? null,
           celestialIndex: row.celestialIndex ?? null,
+          x: position?.x, y: position?.y, z: position?.z,
         };
         if (groupID === null) {
           system.stations.push({ stationID: row._key, ...orbit });
