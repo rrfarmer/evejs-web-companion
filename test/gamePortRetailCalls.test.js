@@ -13,6 +13,14 @@ const { keywordOrder } = require("../src/gamePort/py27");
 const { pilotCallSet } = require("../src/gamePort/callPolicy");
 const { isBridgeWritePair, isPageWritePair } = require("../src/bridgeCallPolicy");
 
+test("structure destination checks transmit a single Python list of player items", () => {
+  const ids = [1_990_011_110, 1_030_000_000_001];
+  assert.ok(pilotCallSet().has("structureDirectory.CheckMyDockingAccessToStructures"));
+  const form = retailForm("structureDirectory", "CheckMyDockingAccessToStructures", [ids], null);
+  assert.deepEqual(form.args, [{ type: "list", items: ids }]);
+  assert.equal(form.kwargs, null);
+});
+
 test("the structure directory uses the pilot's corporation and keeps local helper names off the wire", () => {
   const allowed = pilotCallSet();
   assert.equal(allowed.has("structureDirectory.GetCorporationStructures"), false);

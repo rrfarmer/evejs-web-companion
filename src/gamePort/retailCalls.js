@@ -2728,6 +2728,9 @@ const RETAIL_CALLS = Object.freeze({
     "The jump changes session through the named structure service with structureID and solarSystemID in that order."),
   "structureCynoBeaconMgr.CmdBridgeToStructureBeacon": same("eve/client/script/parklife/cynoTravelSvc.py:88",
     "A fleet bridge is opened through the named structure service without moving the pilot to the destination."),
+  "structureDirectory.CheckMyDockingAccessToStructures": reshaped("eve/client/script/ui/services/structure/structureDirectory.py:87-88",
+    (args, kwargs) => ({ args: [list(args[0]), ...args.slice(1)], kwargs }),
+    "The location parameter and job board pass a Python list of structure IDs."),
   "structureDirectory.GetStructureInfo": same("eve/client/script/ui/services/structure/structureDirectory.py:38", "RemoteSvc('structureDirectory').GetStructureInfo(structureID), kept by structure"),
   // ── the reprocessing plant (the reprocessing service's Moniker) ───────────
   "reprocessingSvc.GetQuotes": judged("reprocessing/ui/quotes.py:20", quotingReprocessing,

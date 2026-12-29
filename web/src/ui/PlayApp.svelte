@@ -137,6 +137,7 @@
   import PlayInfoPanels from "./PlayInfoPanels.svelte";
   import FlyDronesWindow from "./FlyDronesWindow.svelte";
   import FighterControlsWindow from "./FighterControls.svelte";
+  import StructureCargoWindow from "./StructureCargo.svelte";
   import Locations from "./Locations.svelte";
   import FpsMonitor from "./FpsMonitor.svelte";
   import EngineTools from "./EngineTools.svelte";
@@ -1341,11 +1342,21 @@
     activeWinKey = id;
   }
 
+  function openStructureCargo(fighters = false) {
+    if (!controllingStructure || structureControlPending) return;
+    if (fighters) toggleBay("structureFighters", dockedViewWord("UI/Ship/FighterBay", "Fighter Bay"), "dronebay");
+    else toggleBay("structure", dockedHangarStructure?.name || moonRefinery?.name || "Structure Cargo", "structurebrowser");
+  }
+
   async function activeHoldWindow(s: Session, target: HoldTarget) {
     const status = s.store.flight.get().status;
     const shipID = status?.shipID;
     if (!shipID) return;
     const { key, title, label, attributeID } = target;
+    if (controllingStructure) {
+      if (key === "cargo" || key === "fighter") openStructureCargo(key === "fighter");
+      return;
+    }
     let fit = s.store.fitting.get();
     if (attributeID !== null && (fit.activeShipID !== shipID || !fit.shipAttributes)) {
       await s.flow.loadFitting().catch(() => {});
@@ -1845,7 +1856,7 @@
     untrack(() => {
       // Station locations stay open while boarding. A ship hold belongs to the old hull.
       for (const b of bayWindows) {
-        if (b.key === "cargo" || SHIP_HOLDS.some(h => h.bayKey === b.key)) closeBay(b.key);
+        if (b.key === "structure" || b.key === "structureFighters" || b.key === "cargo" || SHIP_HOLDS.some(h => h.bayKey === b.key)) closeBay(b.key);
       }
     });
   });
@@ -1858,7 +1869,7 @@
       filterWindow = null;
     });
   });
-  let dockedHangarStructure = $state<{ id: number; typeID: number | null; ownerID: number | null } | null>(null);
+  let dockedHangarStructure = $state<{ id: number; name: string | null; typeID: number | null; ownerID: number | null } | null>(null);
   $effect(() => {
     const id = dockedStructureID;
     const flow = session?.flow;
@@ -1869,7 +1880,7 @@
     void flow.structureInfo(id, true).catch(() => null).then(info => {
       if (stale) return;
       if (info?.solarSystemID != null) flow.requestSystemSecurity([info.solarSystemID]);
-      dockedHangarStructure = { id, typeID: info?.typeID ?? null, ownerID: info?.ownerID ?? null };
+      dockedHangarStructure = { id, name: info?.itemName ?? null, typeID: info?.typeID ?? null, ownerID: info?.ownerID ?? null };
     });
     return () => { stale = true; };
   });
@@ -1966,6 +1977,7 @@
     if (dockedStructureID === null) return;
     session?.flow.requestWords(["UI/Station/ViewHangar", "UI/Station/ViewOutside", "UI/Station/ViewHangarHint", "UI/Station/ViewOutsideHint",
       "UI/Commands/TakeStructureControl", "UI/Inflight/HUDOptions/ReleaseControl", "UI/Station/TakeControlHint",
+      "Tooltips/Hud/CargoHold", "Tooltips/Hud/CargoHoldStructure_description", "UI/Ship/FighterBay",
       "UI/Station/MayNotTakeControlHint", "UI/Station/UndockingInProgressHint", "UI/Station/Lobby/Disabled",
       "UI/Station/LPStore", "UI/Medical/Medical", "UI/Station/Repairshop", "UI/Station/CharacterRecustomization"]);
   });
@@ -4954,6 +4966,7 @@
     if (s.flow.fighters.command(cmd)) return true;
     const inventory = dockedInventoryCommand(cmd);
     if (inventory) { dockedWindow(inventory); return true; }
+    if (cmd === "OpenStructureCargo") { openStructureCargo(); return true; }
     const hold = activeHoldCommand(cmd);
     if (hold) { void activeHoldWindow(s, hold); return true; }
     if (cmd === "CmdOpenNewMessage") {
@@ -7445,11 +7458,14 @@
             {/each}
           </div>
           {#if controllingStructure}
-            <div class="station-name">{moonRefinery?.name ?? $station?.station?.stationName ?? "Station"}</div>
+            <div class="station-name">{dockedHangarStructure?.name ?? moonRefinery?.name ?? "Structure"}</div>
             <div class="station-sub">{$station?.station?.solarSystemName ?? ""}{#if typeof $station?.station?.security === "number"}<span class="lobby-sec"> {$station.station.security.toFixed(1)}</span>{/if}</div>
             {/if}
           {#if controllingStructure}
             <div class="refinery-controls">
+              <button type="button" class="academy-service lobby-structure-cargo" disabled={structureControlPending}
+                title={dockedViewWord("Tooltips/Hud/CargoHoldStructure_description", "Open structure cargo")}
+                onclick={() => openStructureCargo()}>{dockedViewWord("Tooltips/Hud/CargoHold", "Cargo Hold")}</button>
               {#if moonRefinery}<button class="academy-service" disabled={structureControlPending} onclick={() => open("moonMining")}>Moon Mining</button>{/if}
               <button type="button" class="academy-service lobby-release-control" disabled={structureControlPending}
                 onclick={() => changeStructureControl(false)}>{dockedViewWord("UI/Inflight/HUDOptions/ReleaseControl", "Release Control")}</button>
@@ -7944,7 +7960,14 @@
           onClose={() => closeBay(b.key)} onMove={(x, y) => { b.win.x = x; b.win.y = y; keepPlace(b.win); }}
           minWidth={300} minHeight={200} onResizeRect={(rect) => Object.assign(b.win, rect)}
           onGeometryCommit={() => keepPlace(b.win)}>
-          <FlyInventoryWindow store={session.store} flow={session.flow} bayMode={b.key} {docked} />
+          {#if b.key === "structure" || b.key === "structureFighters"}
+            {#if controllingStructure && dockedStructureID !== null}
+              <StructureCargoWindow store={session.store} flow={session.flow} structureID={dockedStructureID}
+                fightersOnly={b.key === "structureFighters"} onClose={() => closeBay(b.key)} />
+            {/if}
+          {:else}
+            <FlyInventoryWindow store={session.store} flow={session.flow} bayMode={b.key} {docked} />
+          {/if}
         </DesktopWindow>
       </div>
     {/each}

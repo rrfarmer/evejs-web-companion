@@ -148,9 +148,11 @@ test("deriveDocked trusts flight.status when it is loaded", () => {
   );
 });
 
-test("deriveDocked falls back to the station context before the first flight read", () => {
+test("deriveDocked falls back to a station or structure before the first flight read", () => {
   assert.equal(deriveDocked(null, online({ stationID: 60003760 })), true);
   assert.equal(deriveDocked(null, online({ stationID: null })), false);
+  assert.equal(deriveDocked(null, online({ structureID: 1990011110 })), true);
+  assert.equal(deriveDocked(flightStatus({ inSpace: true }), online({ structureID: 1990011110 })), false);
   assert.equal(deriveDocked(null, null), false);
 });
 
@@ -174,8 +176,9 @@ test("the sweep is not vacuous: each where-bucket has members the filter selects
   const dockedOnly = TABS.filter((t) => t.where === "docked");
   const spaceOnly = TABS.filter((t) => t.where === "in-space");
   const both = TABS.filter((t) => t.where === "both");
-  // No tab is docked only since the Fitting window opens in space too (the client's does).
-  assert.equal(dockedOnly.length, 0);
+  // Station services require a berth. Fitting remains available in both views.
+  assert.ok(dockedOnly.some(t => t.id === "insurance") && dockedOnly.some(t => t.id === "repairShop"));
+  assert.ok(both.some(t => t.id === "fitting"));
   assert.ok(spaceOnly.length > 0 && spaceOnly.some((t) => t.id === "flight"));
   assert.ok(both.length > 0 && both.some((t) => t.id === "wallet"));
   // And the derived visible sets differ by exactly the state-specific tabs.

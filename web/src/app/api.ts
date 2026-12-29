@@ -6,6 +6,7 @@
 // The opaque bridgeSessionID never appears here: the BFF holds it server-side
 // in its cookie-session store and attaches it to bridge calls itself.
 
+import { isPlayerItemID } from "../nav/waypoints.ts";
 import { BridgeCallError, callMethod, refusalOfBody } from "../bridge/callMethod.ts";
 import type { Ask } from "../bridge/ask.ts";
 import { EFFECT_BY_ABILITY, type FighterAbilitySlot } from "../bridge/dogma/fighters.ts";
@@ -5448,7 +5449,7 @@ export async function findAccessibleStructures(q: string, options: ApiOptions = 
   return data.matches.map((raw) => {
     const row = (raw ?? {}) as Record<string, JsonValue>;
     const id = asNumberOrNull(row.id), solarSystemID = asNumberOrNull(row.solarSystemID);
-    if (row.kind !== "structure" || id === null || id < 1_000_000_000_000 || solarSystemID === null ||
+    if (row.kind !== "structure" || id === null || !isPlayerItemID(id) || solarSystemID === null ||
         typeof row.name !== "string" || !row.name) throw new Error("Structure search response is malformed.");
     return { kind: "structure" as const, id, name: row.name, solarSystemID,
       solarSystemName: typeof row.solarSystemName === "string" ? row.solarSystemName : null };

@@ -1,100 +1,13 @@
 "use strict";
 
-// Goal R7c: names everywhere. The BFF route POST /api/names batch-resolves a set
-// of { kind, id } refs to display names over the static reference getters, so a
-// list of many IDs (an inventory of typeIDs, a guest list of corp IDs, ...)
-// resolves in ONE round-trip. Two layers are covered here:
-//   1. src/staticData.js resolveNames — the batch resolve/dedup/cap against the
-//      REAL gameStore tables (skipped if the eve.js data isn't present).
-//   2. POST /api/names — the BFF route shape, batch echo, unknown handling, cap,
-//      and auth, against an injected fake staticData (deterministic, no real data).
-// This is read-only static reference data (like /api/map/find and
-// /api/agents/find), NOT a gateway/bridge call. Wire contract:
-// docs/bridge-wire-contract.md.
-
+// Local directory lookups and HTTP contracts with injected fixtures.
+// flightStaticNames.test.js covers the export-backed reader separately.
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const fs = require("fs");
-const path = require("path");
-const { once } = require("events");
+const { once } = require("node:events");
 
 const { createApp } = require("../src/server");
-const staticData = require("../src/staticData");
 const config = require("../src/config");
-
-// --- 1. staticData.resolveNames against the real static tables --------------
-
-const ITEMTYPES_DATA_FILE = path.join(
-  config.eveRoot,
-  "_local",
-  "gameStore",
-  "data",
-  "itemTypes",
-  "data.json",
-);
-const HAS_REAL_DATA = fs.existsSync(ITEMTYPES_DATA_FILE);
-
-test("staticData.resolveNames batch-resolves across kinds and dedupes", { skip: HAS_REAL_DATA ? false : "itemTypes data.json not present" }, () => {
-  const result = staticData.resolveNames({
-    items: [
-      { kind: "type", id: 34 },
-      { kind: "type", id: 34 }, // duplicate → resolved once
-      { kind: "station", id: 60003760 },
-      { kind: "system", id: 30000142 },
-      { kind: "corporation", id: 1000044 },
-      { kind: "faction", id: 500001 },
-      { kind: "character", id: 140000001 },
-      { kind: "category", id: 6 },
-      { kind: "owner", id: 1000044 },
-    ],
-  });
-  assert.equal(result.names["type:34"], "Tritanium");
-  assert.equal(result.names["station:60003760"], "Jita IV - Moon 4 - Caldari Navy Assembly Plant");
-  assert.equal(result.names["system:30000142"], "Jita");
-  assert.equal(result.names["corporation:1000044"], "School of Applied Knowledge");
-  assert.equal(result.names["faction:500001"], "Caldari State");
-  assert.equal(result.names["character:140000001"], "Test Pilot");
-  assert.equal(result.names["category:6"], "Ship");
-  // The `owner` kind resolves an unknown-entity-type id (corp here) by trying
-  // corp/faction/character/alliance in turn.
-  assert.equal(result.names["owner:1000044"], "School of Applied Knowledge");
-});
-
-test("staticData.resolveNames resolves an agent's name from its ownerName", { skip: HAS_REAL_DATA ? false : "itemTypes data.json not present" }, () => {
-  const agents = staticData.getAgentsByID();
-  const [agentID, agent] = agents.entries().next().value;
-  const result = staticData.resolveNames({ items: [{ kind: "agent", id: agentID }] });
-  assert.equal(result.names[`agent:${agentID}`], String(agent.ownerName));
-});
-
-test("staticData.resolveNames reports a definitive null for an unknown id", { skip: HAS_REAL_DATA ? false : "itemTypes data.json not present" }, () => {
-  const result = staticData.resolveNames({
-    items: [
-      { kind: "type", id: 999999999 },
-      { kind: "character", id: 999999999 },
-      { kind: "corporation", id: 999999999 },
-    ],
-  });
-  // The key is present (so the client caches the outcome) but the value is null.
-  assert.equal(Object.prototype.hasOwnProperty.call(result.names, "type:999999999"), true);
-  assert.equal(result.names["type:999999999"], null);
-  assert.equal(result.names["character:999999999"], null);
-  assert.equal(result.names["corporation:999999999"], null);
-});
-
-test("staticData.resolveNames caps an oversized batch", { skip: HAS_REAL_DATA ? false : "itemTypes data.json not present" }, () => {
-  const items = [];
-  for (let i = 0; i < 600; i++) {
-    items.push({ kind: "type", id: 34 + i });
-  }
-  const result = staticData.resolveNames({ items });
-  assert.equal(result.capped, true);
-  assert.equal(result.limit, 500);
-  // At most the cap of distinct keys were resolved.
-  assert.ok(Object.keys(result.names).length <= 500);
-});
-
-// --- 2. POST /api/names route (injected fake staticData) --------------------
 
 const COOKIE_TOKEN = "raw-signed-login-cookie";
 const SESSION_ID = "signed-random-session-id";
@@ -393,6 +306,10 @@ function fakeStructureGateway(options = {}) {
       if (failures.has(`${service}.${method}`)) {
         throw Object.assign(new Error(`${service}.${method} failed`), { code: "CALL_FAILED" });
       }
+      if (service === "structureDirectory" && method === "CheckMyDockingAccessToStructures") {
+        const ids = args[0].filter(id => options.dockable?.includes(id));
+        return { service, method, result: { type: "list", items: ids }, notifications: [] };
+      }
       if (service === "structureDirectory" && method === "GetStructureInfo") {
         const structureID = Number(args && args[0]) || 0;
         return {
@@ -564,6 +481,38 @@ test("POST /api/names resolves a repeated structure through the cache, not a sec
   assert.equal(second.payload.names[`station:${STRUCTURE_ID}`], STRUCTURE_NAME);
 });
 
+test("a player item becomes a docking destination only with a directory identity and docking access", async () => {
+  const structureID = 1_990_011_110;
+  const record = { ...OWNER_PAYLOAD, name: "utillib.KeyVal", args: { ...OWNER_PAYLOAD.args, entries:
+    OWNER_PAYLOAD.args.entries.map(([k, v]) => [k, k === "itemID" || k === "structureID" ? structureID :
+      k === "itemName" ? { type: "wstring", value: v } : v]) } };
+  const dockable = [structureID];
+  const { baseUrl } = await startStructureServer({ structureInfo: { [structureID]: record }, dockable });
+  await withLiveCharacter(baseUrl);
+  const path = `/api/map/resolve/${structureID}`;
+  assert.equal((await apiRequest(baseUrl, path)).payload.kind, "structure");
+  const dest = `/api/dockable-structures/${structureID}`;
+  const allowed = await apiRequest(baseUrl, dest);
+  assert.equal(allowed.payload.location?.name, STRUCTURE_NAME);
+  dockable.pop();
+  assert.equal((await apiRequest(baseUrl, dest)).payload.error, "STRUCTURE_DOCK_ACCESS_DENIED");
+  assert.equal((await apiRequest(baseUrl, "/api/map/resolve/1990000001")).payload.kind, "unknown");
+});
+
+test("a released viewer cannot supply a cached directory identity to another session", async () => {
+  const structureInfo = { [STRUCTURE_ID]: OWNER_PAYLOAD };
+  const { baseUrl } = await startStructureServer({ structureInfo });
+  await withLiveCharacter(baseUrl);
+  const path = `/api/map/resolve/${STRUCTURE_ID}`;
+  assert.equal((await apiRequest(baseUrl, path)).payload.kind, "structure");
+  const release = await apiRequest(baseUrl, "/api/bridge/release", { method: "POST", body: {} });
+  assert.equal(release.payload.ok, true);
+  assert.equal((await apiRequest(baseUrl, path)).payload.lookupFailed, true);
+  delete structureInfo[STRUCTURE_ID];
+  await withLiveCharacter(baseUrl);
+  assert.equal((await apiRequest(baseUrl, path)).payload.kind, "unknown");
+});
+
 test("GET /api/map/resolve names a player structure (Travel + the flight readout)", async () => {
   // The SECOND consumer of the one shared resolver. Travel and the flight
   // readout resolve locations through this route, so a structure destination
@@ -687,6 +636,8 @@ test("POST /api/words answers each label with the client's template, parameters 
   assert.deepEqual(payload, {
     ok: true,
     available: true,
+    language: config.clientLanguage,
+    englishMessages: {},
     words: {
       "UI/Agents/StandardMission/DeclineMissionTitle": "A made-up title?",
       "UI/Agents/Research/SkillListing": "{[item]skillID.name} at {[numeric]skillLevel}",
@@ -697,6 +648,18 @@ test("POST /api/words answers each label with the client's template, parameters 
   });
   assert.deepEqual(clientWords.askedByNumber, [], "nothing is looked up by number unless a number is asked for");
   assert.deepEqual(clientWords.askedByName, [], "nor by name unless a dialog is asked for");
+});
+
+test("an English reference for a numbered message is requested separately from localized wording", async () => {
+  const clientWords = fakeClientWords({}, true, { 33: "Local ability name" });
+  clientWords.englishMessage = id => id === 33 ? "Blaster Cannon" : null;
+  const { baseUrl } = await startTestServer({ clientWords });
+  const { payload } = await apiRequest(baseUrl, "/api/words", {
+    method: "POST", body: { messageIDs: [33], englishMessageIDs: [33, 42, -1, "33"] },
+  });
+  assert.deepEqual(payload.messages, { 33: "Local ability name" });
+  assert.deepEqual(payload.englishMessages, { 33: "Blaster Cannon", 42: null });
+  assert.equal(payload.language, config.clientLanguage);
 });
 
 test("POST /api/words answers a message by its number too, and takes only whole positive numbers, two hundred at most", async () => {
@@ -710,6 +673,8 @@ test("POST /api/words answers a message by its number too, and takes only whole 
   assert.deepEqual(payload, {
     ok: true,
     available: true,
+    language: config.clientLanguage,
+    englishMessages: {},
     words: { "UI/A/B": "by label" },
     messages: { 129932: "Take this to {[location]objectiveLocationSystemID.name}.", 7: null },
     dialogs: {},
@@ -738,6 +703,8 @@ test("POST /api/words answers a dialog by its name: its kind, whether it can be 
   assert.deepEqual(payload, {
     ok: true,
     available: true,
+    language: config.clientLanguage,
+    englishMessages: {},
     words: { "UI/A/B": "by label" },
     messages: {},
     dialogs: { MadeUpQuestion: question, NoSuchDialog: null, ["x".repeat(100)]: null },
@@ -754,7 +721,7 @@ test("POST /api/words answers a dialog by its name: its kind, whether it can be 
 
   const none = await startTestServer({ clientWords: fakeClientWords({}, false, {}, { MadeUpQuestion: question }) });
   const unavailable = await apiRequest(none.baseUrl, "/api/words", { method: "POST", body: { dialogs: ["MadeUpQuestion"] } });
-  assert.deepEqual(unavailable.payload, { ok: true, available: false, words: {}, messages: {}, dialogs: { MadeUpQuestion: null } });
+  assert.deepEqual(unavailable.payload, { ok: true, available: false, language: config.clientLanguage, englishMessages: {}, words: {}, messages: {}, dialogs: { MadeUpQuestion: null } });
 });
 
 test("POST /api/words asks the client only for labels, and for no more than two hundred of them", async () => {
@@ -778,7 +745,7 @@ test("POST /api/words asks the client only for labels, and for no more than two 
 test("POST /api/words says when there is no client to read, and needs a login", async () => {
   const { baseUrl } = await startTestServer({ clientWords: fakeClientWords({ "UI/A/B": "text" }, false) });
   const { payload } = await apiRequest(baseUrl, "/api/words", { method: "POST", body: { labels: ["UI/A/B"] } });
-  assert.deepEqual(payload, { ok: true, available: false, words: { "UI/A/B": null }, messages: {}, dialogs: {} });
+  assert.deepEqual(payload, { ok: true, available: false, language: config.clientLanguage, englishMessages: {}, words: { "UI/A/B": null }, messages: {}, dialogs: {} });
   const anonymous = await apiRequest(baseUrl, "/api/words", { method: "POST", body: { labels: ["UI/A/B"] }, authenticated: false });
   assert.equal(anonymous.response.status, 401);
 });

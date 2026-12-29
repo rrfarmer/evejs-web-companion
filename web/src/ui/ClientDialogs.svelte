@@ -26,6 +26,7 @@
   // Not done: the dialog's icon, its sound (audio.AudioMessage), the
   // strip's place with the HUD at the top and its being dragged, and the box's holding the rest of the client still
   // (is_modal) for a pilot not in front.
+  import { isPlayerItemID } from "../nav/waypoints.ts";
   import { getContext, onDestroy, tick, untrack } from "svelte";
   import { DO_NOT_ASK_AGAIN_LABEL, DO_NOT_SHOW_AGAIN_LABEL, answerKept, suppressKey } from "../bridge/dialogSuppression.ts";
   import { addGameLogLine, LOGGED_DIALOG_TYPES } from "./gameLog.ts";
@@ -606,7 +607,7 @@
   /** The station list's options (LoadStationOptions): where the pilot is docked, as Current Station, then the others. */
   function stationOptionsOf(buy: MultiBuyAsk): { readonly id: number; readonly name: string }[] {
     return [
-      ...(buy.currentStationID === null ? [] : [{ id: buy.currentStationID, name: buyWord("UI/Market/MarketQuote/CurrentStation", { stationName: nameOf(buy.currentStationID >= 1_000_000_000_000 ? "structure" : "station", buy.currentStationID) }) }]),
+      ...(buy.currentStationID === null ? [] : [{ id: buy.currentStationID, name: buyWord("UI/Market/MarketQuote/CurrentStation", { stationName: nameOf(isPlayerItemID(buy.currentStationID) ? "structure" : "station", buy.currentStationID) }) }]),
       ...(buy.stationList ?? []),
     ];
   }
@@ -698,7 +699,7 @@
       // The import hint's two examples (const.typeVeldspar, const.typeTritanium).
       { kind: "type" as const, id: 1230 },
       { kind: "type" as const, id: 34 },
-      ...(place === null ? [] : [{ kind: (place >= 1_000_000_000_000 ? "structure" : "station") as NameKind, id: place }]),
+      ...(place === null ? [] : [{ kind: (isPlayerItemID(place) ? "structure" : "station") as NameKind, id: place }]),
     ]);
   });
   /** A label of the multibuy window, as plain text, its ISK in the client's words. */

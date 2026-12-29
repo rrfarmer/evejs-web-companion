@@ -14058,79 +14058,25 @@ app.get("/api/market/browse-index", requireAuth, async (req, res, next) => {
   }
 });
 
-/**
- * R38 — PLAYER-STRUCTURE NAMES. The one runtime name read, shared by every
- * name path in this BFF.
- *
- * ⚠ WHY THIS EXISTS AT ALL. Every other name in this app comes from the static
- * SDE, which is why /api/names and /api/map/resolve were both able to be
- * honest "read-only static reference data, NOT a gateway call". A player-owned
- * Upwell structure breaks that assumption: it is created at runtime, lives only
- * in the game store, and appears in NO static table. Both static paths
- * therefore answered "unknown" for a structure that very much has a name, and
- * a docked Astrahus rendered as "an unnamed place".
- *
- * ⚠ THIS IS THE ONLY PLACE A STRUCTURE NAME IS FETCHED. Both /api/names (the
- * batch path Assets/overview/contracts/market use) and /api/map/resolve/:id
- * (the path Travel and the flight readout use) call through here. Resolving a
- * structure name anywhere else — or teaching a panel to call the gateway
- * itself — reintroduces exactly the duplicated mechanic this goal exists to
- * avoid.
- *
- * THE READ: structureDirectory.GetStructureInfo(structureID) -> util.KeyVal.
- * For a structure the caller's corp owns it returns the full directory record;
- * for one it does not own, the public eight-key payload. BOTH carry `itemName`,
- * which is the only field taken here — so this works for any structure, owned
- * or not, docked at or not. Verified live against structure 1030000000001
- * ("Perimeter - asdf", an Astrahus).
- *
- * ⚠ null IS A REAL ANSWER, NOT A FAILURE. GetStructureInfo returns null for a
- * structure that does not exist — confirmed live for an unknown ID, for an NPC
- * station ID, and for 0. That is a DEFINITIVE "this is not a player structure",
- * safe for the client to cache forever. It is categorically different from "we
- * could not ask" (no character online, gateway error), which must NOT be cached
- * as a name-less result or the panel would be stuck on the fallback for the
- * rest of the session. `failed` carries that second case out separately —
- * the `worldHasNoContracts` rule: assert the negative only when the read
- * actually succeeded.
- */
-
-// Retail's structure ID floor. NPC stations live in the 60,000,000 range; every
-// player-deployed Upwell structure is allocated above 1e12. Below this, a miss
-// in the static station table is a genuine unknown and never worth a round trip.
-const STRUCTURE_ID_FLOOR = 1000000000000;
-
-// A names batch can legitimately carry hundreds of IDs, but only a handful can
-// ever be structures. GetStructureInfo is per-structure (see the allowlist note
-// on why the batch GetStructures is deliberately NOT reachable), so this bounds
-// the fan-out a single request can provoke.
-const STRUCTURE_NAME_LOOKUP_CAP = 25;
-
-// Structure names change only when someone renames the structure, so a short
-// TTL removes the per-panel-load round trip without letting a rename go stale
-// for long. Only DEFINITIVE outcomes are cached — never a failure.
-//
-// ⚠ PROCESS-WIDE, NOT PER-SESSION, AND THAT IS DELIBERATE. A structure's name
-// is public: Handle_GetStructureInfo applies no access check and hands its
-// public payload — itemName included — to any session that asks, owner or not.
-// So one account's cached name tells another account nothing it could not
-// fetch for itself, and sharing the cache means the second viewer of a
-// structure pays no round trip. Nothing owner-only is cached here: only the
-// name, system and type are kept, never the services/fuel/timer fields the
-// owner branch also returns.
-const STRUCTURE_NAME_TTL_MS = 60000;
-const structureNameCache = new Map();
-
+// Inventory's minPlayerItem and idCheckers.IsPlayerItem include EveSharper's locally allocated items.
+// The range only admits candidates. GetStructureInfo establishes identity and a separate live check
+// establishes docking access. Every safe integer is already below the native fake-item range.
 function isPlayerStructureID(id) {
-  return Number.isSafeInteger(id) && id >= STRUCTURE_ID_FLOOR;
+  return Number.isSafeInteger(id) && id >= 100_000_000;
 }
+
+// The directory's answer can depend on the pilot, corporation and location. Keep a short cache per
+// held character session and never reuse one viewer's lookup after character release.
+const structureNamesBySession = new WeakMap();
+const STRUCTURE_NAME_LOOKUP_CAP = 25;
+const STRUCTURE_NAME_TTL_MS = 60_000;
 
 /** idCheckers.IsStation (eve/common/script/sys/idCheckers.py 29 to 30): minStation to maxStation, inventorycommon/const.py 59 and 62. */
 function isClientStationID(id) {
   return Number.isSafeInteger(id) && id >= 60000000 && id <= 63999999;
 }
 
-function readCachedStructureName(structureID, now) {
+function readCachedStructureName(structureNameCache, structureID, now) {
   const hit = structureNameCache.get(structureID);
   if (!hit || hit.expiresAt <= now) {
     structureNameCache.delete(structureID);
@@ -14159,10 +14105,13 @@ async function resolveRuntimeStructureNames(req, structureIDs, options = {}) {
     return { records, failed };
   }
 
+  const held = bridgeSessions.get(req.webSessionID) || null;
+  const structureNameCache = structureNamesBySession.get(held) || new Map();
+  if (held) structureNamesBySession.set(held, structureNameCache);
   const now = Date.now();
   const toFetch = [];
   for (const structureID of wanted) {
-    const cached = readCachedStructureName(structureID, now);
+    const cached = readCachedStructureName(structureNameCache, structureID, now);
     if (cached !== undefined) {
       records.set(structureID, cached);
     } else {
@@ -14173,10 +14122,7 @@ async function resolveRuntimeStructureNames(req, structureIDs, options = {}) {
     return { records, failed };
   }
 
-  // No character online means no session to ask on. That is a FAILURE to look
-  // up, not a finding that the structure is nameless — the caller must be able
-  // to tell those apart, so these go to `failed` and nothing is cached.
-  const held = bridgeSessions.get(req.webSessionID) || null;
+  // A missing session or failed RPC leaves the name unresolved so callers can retry.
   if (!held && !options.publicWithoutHeld) {
     for (const structureID of toFetch) {
       failed.add(structureID);
@@ -14186,6 +14132,7 @@ async function resolveRuntimeStructureNames(req, structureIDs, options = {}) {
 
   const remember = (structureID, record) => {
     records.set(structureID, record);
+    if (structureNameCache.size >= 512) structureNameCache.delete(structureNameCache.keys().next().value);
     structureNameCache.set(structureID, { ...record, expiresAt: now + STRUCTURE_NAME_TTL_MS });
   };
 
@@ -14202,7 +14149,8 @@ async function resolveRuntimeStructureNames(req, structureIDs, options = {}) {
         continue;
       }
       const entries = keyValEntries(result);
-      const itemName = readKeyValField(entries, "itemName");
+      const rawName = readKeyValField(entries, "itemName");
+      const itemName = rawName?.type === "wstring" ? rawName.value : rawName;
       // A structure row with a blank name is a nameless structure (null), not a
       // failed lookup — the empty string must never reach a panel as a label.
       const name =
@@ -16955,9 +16903,7 @@ app.post("/api/names", requireAuth, async (req, res, next) => {
       }
     }
 
-    // Only the static misses that could be a player structure are candidates —
-    // a name the SDE already answered is never re-asked, and an ID below the
-    // structure floor is a genuine static unknown.
+    // Ask the live directory only for candidate locations the static tables did not resolve.
     const candidates = [];
     for (const [key, value] of Object.entries(names)) {
       if (value !== null) {

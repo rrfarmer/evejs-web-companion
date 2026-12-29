@@ -150,7 +150,10 @@ export async function officeAt(ask: Ask, dockedAt: number): Promise<number | nul
 }
 
 /** The flag a place's window adds with: flagHangar, flagCargo, a bay's own, a division's own, and none for a container. */
-export function moveFlagOf(place: MovePlace): number | null {
+type StructureBayPlace = { readonly kind: "structureBay"; readonly flag: 5 | 158 | 172 | 180 };
+
+export function moveFlagOf(place: MovePlace | StructureBayPlace): number | null {
+  if (place.kind === "structureBay") return place.flag;
   if (place.kind === "hangar") return 4;
   // invControllers.StructureDeliveriesHangar.locationFlag: const.flagDeliveries, on the structure's own inventory
   if (place.kind === "deliveries") return 173;
@@ -184,7 +187,7 @@ export interface MovedRow {
 export async function moveItems(
   act: Ask,
   inventory: number | typeof THE_HANGAR,
-  place: MovePlace,
+  place: MovePlace | StructureBayPlace,
   sourceLocationID: number,
   rows: readonly MovedRow[],
   qty: number | null,
@@ -257,7 +260,7 @@ export function ordinaryContainerStackPlace(
 }
 
 /** BaseInvContainer.StackAll382-393: a bay/division passes its flag; an unflagged StationContainer calls StackAll(). */
-export async function stackAll(act: Ask, inventory: number | typeof THE_HANGAR, place: StackPlace): Promise<void> {
+export async function stackAll(act: Ask, inventory: number | typeof THE_HANGAR, place: StackPlace | StructureBayPlace): Promise<void> {
   const flag = typeof place === "string" ? STACK_FLAGS[place] : moveFlagOf(place);
   await act("invbroker", "StackAll", typeof place !== "string" && place.kind === "container" ? [] : [flag], null, inventory);
 }

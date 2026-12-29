@@ -556,6 +556,7 @@ import { canManageMoonPull, decodeCorporationMoonPulls, decodeMoonResources, dec
 import { CARGO_DEPOSIT_FLAGS, decodeAutoMoonDetails, decodeAutoMoonQuantities, FUEL_BLOCK_GROUP_ID, METENOX_ACCESS_SETTING,
   METENOX_CONTROL_SETTING, METENOX_DRILL_SLOT, METENOX_DRILL_TYPE_ID, METENOX_FUEL_FLAG, METENOX_GAS_TYPE_ID, METENOX_TYPE_ID,
   type AutoMoonDetails, type AutoMoonMiner, type MoonMaterialBay } from "../bridge/autoMoonMining.ts";
+import { readStructureCargo, changeStructureCargo, type StructureCargo, type StructureOrder } from "../bridge/structureCargo.ts";
 import { decodeCargoScan, decodeShipScan, groupShipScanHardware, type CargoScanResult, type ShipScanGroup, type ShipScanResult } from "../bridge/scannerResults.ts";
 import { basicMiningScan, INTEGRATED_MINING_SCANNER, miningScanInWarp, miningSurveyDepletion, type MiningScanTypeFacts } from "../bridge/miningScanResults.ts";
 import {
@@ -3529,7 +3530,7 @@ export interface AppFlow {
   systemSecurity(solarSystemID: number): number | null;
   /** A solar system's region from the route graph (its constellation's parent), null until the graph is read (asked for then). */
   systemRegion(solarSystemID: number): number | null;
-  structureInfo(structureID: number, refresh?: boolean): Promise<{ readonly solarSystemID: number | null; readonly typeID: number | null; readonly ownerID: number | null } | null>;
+  structureInfo(structureID: number, refresh?: boolean): Promise<{ readonly itemName: string | null; readonly solarSystemID: number | null; readonly typeID: number | null; readonly ownerID: number | null } | null>;
   /**
    * InBayDroneDamageTracker.FetchInBayDroneDamageToServer: the bay drones' layers (dogmaLM.GetLayerDamageValuesByItems),
    * including shield recharge samples and absolute armor and structure damage.
@@ -5085,6 +5086,9 @@ export interface AppFlow {
   loadMiningLedger(): Promise<{ rows: readonly MiningLedgerEntry[]; facts: ReadonlyMap<number, MiningLedgerFacts>; nowMs: number }>;
   readonly moonExtractionChanged: ReadableSignal<number>;
   readonly moonFuelChanged: ReadableSignal<number>;
+  readonly structureCargoChanged: ReadableSignal<number>;
+  loadStructureCargo(structureID: number): Promise<StructureCargo>;
+  moveStructureCargo(structureID: number, order: StructureOrder): Promise<void>;
   readonly moonFracturing: ReadableSignal<{ structureID: number; extractionID: number; endsAtMs: number } | null>;
   loadMoonRefinery(structureID: number): Promise<MoonRefinery | null>;
   hasMoonSchedulingAccess(structureID: number): Promise<boolean>;
@@ -6976,6 +6980,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
   const killRightsChanged = createSignal(0);
   const accessGroupsChanged = createSignal(0);
   const moonFuelChanged = createSignal(0);
+  const structureCargoChanged = createSignal(0);
   const moonFracturing = createSignal<{ structureID: number; extractionID: number; endsAtMs: number } | null>(null);
   const epicArcsChanged = createSignal(0);
   const agencySeasonProgressChanged = createSignal(0);
@@ -8607,13 +8612,13 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     if (carrier && itemChangeLocations(args)?.includes(carrier) &&
         (Number(readRowField(args[0] as JsonValue, "flagID")) === 158 ||
           readDictPairs(args[1]).some(([key, flag]) => Number(key) === 4 && Number(flag) === 158))) fighters.invalidate();
-    const refineryID = dockedStructureID();
-    // The native scheduler watches the structure's fuel bay, including changes to an existing stack.
-    if (refineryID !== null && store.flight.get().status?.shipID === refineryID
-        && itemChangeLocations(args)?.includes(refineryID)
-        && (Number(readRowField(args[0] as JsonValue, "flagID")) === 172
-          || readDictPairs(args[1]).some(([key, flag]) => Number(key) === 4 && Number(flag) === 172))) {
-      moonFuelChanged.update(revision => revision + 1);
+    const structureID = dockedStructureID();
+    if (structureID !== null && store.flight.get().status?.shipID === structureID && itemChangeLocations(args)?.includes(structureID)) {
+      structureCargoChanged.update(revision => revision + 1);
+      if (Number(readRowField(args[0] as JsonValue, "flagID")) === 172 ||
+          readDictPairs(args[1]).some(([key, flag]) => Number(key) === 4 && Number(flag) === 172)) {
+        moonFuelChanged.update(revision => revision + 1);
+      }
     }
     // Keep already observed parents current for invCache's removal-tax walk.
     // The notice contains the complete current item, including a changed owner.
@@ -32882,6 +32887,48 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     return allowed && dockedStructureID() === structureID;
   }
 
+  function cargoSeat(structureID: number) {
+    const session = callOptions.captureRequestGuard!();
+    const pilotID = store.station.get().online?.characterID;
+    if (!pilotID) throw new Error("Select a pilot to open the inventory.");
+    const current = () => {
+      session();
+      if (dockedStructureID() !== structureID || store.flight.get().status?.shipID !== structureID ||
+          store.station.get().online?.characterID !== pilotID) throw new Error("You are no longer controlling this structure.");
+    };
+    const read = async () => {
+      current();
+      const flight = decodeFlightStatus((await api.getFlightStatus(callOptions)).flight);
+      current();
+      if (!flight.docked || flight.shipID !== structureID || flight.structureID !== structureID) {
+        throw new Error("You are no longer controlling this structure.");
+      }
+      return readStructureCargo({
+        ask: bridgeAsk, current, volumes: volumesOfTypes,
+        capacity: async typeID => (await attributesOfTypes([typeID], [2055]))[typeID]?.[2055] ?? 0,
+      }, structureID, pilotID);
+    };
+    return { read, current };
+  }
+
+  async function loadStructureCargo(structureID: number): Promise<StructureCargo> {
+    const seat = cargoSeat(structureID);
+    const cargo = await seat.read();
+    seat.current();
+    requestNames(cargo.rows.map(row => ({ kind: "type", id: row.typeID })));
+    return cargo;
+  }
+
+  async function moveStructureCargo(structureID: number, order: StructureOrder): Promise<void> {
+    const seat = cargoSeat(structureID);
+    const cargo = await seat.read();
+    seat.current();
+    await changeStructureCargo(inventoryMoves.act, cargo, order);
+    seat.current();
+    // The structure and the personal hangar share a location but have different owners.
+    await loadInventory().catch(throwIfRequestRetired);
+  }
+
   async function changeStructureControl(structureID: number, take: boolean): Promise<void> {
     const current = callOptions.captureRequestGuard!();
     const assertDocked = () => {
@@ -37438,7 +37485,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
    * once for each, by the remote service, and kept): its system and type where it knows one, null where it does not.
    * A read that fails is not kept.
    */
-  const knownStructures = new Map<number, { readonly solarSystemID: number | null; readonly typeID: number | null; readonly ownerID: number | null; readonly inSpace: boolean | null } | null>();
+  const knownStructures = new Map<number, { readonly itemName: string | null; readonly solarSystemID: number | null; readonly typeID: number | null; readonly ownerID: number | null; readonly inSpace: boolean | null } | null>();
   async function structureInfo(structureID: number, refresh = false) {
     const kept = knownStructures.get(structureID);
     if (!refresh && kept !== undefined) return kept;
@@ -37448,6 +37495,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       return Number.isSafeInteger(value) && value > 0 ? value : null;
     };
     const known = info === null || info === undefined ? null : {
+      itemName: wireText(readKeyVal(info, "itemName")).trim() || null,
       solarSystemID: idOf("solarSystemID"), typeID: idOf("typeID"), ownerID: idOf("ownerID"), inSpace: unwrapBool(readKeyVal(info, "inSpace")),
     };
     knownStructures.set(structureID, known);
@@ -37807,14 +37855,12 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       const resolved = await api.resolveDestination(stationID, callOptions);
       if (resolved.kind !== "station" && resolved.kind !== "structure") throw new Error("Not a dockable location.");
       destinationKind = resolved.kind;
-      if (resolved.kind === "structure") {
-        const accessible = await api.resolveAccessibleStructure(stationID, callOptions);
-        if (accessible.solarSystemID !== status.solarSystemID) throw new Error("Structure is not in this system.");
-        destinationName = accessible.name;
-      } else {
-        if (resolved.solarSystemID !== status.solarSystemID) throw new Error("Station is not in this system.");
-        destinationName = resolved.stationName;
+      // structureDocking.Dock navigates to the structure and requests docking once in range.
+      // The job board's list of accessible destinations is a separate directory query.
+      if (resolved.solarSystemID !== status.solarSystemID) {
+        throw new Error(resolved.kind === "structure" ? "Structure is not in this system." : "Station is not in this system.");
       }
+      destinationName = resolved.stationName;
     } catch (error) {
       store.apply({ type: "travel/plan-error", message: `Could not confirm docking destination: ${errorWords(error)}` });
       return;
@@ -46279,6 +46325,9 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     loadMiningLedger,
     moonExtractionChanged: readonlySignal(moonExtractionChanged),
     moonFuelChanged: readonlySignal(moonFuelChanged),
+    structureCargoChanged: readonlySignal(structureCargoChanged),
+    loadStructureCargo,
+    moveStructureCargo,
     moonFracturing: readonlySignal(moonFracturing),
     loadMoonRefinery,
     hasMoonSchedulingAccess,

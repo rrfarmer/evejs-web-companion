@@ -394,9 +394,8 @@ export const IN_SPACE_DEFAULT: TabID = "flight";
 /**
  * Docked vs in space, from the AUTHORITATIVE flag. Once a flight-status read has
  * landed, `flightStatus.docked` is the truth. Before that first read (the
- * instant after character select), fall back to the station context the
- * character came online in — a station ID means docked. Never a hardcoded guess
- * (the login-default bug this replaces).
+ * instant after character select), both station and structure berths are docked.
+ * Do not mount a space view or ask for drone data during that interval.
  */
 export function deriveDocked(
   flightStatus: FlightStatus | null,
@@ -405,7 +404,7 @@ export function deriveDocked(
   if (flightStatus !== null) {
     return flightStatus.docked;
   }
-  return online !== null && online.stationID !== null;
+  return online !== null && (online.stationID != null || online.structureID != null);
 }
 
 /** The tabs visible in the current state: every "both" tab plus the matching ones. */
