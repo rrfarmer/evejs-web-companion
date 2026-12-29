@@ -6,7 +6,7 @@
   import type { FighterTube, TubeTask } from "../bridge/fighterControls.ts";
   import { ATTRIBUTE_FIGHTER_SQUADRON_MAX_SIZE as MAX_SIZE, type FighterAbilitySlot } from "../bridge/dogma/fighters.ts";
   import { cooldownRemaining, cycleRemaining, restrictedAbility, slotKey } from "../bridge/fighterAbilities.ts";
-  import { fighterDashes, fighterGeometry, fighterInSpace, fighterPosition, type FighterPosition } from "../play/legacyFighters.ts";
+  import { fighterDashes, fighterGeometry, fighterInSpace, fighterPosition, tubeProgress, type FighterPosition } from "../play/legacyFighters.ts";
   import type { SpaceView } from "../play/spaceView.ts";
   import { ContextMenu, type ContextEntry } from "../play/contextMenu.ts";
   import { hideLabelShortcutTooltip, showLabelShortcutTooltip, tooltipDue } from "../play/labelShortcutTooltip.ts";
@@ -266,15 +266,16 @@
         {@const squad = tube.squadron}
         {@const picked = squad && $panel.selected.has(squad.itemID)}
         {@const flying = fighterInSpace(tube.task)}
+        {@const progress = tubeProgress(tube.timing, now)}
         {@const reading = squad && flying ? readings[squad.itemID] : null}
         {@const role = squad ? roles[sizes[squad.typeID]?.[2270] ?? 0] : null}
         {@const maximum = squad ? sizes[squad.typeID]?.[MAX_SIZE] : undefined}
         {@const count = squad ? squad.squadronSize + (maximum ? "/" + maximum : "") : ""}
-        {@const name = squad ? typeName(squad.typeID) : $panel.error ? "Unknown" : "Empty"}
+        {@const name = squad ? typeName(squad.typeID) : $panel.error ? "Unknown" : taskText[tube.task]}
         {@const icon = squad ? typeIconUrl(squad.typeID) : null}
         {@const hint = squad ? [name + "  " + count, taskText[tube.task],
           ...(reading ? [distance(reading.distance) + " · " + velocity(reading.speed)] : []), "Right-click for orders"]
-          : ["Click to load a squadron or drag fighters from your bay."]}
+          : tube.task !== "EMPTY" ? [taskText[tube.task]] : ["Click to load a squadron or drag fighters from your bay."]}
         <div class="tube" data-tube={tube.flag} data-task={tube.task} class:picked={!!picked}>
           <button class="squad" type="button" aria-pressed={!!picked} class:empty={!squad}
             aria-label={"Tube " + (i + 1) + ", " + name} aria-describedby={"squad-hint-" + tube.flag}
@@ -295,10 +296,20 @@
                 {#if role}<img alt="" class="role" src={clientTexture(role)} />{/if}
                 {#if picked}<span class="selected"></span>{/if}
               {/if}
+              {#if progress !== null}
+                <svg class="task-ring" aria-hidden="true" viewBox="0 0 86 86" data-progress={progress}>
+                  <circle cx="43" cy="43" r="26" fill="none" stroke="black" stroke-width="2.5" />
+                  <circle cx="43" cy="43" r="26" fill="none" stroke="#a8a8a8" stroke-width="2.5" pathLength="1"
+                    stroke-dasharray={progress + " 1"} transform="rotate(-90 43 43)" />
+                  <circle cx="43" cy="17" r="1.8" fill="white" transform={"rotate(" + progress * 360 + " 43 43)"} />
+                </svg>
+              {/if}
               <span class="number">{i + 1}</span>
             </span>
             <span class="status">{$panel.error ? "Unknown" : taskText[tube.task]}</span>
-            {#if reading}
+            {#if progress !== null && tube.timing}
+              <span class="reading">{Math.max(0, Math.ceil((tube.timing[1] - now) / 1000))} s</span>
+            {:else if reading}
               <span class="reading">{showDistance ? distance(reading.distance) : velocity(reading.speed)}</span>
             {:else if squad}<span class="reading">{count}</span>{/if}
           </button>
@@ -395,7 +406,7 @@
   }
   .hull { width: 52px; height: 52px; mask: url("/client-res/ui/texture/classes/shipui/fighters/fighteritemmask.png") center / contain; }
   .face .role { position: absolute; bottom: 18px; width: 16px; height: 16px; }
-  .health, .rim, .selected { position: absolute; inset: 0; width: 86px; height: 86px; }
+  .health, .task-ring, .rim, .selected { position: absolute; inset: 0; width: 86px; height: 86px; }
   .rim { background: url("/client-res/ui/texture/classes/shipui/fighters/fighteritemoverlay.png") center / contain no-repeat; }
   .selected {
     background: url("/client-res/ui/texture/classes/shipui/fighters/selectionbracket.png") center / contain no-repeat,
@@ -408,7 +419,8 @@
   .reading { font-size: 11px; }
   [data-task="INSPACE"] .status { color: #76d6ff; }
   [data-task="READY"] .status { color: #87f858; }
-  :is([data-task="LANDING"], [data-task="RECALLING"], [data-task="REFUELLING"]) .status { color: #ffed82; }
+  :is([data-task="LOADING"], [data-task="UNLOADING"], [data-task="LAUNCHING"],
+    [data-task="LANDING"], [data-task="RECALLING"], [data-task="REFUELLING"]) .status { color: #ffed82; }
   .effects {
     position: absolute; bottom: 116px; left: 0; height: 150px; display: flex; flex-flow: column-reverse wrap;
     align-content: start; column-gap: 48px; width: 20px; pointer-events: none;

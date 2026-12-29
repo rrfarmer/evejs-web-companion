@@ -2,7 +2,18 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import type { FighterPanel } from "../bridge/fighterControls.ts";
 import { slotKey, type AbilityState } from "../bridge/fighterAbilities.ts";
-import { fighterDashes, fighterGeometry, fighterRackPlan, fighterPosition } from "./legacyFighters.ts";
+import { fighterDashes, fighterGeometry, fighterRackPlan, fighterPosition, tubeProgress } from "./legacyFighters.ts";
+
+test("the loading ring follows simulation time and can resume in the middle of refuelling", () => {
+  const period = [1000, 6000] as const;
+  assert.equal(tubeProgress(period, 0), null);
+  assert.equal(tubeProgress(period, 500), 0);
+  assert.equal(tubeProgress(period, 2250), 0.25);
+  assert.equal(tubeProgress(period, 3500), 0.5);
+  assert.equal(tubeProgress(period, 7000), 1);
+  assert.equal(tubeProgress([4000, 4000], 3000), null);
+  assert.equal(tubeProgress(undefined, 2000), null);
+});
 
 test("a tray follows the gauges, flips vertically and shrinks only when needed", () => {
   const screen = { w: 1440, h: 900 };

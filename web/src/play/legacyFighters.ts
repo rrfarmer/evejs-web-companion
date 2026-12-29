@@ -1,6 +1,6 @@
 import type { FighterAbilitySlot } from "../bridge/dogma/fighters.ts";
 import { cooldownRemaining, slotKey } from "../bridge/fighterAbilities.ts";
-import type { FighterPanel, TubeTask } from "../bridge/fighterControls.ts";
+import type { FighterPanel, FighterTube, TubeTask } from "../bridge/fighterControls.ts";
 
 export const FIGHTER_TRAY_HEIGHT = 266;
 export interface FighterPosition { readonly x: number; readonly y: number }
@@ -31,6 +31,14 @@ export function fighterPosition(raw: string | null): FighterPosition | null {
     if (Number.isFinite(value?.x) && Number.isFinite(value?.y)) return { x: value.x, y: value.y };
   } catch { /* use the middle of the screen */ }
   return null;
+}
+
+/** The scene decides when the task is complete. Reaching the end of the dial cannot release a tube. */
+export function tubeProgress(timing: FighterTube["timing"], now: number): number | null {
+  if (!timing || !Number.isFinite(now) || now <= 0) return null;
+  const [start, end] = timing;
+  if (!(end > start)) return null;
+  return Math.max(0, Math.min(1, (now - start) / (end - start)));
 }
 
 export function fighterInSpace(task: TubeTask) {

@@ -1,5 +1,6 @@
 import type { Ask } from "./ask.ts";
 import type { EwarNotice } from "./buffBar.ts";
+import { filetimeToUnixMs } from "./activity.ts";
 import type { FighterAbilitySlot } from "./dogma/fighters.ts";
 import { abilityArgs, abilityUpdate, cooldownRemaining, readAbilityStates, restrictedAbility, slotKey,
   type AbilityStates, type AimPoint, type FighterSlots } from "./fighterAbilities.ts";
@@ -9,11 +10,17 @@ import { readDictEntry, readDictPairs, unwrapLong, type JsonValue } from "./wire
 import { createSignal, readonlySignal } from "../store/signals.ts";
 
 export interface FighterStock { readonly itemID: number; readonly typeID: number; readonly quantity: number }
-export type TubeTask = "EMPTY" | "READY" | "INSPACE" | "RECALLING" | "LANDING" | "REFUELLING";
-export type FighterMovement = ["STOP"] | ["ORBIT" | "FOLLOW", number, number] | ["GOTO_POINT", [number, number, number]];
-export interface FighterTube {
-  readonly flag: number;
+const TUBE_TASKS = ["EMPTY", "LOADING", "READY", "UNLOADING", "LAUNCHING", "INSPACE", "RECALLING", "LANDING", "REFUELLING"] as const;
+export type TubeTask = typeof TUBE_TASKS[number];
+
+interface TubeStatus {
   readonly task: TubeTask;
+  /** Simulation times, in the same milliseconds as ability cooldowns. */
+  readonly timing?: readonly [start: number, end: number];
+}
+export type FighterMovement = ["STOP"] | ["ORBIT" | "FOLLOW", number, number] | ["GOTO_POINT", [number, number, number]];
+export interface FighterTube extends TubeStatus {
+  readonly flag: number;
   readonly squadron: ShipSquadron | null;
 }
 export interface FighterPanel {
@@ -55,8 +62,13 @@ const cleanState = (): FighterPanel => ({
 const positive = (value: number) => Number.isSafeInteger(value) && value > 0;
 const list = (items: readonly number[]): JsonValue => ({ type: "list", items: [...items] });
 const deployed = (tube: FighterTube) => tube.task === "INSPACE" || tube.task === "RECALLING" || tube.task === "LANDING";
-const validTask = (s: unknown): s is TubeTask =>
-  s === "EMPTY" || s === "READY" || s === "INSPACE" || s === "RECALLING" || s === "LANDING" || s === "REFUELLING";
+const validTask = (s: unknown): s is TubeTask => typeof s === "string" && (TUBE_TASKS as readonly string[]).includes(s);
+
+function tubeStatus(task: TubeTask, from: unknown, until: unknown): TubeStatus {
+  if (task === "EMPTY" || task === "READY" || task === "INSPACE") return { task };
+  const start = filetimeToUnixMs(unwrapLong(from)), end = filetimeToUnixMs(unwrapLong(until));
+  return start !== null && end !== null && end > start ? { task, timing: [start, end] } : { task };
+}
 const hasItem = (tube: FighterTube): tube is FighterTube & { squadron: ShipSquadron } => !!tube.squadron;
 
 function fighterError(value: unknown) {
@@ -79,7 +91,7 @@ export class FighterControls {
   private refreshTimer: ReturnType<typeof setTimeout> | undefined;
   private readonly confirmations = new Set<ReturnType<typeof setTimeout>>();
   private readonly released = new Map<number, number>();
-  private readonly tasks = new Map<number, TubeTask>();
+  private readonly tasks = new Map<number, TubeStatus>();
 
   constructor(ports: FighterPorts) { this.ports = ports; }
   private update(changes: Partial<FighterPanel>) {
@@ -164,14 +176,17 @@ export class FighterControls {
       const tubes = state.tubes.map(({ flag }): FighterTube => {
         const squadron = rows.find(r => r.tubeFlagID === flag && this.released.get(flag) !== r.itemID) ?? null;
         const status = this.tasks.get(flag);
-        if (!squadron && this.released.has(flag) && (status === "LANDING" || status === "REFUELLING")) {
-          return { flag, task: status, squadron: null };
-        }
         const inSpace = squadron !== null && controlled.includes(squadron);
-        const task = !squadron ? "EMPTY" : inSpace
-          ? status === "RECALLING" || status === "LANDING" ? status : "INSPACE"
-          : status === "REFUELLING" ? status : "READY";
-        return { flag, task, squadron };
+        if (status) {
+          const { task } = status;
+          // Status notifications can race a roster read, including a controller release on landing.
+          if (inSpace && (task === "RECALLING" || task === "LANDING") ||
+              !inSpace && (task === "LOADING" || task === "UNLOADING" || task === "LAUNCHING" || task === "REFUELLING") ||
+              !squadron && this.released.has(flag) && task === "LANDING") {
+            return { flag, ...status, squadron };
+          }
+        }
+        return { flag, task: !squadron ? "EMPTY" : inSpace ? "INSPACE" : "READY", squadron };
       });
       const abilities = readAbilityStates(answer, controlled, state.abilities);
       this.update({ tubes, stock, slots: slots ?? state.slots, abilities,
@@ -191,13 +206,14 @@ export class FighterControls {
     const current = p.tubes.find(t => t.flag === flag);
     if (!p.inSpace || !current || current.squadron?.itemID !== itemID || current.task === "READY") return;
     this.released.set(flag, itemID);
-    const task = current.task === "LANDING" || current.task === "REFUELLING" ? current.task : "EMPTY";
-    this.tasks.set(flag, task);
+    const status: TubeStatus = (current.task === "LANDING" || current.task === "REFUELLING")
+      ? this.tasks.get(flag) ?? { task: current.task } : { task: "EMPTY" };
+    this.tasks.set(flag, status);
     const selected = new Set(p.selected);
     selected.delete(itemID);
     const abilities = new Map(p.abilities);
     for (let slot = 0; slot < 3; slot++) abilities.delete(slotKey(itemID, slot));
-    this.update({ selected, abilities, tubes: p.tubes.map(t => t === current ? { flag, task, squadron: null } : t) });
+    this.update({ selected, abilities, tubes: p.tubes.map(t => t === current ? { flag, ...status, squadron: null } : t) });
   }
 
   /** Server notifications can be interleaved with an order's reply or a session read.
@@ -228,8 +244,9 @@ export class FighterControls {
     if (method === "OnFighterTubeTaskStatus") {
       const flag = Number(unwrapLong(args[0])), task = args[1];
       if (!validTask(task) || !state.tubes.some(t => t.flag === flag)) return;
-      this.tasks.set(flag, task);
-      this.update({ tubes: state.tubes.map(t => t.flag === flag ? { ...t, task } : t) });
+      const status = tubeStatus(task, args[2], args[3]);
+      this.tasks.set(flag, status);
+      this.update({ tubes: state.tubes.map(t => t.flag === flag ? { flag, ...status, squadron: t.squadron } : t) });
       if (args[4] != null) this.showError(args[4]);
       return;
     }

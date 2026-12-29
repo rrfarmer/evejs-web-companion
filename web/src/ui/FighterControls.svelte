@@ -39,7 +39,8 @@
     const entries = resources.split(",").map(ref => ref.split("/").map(Number));
     flow.requestWords(entries.flatMap(([name, text]) => [name, text].filter(Boolean).map(id => "#" + id)));
   });
-  const timing = $derived([...$panel.abilities.values()].some(row => row.cycle || cooldownRemaining(row, now) > 0));
+  const timing = $derived($panel.tubes.some(tube => !!tube.timing) ||
+    [...$panel.abilities.values()].some(row => row.cycle || cooldownRemaining(row, now) > 0));
   $effect(() => {
     if (!timing) return;
     const tick = () => now = sim?.() ?? 0;
@@ -55,7 +56,8 @@
   const active = $derived(selected.some(t => t.task === "INSPACE"));
   const ready = $derived(selected.some(t => t.task === "READY"));
   const taskText: Record<TubeTask, string> = {
-    EMPTY: "Empty", READY: "Ready", INSPACE: "In space", RECALLING: "Returning", LANDING: "Landing", REFUELLING: "Refuelling",
+    EMPTY: "Empty", LOADING: "Loading", READY: "Ready", UNLOADING: "Unloading", LAUNCHING: "Launching",
+    INSPACE: "In space", RECALLING: "Returning", LANDING: "Landing", REFUELLING: "Refuelling",
   };
   const typeName = (id: number) => resolvedName($names.resolved, "type", id, "Fighter " + id);
   /** In the legacy HUD, a key may activate a ship module, matching selected fighters, or both.

@@ -296,6 +296,54 @@ test("one tube order in flight at a time and stale results do not affect a new h
   assert.equal(ctrl.state.get().busy, false);
 });
 
+const filetime = (ms: number) => ({ type: "long", value: String(116444736000000000n + 10000n * BigInt(ms)) });
+
+test("timed landing and refuel survive a roster refresh with their original simulation deadlines", async () => {
+  let landed = false;
+  const { ctrl, writes } = make({ ask: async () => landed ? read([tube, outside], []) : read() });
+  const phase = (name: string, start: number, end: number) =>
+    ctrl.notice("OnFighterTubeTaskStatus", [160, name, filetime(start), filetime(end)]);
+  const timing = () => ctrl.state.get().tubes[1]?.timing;
+  await ctrl.attach(ship, 4, true);
+  phase("LANDING", 1010, 1200);
+  ctrl.notice("OnFighterRemovedFromController", [deployed, 160]);
+  await ctrl.refresh();
+  assert.deepEqual(timing(), [1010, 1200]);
+  landed = true;
+  phase("REFUELLING", 1200, 6200);
+  await ctrl.refresh();
+  assert.deepEqual(timing(), [1200, 6200]);
+  await ctrl.launch(false, 160);
+  assert.deepEqual(writes, []);
+  phase("READY", 1200, 6200);
+  assert.equal(timing(), undefined);
+  phase("REFUELLING", 1200, 6200);
+  await ctrl.attach(ship + 1, 4, true);
+  assert.equal(timing(), undefined);
+  await ctrl.attach(null, 0, false);
+});
+
+test("busy tube actions keep their phase and refuse writes until the server finishes", async () => {
+  const { ctrl, writes } = make();
+  await ctrl.attach(ship, 3, true);
+  for (const task of ["LOADING", "LAUNCHING", "UNLOADING"]) {
+    ctrl.notice("OnFighterTubeTaskStatus", [159, task, filetime(5000), filetime(6000)]);
+    await ctrl.refresh();
+    assert.equal(ctrl.state.get().tubes[0]?.task, task);
+    assert.deepEqual(ctrl.state.get().tubes[0]?.timing, [5000, 6000]);
+    await ctrl.load(159, id + 100);
+    await ctrl.unload(159);
+    await ctrl.launch(false, 159);
+  }
+  assert.deepEqual(writes, []);
+  for (const from of [null, filetime(9999), filetime(6000), 2100]) {
+    ctrl.notice("OnFighterTubeTaskStatus", [159, "LOADING", from, filetime(6000)]);
+    assert.equal(ctrl.state.get().tubes[0]?.timing, undefined);
+  }
+  ctrl.notice("OnFighterTubeTaskStatus", [159, "unrecognized", filetime(5000), filetime(6000)]);
+  assert.equal(ctrl.state.get().tubes[0]?.task, "LOADING");
+});
+
 test("landing and refuelling block further orders, replayed status causes no read loop", async () => {
   let landed = false;
   const { ctrl, writes } = make({ ask: async () => landed ? read([tube, outside], []) : read() });

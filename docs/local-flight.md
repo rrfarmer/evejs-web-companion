@@ -49,7 +49,7 @@ New browser profiles start with the classic round ship HUD. A saved preview choi
 ### Fighter controls on the round HUD
 
 * On a carrier, click the blue button to the right of the speed gauge to switch between modules and squadrons. In station, the separate bay and launch tube panel remains available.
-* Click an empty tube to choose a stack or drag a stack from the open fighter bay. Right-click a tube for individual launch, recall, a return orbit or a stop. The three buttons beside the tray launch all, open the fighter bay and recall all. Tube status comes from EveSharper.
+* Click an empty tube to choose a stack or drag a stack from the open fighter bay. Right-click a tube for individual launch, recall, a return orbit or a stop. The three buttons beside the tray launch all, open the fighter bay and recall all. If EveSharper supplies a duration, a ring fills around the portrait and the seconds count down beneath it. Wait for **Ready** to launch again.
 * Click a squadron to select it. **Ctrl-click** changes one selection and **Shift-click** selects a range. Click the capacitor to return navigation to the ship. **Ctrl-click** it to include or exclude the ship alongside selected fighters.
 * Icons beside a deployed squadron show incoming effects on that squadron. Hover to see up to six sources and their module counts. Right-click for the full list and open an attacker’s ship commands.
 * Use the ability icons or **F1** through **F3**. A second press can end an active cycle even if the cooldown has started. **Shift-click** an icon to act on matching selected squadrons. Targeted attacks still require the correct lock and safety level.
