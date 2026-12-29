@@ -259,7 +259,6 @@ const gamePortPilots = options.gamePortPilots !== undefined
     ? pilotPort.createGamePortPilots({
       ...pilotPort.pilotTypeLookups(() => staticData),
       onLoginProgram: effectiveCatalog.observeLogin,
-      achievementManager: config.localFlight ? "monolithTaskTrackerMgr" : undefined,
       onWorldLogin: config.localFlight ? (session, program) => sharedPublicGateway().bindWorldLogin(session, program) : null,
       // "Released" is said once the server itself has the character offline. With no gateway there is nothing to ask:
       // the game port offers no status call, and this BFF's own pilot table is emptied before the wait would start,
@@ -19755,7 +19754,7 @@ app.post("/api/bridge/character/portrait-image", requireAuth, async (req, res, n
     }
     const { result: uploaded } = await heldTopLevelCall(held, req.webSessionID, "photoUploadSvc", "Upload",
       [held.characterID, bytes.toJSON()], null);
-    if (uploaded !== true) return res.status(409).json({ ok: false, error: "PORTRAIT_UNCONFIRMED", message: "EveJS did not confirm the portrait upload." });
+    if (uploaded !== true) return res.status(409).json({ ok: false, error: "PORTRAIT_UNCONFIRMED", message: "The local service did not confirm the portrait upload." });
     res.json({ ok: true });
   } catch (error) { next(error); }
 });

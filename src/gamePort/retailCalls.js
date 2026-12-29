@@ -755,7 +755,7 @@ const GAME_PORT_ONLY_CALLS = Object.freeze([
   "ProjectDiscovery.increase_tutorial_level", "ProjectDiscovery.skip_tutorial",
   "ProjectDiscovery.reset_tutorial",
   "ProjectDiscovery.get_player_statistics", "ProjectDiscovery.get_total_needed_xp",
-  "crimewatch.ApplyTagsForSecStatus",
+  "crimewatch.ApplyTagsForSecStatus", "crimewatch.StartDuelChallenge", "crimewatch.RespondToDuelChallenge",
   "paperDollServer.GetPaperDollPortraitDataFor",
   "paperDollServer.GetPaperDollData",
   "paperDollServer.GetMyPaperDollData",
@@ -962,9 +962,7 @@ const GAME_PORT_ONLY_CALLS = Object.freeze([
   "overviewPresetMgr.StoreLinkAndGetID", "overviewPresetMgr.GetStoredPreset",
   // The same service's Save and Delete (characterSettingsSvc.py 44 to 58), which the gateway's list has neither of.
   "charMgr.SaveCharacterSetting", "charMgr.DeleteCharacterSetting",
-  // What the character has completed of the client's achievements and how often its client's events have come,
-  // which the client's achievement service asks once. The gateway's list has nothing of the achievement tracker's.
-  "achievementTrackerMgr.GetCompletedAchievementsAndClientEventCount",
+  // Monolith task tracking for the active character.
   "monolithTaskTrackerMgr.HasEverWarped",
   "monolithTaskTrackerMgr.GetCompletedAchievementsAndClientEventCount", "monolithTaskTrackerMgr.UpdateClientAchievmentsAndCounters",
   // How many non-diminishing skill injections the character has left, which the client's service for them asks
@@ -2457,7 +2455,7 @@ const RETAIL_CALLS = Object.freeze({
   "structureAssetSafety.GetDefaultAssetSafetyDestination": same("eve/client/script/ui/shared/assets/assetSafetySvc.py:68", "24.02: origin solarSystemID and source structureTypeID; the default destination when there are multiple delivery systems."),
   "structureAssetSafety.MoveSafetyWrapToStructure": same("eve/client/script/ui/shared/assets/assetSafetyDeliverWindow.py:153", "Wrap ID and the selected destination's solar system ID, with destinationID as a keyword."),
   "structureAssetSafety.MoveCorpAssetsToSafety": same("eve/client/script/ui/shared/assets/assetSafetySvc.py:77", "Origin solar system and structure IDs after confirmation."),
-  "invbroker.GetAvailableTurretSlots": judged("achievements/client/eventHandler.py:427", sentWithNothing, "invCache.GetInventoryFromId(shipID).GetAvailableTurretSlots(), nothing sent, on the ship's own inventory: how many of its turret hardpoints are free. The achievements' event handler asks it at every change of the session's ship to a ship (251 to 260, 419 to 429: godma's item of the ship first, and only for one of the ship category) and when what is fitted high changes (inventorysvc.py 124). Tranquility's recordings have it in 20: at a login, an ejection, a boarding."),
+  "invbroker.GetAvailableTurretSlots": judged("monolith_task_tracker/client/eventHandler.py:429", sentWithNothing, "invCache.GetInventoryFromId(shipID).GetAvailableTurretSlots(), nothing sent, on the ship's own inventory: how many of its turret hardpoints are free. The achievements' event handler asks it at every change of the session's ship to a ship (251 to 260, 419 to 429: godma's item of the ship first, and only for one of the ship category) and when what is fitted high changes (inventorysvc.py 124). Tranquility's recordings have it in 20: at a login, an ejection, a boarding."),
   "invbroker.List": reshaped(
     `${INV_CACHE}:1138`,
     // Local List1131-1138: the first positional flag wins, even 0/None. Keep local filters until listedRead consumes them.
@@ -3156,8 +3154,8 @@ const RETAIL_CALLS = Object.freeze({
     "Limited recustomization sends the pilot ID, appearance, portrait and existing-doll flag."),
   "paperDollServer.UpdateExistingCharacterFull": same("eve/client/script/ui/services/ccSvc.py:115-122",
     "A first appearance uses the full update with no previous doll and flush enabled."),
-  "photoUploadSvc.Upload": same("EveJS network/tcp/handshake.js portrait upload shim",
-    "EveJS sends the pilot ID and JPEG bytes when the native client adds a portrait snapshot."),
+  "photoUploadSvc.Upload": same("src/EveSharper.Services/Characters/PhotoUploadService.cs",
+    "Local service contract. Upload accepts the pilot ID and JPEG bytes. The supplied Python source does not establish the native uploader's implementation."),
   "crimewatch.GetMySecurityStatus": same(`${CRIMEWATCH_SVC}:592`, "CharGetCrimewatchLocation().GetMySecurityStatus(), no arguments: asked once and kept. Recorded on Tranquility as the call a bind of crimewatch carried."),
   "crimewatch.GetCharacterSecurityStatus": same(`${CRIMEWATCH_SVC}:596`, "CharGetCrimewatchLocation().GetCharacterSecurityStatus(charID)"),
   "crimewatch.GetSecurityStatusTransactions": same(`${CRIMEWATCH_SVC}:603`, "CharGetCrimewatchLocation().GetSecurityStatusTransactions(), no arguments"),
@@ -3672,7 +3670,6 @@ const RETAIL_CALLS = Object.freeze({
   "seasonManager.claim_challenge_rewards": same("seasons/client/seasonservice.py:405; seasons/client/challengeEntry.py:230", "claim_challenge_rewards(challenge_id, 'Challenge Card') from the completed Agency row."),
   "seasonManager.claim_goal_reward": same("seasons/client/seasonservice.py:553", "claim_goal_reward(goal_index) from the unlocked RewardIcon on the seasonal points bar. The first goal index is zero."),
   "nonDiminishingInjectionMgr.GetAvailableNonDiminishingInjections": judged("eve/client/script/ui/services/nonDiminishingInjectionService.py:50", sentWithNothing, "sm.RemoteSvc('nonDiminishingInjectionMgr').GetAvailableNonDiminishingInjections(), nothing sent: how many skill injections the character may still take at their full worth, a number. The service asks it at every change of the session's character (23 to 25), keeps it, and counts it up and down at the server's OnNonDiminishingInjectionsAdded, Used and Removed (27 to 42). Tranquility's recordings of a login each have the one call, answered 0."),
-  "achievementTrackerMgr.GetCompletedAchievementsAndClientEventCount": judged("achievements/client/achievementSvc.py:129", sentWithNothing, "sm.RemoteSvc('achievementTrackerMgr').GetCompletedAchievementsAndClientEventCount(), nothing sent: a dict of 'completedDict' (each achievement the character has completed, with when) and 'eventDict' (how often each of the client's own events has come). The achievement service asks it once, as a character comes onto its session and it has nothing yet (182 to 188), and keeps both (128 to 134). The retail client of this build asks it at every login; Tranquility's recordings, of a later build, have the same call under the service name monolithTaskTrackerMgr."),
   "monolithTaskTrackerMgr.HasEverWarped": same("eve/client/script/ui/camera/enterSpaceCamera.py:41", "The 24.02 camera calls HasEverWarped() when character selection goes straight to space. False selects the first-flight animation outside Void Space."),
   "monolithTaskTrackerMgr.GetCompletedAchievementsAndClientEventCount": same("monolith_task_tracker/client/monolithTaskTrackerSvc.py:69", "Read the selected character's completedDict and eventDict."),
   "monolithTaskTrackerMgr.UpdateClientAchievmentsAndCounters": same("monolith_task_tracker/client/monolithTaskTrackerSvc.py:144", "Persist the selected character's completion FILETIMEs and counters as two native dictionaries."),

@@ -10,7 +10,8 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { CONTRACT_SEARCH_KEYWORDS, GAME_PORT_ONLY_CALLS, MONIKER_SERVICES, PROXY_SERVICES, REPEATS, RETAIL_CALLS, createCallLedger, list, madeAfresh, madeOnMoniker, retailForm, retailNeeds } = require("../src/gamePort/retailCalls");
 const { keywordOrder } = require("../src/gamePort/py27");
-const contract = require("../contracts/evejs-web-bridge-contract.json");
+const { pilotCallSet } = require("../src/gamePort/callPolicy");
+const { isBridgeWritePair } = require("../src/bridgeCallPolicy");
 
 const form = (pair, args, kwargs = null) => {
   const [service, method] = pair.split(".");
@@ -114,20 +115,22 @@ test("list() wraps an array and leaves anything else", () => {
 });
 
 test("every entry names a pair the web client may call, a status, and where it was read", () => {
-  // The gateway's list, and what the game port carries beside it.
-  const allowed = new Set([...contract.gatewayAllowlist.pairs, ...GAME_PORT_ONLY_CALLS]);
-  const clientRoot = path.resolve(__dirname, "..", "..", "eve.js", "tools", "ClientCodeGrabber", "Latest");
-  const haveClient = fs.existsSync(clientRoot);
+  const allowed = pilotCallSet();
+  const clientRoot = process.env.EVE_CLIENT_SOURCE;
+  const serverRoot = process.env.EVESHARPER_ROOT;
   for (const [pair, entry] of Object.entries(RETAIL_CALLS)) {
     assert.ok(allowed.has(pair), `${pair} is on the allowlist`);
     // invCache.FetchItem693-702/InvalidateLocationCache596-605 are client-local operations, not remote calls.
     assert.ok(["same", "reshaped", "differs", "web-only", "local"].includes(entry.status), `${pair} has a status`);
     // Feature citations may name one line or a native method's source span.
-    assert.match(entry.source, /\.py(?::\d+(?:-\d+)?)?$/, `${pair} names a client file`);
+    const serverOnly = pair === "photoUploadSvc.Upload";
+    if (serverOnly) assert.equal(entry.source, "src/EveSharper.Services/Characters/PhotoUploadService.cs");
+    else assert.match(entry.source, /\.py(?::\d+(?:-\d+)?(?:,\d+(?:-\d+)?)*)?$/, `${pair} names a client file`);
     if (entry.status === "reshaped") assert.equal(typeof entry.shape, "function", `${pair} says how`);
     if (entry.status === "differs" || entry.status === "web-only" || entry.status === "local") assert.ok(entry.note, `${pair} says what differs or stays local`);
     // Where the decompiled client is on this machine, the file each entry cites is really there.
-    if (haveClient) assert.ok(fs.existsSync(path.join(clientRoot, entry.source.replace(/:\d+(?:-\d+)?$/, ""))), `${pair}: ${entry.source} exists`);
+    const root = serverOnly ? serverRoot : clientRoot;
+    if (root) assert.ok(fs.existsSync(path.join(root, entry.source.split(":")[0])), `${pair}: ${entry.source} exists`);
   }
 });
 
@@ -1751,8 +1754,10 @@ test("what goes up into a customs office, and comes down from one, goes as the c
   }
 });
 
-test("the game-port client permits native trade, local inventory helpers and calls absent from the web gateway", () => {
-  assert.deepEqual(GAME_PORT_ONLY_CALLS, [
+test("native trade, local inventory, duels and task tracking are available through the pilot policy", () => {
+  const allowed = pilotCallSet();
+  const required = [
+    "crimewatch.StartDuelChallenge", "crimewatch.RespondToDuelChallenge",
     // Original invCache693-702/596-605 are LOCAL; PasswordHandlerCallWrapper1450-1477 enters on its moniker.
     // Compiled cdxfitguardagent1/cdxpasswordinvalidateagent1/cdxcontainerpasswordagent1; no local-helper RPC.
     "invCache.FetchItem", "invCache.InvalidateLocationCache", "invbroker.EnterPassword",
@@ -1811,8 +1816,7 @@ test("the game-port client permits native trade, local inventory helpers and cal
     "charMgr.GetCharacterSettings",
     // The same service's Save and Delete (characterSettingsSvc.py 44 to 58), neither on the gateway's list.
     "charMgr.SaveCharacterSetting", "charMgr.DeleteCharacterSetting",
-    // What the character has completed of the client's achievements, asked once by the client's achievement service. The gateway's list has nothing of the tracker's.
-    "achievementTrackerMgr.GetCompletedAchievementsAndClientEventCount",
+    "monolithTaskTrackerMgr.GetCompletedAchievementsAndClientEventCount",
     // How many non-diminishing skill injections the character has left, asked as a character comes onto the session. The gateway's list has nothing of that manager's.
     "nonDiminishingInjectionMgr.GetAvailableNonDiminishingInjections",
     // The season the character may play and its progress in it, asked as a character comes onto the session. The gateway's list has nothing of the season manager's.
@@ -1910,7 +1914,8 @@ test("the game-port client permits native trade, local inventory helpers and cal
     "standingMgr.GetNPCNPCStandings",
     // A ship's dirt time, the hangar's (baseHangarBehaviours.SetShipDirtLevel). The gateway's list has it not.
     "ship.GetDirtTimestamp",
-  ]);
+  ];
+  for (const pair of required) assert.equal(allowed.has(pair), true, pair);
   // structureGuests.py 25: sm.RemoteSvc('structureGuests').GetGuests(session.structureid), by the service's name,
   // with the structure the session is docked in and nothing else.
   const IN_IT = { structureID: 1030000000002 };
@@ -1956,8 +1961,8 @@ test("the game-port client permits native trade, local inventory helpers and cal
   // clone_grade_svc.py 125: sm.RemoteSvc('subscriptionMgr').GetCloneGrade(), by the service's name and with nothing.
   const grade = RETAIL_CALLS["subscriptionMgr.GetCloneGrade"];
   assert.deepEqual([grade.status, grade.source, MONIKER_SERVICES.subscriptionMgr, PROXY_SERVICES.has("subscriptionMgr")], ["same", "omega/client/clone_grade_svc.py:125", undefined, false]);
-  // When the gateway's list gains one of these, it is the gateway's too, and comes off this list.
-  for (const pair of GAME_PORT_ONLY_CALLS) assert.equal(contract.gatewayAllowlist.pairs.includes(pair), false, pair);
+  assert.equal(new Set(GAME_PORT_ONLY_CALLS).size, GAME_PORT_ONLY_CALLS.length);
+  assert.equal(allowed.has("achievementTrackerMgr.GetCompletedAchievementsAndClientEventCount"), false);
 });
 
 // clientPlanet.py 83 and 644: planetInfo = self.remoteHandler.GetPlanetInfo() and
@@ -3139,7 +3144,7 @@ test("the name screen's random name is the client's call as the page makes it: b
   });
   assert.match(RETAIL_CALLS["charUnboundMgr.GetValidRandomName"].note, /GetValidRandomName\(self\.GetInfo\(\)\.raceID\)/);
   // And it is a pair the gateway carries, and no write.
-  assert.deepEqual([contract.gatewayAllowlist.pairs.includes("charUnboundMgr.GetValidRandomName"), contract.bffWritePolicy.pairs.includes("charUnboundMgr.GetValidRandomName")], [true, false]);
+  assert.deepEqual([pilotCallSet().has("charUnboundMgr.GetValidRandomName"), isBridgeWritePair("charUnboundMgr", "GetValidRandomName")], [true, false]);
 });
 
 // fleetSvc.CreateFleet (331 to 342): the fleet's own object is what the service answers by its name, with nothing

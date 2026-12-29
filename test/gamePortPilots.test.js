@@ -77,7 +77,7 @@ const CHOSEN_ASKS = [
   "securityMgr.get_modified_systems",
   "agentMgr.GetMyJournalDetails",
   // achievementSvc.FetchMyAchievementStatus (achievements/client/achievementSvc.py 128 to 134, 182 to 188); between the journal and the fighters in the client's own login.
-  "achievementTrackerMgr.GetCompletedAchievementsAndClientEventCount",
+  "monolithTaskTrackerMgr.GetCompletedAchievementsAndClientEventCount",
   "fighterMgr.GetFightersForShip",
   "accessGroupBookmarkMgr.GetMyActiveBookmarks",
   // The Project Discovery client service's OnCharacterSessionChanged (projectdiscovery/client/projects/covid/service.py 22 to 30); just ahead of the milestone's logon in the client's own login.
@@ -522,7 +522,7 @@ test("select logs in as the account and makes the retail client's three calls, i
     "agentMgr.GetMyJournalDetails",
     // And what it has completed of the client's achievements, which the client's achievement service asks once, as
     // a character comes onto its session (achievements/client/achievementSvc.py 128 to 134, 182 to 188).
-    "achievementTrackerMgr.GetCompletedAchievementsAndClientEventCount",
+    "monolithTaskTrackerMgr.GetCompletedAchievementsAndClientEventCount",
     // And the fighters of the ship it is in, as the client's ship fighter state asks at any change of the session's
     // ship: the choosing is one. In the client's own login it comes after the journal and before the bookmarks.
     "fighterMgr.GetFightersForShip",
@@ -1110,8 +1110,8 @@ test("only the pairs on the allowlist are sent", async () => {
   assert.equal(session.calls.length, before);
 });
 
-test("the allowlist it ships with is the gateway's own list of pairs", async () => {
-  const contract = require("../contracts/evejs-web-bridge-contract.json");
+test("the default pilot policy works without the retired gateway contract", async () => {
+  const { BASE_PILOT_CALLS } = require("../src/gamePort/callPolicy");
   const made = [];
   const pilots = createGamePortPilots({
     connect: async () => ({}),
@@ -1119,15 +1119,20 @@ test("the allowlist it ships with is the gateway's own list of pairs", async () 
     sleep: async () => {},
   });
   const { bridgeSessionID } = await pilots.selectCharacter([PILOT, null, true], null, FIELDS);
-  for (const pair of contract.gatewayAllowlist.pairs.slice(0, 40)) {
+  const at = made[0].calls.length;
+  const sample = BASE_PILOT_CALLS.slice(0, 40);
+  for (const pair of sample) {
     const [service, method] = pair.split(".");
     await pilots.callMethod(service, method, [], null, { userid: ACCOUNT }, bridgeSessionID);
   }
   // The three of choosing a character, what a choosing asks by name, and the forty but one: the table of agents
   // is among the forty, and is not asked for twice.
-  assert.equal(contract.gatewayAllowlist.pairs.slice(0, 40).includes("agentMgr.GetAgents"), true);
-  assert.equal(made[0].calls.length, 3 + CHOSEN_ASKS.length + 39);
-  assert.equal(contract.gatewayAllowlist.pairs.length, contract.gatewayAllowlist.count);
+  assert.equal(sample.includes("agentMgr.GetAgents"), true);
+  // GetAgents is already cached from selection. Unrelated bootstrap reads
+  // should not change which of these calls are sent on the connection.
+  assert.deepEqual(made[0].calls.slice(at).map(call => call.service + "." + call.method),
+    sample.filter(pair => pair !== "agentMgr.GetAgents"));
+  await assert.rejects(pilots.callMethod("LPSvc", "GetAvailableOffersFromCorp", [], null, { userid: ACCOUNT }, bridgeSessionID), /allowlist/);
 });
 
 test("a call for someone else's session, or for no session, finds none", async () => {
@@ -1941,7 +1946,7 @@ test("the transport keeps a tally of what it called and how each compared with t
     "securityMgr.get_modified_systems": { same: 1 },
     "agentMgr.GetMyJournalDetails": { same: 1 },
     // What the character has completed of the client's achievements, asked once at the choosing (achievements/client/achievementSvc.py 129).
-    "achievementTrackerMgr.GetCompletedAchievementsAndClientEventCount": { same: 1 },
+    "monolithTaskTrackerMgr.GetCompletedAchievementsAndClientEventCount": { same: 1 },
     "fighterMgr.GetFightersForShip": { same: 1 },
     "accessGroupBookmarkMgr.GetMyActiveBookmarks": { same: 1 },
     // The character's settings, asked once at the choosing (characterSettingsSvc.py 33).
@@ -3502,8 +3507,7 @@ test("a roster of IDs is named once on the account connection and survives selec
       ["typeID", "ownerID", "ownerName"],
       [[1373, PILOT, Buffer.from("Local Pilot")], [1375, PILOT + 1, "Another Name"]],
     ],
-  } }, { allowed: new Set([...ACCOUNT_PAIRS, "charUnboundMgr.GetCharacterSelectionData"]),
-    achievementManager: "monolithTaskTrackerMgr" });
+  } }, { allowed: new Set([...ACCOUNT_PAIRS, "charUnboundMgr.GetCharacterSelectionData"]) });
   const read = () => pilots.accountCall("charUnboundMgr", "GetCharacterSelectionData", [], null, FIELDS);
   const { result } = await read();
   const [named, kept, missing] = result[2].items.map(row => Object.fromEntries(row.args.entries));
@@ -4901,6 +4905,21 @@ async function selectedInSpace(pilotOptions) {
   const outcome = await built.pilots.selectCharacter([PILOT, null, true], null, FIELDS);
   return { ...built, handle: outcome.bridgeSessionID };
 }
+
+test("native duel invitations use the pilot policy and a fresh crimewatch binding on each side", async () => {
+  const { pilots, session, handle } = await selectedInSpace({ allowed: undefined });
+  const challenger = PILOT + 1;
+  const expiry = 134359490166880001n;
+  await pilots.callMethod("crimewatch", "StartDuelChallenge", [challenger], null, FIELDS, handle);
+  await pilots.callMethod("crimewatch", "RespondToDuelChallenge", [challenger, expiry, false], null, FIELDS, handle);
+  const calls = session.crimewatch.filter(call => call.method.endsWith("DuelChallenge"));
+  assert.deepEqual(calls.map(({ method, args, kwargs }) => [method, args, kwargs]), [
+    ["StartDuelChallenge", [challenger], null],
+    ["RespondToDuelChallenge", [challenger, expiry, false], null],
+  ]);
+  assert.notEqual(calls[0].objectID, calls[1].objectID);
+  assert.deepEqual(calls.map(call => call.params), [[SYSTEM, 5], [SYSTEM, 5]]);
+});
 
 test("every call of crimewatch is on a Moniker of its own: bound for the one call, carrying it, and never by name", async () => {
   const { pilots, session, handle } = await selected({ answers: { "bound:GetClientStates": "states", "bound:GetMySecurityStatus": 0.5 } }, CRIME_PAIRS);
@@ -10268,7 +10287,7 @@ test("a pilot's bookmarks are asked for as its character is chosen, once, and ke
   const journal = chosen.lastIndexOf("agentMgr.GetMyJournalDetails");
   assert.ok(journal >= 0);
   assert.deepEqual(chosen.slice(journal + 1, journal + 4), [
-    "achievementTrackerMgr.GetCompletedAchievementsAndClientEventCount", "fighterMgr.GetFightersForShip", BOOKMARKS,
+    "monolithTaskTrackerMgr.GetCompletedAchievementsAndClientEventCount", "fighterMgr.GetFightersForShip", BOOKMARKS,
   ]);
   assert.deepEqual(session.calls.filter((call) => call.service === "accessGroupBookmarkMgr").map((call) => [call.method, call.args, call.kwargs]), [["GetMyActiveBookmarks", [], null]]);
   // Read as often as it is wanted, by name and with nothing: what was answered at the choosing, and nothing sent.

@@ -167,8 +167,7 @@ function rpcIndex(types, folder) {
   for (const pair of unmatched) {
     // pilots.js obtains a skillMgr2 bound object and selects the configured
     // achievement service in the local profile. Preserve the exact-name count.
-    const wire = pair.replace(/^skillHandler\./, "skillMgr2.")
-      .replace(/^achievementTrackerMgr\.GetCompletedAchievementsAndClientEventCount$/, "monolithTaskTrackerMgr.GetCompletedAchievementsAndClientEventCount");
+    const wire = pair.replace(/^skillHandler\./, "skillMgr2.");
     if (exported.has(wire)) attributedViaOtherService[pair] = wire;
     else if (evidence.has(wire)) sourceOnly[pair] = { wire, location: evidence.get(wire) };
     else needsReview.push(pair);

@@ -293,11 +293,11 @@ const pseudoSecurity = (security) => (security > 0 && security < 0.05 ? 0.05 : s
 const CHARACTER_SETTINGS = "GetCharacterSettings";
 /** Whether a call is the character settings service's read, asked as the client asks it: with nothing. */
 const keptCharacterSettings = (service, method, form) => service === "charMgr" && method === CHARACTER_SETTINGS && form.args.length === 0 && form.kwargs === null;
-/** The achievement service's read of what the character has done, asked once for a session (achievements/client/achievementSvc.py 128 to 134). */
-const ACHIEVEMENT_MGR = "achievementTrackerMgr";
+/** The supplied build fetches both dictionaries once for the character's session. */
+const ACHIEVEMENT_MGR = "monolithTaskTrackerMgr";
 const ACHIEVEMENT_STATUS = "GetCompletedAchievementsAndClientEventCount";
-/** Whether a call is the achievement service's read, asked as the client asks it: with nothing. */
-const keptAchievementStatus = (service, method, form, manager) => (service === ACHIEVEMENT_MGR || service === manager) && method === ACHIEVEMENT_STATUS && form.args.length === 0 && form.kwargs === null;
+const keptAchievementStatus = (service, method, form) => service === ACHIEVEMENT_MGR &&
+  method === ACHIEVEMENT_STATUS && form.args.length === 0 && form.kwargs === null;
 /** The non-diminishing injection service's read of how many the character has left (eve/client/script/ui/services/nonDiminishingInjectionService.py 49 to 51). */
 const INJECTION_MGR = "nonDiminishingInjectionMgr";
 const INJECTIONS_LEFT = "GetAvailableNonDiminishingInjections";
@@ -1110,7 +1110,6 @@ function createGamePortPilots({
   connect = () => connectTcp(endpoint),
   onLoginProgram = null,
   onWorldLogin = null,
-  achievementManager = ACHIEVEMENT_MGR,
   createSession = (transport) => new GamePortSession({ transport, onLoginProgram, onWorldLogin, provisionalWaitLimitMs: PROVISIONAL_WAIT_LIMIT_MS }),
   passwordFor = () => "",
   isOnline = null,
@@ -3016,7 +3015,7 @@ function createGamePortPilots({
     }
     // What the character has done of the client's achievements is the achievement service's to answer, where it is
     // asked as the client asks it: with nothing.
-    if (keptAchievementStatus(service, method, form, achievementManager)) {
+    if (keptAchievementStatus(service, method, form)) {
       const kept = await run(entry, service, method, () => achievementStatusRead(entry));
       return { service, method, result: wireToBridgeJson(kept === undefined ? null : kept), notifications: drain(entry) };
     }
@@ -3794,26 +3793,14 @@ function createGamePortPilots({
     else entries.push([settingKey, value]);
   }
 
-  /**
-   * achievementSvc.FetchMyAchievementStatus (achievements/client/achievementSvc.py 128 to 134):
-   * sm.RemoteSvc('achievementTrackerMgr').GetCompletedAchievementsAndClientEventCount(), by the service's name with
-   * nothing: the achievements the character has completed, each with when ('completedDict'), and how often each
-   * of the client's own events has come ('eventDict'). The service asks once, as a character comes onto its session
-   * and it has nothing yet (OnSessionChanged, 182 to 188), and keeps both until the session is reset (190 to 192).
-   * The retail client of this build asks it at every login. (Tranquility's recordings, of a later build, have the
-   * same call under another service's name, monolithTaskTrackerMgr, answered a dict of those two.) One asking at
-   * a time.
-   *
-   * What the service sends back is not made here: it counts the client's own doings (an orbit, a look at the map,
-   * a zoom of the camera) and tells the server of them, at most every three minutes and as the client shuts down
-   * (UpdateClientAchievmentsAndCounters, 202 to 230). No page counts such things.
-   */
+  /** monolith_task_tracker/client/monolithTaskTrackerSvc.py:69. Keep completedDict and eventDict
+   * for this session, sharing the in-flight read with any panel opened during selection. */
   function achievementStatusRead(entry) {
     const reading = entry.achievementStatusWork.then(async () => {
       if (entry.achievementStatus === undefined) {
-        const form = shape(achievementManager, ACHIEVEMENT_STATUS, [], null, contextFor(entry));
-        ledger.note(achievementManager, ACHIEVEMENT_STATUS, form);
-        entry.achievementStatus = await byName(entry.session, achievementManager, ACHIEVEMENT_STATUS, form);
+        const form = shape(ACHIEVEMENT_MGR, ACHIEVEMENT_STATUS, [], null, contextFor(entry));
+        ledger.note(ACHIEVEMENT_MGR, ACHIEVEMENT_STATUS, form);
+        entry.achievementStatus = await byName(entry.session, ACHIEVEMENT_MGR, ACHIEVEMENT_STATUS, form);
       }
       return entry.achievementStatus;
     });

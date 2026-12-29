@@ -37,8 +37,9 @@ test("the audit keeps exact matches, alternate bindings, manual leads and unreso
     { name: "port", aliases: ["shipStanceMgr"], calls: ["SetShipStance"] },
   ], dir);
   assert.ok(!report.withoutAttributeMatch.includes("shipStanceMgr.SetShipStance"));
-  assert.equal(report.attributedViaOtherService["achievementTrackerMgr.GetCompletedAchievementsAndClientEventCount"],
-    "monolithTaskTrackerMgr.GetCompletedAchievementsAndClientEventCount");
+  assert.ok(pilotCallSet().has("monolithTaskTrackerMgr.GetCompletedAchievementsAndClientEventCount"));
+  assert.ok(!pilotCallSet().has("achievementTrackerMgr.GetCompletedAchievementsAndClientEventCount"));
+  assert.ok(!report.withoutAttributeMatch.includes("monolithTaskTrackerMgr.GetCompletedAchievementsAndClientEventCount"));
   assert.deepEqual(report.sourceOnly["skillHandler.GetSkills"], { wire: "skillMgr2.GetSkills", location: "Skills.cs:3" });
   assert.ok(report.needsReview.includes("skillHandler.GetSkillQueue"));
   assert.equal(report.exactNameMatches + Object.keys(report.attributedViaOtherService).length +
