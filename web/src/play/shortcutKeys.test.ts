@@ -28,7 +28,7 @@ test("side button defaults and saved bindings resolve to the same window history
 
 test("the flight command table resolves all stock chords in its own context", () => {
   for (const { cmd, keys, category } of CLIENT_SHORTCUTS) {
-    if (!keys || category === "charactercreator" || /^(Ctrl|Shift|Alt|Ctrl-Shift|Prnt Scrn)$/.test(keys)) continue;
+    if (!keys || category === "charactercreator" || /^(Ctrl|Shift|Alt|Ctrl-Shift)$/.test(keys)) continue;
     const parsed = parseShortcut(keys);
     assert.ok(parsed, cmd);
     assert.equal(commandForKey({ code: parsed.code, ctrlKey: parsed.ctrl, altKey: parsed.alt, shiftKey: parsed.shift, metaKey: false }), cmd);

@@ -114,6 +114,7 @@ export type PluginTabID = `plugin:${string}`;
 const FLIGHT_TOOLS = {
   systemLocations: "System locations",
   fpsMonitor: "FPS Monitor",
+  engineTools: "Engine Tools",
   capitalNavigation: "Capital Navigation",
   shipConfig: "Ship Configuration",
 } as const;

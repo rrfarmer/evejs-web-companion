@@ -12,6 +12,8 @@
   import { formatTemplate, plainText } from "../bridge/clientWords.ts";
   import { gfx, setGfx, resetGfx, onGfx, type GfxSettings } from "../play/gfxSettings.ts";
   import { CLIENT_SHORTCUTS } from "../play/clientShortcuts.ts";
+  import { setWindowed } from "../play/displayCommands.ts";
+  import { notify } from "./notices.ts";
   import { commandWithShortcut, onShortcutsChanged, remapShortcut, restoreDefaultShortcuts, shortcutCommandAvailable, shortcutFromKey, shortcutOf } from "../play/shortcutKeys.ts";
   import { onDestroy } from "svelte";
   import { COLOR_THEMES } from "../play/colorThemes.ts";
@@ -237,8 +239,7 @@
   /** OnShaderQualityCombo: at low shader quality the shadow, ambient occlusion and reflection combos are disabled. */
   const disabled = (key: Key): boolean => settings.shaderQuality === 1 && (key === "shadowQuality" || key === "aoQuality" || key === "reflectionQuality");
   function setWindowMode(mode: number): void {
-    if (mode === 0 && document.fullscreenElement === null) void document.documentElement.requestFullscreen?.().catch(() => {});
-    if (mode === 1 && document.fullscreenElement !== null) void document.exitFullscreen?.().catch(() => {});
+    void setWindowed(mode === 1).catch(error => notify({ kind: "warn", title: "Display", detail: error.message }));
   }
 </script>
 

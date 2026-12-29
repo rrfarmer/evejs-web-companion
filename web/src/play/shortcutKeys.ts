@@ -21,6 +21,7 @@ export function shortcutCommandAvailable(cmd: string): boolean {
 
 /** The client's key names (GetKeyName) as KeyboardEvent.code. */
 const CODE_BY_NAME: Record<string, string> = {
+  "Prnt Scrn": "PrintScreen",
   Space: "Space", Enter: "Enter", Esc: "Escape", Tab: "Tab", Up: "ArrowUp", Down: "ArrowDown", Left: "ArrowLeft", Right: "ArrowRight",
   "Num +": "NumpadAdd", "Num -": "NumpadSubtract", "Num *": "NumpadMultiply", "Num /": "NumpadDivide", Backspace: "Backspace",
   Home: "Home", End: "End", "Page Up": "PageUp", "Page Down": "PageDown", Insert: "Insert", Delete: "Delete", Pause: "Pause",

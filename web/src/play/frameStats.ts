@@ -60,3 +60,72 @@ export function monitorFrames(receive: (sample: FrameStats | null) => void): () 
     clearInterval(timer);
   };
 }
+
+/** Only account for all render passes while the diagnostics window is listening. */
+export interface RenderCounters {
+  readonly calls: number;
+  readonly triangles: number;
+  readonly textures: number;
+  readonly geometries: number;
+}
+type PassInfo = Pick<import("three").WebGLRenderer["info"], "autoReset" | "reset" | "memory" | "render">;
+const observers = new Set<(stats: RenderCounters) => void>();
+
+export function monitorRenderer(receive: (stats: RenderCounters) => void): () => void {
+  observers.add(receive);
+  return () => { observers.delete(receive); };
+}
+
+export function renderFlightFrame(
+  scene: FlightScene, renderer: { info: PassInfo; domElement: HTMLCanvasElement }, render: () => void,
+): void {
+  if (!observers.size) render();
+  else {
+    const info = renderer.info;
+    const reset = info.autoReset;
+    info.autoReset = false;
+    try {
+      info.reset();
+      render();
+    } finally {
+      info.autoReset = reset;
+    }
+    const { calls, triangles } = info.render;
+    const { textures, geometries } = info.memory;
+    const stats = { calls, triangles, textures, geometries };
+    for (const receive of observers) receive(stats);
+  }
+  recordFrame(scene, renderer.domElement);
+  if (pending?.scene === scene && !pending.started) {
+    // Read now, before the browser discards the WebGL drawing buffer.
+    const capture = pending;
+    capture.started = true;
+    try { renderer.domElement.toBlob(blob => capture.finish(blob), "image/png"); }
+    catch { capture.finish(null); }
+  }
+}
+
+interface Screenshot {
+  readonly scene: FlightScene;
+  started: boolean;
+  finish: (blob: Blob | null) => void;
+}
+let pending: Screenshot | null = null;
+
+/** A single frame from the specified Three.js scene. Never request desktop or tab capture. */
+export function captureScene(scene: FlightScene, signal: AbortSignal): Promise<Blob | null> {
+  if (pending || signal.aborted) return Promise.resolve(null);
+  return new Promise(resolve => {
+    const cancel = () => finish(null);
+    const timeout = setTimeout(cancel, 5000);
+    const finish = (blob: Blob | null) => {
+      if (pending?.finish !== finish) return;
+      pending = null;
+      clearTimeout(timeout);
+      signal.removeEventListener("abort", cancel);
+      resolve(blob);
+    };
+    pending = { scene, started: false, finish };
+    signal.addEventListener("abort", cancel, { once: true });
+  });
+}

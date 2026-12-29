@@ -5,7 +5,7 @@
 // keeps within its pitch and zoom limits, and after 100 s untouched turns slowly round the ship, which bobs.
 
 import * as THREE from "three";
-import { recordFrame } from "./frameStats.ts";
+import { renderFlightFrame } from "./frameStats.ts";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import { requestAsset } from "../three/assetRequests.ts";
@@ -1290,8 +1290,9 @@ export class HangarView {
     this.scene.updateMatrixWorld();
     const autoUpdate = this.scene.matrixWorldAutoUpdate;
     this.scene.matrixWorldAutoUpdate = false;
-    try { this.bloom.render(); } finally { this.scene.matrixWorldAutoUpdate = autoUpdate; }
-    recordFrame("Hangar", this.renderer.domElement);
+    const bloom = this.bloom;
+    try { renderFlightFrame("Hangar", this.renderer, () => bloom.render()); }
+    finally { this.scene.matrixWorldAutoUpdate = autoUpdate; }
   }
 
   /** The hangar model's controllers' current states (a probe's read, as the native machines' currentState). */

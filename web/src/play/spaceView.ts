@@ -15,7 +15,7 @@
 // mirrored), and a horizontal orbit drag turns the other way.
 
 import * as THREE from "three";
-import { recordFrame } from "./frameStats.ts";
+import { renderFlightFrame } from "./frameStats.ts";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { projectSpace } from "virtual:destiny";
 import { LivePark } from "../three/livePark.ts";
@@ -7079,35 +7079,36 @@ export class SpaceView {
     this.lodChildMeshesHidden = childMeshesHidden;
     this.missileFx.explosionLimit = settings.lodQuality * 30;
     if (this.options.covered?.()) return;
-    this.updateReflections(eye, settings.reflectionQuality, reflectionSources);
-    this.sunLight.position.copy(this.sunDir);
-    setSmartLightSimulationTime(this.camera, this.live.effectSimNow());
-    const ambientOcclusion = settings.shaderQuality === 1 ? 0 : settings.aoQuality;
-    this.spaceShadows.render(this.scene, this.camera, this.sunDir, rendering.shadows, shadowClouds, shadowPlanets, sun?.position ?? null, ambientOcclusion);
-    this.bloom ??= bloomFor(this.renderer, this.scene, this.camera, {
-      exposure: () => this.exposure, toneMap: 0, quality: () => spaceRendering(),
-      depthEffects: () => gfx().shaderQuality === 3, shadows: this.spaceShadows,
-      warpBackground: {
-        active: () => this.warpTunnel.hasBackgroundDistortion(),
-        contains: (root) => root === this.warpTunnel.object || root === this.starfieldObj ||
-          ["planet", "moon", "sun"].includes(root.userData.kind),
-      },
+    renderFlightFrame("Space", this.renderer, () => {
+      this.updateReflections(eye, settings.reflectionQuality, reflectionSources);
+      this.sunLight.position.copy(this.sunDir);
+      setSmartLightSimulationTime(this.camera, this.live.effectSimNow());
+      const ambientOcclusion = settings.shaderQuality === 1 ? 0 : settings.aoQuality;
+      this.spaceShadows.render(this.scene, this.camera, this.sunDir, rendering.shadows, shadowClouds, shadowPlanets, sun?.position ?? null, ambientOcclusion);
+      this.bloom ??= bloomFor(this.renderer, this.scene, this.camera, {
+        exposure: () => this.exposure, toneMap: 0, quality: () => spaceRendering(),
+        depthEffects: () => gfx().shaderQuality === 3, shadows: this.spaceShadows,
+        warpBackground: {
+          active: () => this.warpTunnel.hasBackgroundDistortion(),
+          contains: (root) => root === this.warpTunnel.object || root === this.starfieldObj ||
+            ["planet", "moon", "sun"].includes(root.userData.kind),
+        },
+      });
+      const simDt = dt * (this.options.flightSnapshot?.()?.timeDilation ?? 1);
+      const environment = this.observatoryEnvironment.sample(ego ? snap?.entities ?? [] : [], origin, eye, simDt, rendering.postProcess, systemID);
+      let scattering = false;
+      const wantsScattering = (m: THREE.Material) => m.visible && m.userData.cloudFogScattering &&
+        (settings.shaderQuality > 1 || m.userData.cloudFogScatteringLow);
+      if (cloudVolumes.length) this.scene.traverseVisible((object) => {
+        if (scattering) return;
+        const material = (object as THREE.Mesh).material;
+        scattering = Array.isArray(material) ? material.some(wantsScattering) : !!material && wantsScattering(material);
+      });
+      const clouds = cloudVolumes.length
+        ? { meshes: cloudVolumes.map((vortex) => vortex.cloudOpacityMesh(scattering)), quality: settings.volumetricQuality, scattering }
+        : undefined;
+      this.bloom.render(environment, crossing.body === null ? sun : null, clouds);
     });
-    const simDt = dt * (this.options.flightSnapshot?.()?.timeDilation ?? 1);
-    const environment = this.observatoryEnvironment.sample(ego ? snap?.entities ?? [] : [], origin, eye, simDt, rendering.postProcess, systemID);
-    let scattering = false;
-    const wantsScattering = (m: THREE.Material) => m.visible && m.userData.cloudFogScattering &&
-      (settings.shaderQuality > 1 || m.userData.cloudFogScatteringLow);
-    if (cloudVolumes.length) this.scene.traverseVisible((object) => {
-      if (scattering) return;
-      const material = (object as THREE.Mesh).material;
-      scattering = Array.isArray(material) ? material.some(wantsScattering) : !!material && wantsScattering(material);
-    });
-    const clouds = cloudVolumes.length
-      ? { meshes: cloudVolumes.map((vortex) => vortex.cloudOpacityMesh(scattering)), quality: settings.volumetricQuality, scattering }
-      : undefined;
-    this.bloom.render(environment, crossing.body === null ? sun : null, clouds);
-    recordFrame("Space", this.renderer.domElement);
   }
 
   /** Show acquisition from the request through confirmation, refusal or cancellation. */

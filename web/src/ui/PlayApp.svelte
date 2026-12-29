@@ -132,6 +132,9 @@
   import FighterControlsWindow from "./FighterControls.svelte";
   import Locations from "./Locations.svelte";
   import FpsMonitor from "./FpsMonitor.svelte";
+  import EngineTools from "./EngineTools.svelte";
+  import { captureScene } from "../play/frameStats.ts";
+  import { downloadFrame, resetViewport, setWindowed, windowModeShortcut } from "../play/displayCommands.ts";
   import CapitalNavigation from "./CapitalNavigation.svelte";
   import ShipConfiguration from "./ShipConfiguration.svelte";
   import { currentStop } from "../bridge/moduleShutdown.ts";
@@ -3566,6 +3569,7 @@
     capitalNavigation: { w: 690, h: 390 },
     shipConfig: { w: 300, h: 400 },
     systemLocations: { w: 382, h: 270 }, fpsMonitor: { w: 360, h: 180 },
+    engineTools: { w: 740, h: 250 },
     newEdenStore: { w: 960, h: 620 },
     projectDiscovery: { w: 1268, h: 726 },
     pvpFilamentEvents: { w: 912, h: 544 },
@@ -3605,6 +3609,7 @@
     capitalNavigation: { w: 350, h: 200 },
     shipConfig: { w: 300, h: 230 },
     systemLocations: { w: 220, h: 120 }, fpsMonitor: { w: 248, h: 140 },
+    engineTools: { w: 480, h: 230 },
     repairShop: { w: 350, h: 270 },
     // ListWindow.ShowList's minw 340 / minh 400 (both search windows natively 340 x 400, docked-search-windows-place.py)
     locationSearch: { w: 340, h: 400 }, searchResults: { w: 340, h: 400 },
@@ -4632,11 +4637,60 @@
     switchList = [];
     if (stage === "game" && !systemMenu && !document.querySelector('.client-dialog, [aria-modal="true"]')) choice?.select();
   }
+
+  const canToggleWindowMode = windowModeShortcut();
+  function reportDisplayError(error: unknown) {
+    notify({ kind: "warn", title: "Display", detail: (error as Error).message || "Unable to change the display mode." });
+  }
+  function resetDisplay() { void resetViewport().catch(reportDisplayError); }
+
+  const captureTarget = $derived(stage !== "game" || !session || planetInMode || viewingStructureExterior || controllingMetenox
+    ? null : docked ? "Hangar" : "Space");
+  let capturing = $state.raw<AbortController | null>(null);
+  $effect(() => {
+    // Never carry a capture across a logout or a scene switch.
+    if (session && captureTarget) return () => { capturing?.abort(); capturing = null; };
+  });
+  async function saveScene() {
+    if (capturing) return;
+    const scene = captureTarget, owner = session;
+    if (!scene || !owner) {
+      notify({ kind: "info", title: "Screenshot", detail: "Open the hangar or space view to save a scene." });
+      return;
+    }
+    const request = new AbortController();
+    capturing = request;
+    try {
+      const png = await captureScene(scene, request.signal);
+      if (request.signal.aborted || owner !== session || scene !== captureTarget) return;
+      if (!png) throw new Error("The current scene could not be saved.");
+      downloadFrame(png);
+    } catch (error) { reportDisplayError(error); }
+    finally { if (capturing === request) capturing = null; }
+  }
+  function displayCommand(cmd: string, e: KeyboardEvent): boolean {
+    if (cmd !== "WinCmdToggleWindowed" && cmd !== "CmdResetMonitor" && cmd !== "OpenMonitor" && cmd !== "PrintScreen") return false;
+    if (e.defaultPrevented || systemMenu || document.querySelector('.client-dialog, [aria-modal="true"]')) return true;
+    e.preventDefault();
+    if (e.repeat) return true;
+    if (cmd === "PrintScreen") void saveScene();
+    else if (cmd === "OpenMonitor") open("engineTools");
+    else if (cmd === "CmdResetMonitor") resetDisplay();
+    else if (canToggleWindowMode()) void setWindowed(!!document.fullscreenElement).catch(reportDisplayError);
+    return true;
+  }
+  let printPressed = false;
   function releaseShortcut(e: KeyboardEvent) {
+    if (e.code === "PrintScreen") {
+      // Some browsers only deliver the release of the physical Print Screen key.
+      if (!printPressed && commandForKey(e) === "PrintScreen") onKey(e);
+      printPressed = false;
+    }
     dismissPointerOverlay();
     if (e.key === "Control" && switchList.length) chooseWindow(switchIndex);
   }
   function cancelWindowChoice() {
+    printPressed = false;
     switchList = [];
     dismissPointerOverlay();
   }
@@ -5105,6 +5159,7 @@
 
   /** A key press as the client's command it is the default shortcut of (the command service's accelerators). */
   function onKey(e: KeyboardEvent) {
+    if (e.type === "keydown" && e.code === "PrintScreen") printPressed = true;
     if (stage !== "game") return;
     const cmd = commandForKey(e);
     if (cmd !== UI_POINTER_COMMAND) dismissPointerOverlay();
@@ -5133,6 +5188,7 @@
       return;
     }
     if (cmd === null || (cmd === "OpenRaffleWindow" && !hyperNetAvailable)) return;
+    if (displayCommand(cmd, e)) return;
     if (cmd === "OpenConfigMenu") {
       if (!e.defaultPrevented && !e.repeat) toggleSystemMenu();
       e.preventDefault();
@@ -7582,6 +7638,9 @@
             {#key docked}<FlyInventoryWindow store={session.store} flow={session.flow} {docked} />{/key}
           {:else if win.id === "fpsMonitor"}
             <FpsMonitor />
+          {:else if win.id === "engineTools"}
+            <EngineTools showFps={() => open("fpsMonitor")} showLog={() => open("log")}
+              capture={saveScene} capturing={capturing !== null} reset={resetDisplay} />
           {:else if win.id === "capitalNavigation"}
             <CapitalNavigation store={session.store} flow={session.flow} onMap={showSystemOnMap} />
           {:else if win.id === "shipConfig"}
