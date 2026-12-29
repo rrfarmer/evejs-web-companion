@@ -11,7 +11,10 @@
 import {
   isKeyValValue,
   isListValue,
+  isPackedRowValue,
+  readCRowset,
   readKeyVal,
+  readPackedRow,
   unwrapLong,
   type JsonValue,
 } from "./wire.ts";
@@ -50,6 +53,9 @@ function unwrapRowList(result: JsonValue): JsonValue {
   if (typeof result !== "object" || result === null || Array.isArray(result)) {
     return result;
   }
+  // The global charMgr container returns the same item descriptor in a CRowset.
+  const packed = readCRowset(result);
+  if (packed) return { type: "list", items: packed };
   const obj = result as { type?: unknown; header?: unknown; args?: unknown };
   if (obj.type === "objectex1" && Array.isArray(obj.header)) {
     const header = obj.header as readonly JsonValue[];
@@ -79,7 +85,7 @@ export type VolumeMap = Readonly<Record<string, number>>;
 /** inventorycommon/const.py typePlasticWrap: a courier contract's package. */
 const PLASTIC_WRAP_TYPE_ID = 3468;
 
-function volumeFor(typeID: number, volumes: VolumeMap | undefined, packaged = false): number | null {
+export function volumeFor(typeID: number, volumes: VolumeMap | undefined, packaged = false): number | null {
   if (volumes === undefined) {
     return null;
   }
@@ -88,43 +94,28 @@ function volumeFor(typeID: number, volumes: VolumeMap | undefined, packaged = fa
   return typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : null;
 }
 
-function decodeRowFields(fields: Record<string, JsonValue>, volumes: VolumeMap | undefined): InventoryItemRow {
-  const quantity = toNumber(fields.quantity);
-  const stacksize = toNumber(fields.stacksize);
-  const typeID = toNumber(fields.typeID);
-  const singletonCode = toNumber(fields.singleton);
-  // eveCfg.Singleton is -quantity where the quantity is below nought: 1 for an assembled item, 2 for a blueprint copy,
-  // and a plastic wrap's -quantity is its volume in hundredths of m³ (inventorycommon.util.GetItemVolume), so 52000
-  // is a 520 m³ courier package - still one assembled thing, as the client's item.singleton reads it.
+function decodeRowFields(item: Record<string, JsonValue>, volumes: VolumeMap | undefined): InventoryItemRow {
+  const field = isPackedRowValue(item) ? (key: string) => readPackedRow(item, key) : (key: string) => item[key];
+  const quantity = toNumber(field("quantity"));
+  const stacksize = toNumber(field("stacksize"));
+  const typeID = toNumber(field("typeID"));
+  const ownerID = toNumberOrNull(field("ownerID"));
+  const locationID = toNumberOrNull(field("locationID"));
+  // eveCfg.Singleton is computed from the row where the descriptor omits it.
+  const marker = field("singleton");
+  const singletonCode = quantity < 0 ? -quantity : marker === true ? 1 : toNumber(marker);
   const plasticWrap = typeID === PLASTIC_WRAP_TYPE_ID;
   const blueprintCopy = singletonCode === 2 && !plasticWrap;
-  const singleton = fields.singleton === true || singletonCode !== 0;
+  const singleton = singletonCode !== 0;
   return {
-    itemID: toNumber(fields.itemID),
-    ...(toNumberOrNull(fields.ownerID) !== null ? { ownerID: toNumber(fields.ownerID) } : {}),
-    ...(toNumberOrNull(fields.locationID) !== null ? { locationID: toNumber(fields.locationID) } : {}),
+    itemID: toNumber(field("itemID")),
+    ...(ownerID !== null ? { ownerID } : {}),
+    ...(locationID !== null ? { locationID } : {}),
     typeID,
-    groupID: toNumberOrNull(fields.groupID),
-    categoryID: toNumberOrNull(fields.categoryID),
-    flagID: toNumberOrNull(fields.flagID),
-    // ⚠ AN ASSEMBLED ITEM CROSSES THE WIRE AS `quantity: -1`. That is retail's
-    // MARKER for "one object, not a count" — personalAssets, corpAssets,
-    // contractItems and shipBays each normalise it to 1 — and it is not a
-    // number anything may do arithmetic with. Left raw here, as it was, it fed
-    // a NEGATIVE quantity to every consumer that measures a stack:
-    //
-    //   * `planLootTransfers` starts at `left = row.quantity`, sees -1 <= 0 and
-    //     places the row nowhere. A wreck holding nothing but dropped modules
-    //     therefore planned NO transfers, and the loot path read that as "the
-    //     ship has no room for this can" — reporting "There is no room aboard"
-    //     against a hull whose holds were completely empty, and looting nothing.
-    //   * `moveQuantityFor` asks `unitsThatFit(-1, ...)`, gets 0 back, and
-    //     refuses a hand-drag into a ship bay with that same untrue "no room".
-    //   * `totalVolume` answered MINUS one unit's m3 for the row.
-    //
-    // One object is one. `singleton` is still what the panel reads to caption
-    // such a row "assembled" rather than "1", so this number is never shown for
-    // it — it exists for the arithmetic, and the arithmetic wants a count.
+    groupID: toNumberOrNull(field("groupID")),
+    categoryID: toNumberOrNull(field("categoryID")),
+    flagID: toNumberOrNull(field("flagID")),
+    // Quantities below zero identify a single assembled item, copy or package.
     quantity: singleton ? 1 : quantity || stacksize,
     singleton,
     ...(blueprintCopy ? { blueprintCopy: true as const } : {}),
@@ -151,14 +142,7 @@ export function decodeInventoryRows(result: JsonValue, volumes?: VolumeMap): Inv
     if (typeof item !== "object" || item === null || Array.isArray(item)) {
       continue;
     }
-    const candidate = item as { type?: unknown; fields?: unknown };
-    const fields =
-      candidate.type === "packedrow" &&
-      typeof candidate.fields === "object" &&
-      candidate.fields !== null
-        ? (candidate.fields as Record<string, JsonValue>)
-        : (item as Record<string, JsonValue>);
-    const row = decodeRowFields(fields, volumes);
+    const row = decodeRowFields(item as Record<string, JsonValue>, volumes);
     if (row.itemID > 0 && !seen.has(row.itemID)) {
       seen.add(row.itemID);
       rows.push(row);

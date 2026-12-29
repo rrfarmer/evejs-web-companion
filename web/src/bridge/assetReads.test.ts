@@ -4,7 +4,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { readAssetStationItems, readAssetStations } from "./assetReads.ts";
+import { readAllAssets, readAssetStationItems, readAssetStations } from "./assetReads.ts";
+import { decodeInventoryRowsChecked } from "./inventoryShip.ts";
+import { decodeAssetItems, decodeAssetSearchItems } from "./personalAssets.ts";
 import type { JsonValue } from "./wire.ts";
 
 // The form this server's charMgr printed (a CRowset whose rows are positional packed rows, on `list`), with
@@ -35,6 +37,14 @@ test("where a pilot's things are is asked with nothing, of no object the page na
   assert.deepEqual(one.asked, [["charMgr", "ListStations", [], null, null]]);
   assert.deepEqual(read.stations.map((row) => [row.stationID, row.solarSystemID, row.typeID, row.itemCount]), [[60000001, 30000001, 52678, 9], [60000002, 30000002, 1529, 4]]);
   assert.equal(read.ownsNothing, false);
+test("a docked structure and a remote station both use the pilot's global binding", async () => {
+  for (const [target, here] of [[1030000000000, 1030000000000], [60008494, 60000001]] as const) {
+    const read = asker(collection(STACK));
+    await readAssetStationItems(read.ask, target, here);
+    assert.deepEqual(read.asked, [["charMgr", "ListStationItems", [target], null, null]]);
+  }
+});
+
 });
 
 test("a pilot owns nothing where the rowset was read and has no rows, and only there", async () => {
@@ -81,11 +91,51 @@ test("what is no station is asked of nobody", async () => {
   }
 });
 
-test("an answer that is no list is the station unread, not an empty station", async () => {
-  const answers: Array<[string, unknown]> = [["nothing", null], ["nothing at all", undefined], ["a rowset", rowset([])], ["an array", []], ["a number", 0], ["a list with no rows of its own", { type: "list" }], ["a dict", { type: "dict", items: [] }]];
+test("invalid collection classes fail a station read", async () => {
+  const answers: Array<[string, unknown]> = [["nothing", null], ["nothing at all", undefined], ["a foreign collection", { type: "objectex2", header: [[{ type: "token", value: "Other" }]], list: [] }], ["an array", []], ["a number", 0], ["a list with no rows of its own", { type: "list" }], ["a dict", { type: "dict", items: [] }]];
   for (const [what, answer] of answers) {
     await assert.rejects(readAssetStationItems(asker(answer as JsonValue | undefined).ask, 60000001), /^Error: What is stored there could not be read \(the server did not answer with a list\)\.$/, what);
   }
+});
+
+const collection = (...list: JsonValue[]): JsonValue => ({ ...(rowset([]) as object), list, type: "objectex2" });
+const positional = (fields: Record<string, JsonValue>): JsonValue => ({
+  type: "packedrow", columns: Object.keys(fields).map(key => [key, 3]), values: Object.values(fields),
+});
+
+test("ListStationItems keeps the native CRowset for sales, container previews and empty hangars", async () => {
+  const common = { typeID: 603, ownerID: 140000001, locationID: { type: "long", value: "60008494" }, flagID: 4,
+    groupID: 25, categoryID: 6, customInfo: null };
+  const station = collection(
+    positional({ ...common, itemID: { type: "long", value: "1990005943" }, quantity: 3 }),
+    positional({ ...common, itemID: 1990005944, quantity: -1 }),
+    item({ ...common, itemID: 1990005945, typeID: 683, categoryID: 9, quantity: -2 }),
+    item({ ...common, itemID: 1990005946, typeID: 3468, quantity: -52000 }),
+  );
+  const read = await readAssetStationItems(asker(station).ask, 60008494);
+  assert.equal(read.listed, station);
+  assert.equal(read.hasNoItems, false);
+  const expected = [[1990005943, 3, false, false], [1990005944, 1, true, false],
+    [1990005945, 1, true, true], [1990005946, 1, true, false]];
+  const rows = decodeAssetItems(read.listed);
+  assert.deepEqual(rows.map(r => [r.itemID, r.units, r.singleton, !!r.blueprintCopy]), expected);
+  assert.equal(rows.at(-1)?.volume, 520);
+  const checked = decodeInventoryRowsChecked(read.listed);
+  assert.deepEqual(checked?.map(r => [r.itemID, r.quantity, r.singleton, !!r.blueprintCopy]), expected);
+  assert.equal(checked?.[0]!.locationID, 60008494);
+  assert.equal(checked?.[0]!.ownerID, 140000001);
+  assert.equal((await readAssetStationItems(asker(collection()).ask, 60008494)).hasNoItems, true);
+  assert.equal(decodeInventoryRowsChecked(collection(STACK, STACK)), null);
+});
+
+test("ListIncludingContainers keeps the signed quantities in the five-column search rowset", async () => {
+  const raw = collection(positional({ itemID: 51, typeID: 603, locationID: 60008494, flagID: 4, quantity: -1 }));
+  const one = asker(raw);
+  assert.deepEqual(decodeAssetSearchItems(await readAllAssets(one.ask)),
+    [{ itemID: 51, typeID: 603, locationID: 60008494, flagID: 4, quantity: -1, groupID: 0, categoryID: 0 }]);
+  assert.deepEqual(one.asked, [["charMgr", "ListIncludingContainers", [], null, null]]);
+  await assert.rejects(readAllAssets(asker({ type: "objectex2", header: [], list: [] }).ask));
+  await assert.rejects(readAllAssets(asker(collection(null)).ask));
 });
 
 test("a station's read that failed fails as the call failed", async () => {

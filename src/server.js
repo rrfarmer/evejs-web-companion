@@ -5261,6 +5261,7 @@ app.get("/api/bridge/market", requireAuth, async (req, res, next) => {
       structureID: held.structureID ?? null,
       solarSystemID: held.solarSystemID ?? null,
       brokersFeeRate: typeof worked === "number" && Number.isFinite(worked) && worked >= 0 ? worked : null,
+      ...(config.localFlight ? { salesTaxBase: sharedPublicGateway().salesTaxBase?.(held.accountID) ?? null } : {}),
       book: { result: valueOf(book), error: codeOf(book) },
       ownOrders: { result: valueOf(ownOrders), error: codeOf(ownOrders) },
       orderHistory: { result: valueOf(history), error: codeOf(history) },

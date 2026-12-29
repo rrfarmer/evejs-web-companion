@@ -1,8 +1,29 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { averageOrderPrice, filteredMarketOrders, marketFiltersInUse, tickerFigures, type MarketDetailFilters } from "./marketFilters.ts";
-import { buyOrderInReach, marketSkillLimits, modificationFee } from "./market.ts";
+import { buyOrderInReach, marketSkillLimits, modificationFee, averageOrderBrokerRate } from "./market.ts";
 import type { MarketOrderRow, MarketPriceHistoryRow } from "../store/types.ts";
+
+test("sale quotes use the login rate, Accounting, militia and sale station, including a zero rate", () => {
+  const skills = new Map([[16622, 5], [3446, 5]]);
+  const amarr = marketSkillLimits(skills, 0.075, { stationID: 60008494, solarSystemID: 30002187 });
+  assert.equal((300000 * amarr.salesTax).toFixed(2), "5062.50");
+  assert.equal((290000 * amarr.salesTax).toFixed(2), "4893.75");
+  assert.equal(amarr.brokerFee, 0.0075);
+  assert.equal(marketSkillLimits(skills, 0, { stationID: 60008494 }).salesTax, 0);
+  assert.equal(marketSkillLimits(skills, 0.075, { stationID: 60002569 }).salesTax, 2 * amarr.salesTax);
+  for (const warFactionID of [500010, 500011, 500001, null]) {
+    const limits = marketSkillLimits(skills, 0.075, { solarSystemID: 30100000, warFactionID });
+    assert.equal(limits.salesTax, (warFactionID && warFactionID !== 500001 ? 1 : 2) * amarr.salesTax);
+  }
+});
+
+test("the My Orders broker percentage averages base fees across orders, skipping unknown structures", () => {
+  const stations = [60008494, 60008494, 60002569, 1070000000, 1070000001].map(stationID => ({ stationID }));
+  assert.equal(averageOrderBrokerRate([]), 0.03);
+  assert.equal(averageOrderBrokerRate(stations), 0.02);
+  assert.equal(averageOrderBrokerRate(stations, 1070000000, 0), 0.015);
+});
 
 const off = { on: false, min: 0, max: 0 };
 const NONE: MarketDetailFilters = { price: off, jumps: off, quantity: off, highSec: true, lowSec: true, nullSec: true, sellDeviation: off, buyDeviation: off };

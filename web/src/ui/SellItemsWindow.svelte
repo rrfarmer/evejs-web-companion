@@ -49,7 +49,8 @@
   const nameOf = (kind: NameKind, id: number): string => resolvedName($names.resolved, kind, id, "");
   const word = (label: string, args: Readonly<Record<string, JsonValue>> = {}): string => marketWord($words.templates, label, args, nameOf);
   const accountID = $derived($identity.accountID);
-  const limits = $derived(marketSkillLimits(new Map(($skills.skills ?? []).map((skill) => [skill.typeID, skill.level]))));
+  const limits = $derived(marketSkillLimits(new Map(($skills.skills ?? []).map((skill) => [skill.typeID, skill.level])),
+    $market.salesTaxBase, { stationID: $sale?.stationID, solarSystemID: $sale?.solarSystemID, warFactionID: $station.online?.warFactionID }));
 
   let frame = $state<WindowRect>({ x: 0, y: 0, w: WIDTH, h: HEIGHT });
   let minimized = $state(false);

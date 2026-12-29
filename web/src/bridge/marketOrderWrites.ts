@@ -29,6 +29,16 @@ import { failsTheReading, type Ask } from "./ask.ts";
 import { decodeOwnOrders, iskDelta, RANGE_STATION, roundPrice, toAmountString } from "./market.ts";
 import { readRowField, readRowSequence, type JsonValue } from "./wire.ts";
 
+/** MarketSvc.OnOwnOrdersChanged also invalidates escrow on immediate fills.
+ * The Market Orders button only pulses for a change to a standing order. */
+export function includesStandingOrder(value: unknown): boolean {
+  const rows = Array.isArray(value) ? value : readRowSequence(value);
+  return rows?.some(row => {
+    const duration = Number(toAmountString(readRowField(row, "duration")));
+    return Number.isSafeInteger(duration) && duration > 0;
+  }) ?? false;
+}
+
 /** One of the orders a list of the server's order KeyVals holds: its number, its type and what was left of it. */
 export interface ListedOrder {
   readonly orderID: string;

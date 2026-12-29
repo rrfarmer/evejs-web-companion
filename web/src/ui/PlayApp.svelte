@@ -90,7 +90,9 @@
   import CrimewatchTimers from "./CrimewatchTimers.svelte";
   import { get as storeGet } from "svelte/store";
   import { isListValue, readDictPairs, readRowField, readSkillFields, unwrapLong } from "../bridge/wire.ts";
-  import { trackStorage, itemChanged as badgeItemChanged, unseenItems, inventoryWindowsOpen } from "../play/inventoryBadging.ts";
+  import { trackStorage, itemChanged as badgeItemChanged, unseenItems, inventoryWindowsOpen,
+    marketItemReceived, reconcileBadges } from "../play/inventoryBadging.ts";
+  import { includesStandingOrder } from "../bridge/marketOrderWrites.ts";
   import { hudSetting, hudSettingNow, setHudSetting, slotOrderOf } from "../store/hudSettings.ts";
   import { createSession, type Session } from "../app/sessions.ts";
   import { setSessionToken, withTokenQuery } from "../app/sessionToken.ts";
@@ -3289,12 +3291,12 @@
       });
     });
   });
-  // neocomInventoryBadging: the cargo of the ship flown in space tracked (docked: none here); each item change put to its
-  // rules (process_item_change), the Inventory button important with UI/Neocom/UnseenItemsHint while any are unseen
+  const orderBlinkLabel = "UI/Neocom/Blink/MarketOrdersChanged";
   $effect(() => {
     const s = session;
     if (!s) return;
     return untrack(() => {
+      s.flow.requestWords([orderBlinkLabel]);
       // (on the flight and on the station both: docking, the flight says docked before the station names where)
       const retrack = () => {
         const dockedNow = deriveDocked(s.store.flight.get().status ?? null, s.store.station.get().online ?? null);
@@ -3302,20 +3304,34 @@
         // _get_current_inventory: the station (or structure) docked in, else the ship flown
         const online = s.store.station.get().online;
         const dockedAt = dockedNow ? (online?.stationID ?? online?.structureID ?? null) : null;
-        trackStorage(dockedAt !== null ? { kind: "station", id: dockedAt } : ship !== null && !dockedNow ? { kind: "ship", id: ship } : null);
+        trackStorage(!online ? null : dockedAt !== null ? { kind: "station", id: dockedAt, characterID: online.characterID } :
+          ship !== null && !dockedNow ? { kind: "ship", id: ship, characterID: online.characterID } : null);
       };
       const offFlight = s.store.flight.subscribe(retrack);
       const offStation = s.store.station.subscribe(retrack);
-      const offTrack = () => { offFlight(); offStation(); };
+      const offInventory = s.store.inventory.subscribe(reconcileBadges);
+      const offTrack = () => { offFlight(); offStation(); offInventory(); trackStorage(null); };
       const seen = new WeakSet<object>();
       let first = true;
       const offLive = s.store.live.subscribe((l) => {
         for (const n of l.notifications) {
           if (seen.has(n)) continue;
           seen.add(n);
-          if (first || (n.method !== "OnItemChange" && n.method !== "OnItemsChanged") || !Array.isArray(n.args)) continue;
+          if (first || !Array.isArray(n.args)) continue;
+          const pilot = s.store.station.get().online;
+          if (!pilot) continue;
+          if (n.method === "OnOwnOrdersChanged" && includesStandingOrder(n.args[0])) {
+            const hint = plainText(s.store.words.get().templates[orderBlinkLabel] ?? "") || "Your market orders have changed";
+            neocomInst?.blink("marketorders", hint);
+            view?.neocomBlink("marketorders", hint);
+          }
+          if (n.method === "OnMarketItemReceived") {
+            const here = deriveDocked(s.store.flight.get().status ?? null, pilot) ? pilot.stationID ?? pilot.structureID ?? null : null;
+            void marketItemReceived(n.args, pilot.characterID, here, s.flow).catch(() => {});
+          }
+          if (n.method !== "OnItemChange" && n.method !== "OnItemsChanged") continue;
           const open = storeGet(inventoryWindowsOpen) > 0;
-          const charID = s.store.station.get().online?.characterID ?? null;
+          const charID = pilot.characterID;
           const [items, change] = n.args as unknown[];
           const list = n.method === "OnItemChange" ? [items] : isListValue(items) ? items.items : Array.isArray(items) ? items : [];
           const shipID = s.store.flight.get().status?.shipID ?? null;

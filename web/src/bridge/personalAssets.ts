@@ -1,85 +1,24 @@
-// R37 — decoding the retail PERSONAL ASSETS surface (charMgr global assets).
-//
-// ⚠ THE TWO READS SEND DIFFERENT PACKEDROW VARIANTS, and this is exactly the
-// shape of the R32 contract-detail defect. Both were confirmed against bytes
-// captured from the live handlers, not assumed:
-//
-//   ListStations     -> {type:"objectex2", header:[…], list:[…], dict:[]}
-//                       a CRowset. Its rows are the POSITIONAL packedrow —
-//                       `columns:[["stationID",20],…]` with a parallel
-//                       `values:[60003760,30000142,52678,1,null]` and NO
-//                       `fields` object at all, because buildDbRowset feeds
-//                       buildPackedRowFromRowsetLine an ARRAY per row.
-//                       ⚠ THE ROWS ARE ON `list`, NOT ON `items`.
-//
-//   ListStationItems -> {type:"list", items:[…]}
-//                       an ordinary list. Its rows are the NAME-KEYED packedrow
-//                       — `fields:{itemID:…, typeID:…, …}` and NO `values`.
-//
-// A decoder that commits to one variant returns undefined for every field of
-// the other, which does not throw and does not log: the panel simply renders an
-// absence indistinguishable from "you own nothing". Every field here is read
-// through `readRowField`, which dispatches on the shape it is given.
-//
-// ⚠ VALUE ENCODING, VERIFIED RATHER THAN ASSUMED. stationID, solarSystemID,
-// itemID and locationID are declared int64 (type code 0x14 = 20) in the row
-// descriptors, so the R32 bare-string-bigint trap was the expected hazard here.
-// It does not bite: charMgrGlobalAssets builds every one of them with
-// `toInteger()`, so they cross the wire as PLAIN JS NUMBERS — no {type:"long"}
-// wrapper and no decimal string. Measured on a live read: stationID 60003760,
-// itemID 9988400022007 (>2^32, still well under 2^53). `toNumber` below still
-// accepts the wrapper and the bare string, because the gateway renders any
-// genuine BigInt as a bare decimal string and a future handler change must not
-// silently zero this panel.
-//
-// ⚠ `quantity` IS -1 FOR AN ASSEMBLED ITEM, NOT A COUNT. Every singleton row
-// measured live carried `quantity:-1, singleton:1, stacksize:1` — the retail
-// convention for a unique assembled thing (a ship, a fitted module). Rendering
-// that field raw puts "-1 Badger" on screen. `units` below is the server's own
-// rule (charMgrGlobalAssets._calculateItemUnits): a singleton is 1, everything
-// else is its stacksize.
+// charMgr asset reads on EveSharper use named DBRow columns. The search
+// descriptor omits group and category, which assetSearching.GetFakeRowset
+// obtains from the local type catalog. Inventory quantities are signed.
 
 import type { AssetItemRow, AssetStationRow } from "../store/types.ts";
 import type { AssetSearchItem } from "./assetSearch.ts";
-import type { JsonValue } from "./wire.ts";
-import { readRowField, unwrapLong } from "./wire.ts";
+import { volumeFor } from "./inventoryShip.ts";
+import { readCRowset, readRowField, readRowSequence, unwrapLong, type JsonValue } from "./wire.ts";
 
-/**
- * A number from a row field, whatever encoding it arrived in: a plain number
- * (what these handlers send today), a {type:"long"} wrapper, or a BARE DECIMAL
- * STRING (what the gateway emits for any genuine BigInt). 0 when absent.
- */
+/** An absent field or an ID that cannot be represented safely yields zero. */
 function toNumber(value: JsonValue | undefined): number {
-  if (typeof value === "number" && Number.isFinite(value)) {
+  if (typeof value === "number" && Number.isSafeInteger(value)) {
     return value;
   }
   if (typeof value === "string" && /^-?\d+$/.test(value)) {
-    return Number(value);
+    return Number.isSafeInteger(Number(value)) ? Number(value) : 0;
   }
   const long = unwrapLong(value);
-  return long !== null ? Number(long) : 0;
+  return long !== null && Number.isSafeInteger(Number(long)) ? Number(long) : 0;
 }
 
-/**
- * The rows of a CRowset. They live on `list` — an objectex2's rows are NOT on
- * `items`, and reading `items` here yields an empty panel with no error.
- */
-function crowsetRows(result: JsonValue | null | undefined): readonly JsonValue[] {
-  if (typeof result !== "object" || result === null || Array.isArray(result)) {
-    return [];
-  }
-  const list = (result as { list?: unknown }).list;
-  return Array.isArray(list) ? (list as readonly JsonValue[]) : [];
-}
-
-/** The rows of a plain marshaled list. */
-function listRows(result: JsonValue | null | undefined): readonly JsonValue[] {
-  if (typeof result !== "object" || result === null || Array.isArray(result)) {
-    return [];
-  }
-  const items = (result as { items?: unknown }).items;
-  return Array.isArray(items) ? (items as readonly JsonValue[]) : [];
-}
 
 /**
  * Decode charMgr.ListStations — every station holding this character's items.
@@ -92,7 +31,7 @@ export function decodeAssetStations(
   result: JsonValue | null | undefined,
 ): readonly AssetStationRow[] {
   const rows: AssetStationRow[] = [];
-  for (const row of crowsetRows(result)) {
+  for (const row of readCRowset(result) ?? []) {
     const stationID = toNumber(readRowField(row, "stationID"));
     if (stationID <= 0) {
       continue;
@@ -124,20 +63,19 @@ export function decodeAssetItems(
   volumes: Readonly<Record<string, number>> = {},
 ): readonly AssetItemRow[] {
   const rows: AssetItemRow[] = [];
-  for (const row of listRows(result)) {
+  for (const row of readRowSequence(result) ?? []) {
     const itemID = toNumber(readRowField(row, "itemID"));
     const typeID = toNumber(readRowField(row, "typeID"));
     if (itemID <= 0 || typeID <= 0) {
       continue;
     }
-    const singletonCode = toNumber(readRowField(row, "singleton"));
-    // eveCfg.Singleton: any non-nought code is one thing - a plastic wrap's is its volume in hundredths of m³.
+    const quantity = toNumber(readRowField(row, "quantity"));
+    const marker = readRowField(row, "singleton");
+    const singletonCode = quantity < 0 ? -quantity : marker === true ? 1 : toNumber(marker);
     const plasticWrap = typeID === 3468;
     const blueprintCopy = singletonCode === 2 && !plasticWrap;
     const singleton = singletonCode !== 0;
     const stacksize = toNumber(readRowField(row, "stacksize"));
-    const quantity = toNumber(readRowField(row, "quantity"));
-    const volume = plasticWrap && singleton && quantity < 0 ? -quantity / 100 : Number(volumes[String(typeID)]);
     const locationID = toNumber(readRowField(row, "locationID"));
     const flagID = toNumber(readRowField(row, "flagID"));
     rows.push({
@@ -152,7 +90,7 @@ export function decodeAssetItems(
       ...(blueprintCopy ? { blueprintCopy: true as const } : {}),
       categoryID: toNumber(readRowField(row, "categoryID")),
       groupID: toNumber(readRowField(row, "groupID")),
-      volume: plasticWrap && singleton && quantity < 0 ? volume : Number.isFinite(volume) && volume >= 0 && volumes[String(typeID)] !== null && volumes[String(typeID)] !== undefined ? volume : null,
+      volume: plasticWrap && quantity < 0 ? -quantity / 100 : volumeFor(typeID, volumes, !singleton),
     });
   }
   // Biggest stacks first, then by type, so the same station reads the same way
@@ -167,7 +105,7 @@ export function decodeAssetItems(
  */
 export function decodeAssetSearchItems(result: JsonValue | null | undefined): AssetSearchItem[] {
   const rows: AssetSearchItem[] = [];
-  for (const row of listRows(result)) {
+  for (const row of readRowSequence(result) ?? []) {
     const itemID = toNumber(readRowField(row, "itemID"));
     const typeID = toNumber(readRowField(row, "typeID"));
     if (itemID <= 0 || typeID <= 0) continue;

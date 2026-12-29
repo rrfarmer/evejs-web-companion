@@ -333,6 +333,7 @@ const INITIAL_MARKET: MarketState = Object.freeze({
   structureID: null,
   solarSystemID: null,
   brokersFeeRate: null,
+  salesTaxBase: null,
   sells: Object.freeze([]) as readonly MarketOrderRow[],
   buys: Object.freeze([]) as readonly MarketOrderRow[],
   ownOrders: Object.freeze([]) as readonly MarketOwnOrderRow[],
@@ -1603,6 +1604,7 @@ export function createClientStore(): ClientStore {
           structureID: event.structureID ?? null,
           solarSystemID: event.solarSystemID,
           brokersFeeRate: event.brokersFeeRate ?? null,
+          salesTaxBase: event.salesTaxBase ?? null,
           sells: [...event.sells],
           buys: [...event.buys],
           ownOrders: [...event.ownOrders],
@@ -1623,7 +1625,7 @@ export function createClientStore(): ClientStore {
         });
         break;
       case "market/own-orders":
-        market.set({ ...market.get(), ownOrders: [...event.ownOrders], orderHistory: [...event.orderHistory], ownOrdersError: event.ownOrdersError });
+        market.set({ ...market.get(), ...event.pricing, ownOrders: [...event.ownOrders], orderHistory: [...event.orderHistory], ownOrdersError: event.ownOrdersError });
         break;
       case "market/action-error":
         market.set({ ...market.get(), actionError: event.message, actionErrorSaid: event.message !== null && event.said === true });

@@ -1280,6 +1280,7 @@ export interface RawMarketReads {
   readonly solarSystemID: number | null;
   /** The broker's fee rate the pilot pays where it is docked, as a fraction; null where the BFF cannot work it out. */
   readonly brokersFeeRate: number | null;
+  readonly salesTaxBase: number | null;
   readonly book: RawMarketRead;
   readonly ownOrders: RawMarketRead;
   readonly orderHistory: RawMarketRead;
@@ -1319,6 +1320,7 @@ export async function loadMarket(
     structureID: asNumberOrNull(data.structureID),
     solarSystemID: asNumberOrNull(data.solarSystemID),
     brokersFeeRate: typeof data.brokersFeeRate === "number" && Number.isFinite(data.brokersFeeRate) && data.brokersFeeRate >= 0 ? data.brokersFeeRate : null,
+    salesTaxBase: typeof data.salesTaxBase === "number" && data.salesTaxBase >= 0 && data.salesTaxBase <= 0.5 ? data.salesTaxBase : null,
     book: asMarketRead(data.book),
     ownOrders: asMarketRead(data.ownOrders),
     orderHistory: asMarketRead(data.orderHistory),

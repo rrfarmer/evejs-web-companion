@@ -291,6 +291,26 @@ test("the trade tab reads the selected pilot's transactions once and recognizes 
   assert.equal(trade?.totalPrice, -550);
 });
 
+test("reading only own orders also supplies local fee inputs without replacing a regional order book", async () => {
+  let salesTaxBase: unknown = 0.075;
+  const { store, flow } = makeFlow(respondOk(path => path.startsWith("/api/bridge/market")
+    ? { status: 200, body: marketPanel({ salesTaxBase, brokersFeeRate: 0.0075 }) } : null));
+  await flow.loadMarketOrders();
+  assert.equal(store.get().market.salesTaxBase, 0.075);
+  assert.equal(store.get().market.brokersFeeRate, 0.0075);
+  assert.equal(store.get().market.stationID, STATION_ID);
+  salesTaxBase = 0;
+  await flow.loadMarket(TYPE_ID);
+  const before = store.get().market;
+  assert.equal(before.salesTaxBase, 0);
+  for (salesTaxBase of [null, "0.075", -0.01, 0.51, undefined]) {
+    await flow.loadMarketOrders();
+    assert.equal(store.get().market.salesTaxBase, null);
+    assert.equal(store.get().market.sells, before.sells);
+    assert.equal(store.get().market.typeID, TYPE_ID);
+  }
+});
+
 test("the broker's fee rate the Market read says is kept for the order form; a read that says none, or what is no rate, keeps none", async () => {
   const rateOf = async (brokersFeeRate: unknown) => {
     const { store, flow } = makeFlow(

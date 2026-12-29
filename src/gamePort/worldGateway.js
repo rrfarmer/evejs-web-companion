@@ -4,9 +4,9 @@
 // Read only the data preamble of that hook. Never execute received code.
 const WORLD_GATEWAY = "http://127.0.0.1:26003";
 
-function loginGrant(program, session) {
+function loginData(program, hook) {
   if (!Buffer.isBuffer(program) || program.length < 6 || program.length > 4 * 1024 * 1024 ||
-      program[0] !== 0x74 || program.readUInt32LE(1) !== program.length - 5) return null;
+      program[0] !== 0x74 || program.readUInt32LE(1) !== program.length - 5) return "";
   const decode = (expression, module) => {
     const tag = "'), '<evesharper-" + module + ">', 'exec')";
     const end = expression.indexOf(tag);
@@ -17,8 +17,21 @@ function loginGrant(program, session) {
     const encoded = expression.slice(start + prefix.length, end);
     return /^[A-Za-z0-9+/]+={0,2}$/.test(encoded) ? Buffer.from(encoded, "base64").toString("utf8") : "";
   };
-  const guard = decode(program.toString("latin1", 5), "gateway_ticket_guard");
-  const source = decode(guard, "gateway_ticket");
+  const guard = decode(program.toString("latin1", 5), hook + "_guard");
+  return decode(guard, hook);
+}
+
+// Login/ClientFlags.cs supplies the SDK value in percentage points. Only read a
+// numeric literal from the flag dictionary, leaving any other data on the server.
+function salesTaxBase(program) {
+  const line = loginData(program, "client_flags").split(/\r?\n/, 1)[0];
+  if (!line.startsWith("_evesharper_flag_values = {") || !line.endsWith("}")) return null;
+  const match = /(?:\{|, )'market-transaction-tax': (\d{1,2}(?:\.\d{1,6})?)(?=,|\})/.exec(line);
+  return match && Number(match[1]) <= 50 ? Number(match[1]) / 100 : null;
+}
+
+function loginGrant(program, session) {
+  const source = loginData(program, "gateway_ticket");
   const preamble = source.split(/\r?\n/, 5);
   const field = (line, name) => preamble[line]?.startsWith("_evesharper_gateway_" + name + " = ")
     ? preamble[line].split(" = ")[1] : null;
@@ -44,7 +57,7 @@ function worldGateway(url, reset) {
     const previous = active.get(id);
     if (previous) previous.stop();
     if (!grant || session.closed) return;
-    const binding = { token: grant.token, stop };
+    const binding = { token: grant.token, salesTaxBase: salesTaxBase(program), stop };
     let timer;
     function stop() {
       clearTimeout(timer);
@@ -80,7 +93,8 @@ function worldGateway(url, reset) {
     if (!binding) throw new Error("The local gateway needs an active world login.");
     return { authorization: binding.token };
   }
-  return { bind, headers, close: () => { for (const binding of active.values()) binding.stop(); } };
+  return { bind, headers, salesTaxBase: id => active.get(id)?.salesTaxBase ?? null,
+    close: () => { for (const binding of active.values()) binding.stop(); } };
 }
 
 module.exports = { WORLD_GATEWAY, worldGateway };

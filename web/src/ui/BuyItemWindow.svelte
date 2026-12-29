@@ -41,7 +41,6 @@
   const here = $derived($flight.status?.solarSystemID ?? $station.online?.solarSystemID ?? null);
   const dockedAt = $derived($flight.status ? ($flight.status.docked ? $flight.status.structureID ?? $flight.status.stationID ?? null : null)
     : $station.online?.structureID ?? $station.online?.stationID ?? null);
-  const limits = $derived(marketSkillLimits(new Map(($skills.skills ?? []).map((skill) => [skill.typeID, skill.level]))));
 
   let advanced = $state(false);
   let book = $state.raw<{ readonly sells: readonly MarketOrderRow[] } | null>(null);
@@ -104,6 +103,8 @@
   /** Where the order goes: the order's own station, else the one the pilot is docked in; in space, the best match's. */
   const placeID = $derived(ask.kind === "modify" ? ask.order.stationID : ask.order?.stationID ?? (advanced ? dockedAt ?? match?.stationID : match?.stationID ?? dockedAt) ?? null);
   const placeSystem = $derived(ask.kind === "modify" ? ask.order.solarSystemID : placeID === dockedAt ? here : ask.order?.solarSystemID ?? match?.solarSystemID ?? here);
+  const limits = $derived(marketSkillLimits(new Map(($skills.skills ?? []).map((skill) => [skill.typeID, skill.level])),
+    $market.salesTaxBase, { stationID: placeID }));
   const best = $derived(!book ? null : global ? book.sells[0] ?? null : bestAskInRange(book.sells, placeID ?? 0, placeSystem, RANGE_REGION));
   const matchable = $derived(!book ? null : global ? book.sells.find((order) => order.volumeRemaining >= minimum) ?? null
     : bestAskInRange(book.sells, placeID ?? 0, placeSystem, range, minimum));

@@ -13,6 +13,8 @@
 import { isListValue, readCRowset, readKeyVal, readPackedRow, readRowField, readRowList, readRowSequence,
   unwrapLong, type JsonValue, type PackedRowValue } from "./wire.ts";
 import type { NameKind, NameRef } from "../store/names.ts";
+import { locationKind } from "./clientWords.ts";
+import { ZARZAKH } from "./systemRestrictions.ts";
 
 export type MarketGroupScope = "station" | "system" | "region";
 import type {
@@ -445,6 +447,10 @@ export function decodeOwnOrders(result: JsonValue): readonly MarketOwnOrderRow[]
       continue;
     }
     const stateCode = toNumber(record.orderState);
+    // marketHistory.py treats an expiry with no unfilled units as completed.
+    // Parsing a missing or damaged volume as zero would invent a fill.
+    const remaining = toAmountString(record.volRemaining);
+    const completed = stateCode === 2 && remaining !== null && Number(remaining) === 0;
     const changedAt = toFiletime(record.lastStateChange);
     rows.push({
       orderID,
@@ -462,7 +468,7 @@ export function decodeOwnOrders(result: JsonValue): readonly MarketOwnOrderRow[]
       // ISK locked behind a buy order. The SERVER computed it; the panel never
       // multiplies price by volume to guess at it.
       escrow: toAmountString(record.escrow) ?? "0",
-      state: FILL_STATE_BY_CODE[stateCode] ?? "open",
+      state: completed ? "filled" : FILL_STATE_BY_CODE[stateCode] ?? "open",
       issuedAt: toFiletime(record.issueDate),
       ...(changedAt === null ? {} : { changedAt }),
       isCorp: orderFlag(record.isCorp),
@@ -1057,17 +1063,44 @@ export interface MarketSkillLimits {
   readonly modificationDiscount: number;
 }
 
-/** What the pilot's skill levels come to at the market. `salesTaxBase` is the tax with no skill. */
-export function marketSkillLimits(levels: ReadonlyMap<number, number>, salesTaxBase = 0.08): MarketSkillLimits {
+interface MarketLocation {
+  readonly stationID?: number | null;
+  readonly solarSystemID?: number | null;
+  readonly warFactionID?: number | null;
+}
+
+// marketutil.const grants the Amarr VIII (Oris) Academy both station discounts.
+const stationModifier = (id?: number | null): number => id === 60008494 ? 0.5 : 1;
+
+/** PersonalMarketOrders uses GetSkillLimits(None) and averages base fees per order. */
+export function averageOrderBrokerRate(orders: readonly Pick<MarketOwnOrderRow, "stationID">[],
+  structureID: number | null = null, structureRate: number | null = null): number {
+  let sum = 0, count = 0;
+  for (const { stationID } of orders) {
+    const rate = locationKind(stationID) === "station" ? STANDARD_BROKER_RATE * stationModifier(stationID)
+      : stationID === structureID ? structureRate : null;
+    if (rate === null) continue;
+    sum += rate;
+    count++;
+  }
+  return count ? sum / count : STANDARD_BROKER_RATE;
+}
+
+/** marketutil.skilllimits applies Accounting, system and sale station in that order. */
+export function marketSkillLimits(levels: ReadonlyMap<number, number>, salesTaxBase: number | null = null,
+  location: MarketLocation = {}): MarketSkillLimits {
   const level = (skill: keyof typeof MARKET_SKILLS): number => Math.max(0, Math.min(5, levels.get(MARKET_SKILLS[skill]) ?? 0));
+  const pirate = location.warFactionID === 500010 || location.warFactionID === 500011;
+  const systemTax = location.solarSystemID === ZARZAKH && pirate ? 0.5 : 1;
+  const station = stationModifier(location.stationID);
   return {
     maxOrders: 5 + level("trade") * 4 + level("retail") * 8 + level("wholesale") * 16 + level("tycoon") * 32,
     ask: RANGE_BY_LEVEL[level("marketing")]!,
     bid: RANGE_BY_LEVEL[level("procurement")]!,
     modify: RANGE_BY_LEVEL[level("daytrading")]!,
     visibility: RANGE_BY_LEVEL[level("visibility")]!,
-    brokerFee: STANDARD_BROKER_RATE - level("broker") * 0.003,
-    salesTax: salesTaxBase * (1 - level("accounting") * 0.11),
+    brokerFee: (STANDARD_BROKER_RATE - level("broker") * 0.003) * station,
+    salesTax: (salesTaxBase ?? 0.08) * (1 - level("accounting") * 0.11) * systemTax * station,
     modificationDiscount: 0.5 + 0.06 * level("margin"),
   };
 }

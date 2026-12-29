@@ -412,7 +412,8 @@ function createPublicGateway({
     for (const key of [...lines.keys()]) closeLine(key);
   }
 
-  return { request, consume, bindWorldLogin: world?.bind, achievementDefinitions: pilot => readCatalogue(pilot, ACHIEVEMENT_DEFINITIONS_PATH),
+  return { request, consume, bindWorldLogin: world?.bind, salesTaxBase: world?.salesTaxBase,
+    achievementDefinitions: pilot => readCatalogue(pilot, ACHIEVEMENT_DEFINITIONS_PATH),
     mapTags: pilot => readCatalogue(pilot, MAP_TAGS_PATH),
     characterTitleDefinitions: pilot => readCatalogue(pilot, TITLE_DEFINITIONS_PATH), close, STATUS_OK };
 }

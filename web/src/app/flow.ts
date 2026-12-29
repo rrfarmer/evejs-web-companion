@@ -9251,10 +9251,11 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     if (method === "OnPILaunchesChange") {
       planetLaunchesChanged();
     }
-    // marketSvc.OnOwnOrdersChanged (33 to 35): the trades kept are let go, and read again when the tab is next chosen.
-    // And the multibuy window's orders that ran out (buyMultiFromBase.OnOwnOrdersChanged).
+    // MarketSvc invalidates both the transaction history and the cached
+    // progression (OnMarketEscrowChanged), even for immediate fills.
     if (method === "OnOwnOrdersChanged") {
       marketTransactionsFor = null;
+      keepMarketProgression("requires_update", true);
       ownMarketOrdersChanged.update(revision => revision + 1);
       if (args[2] === true || wholeDigits(args[2]) === "1") corporationMarketChanged.update(revision => revision + 1);
       void multiBuyOrdersChanged(args[0], args[1]).catch(() => {});
@@ -13562,6 +13563,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       structureID: reads.structureID,
       solarSystemID: reads.solarSystemID,
       brokersFeeRate: reads.brokersFeeRate,
+      salesTaxBase: reads.salesTaxBase,
       sells: book.sells,
       buys: book.buys,
       ownOrders,
@@ -13618,6 +13620,10 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     const orderHistory = decodeOwnOrders(reads.orderHistory.result);
     store.apply({
       type: "market/own-orders",
+      pricing: {
+        stationID: reads.stationID, structureID: reads.structureID, solarSystemID: reads.solarSystemID,
+        brokersFeeRate: reads.brokersFeeRate, salesTaxBase: reads.salesTaxBase,
+      },
       ownOrders,
       orderHistory,
       ownOrdersError: reads.ownOrders.error || reads.orderHistory.error,
@@ -13916,7 +13922,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     };
     requestNames([{ kind: "type", id: item.typeID }, { kind: locationKind(item.stationID), id: item.stationID }]);
     try {
-      const listed = await readAssetStationItems(bridgeAsk, item.stationID);
+      const listed = await readAssetStationItems(bridgeAsk, item.stationID, store.station.get().online?.stationID);
       if (!pending()) return;
       const source = decodeInventoryRowsChecked(listed.listed);
       if (source === null) throw new Error("The personal hangar could not be read.");
@@ -14218,7 +14224,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     });
   }
   async function directAssetRows(stationID: number, requested: readonly PersonalAssetSelection[]) {
-    const read = await readAssetStationItems(bridgeAsk, stationID);
+    const read = await readAssetStationItems(bridgeAsk, stationID, store.station.get().online?.stationID);
     const activeShip = store.flight.get().status?.shipID ?? store.inventory.get().activeShipID;
     const byID = new Map(decodeAssetItems(read.listed).map(item => [item.itemID, item]));
     return requested.flatMap(selection => {
@@ -29728,7 +29734,17 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
   async function searchPersonalAssets(text: string): Promise<{ readonly locations: readonly AssetSearchLocation[]; readonly stopped: boolean }> {
     const now = Date.now();
     if (allAssetsKept === null || now - allAssetsKept.at > 5 * 60_000) {
-      allAssetsKept = { at: now, items: decodeAssetSearchItems(await readAllAssets(bridgeAsk)) };
+      const rows = decodeAssetSearchItems(await readAllAssets(bridgeAsk));
+      // assetSearching.GetFakeRowset derives both columns from the local type
+      // catalog. The search descriptor only carries item, type, place, flag and quantity.
+      const missing = [...new Set(rows.filter(row => !row.groupID || !row.categoryID).map(row => row.typeID))];
+      const types = missing.length ? await typeFacts(missing) : null;
+      if (missing.length && !types) throw new Error("The client's types could not be read for the search.");
+      const items = types ? rows.map(row => {
+        const type = types.get(row.typeID);
+        return type ? { ...row, groupID: type.groupID ?? row.groupID, categoryID: type.categoryID ?? row.categoryID } : row;
+      }) : rows;
+      allAssetsKept = { at: now, items };
     }
     const items = allAssetsKept.items;
     const typeIDs = [...new Set(items.map((item) => item.typeID))];
@@ -29867,19 +29883,21 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
 
   /** Each type's volume as the BFF's static data has it: null where the tables have none. Kept once it is answered. */
   const typeVolumes = new Map<number, number | null>();
+  const packagedTypeVolumes = new Map<number, number>();
 
   /**
    * The volumes of these types, by their numbers as text: those the static data has one for. A type is asked for
    * once and kept, a volume being the type's own and the same for everyone. Volumes that could not be read are
    * left out this once and asked for again: they are what a thing measures, and never whether it is there.
    */
-  async function volumesOfTypes(typeIDs: readonly number[]): Promise<Record<string, number>> {
+  async function volumesOfTypes(typeIDs: readonly number[], includePackaged = false): Promise<Record<string, number>> {
     const unasked = [...new Set(typeIDs)].filter((typeID) => !typeVolumes.has(typeID));
     if (unasked.length > 0) {
       try {
-        const answered = (await api.loadTypeVolumes(unasked, callOptions)).volumes;
+        const { volumes, packaged } = await api.loadTypeVolumes(unasked, callOptions);
         for (const typeID of unasked) {
-          const volume = answered[typeID];
+          const volume = volumes[typeID], packed = packaged[typeID];
+          if (typeof packed === "number") packagedTypeVolumes.set(typeID, packed);
           if (volume !== undefined) {
             typeVolumes.set(typeID, volume);
           }
@@ -29894,6 +29912,8 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       if (typeof volume === "number") {
         known[String(typeID)] = volume;
       }
+      const packed = packagedTypeVolumes.get(typeID);
+      if (includePackaged && packed !== undefined) known[`p${typeID}`] = packed;
     }
     return known;
   }
@@ -29959,7 +29979,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     let read: AssetStationItemsRead;
     try {
       // The page's own call (bridge/assetReads.ts), as the client's assets window makes it.
-      read = await readAssetStationItems(bridgeAsk, stationID);
+      read = await readAssetStationItems(bridgeAsk, stationID, store.station.get().online?.stationID);
     } catch (error) {
       throwIfRequestRetired(error);
       guard?.();
@@ -29980,7 +30000,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       return;
     }
     // What each type measures is static data, as it is a client's own: asked of the BFF's for the types here.
-    const volumes = await volumesOfTypes(decodeAssetItems(read.listed).map((item) => item.typeID));
+    const volumes = await volumesOfTypes(decodeAssetItems(read.listed).map((item) => item.typeID), true);
     guard?.();
     if (revision !== assetListRevision) return;
     const items = decodeAssetItems(read.listed, volumes);

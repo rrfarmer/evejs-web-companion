@@ -191,11 +191,12 @@ test("the flight indexes join a local export and reuse the projected type rows",
 });
 
 // Only the declarative fields are read from a login. No received program runs.
-function loginProgram({ account = 3, login = 17, port = 26003, seconds = 30, token = "test.first.grant" } = {}) {
+function loginProgram({ account = 3, login = 17, port = 26003, seconds = 30, token = "test.first.grant", flags = "" } = {}) {
   const wrap = (data, name) => "b64decode('" + Buffer.from(data).toString("base64") + "'), '<evesharper-" + name + ">', 'exec')";
   const fields = { ticket: "'" + token + "'", account, login, port, renew_seconds: seconds };
   const preamble = Object.entries(fields).map(([k, v]) => "_evesharper_gateway_" + k + " = " + v).join("\n");
-  const bytes = Buffer.from(wrap(wrap(preamble, "gateway_ticket"), "gateway_ticket_guard"));
+  const bytes = Buffer.from(wrap(wrap(preamble, "gateway_ticket"), "gateway_ticket_guard") +
+    (flags ? "\n" + wrap(wrap(flags, "client_flags"), "client_flags_guard") : ""));
   const header = Buffer.alloc(5);
   header[0] = 0x74;
   header.writeUInt32LE(bytes.length, 1);
@@ -205,6 +206,28 @@ function loginProgram({ account = 3, login = 17, port = 26003, seconds = 30, tok
 function loginSession() {
   return { userID: 3, clientID: 17, onClose(fn) { this.close = fn; } };
 }
+
+test("the market flag is a literal percentage on the current local login only", () => {
+  const gateway = worldGateway(WORLD_GATEWAY, () => {});
+  const flag = rate => "_evesharper_flag_values = {'eve-local-chat-authority': False, 'market-transaction-tax': " +
+    rate + ", 'global_plex_market_experiment_enabled': True}\nthrow Error('must never execute')";
+  const first = loginSession(), next = loginSession(), other = { ...loginSession(), userID: 4 };
+  gateway.bind(first, loginProgram({ flags: flag("7.5") }));
+  gateway.bind(other, loginProgram({ account: 4, flags: flag("0.0") }));
+  assert.equal(gateway.salesTaxBase(3), 0.075);
+  assert.equal(gateway.salesTaxBase(4), 0);
+  gateway.bind(next, loginProgram({ flags: flag("12.123456") }));
+  first.close();
+  assert.equal(gateway.salesTaxBase(3), 12.123456 / 100);
+  next.close();
+  assert.equal(gateway.salesTaxBase(3), null);
+  for (const flags of ["", flag("-1.0"), flag("50.1"), flag("7.5 + 1"), flag("'7.5'"), "ignored\n" + flag("1.0")]) {
+    gateway.bind(loginSession(), loginProgram({ flags }));
+    assert.equal(gateway.salesTaxBase(3), null);
+  }
+  gateway.close();
+  assert.equal(gateway.salesTaxBase(4), null);
+});
 
 test("a gateway grant belongs to exactly one authenticated login and loopback port", () => {
   assert.throws(() => worldGateway("http://example.invalid", () => {}), /local gateway/);

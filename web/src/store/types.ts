@@ -914,6 +914,8 @@ export interface MarketState {
   readonly solarSystemID: number | null;
   /** The broker's fee rate the pilot pays where it is docked, as a fraction; null where it is not known. */
   readonly brokersFeeRate: number | null;
+  /** Login's market-transaction-tax as a fraction before Accounting and location modifiers. */
+  readonly salesTaxBase: number | null;
   readonly sells: readonly MarketOrderRow[];
   readonly buys: readonly MarketOrderRow[];
   readonly ownOrders: readonly MarketOwnOrderRow[];
@@ -3506,10 +3508,7 @@ export interface AssetStationRow {
   readonly itemCount: number;
 }
 
-/**
- * One stack at one station (charMgr.ListStationItems, decoded from the
- * NAME-KEYED packedrows — a different variant from the station rows above).
- */
+/** A stack in the named columns of charMgr.ListStationItems. */
 export interface AssetItemRow {
   readonly itemID: number;
   readonly typeID: number;

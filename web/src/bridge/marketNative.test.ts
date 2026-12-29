@@ -3,7 +3,7 @@ import test from "node:test";
 import { decodeOrderBook, decodeOwnOrders, decodePriceHistory, formatMarketBookExport, readMarketOrdersExport,
   decodeTransactions as decodeTrades, distanceLabel } from "./market.ts";
 import { readCorporateMarketTransactions, readMarketTransactions } from "./marketTransactions.ts";
-import { ordersListed } from "./marketOrderWrites.ts";
+import { includesStandingOrder, ordersListed } from "./marketOrderWrites.ts";
 import { decodeTransactions as decodeLedger } from "./wallet.ts";
 import { decodeJournalEntries } from "./walletJournal.ts";
 import { decodeCharStandings } from "./standings.ts";
@@ -23,6 +23,24 @@ const issued = long("134429811223020000");
 const order = { orderID: long("9007199254740997"), typeID: 3812, stationID: 60008494, solarSystemID: 30002187,
   regionID: 10000043, bid: false, price: 150.25, volRemaining: 10, volEntered: 15, minVolume: 1,
   range: -1, duration: 30, issueDate: issued, jumps: 0 };
+
+test("an expiry is a completion only when the server reports zero units remaining", () => {
+  const records = [0, long("0"), "0", 1, null, "bad"].map(volRemaining =>
+    packed({ ...order, orderState: 2, volRemaining }));
+  records.push(packed({ orderID: order.orderID, orderState: 2 }), packed({ ...order, volRemaining: 0, orderState: 3 }));
+  assert.deepEqual(decodeOwnOrders(collection(rowList, ...records)).map(r => r.state),
+    ["filled", "filled", "filled", "expired", "expired", "expired", "expired", "cancelled"]);
+});
+
+test("standing orders blink even on a mixed update, while immediate orders stay quiet", () => {
+  const instant = packed({ ...order, duration: 0 });
+  assert.equal(includesStandingOrder({ type: "list", items: [instant, packed(order, true)] }), true);
+  assert.equal(includesStandingOrder(collection(cRowset, packed(order))), true);
+  assert.equal(includesStandingOrder([packed(order)]), true);
+  for (const value of [null, [], [instant], { type: "list", items: [packed({}), packed({ duration: -1 })] }]) {
+    assert.equal(includesStandingOrder(value), false);
+  }
+});
 
 test("a native market book is a list of two RowLists with independent bid flags and client jump counts", () => {
   const remote = { ...order, orderID: 7, stationID: 60007207, solarSystemID: 30002281, bid: true };

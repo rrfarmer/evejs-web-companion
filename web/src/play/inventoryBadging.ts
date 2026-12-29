@@ -1,7 +1,6 @@
-// The client's Neocom inventory badging (neocomInventoryBadging.NeocomInventoryBadging, 3698585). One storage is
-// tracked at a time (_get_current_inventory): docked in a station its hangar - the ships hangar (StationShips) and
-// the items hangar (StationItems), flagHangar, a ship by its category - and in space the active ship's cargo
-// (ShipCargo, flagCargo). An item is new when the server made it (its location before was locationAbstract), when it
+// Keep the active hold or hangar visible while retaining remote purchases
+// for the receiving character at their destination. Station ships and other
+// items have separate markers. An item is new when the server made it, when it
 // was handed over from the system owner or another character, or when it was crate loot - unless it is mined ore,
 // ammo, salvage or PLEX from the vault (customInfo), the pilot's ship or capsule, an emptied or removed stack,
 // something come in from space or from the ship itself; and never while an Inventory window is open on that storage.
@@ -11,7 +10,11 @@
 // another place after it or is closed (OnInventoryContainerShown / OnInventoryClosed / OnStationServicesHangarDeselected),
 // an item when it is selected (InvItem.Select -> MarkAsSeen).
 import { writable, derived, get } from "svelte/store";
-import { readDictPairs, readRowField } from "../bridge/wire.ts";
+import type { AppFlow } from "../app/flow.ts";
+import type { InventoryState } from "../store/types.ts";
+import { isStation } from "../bridge/placeChanges.ts";
+import { PLEX_TYPE_ID } from "../bridge/plexVault.ts";
+import { readDictPairs, readRowField, unwrapLong } from "../bridge/wire.ts";
 
 const FLAG_HANGAR = 4;
 const FLAG_CARGO = 5;
@@ -27,41 +30,89 @@ const IX_OWNER = 2, IX_LOCATION = 3, IX_FLAG = 4;
 export type BadgePlace = "ShipCargo" | "StationItems" | "StationShips";
 interface Unseen { readonly itemID: number; readonly place: BadgePlace }
 
-/** The storage tracked: the ship flown in space, or the station docked in. */
-export const badgedStorage = writable<{ readonly kind: "ship" | "station"; readonly id: number } | null>(null);
-/** Every unseen item of the tracked storage, with its location. */
+interface BadgeStorage {
+  readonly kind: "ship" | "station";
+  readonly id: number;
+  readonly characterID: number;
+}
+const badgedStorage = writable<BadgeStorage | null>(null);
 export const unseenItems = writable<readonly Unseen[]>([]);
-/** The unseen items of the ship's cargo (the space Inventory window's tags). */
-export const unseenCargo = derived(unseenItems, (all) => all.filter((u) => u.place === "ShipCargo").map((u) => u.itemID));
-/** Inventory windows open (Inventory.IsOpenByWindowClass). */
+export const unseenCargo = derived(unseenItems, (all) => all.filter(u => u.place === "ShipCargo").map(u => u.itemID));
 export const inventoryWindowsOpen = writable(0);
 
-const key = (storage: { kind: string; id: number }) => `companion.unseenInventoryItems.${storage.kind === "ship" ? "ShipCargo" : "Station"}_${storage.id}`;
-function load(storage: { kind: "ship" | "station"; id: number }): Unseen[] {
+function same(a: BadgeStorage | null, b: BadgeStorage | null): boolean {
+  return a?.kind === b?.kind && a?.id === b?.id && a?.characterID === b?.characterID;
+}
+
+// settings.char.unseenInventoryItems is personal even when pilots share a dock.
+const key = (s: BadgeStorage) => `companion.unseenInventoryItems.${s.characterID}.${s.kind === "ship" ? "ShipCargo" : "Station"}_${s.id}`;
+function load(storage: BadgeStorage): Unseen[] {
   try {
-    const v = JSON.parse(localStorage.getItem(key(storage)) ?? "[]");
-    if (!Array.isArray(v)) return [];
-    // (a cargo kept by an earlier page: its ids alone)
-    return v.flatMap((e): Unseen[] => typeof e === "number" ? [{ itemID: e, place: "ShipCargo" }]
-      : e && typeof e.itemID === "number" && typeof e.place === "string" ? [{ itemID: e.itemID, place: e.place as BadgePlace }] : []);
+    const list: unknown = JSON.parse(localStorage.getItem(key(storage)) ?? "[]");
+    return Array.isArray(list) ? list.filter(entry => entry && Number.isSafeInteger(entry.itemID) && entry.itemID > 0 &&
+      (storage.kind === "ship" ? entry.place === "ShipCargo" && entry.itemID !== storage.id :
+        entry.place === "StationShips" || entry.place === "StationItems")) : [];
   } catch { return []; }
 }
-function save(list: readonly Unseen[]): void {
-  const storage = get(badgedStorage);
-  if (!storage) return;
-  try { if (list.length) localStorage.setItem(key(storage), JSON.stringify(list)); else localStorage.removeItem(key(storage)); } catch { /* none kept */ }
-}
-function setUnseen(list: readonly Unseen[]): void { unseenItems.set(list); save(list); }
 
-/** start_tracking: the station docked in, else the ship flown (null for neither); the ship itself is seen. */
-export function trackStorage(storage: { kind: "ship" | "station"; id: number } | null): void {
-  const now = get(badgedStorage);
-  if (now?.kind === storage?.kind && now?.id === storage?.id) return;
-  badgedStorage.set(storage);
-  unseenItems.set(storage === null ? [] : load(storage).filter((u) => !(storage.kind === "ship" && u.itemID === storage.id)));
+function setUnseen(list: readonly Unseen[], storage = get(badgedStorage)): void {
+  if (!storage) return;
+  if (same(storage, get(badgedStorage))) unseenItems.set(list);
+  try {
+    if (list.length) localStorage.setItem(key(storage), JSON.stringify(list));
+    else localStorage.removeItem(key(storage));
+  } catch { /* Storage can be unavailable. */ }
 }
-/** (the space-only name it had) */
-export function trackShip(shipID: number | null): void { trackStorage(shipID === null ? null : { kind: "ship", id: shipID }); }
+
+let restored = new Set<number>();
+
+export function trackStorage(storage: BadgeStorage | null): void {
+  if (same(get(badgedStorage), storage)) return;
+  badgedStorage.set(storage);
+  const list = storage ? load(storage) : [];
+  restored = new Set(list.map(entry => entry.itemID));
+  unseenItems.set(list);
+}
+
+// start_tracking removes obsolete markers. Only reconcile restored IDs on
+// the first successful read of that place. A live change can lead the read.
+export function reconcileBadges(inventory: InventoryState): void {
+  const storage = get(badgedStorage);
+  if (!storage || !restored.size || !inventory.loaded) return;
+  const ship = storage.kind === "ship";
+  const where = ship ? inventory.activeShipID : inventory.structureID ?? inventory.stationID;
+  const container = ship ? inventory.cargo : inventory.hangar;
+  if (storage.id !== where || container.error !== null) return;
+  const present = new Set(container.rows.map(row => row.itemID));
+  const list = get(unseenItems);
+  const kept = list.filter(entry => !restored.has(entry.itemID) || present.has(entry.itemID));
+  restored.clear();
+  if (kept.length !== list.length) setUnseen(kept);
+}
+
+function integer(value: unknown): number {
+  const n = Number(unwrapLong(value) ?? NaN);
+  return Number.isSafeInteger(n) ? n : NaN;
+}
+
+/** neocomInventoryBadging.OnClientEvent_MarketItemReceived
+ * Local deliveries already have an item-change event. For remote deliveries,
+ * use the receiving pilot and place captured before resolving the item type. */
+export async function marketItemReceived(
+  args: readonly unknown[], characterID: number, here: number | null,
+  flow: Pick<AppFlow, "typeFacts" | "structureInfo">,
+): Promise<void> {
+  const itemID = integer(args[0]), typeID = integer(args[1]), flagID = integer(args[2]), locationID = integer(args[3]);
+  if (args.length !== 4 || !(itemID > 0 && typeID > 0 && locationID > 0) || flagID !== FLAG_HANGAR ||
+      typeID === PLEX_TYPE_ID || locationID === here || !Number.isSafeInteger(characterID) || characterID <= 0) return;
+  if (!isStation(locationID) && !(locationID >= 100_000_000 && await flow.structureInfo(locationID))) return;
+  const categoryID = (await flow.typeFacts([typeID]))?.get(typeID)?.categoryID;
+  if (!categoryID) return;
+  const storage: BadgeStorage = { kind: "station", id: locationID, characterID };
+  const list = same(storage, get(badgedStorage)) ? get(unseenItems) : load(storage);
+  if (list.some(row => row.itemID === itemID)) return;
+  setUnseen([...list, { itemID, place: categoryID === CATEGORY_SHIP ? "StationShips" : "StationItems" }], storage);
+}
 
 const isSolarSystem = (id: number) => id >= 30000000 && id <= 32999999;
 const isCharacter = (id: number) => (id >= 3000000 && id < 4000000) || (id >= 90000000 && id < 98000000)
@@ -73,19 +124,20 @@ const isCharacter = (id: number) => (id >= 3000000 && id < 4000000) || (id >= 90
  */
 export function itemChanged(row: unknown, change: unknown, inventoryOpen: boolean, charID: number | null, shipID: number | null = null): void {
   const storage = get(badgedStorage);
-  if (storage === null) return;
-  const num = (k: string) => Number(readRowField(row, k));
+  if (storage === null || storage.characterID !== charID) return;
+  const num = (k: string) => integer(readRowField(row, k));
   const itemID = num("itemID"), flagID = num("flagID"), locationID = num("locationID");
-  if (!Number.isFinite(itemID)) return;
+  if (!(itemID > 0)) return;
   const was = new Map<number, number>();
-  for (const [k, v] of readDictPairs(change)) was.set(Number(k), Number(v));
+  for (const [k, v] of readDictPairs(change)) was.set(integer(k), integer(v));
   const list = get(unseenItems);
   const drop = () => { if (list.some((u) => u.itemID === itemID)) setUnseen(list.filter((u) => u.itemID !== itemID)); };
   // _get_item_location: the place of the storage tracked, or none
   const place: BadgePlace | null = storage.kind === "ship"
     ? (flagID === FLAG_CARGO && locationID === storage.id ? "ShipCargo" : null)
     : (flagID === FLAG_HANGAR && locationID === storage.id ? (num("categoryID") === CATEGORY_SHIP ? "StationShips" : "StationItems") : null);
-  if (place === null) { drop(); return; }
+  const ownerID = num("ownerID");
+  if (place === null || (ownerID > 0 && ownerID !== charID)) { drop(); return; }
   const ship = storage.kind === "ship" ? storage.id : shipID;
   let custom = "";
   try { custom = JSON.stringify(readRowField(row, "customInfo") ?? null); } catch { /* none */ }
@@ -93,7 +145,7 @@ export function itemChanged(row: unknown, change: unknown, inventoryOpen: boolea
   const seen = (automatic && num("groupID") === GROUP_CAPSULE)
     || itemID === ship
     || /isPlexFromVault|isMined|isAmmo|isSalvaged/.test(custom)
-    || (num("quantity") === 0 && num("stacksize") === 0)
+    || (num("quantity") === 0 && !(num("stacksize") > 0))
     || locationID === LOCATION_JUNKYARD
     || (was.has(IX_LOCATION) && isSolarSystem(was.get(IX_LOCATION)!))
     || (ship !== null && was.has(IX_LOCATION) && was.get(IX_LOCATION) === ship);

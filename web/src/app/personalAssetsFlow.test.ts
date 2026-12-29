@@ -465,6 +465,67 @@ test("asset stations and structures request the name kinds used by location labe
   assert.deepEqual(locations, [{ kind: "station", id: STATION_ID }, { kind: "structure", id: structureID }]);
 });
 
+test("the active NPC station uses its live hangar, keeps storage flags and sizes packaged ships separately", async () => {
+  const ship = { typeID: 603, ownerID: 140000004, locationID: STATION_ID, groupID: 25, categoryID: 6 };
+  const { flow, store, requests } = makeFlow(respondOk((path, body) => {
+    if (path === "/api/bridge/call" && body.service === "invbroker" && body.method === "List") {
+      return { status: 200, body: { ok: true, service: "invbroker", method: "List", result: stationItems([
+        { ...ship, itemID: 501, flagID: 4, quantity: 3 },
+        { ...ship, itemID: 502, flagID: 4, quantity: -1 },
+        { ...ship, itemID: 503, flagID: 5, quantity: 1 },
+        { ...ship, itemID: 504, flagID: 36, quantity: -1, typeID: 60 },
+        { ...ship, itemID: 505, flagID: 1, quantity: 1, typeID: 34 },
+      ]), notifications: [] } };
+    }
+    if (path.startsWith("/api/types/volumes")) return { status: 200, body: { ok: true,
+      volumes: { 603: 16500, 34: 0.01, 60: null }, packaged: { 603: 2500 } } };
+    return null;
+  }));
+  store.apply({ type: "character/online", character: {
+    characterID: 140000004, characterName: "Pilot", stationID: STATION_ID,
+    structureID: null, solarSystemID: SYSTEM_ID, corporationID: 98000000,
+  }, station: null });
+  await flow.loadPersonalAssets();
+  await flow.openAssetStation(STATION_ID);
+  await flow.loadAssetStation(STATION_ID);
+  const items = store.get().assets.contents[STATION_ID]!.items;
+  assert.deepEqual(items.map(i => i.itemID).sort(), [501, 502, 504, 505]);
+  assert.equal(items.find(i => i.itemID === 501)?.volume, 2500);
+  assert.equal(items.find(i => i.itemID === 502)?.volume, 16500);
+  assert.equal(volumeRequests(requests).length, 1);
+  assert.equal(requests.some(r => isItemsCall(r.path, r.body)), false);
+  const call = requests.find(r => r.body.service === "invbroker")!.body;
+  assert.deepEqual([call.method, call.args, call.kwargs, call.of], ["List", [], { flag: null }, "hangar"]);
+});
+
+test("a five-column EveSharper search finds a matching stack inside a station container", async () => {
+  const columns = [["itemID", 20], ["typeID", 3], ["locationID", 20], ["flagID", 2], ["quantity", 3]];
+  const list = [[910, 3465, STATION_ID, 4, -1], [911, 34, 910, 0, 250]].map(values => ({ type: "packedrow", columns, values }));
+  const { flow, requests } = makeFlow(respondOk((path, body) => {
+    if (path === "/api/bridge/call" && body.service === "charMgr" && body.method === "ListIncludingContainers") {
+      return { status: 200, body: { ok: true, service: "charMgr", method: "ListIncludingContainers",
+        result: { ...(stationsCrowset([]) as object), list }, notifications: [] } };
+    }
+    if (path.startsWith("/api/client-data/type-meta?")) return { status: 200, body: { ok: true, available: true, types: {
+      3465: { categoryID: 2, groupID: 12 }, 34: { categoryID: 4, groupID: 18 },
+    } } };
+    if (path === "/api/words") return { status: 200, body: { ok: true, available: true, words: {} } };
+    if (path === "/api/names") return { status: 200, body: { ok: true, names: {
+      "type:3465": "Cargo container", "type:34": "Tritanium", "typeGroup:34": "Mineral", "typeCategory:34": "Material",
+    } } };
+    return null;
+  }));
+  for (const query of ["tritanium", "mineral"]) {
+    const result = await flow.searchPersonalAssets(query);
+    const found = result.locations[0]?.containers[0];
+    assert.equal(result.locations[0]?.stationID, STATION_ID);
+    assert.equal(found?.container.itemID, 910);
+    assert.deepEqual(found?.items.map(i => [i.itemID, i.groupID, i.categoryID, i.quantity]), [[911, 18, 4, 250]]);
+  }
+  assert.equal(requests.filter(r => r.body.method === "ListIncludingContainers").length, 1);
+  assert.equal(requests.filter(r => r.path.startsWith("/api/client-data/type-meta?")).length, 1);
+});
+
 test("asset search matches the station keyword against a structure name", async () => {
   const structureID = 1030000000000;
   const item: Record<string, unknown> = { ...LIVE_ITEM_ROWS[0]!, locationID: structureID };
@@ -567,8 +628,8 @@ test("names are asked for the stations the page's own read answered, and for non
 
 // --- what is at a station, as the page's own read -----------------------------
 
-test("an answer that is no list is a station's read that failed, and never an empty station", async () => {
-  const answers: Array<[string, unknown]> = [["nothing", null], ["a rowset", stationsCrowset([])], ["a yes", true], ["the route's envelope", stationPayload({ hasNoItems: true })]];
+test("unsupported station replies fail without reporting an empty hangar", async () => {
+  const answers: Array<[string, unknown]> = [["nothing", null], ["an unrelated rowset", { type: "objectex2", header: [], list: [] }], ["a yes", true], ["the route's envelope", stationPayload({ hasNoItems: true })]];
   for (const [what, result] of answers) {
     const { store, flow, requests } = makeFlow(
       respondOk((path, body) => (isItemsCall(path, body) ? { status: 200, body: { ok: true, service: "charMgr", method: "ListStationItems", result, notifications: [] } } : null)),
@@ -639,7 +700,7 @@ test("volumes that could not be read leave the items listed without them, and ar
 
 test("a pilot's session gone while a station is read fails the look itself, and the pilot is offline", async () => {
   const { store, flow } = makeFlow(
-    respondOk((path, body) => (isItemsCall(path, body) ? { status: 404, body: { ok: false, error: "SESSION_NOT_FOUND", message: "SESSION_NOT_FOUND" } } : null)),
+    respondOk((path, body) => (path === "/api/bridge/call" && body.service === "invbroker" && body.method === "List" ? { status: 404, body: { ok: false, error: "SESSION_NOT_FOUND", message: "SESSION_NOT_FOUND" } } : null)),
   );
   await flow.loadPersonalAssets();
   store.apply({ type: "character/online", character: {

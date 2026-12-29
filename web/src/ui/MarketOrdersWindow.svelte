@@ -8,7 +8,7 @@
   import type { JsonValue } from "../bridge/wire.ts";
   import type { MarketOwnOrderRow } from "../store/types.ts";
   import { resolvedName, type NameKind } from "../store/names.ts";
-  import { RANGE_REGION, RANGE_SOLAR_SYSTEM, RANGE_STATION, formatIsk, marketSkillLimits } from "../bridge/market.ts";
+  import { RANGE_REGION, RANGE_SOLAR_SYSTEM, RANGE_STATION, averageOrderBrokerRate, formatIsk, marketSkillLimits } from "../bridge/market.ts";
   import { ContextMenu, type ContextEntry } from "../play/contextMenu.ts";
   import { openModifyWindow } from "./buyWindow.ts";
   import { dragMarketType, showMarketDetails } from "./marketDetails.ts";
@@ -34,7 +34,8 @@
   const nameOf = (kind: NameKind, id: number): string => resolvedName($names.resolved, kind, id, "");
   const word = (label: string, args: Readonly<Record<string, JsonValue>> = {}): string => marketWord($words.templates, label, args, nameOf);
   const accountID = $derived($identity.accountID);
-  const limits = $derived(marketSkillLimits(new Map(($skills.skills ?? []).map((skill) => [skill.typeID, skill.level]))));
+  const limits = $derived(marketSkillLimits(new Map(($skills.skills ?? []).map((skill) => [skill.typeID, skill.level])),
+    $market.salesTaxBase, { solarSystemID: $station.online?.solarSystemID, warFactionID: $station.online?.warFactionID }));
 
   let ready = $state(false);
   let failed = $state("");
@@ -110,7 +111,7 @@
   }
   function status(order: MarketOwnOrderRow): { readonly label: string; readonly kind: "good" | "bad" | "" } {
     if (order.state === "cancelled") return { label: "UI/Market/Orders/StatusCancelled", kind: "" };
-    if (order.state === "filled" || (order.state === "expired" && order.volumeRemaining === 0)) return { label: "UI/Market/Orders/StatusCompleted", kind: "good" };
+    if (order.state === "filled") return { label: "UI/Market/Orders/StatusCompleted", kind: "good" };
     return order.state === "expired" ? { label: "UI/Market/Orders/StatusExpired", kind: "bad" } : { label: "UI/Generic/Unknown", kind: "" };
   }
   function text(order: MarketOwnOrderRow, column: Column): string {
@@ -153,7 +154,8 @@
       if (order.side === "buy") { expenses += worth; escrow += Number(order.escrow); } else income += worth;
     }
     return word("UI/Market/Orders/OrdersRemaining", { remaining: limits.maxOrders - rows.length, maxCount: limits.maxOrders, escrow: whole(escrow), totalLeft: whole(expenses - escrow),
-      feeLimit: { type: "float", value: Math.round(limits.brokerFee * 10000) / 100 }, accLimit: { type: "float", value: Math.round(limits.salesTax * 10000) / 100 },
+      feeLimit: { type: "float", value: Math.round(averageOrderBrokerRate(rows, $market.structureID, $market.brokersFeeRate) * 10000) / 100 },
+      accLimit: { type: "float", value: Math.round(limits.salesTax * 10000) / 100 },
       income: whole(income), expenses: whole(expenses) });
   });
   const reach = (limit: number): string => limit === RANGE_STATION ? word("UI/Market/Orders/LimitedToStations") : limit === RANGE_SOLAR_SYSTEM ? word("UI/Market/Orders/LimitedToSystem")

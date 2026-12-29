@@ -60,6 +60,7 @@ import type {
   MarketEscrow,
   MarketOrderRow,
   MarketOwnOrderRow,
+  MarketState,
   MarketPriceHistoryRow,
   MarketTransactionRow,
   MailActionOutcome,
@@ -406,6 +407,7 @@ export type FeedEvent =
       readonly solarSystemID: number | null;
       /** The broker's fee rate the pilot pays where it is docked; left out or null where it is not known. */
       readonly brokersFeeRate?: number | null;
+      readonly salesTaxBase?: number | null;
       readonly sells: readonly MarketOrderRow[];
       readonly buys: readonly MarketOrderRow[];
       readonly ownOrders: readonly MarketOwnOrderRow[];
@@ -421,6 +423,7 @@ export type FeedEvent =
     }
   | {
       readonly type: "market/own-orders";
+      readonly pricing: Pick<MarketState, "stationID" | "structureID" | "solarSystemID" | "brokersFeeRate" | "salesTaxBase">;
       readonly ownOrders: readonly MarketOwnOrderRow[];
       readonly orderHistory: readonly MarketOwnOrderRow[];
       readonly ownOrdersError: string | null;
