@@ -21,7 +21,7 @@
   let status = $state<"ready" | "loading" | "error">("ready");
   let error = $state("");
   let generation = 0;
-  const fallbackKey = $derived(characterID === null ? null : `evejs.char.${characterID}.planet_resource_display_range`);
+  const fallbackKey = $derived(characterID === null ? null : `companion.char.${characterID}.planet_resource_display_range`);
   const planetKey = $derived(fallbackKey ? `${fallbackKey}_${colony.planetID}` : null);
   const resources = $derived((colony.resources ?? []).slice().sort((a, b) => (a.typeName ?? "").localeCompare(b.typeName ?? "")));
 

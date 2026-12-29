@@ -4,6 +4,7 @@
 // routes, the same retail calls, the same refusals. What is new is how it is shown: a 3D view drawn
 // from the browser's own Destiny park, fed live by the BFF (/api/play/destiny).
 
+import "../app/importPreferences.ts";
 import "./play.css";
 import {
   login, readRosterCharacters, selectCharacter, markDroneRecoveryReady, getFlightStatus, bridgeDo,

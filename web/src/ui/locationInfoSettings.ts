@@ -12,7 +12,7 @@ export type LocationInfoSetting = "SystemInfoShowNearest" | "SystemInfoShowSover
 export const locationInfoSettingsChanged = writable(0);
 
 function key(characterID: number | null | undefined, name: LocationInfoSetting): string {
-  return `evejs.char.${characterID ?? "local"}.${name}`;
+  return `companion.char.${characterID ?? "local"}.${name}`;
 }
 
 /** The setting's value (on by default, and where it cannot be read). */

@@ -1,6 +1,6 @@
 // The ship health alerts' settings as the client keeps them in settings.user.notifications (appConst.soundNotifications,
 // eveaudio/shiphealthnotification.SoundNotification): for each of the shield, armour, hull, capacitor and cargo hold,
-// <name>NotificationEnabled and <name>Threshold. Kept in this browser under evejs.notifications.<setting>, each a signal.
+// <name>NotificationEnabled and <name>Threshold. Kept in this browser under companion.notifications.<setting>, each a signal.
 // A setting not set is not set: each reader gives its own default, as the client's do (the settings window's checkbox
 // the notification's defaultStatus, the HUD's alert and the sound's 1 and True: shipAlert.IsLevelActive 168,
 // ShipHealthNotifier.ProcessNotification).
@@ -24,7 +24,7 @@ export interface HealthNotificationSetting {
   readonly threshold: number | null;
 }
 
-const storageKey = (setting: string): string => `evejs.notifications.${setting}`;
+const storageKey = (setting: string): string => `companion.notifications.${setting}`;
 
 function keptOf(name: HealthNotificationName): HealthNotificationSetting {
   try {

@@ -37,8 +37,8 @@
         shareName = broadcastShareName(pilot.characterID);
       }
     };
-    window.addEventListener("evejs:fleet-broadcast-settings", received);
-    return () => window.removeEventListener("evejs:fleet-broadcast-settings", received);
+    window.addEventListener("companion:fleet-broadcast-settings", received);
+    return () => window.removeEventListener("companion:fleet-broadcast-settings", received);
   });
 
   $effect(() => { flow.requestWords([...Object.values(extra), ...Object.values(BROADCAST_NAME_LABELS)]); });

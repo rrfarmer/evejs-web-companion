@@ -10,7 +10,7 @@ export const WINDOW_ACTION_WORDS: readonly string[] = ["/Carbon/UI/Controls/Wind
   "/Carbon/UI/Controls/Window/Collapse", "/Carbon/UI/Controls/Window/Expand",
   "/Carbon/UI/Controls/Window/EnableCompactMode", "/Carbon/UI/Controls/Window/DisableCompactMode"];
 
-const key = (id: string) => `evejs-desktop-window-flags:${id}`;
+const key = (id: string) => `companion-desktop-window-flags:${id}`;
 
 export function windowFlags(id: string): Record<WindowFlag, boolean> {
   try {

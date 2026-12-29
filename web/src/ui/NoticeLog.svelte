@@ -58,7 +58,7 @@
   // the scroll's id is logScroll, so its columns scale (Scroll.sr.id: ScaleHandle 8 wide at each header's right, dragged no
   // narrower than MINCOLUMNWIDTH 24, kept in columnWidths by that id; a double-click fits the column to its content,
   // ResetColumnWidth); the last column takes what is left
-  const WIDTHS_KEY = "evejs.ui.columnWidths.logScroll";
+  const WIDTHS_KEY = "companion.ui.columnWidths.logScroll";
   let colWidths = $state<Record<number, number>>((() => { try { const v = JSON.parse(globalThis.localStorage?.getItem(WIDTHS_KEY) ?? "null"); return v && typeof v === "object" ? v : {}; } catch { return {}; } })());
   function keepWidths(next: Record<number, number>): void {
     colWidths = next;

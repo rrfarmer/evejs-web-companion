@@ -37,7 +37,7 @@
   const names = $derived(store.names);
   const words = $derived(store.words);
   const station = $derived(store.station);
-  const panelKey = $derived("evejs-preview-skins:" + ($station.online?.characterID ?? "offline"));
+  const panelKey = $derived("companion-preview-skins:" + ($station.online?.characterID ?? "offline"));
   let panelsExpanded = $state(true);
   let ship = $state(false);
   let turret = $state(false);

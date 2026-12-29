@@ -79,7 +79,7 @@
     }
   }
   const COLORS: Record<Status, string> = { vulnerable: "", overtime: "", invulnerable: "", reinforced: "rgba(245, 145, 28, 0.27)", contested: "rgba(235, 36, 38, 0.27)" };
-  let search = $state((() => { try { return localStorage.getItem("evejs.play.sovDashboard_searchString") ?? ""; } catch { return ""; } })());
+  let search = $state((() => { try { return localStorage.getItem("companion.play.sovDashboard_searchString") ?? ""; } catch { return ""; } })());
   let sortBy = $state(0), ascending = $state(true);
   const rows = $derived.by(() => {
     const all = (read?.structures ?? []).map((s) => { const [st, timer] = statusText(s); return { s, st, timer, sort: [s.systemName.toLowerCase(), s.constellationName.toLowerCase(), s.regionName.toLowerCase(), s.jumps ?? 1e9, s.defenseMultiplier, s.typeID, st.toLowerCase(), timer] as const }; });
@@ -87,7 +87,7 @@
     const shown = q ? all.filter((r) => [r.sort[0], r.sort[1], r.sort[2], r.sort[6], r.timer.toLowerCase(), typeLabel(r.s).toLowerCase()].join(" ").includes(q)) : all;
     return shown.sort((a, b) => { const x = a.sort[sortBy]!, y = b.sort[sortBy]!; const c = x < y ? -1 : x > y ? 1 : 0; return ascending ? c : -c; });
   });
-  function setSearch(v: string): void { search = v; try { localStorage.setItem("evejs.play.sovDashboard_searchString", v); } catch { /* the session keeps it */ } }
+  function setSearch(v: string): void { search = v; try { localStorage.setItem("companion.play.sovDashboard_searchString", v); } catch { /* the session keeps it */ } }
 </script>
 
 <div class="as">

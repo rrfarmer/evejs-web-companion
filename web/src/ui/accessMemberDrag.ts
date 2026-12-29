@@ -6,7 +6,7 @@ import { itemLinksFromDrop, startItemLinksDrag } from "./linkFollowers.ts";
 const CHARACTER = 1373;
 const CORPORATION = 2;
 const ALLIANCE = 16159;
-const ACCESS_MEMBER_DRAG = "application/x-evejs-access-members";
+const ACCESS_MEMBER_DRAG = "application/x-companion-access-members";
 
 export function accessOwnerLinkType(typeID: number): number | null {
   if (CHARACTER_TYPES.has(typeID)) return CHARACTER;

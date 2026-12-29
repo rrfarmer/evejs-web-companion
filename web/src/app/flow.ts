@@ -7305,7 +7305,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     const characterID = store.station.get().online?.characterID ?? null;
     if (characterID === null) return {};
     try {
-      const kept = JSON.parse(settingsStorage?.getItem(`evejs.char.${characterID}.${name}`) ?? "{}") as unknown;
+      const kept = JSON.parse(settingsStorage?.getItem(`companion.char.${characterID}.${name}`) ?? "{}") as unknown;
       return kept && typeof kept === "object" ? (kept as Record<string, number>) : {};
     } catch {
       return {};
@@ -7315,17 +7315,17 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     const characterID = store.station.get().online?.characterID ?? null;
     if (characterID === null) return;
     try {
-      settingsStorage?.setItem(`evejs.char.${characterID}.${name}`, JSON.stringify({ ...charModuleSettings(name), [moduleID]: value }));
+      settingsStorage?.setItem(`companion.char.${characterID}.${name}`, JSON.stringify({ ...charModuleSettings(name), [moduleID]: value }));
     } catch {
       // Storage refused: the choice lasts the page.
     }
   }
-  /** A settings.char.ui text kept in this browser for the pilot (evejs.char.<characterID>.<name>), or null. */
+  /** A settings.char.ui text kept in this browser for the pilot (companion.char.<characterID>.<name>), or null. */
   function charUiSetting(name: string): string | null {
     const characterID = store.station.get().online?.characterID ?? null;
     if (characterID === null) return null;
     try {
-      return settingsStorage?.getItem(`evejs.char.${characterID}.${name}`) ?? null;
+      return settingsStorage?.getItem(`companion.char.${characterID}.${name}`) ?? null;
     } catch {
       return null;
     }
@@ -7334,7 +7334,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     const characterID = store.station.get().online?.characterID ?? null;
     if (characterID === null) return;
     try {
-      settingsStorage?.setItem(`evejs.char.${characterID}.${name}`, value);
+      settingsStorage?.setItem(`companion.char.${characterID}.${name}`, value);
     } catch {
       // Storage refused: the choice lasts the page.
     }
@@ -8287,7 +8287,9 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     const record = frame as Record<string, JsonValue>;
 
     // BFF-originated status frame (the gateway socket connected / dropped).
-    if (record.source === "evejs-web-bff" && record.type === "stream-status") {
+    // The shared desktop can also receive frames from the older gateway profile.
+    const companion = record.source === "companion" || record.source === "evejs-web-bff";
+    if (companion && record.type === "stream-status") {
       const state = record.state;
       store.apply({
         type: "live/status",
@@ -8299,11 +8301,11 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       if (state === "ended") void confirmStillOnline();
       return;
     }
-    if (record.source === "evejs-web-bff" && record.type === "local-chat") {
+    if (companion && record.type === "local-chat") {
       applyLocalChat(record.chat);
       return;
     }
-    if (record.source !== "evejs-web-gateway") {
+    if (record.source !== "game-port" && record.source !== "evejs-web-gateway") {
       return;
     }
 
@@ -9488,7 +9490,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
             }
           }
           if (typeof window !== "undefined") {
-            window.dispatchEvent(new CustomEvent("evejs:fleet-join-requests", { detail: { characterID: onlineCharacterID(), fleetID } }));
+            window.dispatchEvent(new CustomEvent("companion:fleet-join-requests", { detail: { characterID: onlineCharacterID(), fleetID } }));
           }
         }
       }
@@ -14650,7 +14652,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
   // resultFilter's active filters and whether anomalies are shown, kept as the client keeps them in the user's settings
   // (probescanning.resultFilter.activeFilterSet and showingAnomalies), in this browser; the five standard filters and
   // anomalies shown where nothing is kept.
-  const PROBE_RESULT_FILTER_KEPT = "evejs.probescanning.resultFilter";
+  const PROBE_RESULT_FILTER_KEPT = "companion.probescanning.resultFilter";
   function probeResultFilter(): ResultFilterSettings {
     try {
       const kept = JSON.parse(settingsStorage?.getItem(PROBE_RESULT_FILTER_KEPT) ?? "null") as { active?: unknown; showingAnomalies?: unknown; custom?: unknown } | null;
@@ -14810,7 +14812,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
   // OnMarketEscrowChanged has said it changed (should_update_calculation); as a watcher begins, and every twelve hours
   // while one watches (register_subscriber, _get_calculation_timed). The client's watcher is the character sheet's
   // total net worth; the page's is its market window, which shows its open orders' totals rather than this value.
-  const MARKET_PROGRESSION_KEPT = "evejs.market";
+  const MARKET_PROGRESSION_KEPT = "companion.market";
   const MARKET_UPDATE_NOT_RECENT_AFTER_MS = 12 * 60 * 60 * 1000;
   function marketProgressionKept(name: "value" | "last_update" | "requires_update"): unknown {
     const characterID = store.station.get().online?.characterID ?? null;
@@ -14901,7 +14903,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
 
   // The key activation window (bridge/abyssalKeys.ts, ui/KeyActivationWindow.svelte): its combo kept for the character,
   // as the client keeps it in settings.char.ui 'abyssGameModeSetting', in this browser.
-  const ABYSS_GAME_MODE_KEPT = "evejs.abyss.gameModeSetting";
+  const ABYSS_GAME_MODE_KEPT = "companion.abyss.gameModeSetting";
   function abyssGameModeSetting(): 1 | 2 | 3 {
     const characterID = store.station.get().online?.characterID ?? null;
     let kept: string | null = null;
@@ -16072,7 +16074,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       if (character === null) return;
       saveFleetBroadcastPreferences(store.session.get().accountID, broadcastPreferencesOf(rows));
       saveBroadcastShareName(character, text);
-      window.dispatchEvent(new CustomEvent("evejs:fleet-broadcast-settings", { detail: { character } }));
+      window.dispatchEvent(new CustomEvent("companion:fleet-broadcast-settings", { detail: { character } }));
     } catch (error) {
       if (!isSessionLost(error)) sayDialog("ItemFilterLoadingError", null, "The broadcast settings could not be loaded.");
     }
@@ -16104,7 +16106,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     let yaml: string | null = null;
     try { yaml = await readStoredOverviewProfile(bridgeAsk, key); } catch (error) { if (isSessionLost(error)) return; }
     if (yaml === null) { sayDialog("OverviewProfileLoadingError", null, "The overview profile could not be loaded."); return; }
-    window.dispatchEvent(new CustomEvent("evejs:overview-profile", { detail: { text: yaml, name: text ?? "", key } }));
+    window.dispatchEvent(new CustomEvent("companion:overview-profile", { detail: { text: yaml, name: text ?? "", key } }));
   }
 
   function takeInventoryFilterLink(): InventoryFilter | null {
@@ -19433,7 +19435,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
   // The groups and categories of a fitting's types, by the fitting, while its window is open (Fitting.__init__).
   let multiFitTypeFacts: { readonly fitting: SourcedFitting; readonly facts: Map<number, { groupID: number | null; categoryID: number | null }> } | null = null;
   /** settings.user.ui fitting_rigCB: the multifit window's rigs box, on until unset. */
-  const MULTIFIT_RIGS_KEPT = "evejs.fitting_rigCB";
+  const MULTIFIT_RIGS_KEPT = "companion.fitting_rigCB";
 
   /** GetMaxShipsToFit (getFunctions.py 48): the global config's bulkFit_maxShips, read again. */
   async function readMaxShipsToFit(): Promise<number> {
@@ -21318,7 +21320,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
           currentDungeon.get()?.roomID !== dungeon.roomID) return;
       if (phase === "lobby") {
         // ConversationController records only_once_conversations in character UI settings.
-        const key = `evejs-web-character:${characterID}:onlyOnceConversation:${conversation.id}`;
+        const key = `companion-character:${characterID}:onlyOnceConversation:${conversation.id}`;
         if (observedGreetings.has(key)) return;
         try { if (settingsStorage?.getItem(key) === "1") return; }
         catch { /* Fall back to this flight session's record. */ }
@@ -21754,7 +21756,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
 
   function corporateJournalAccountKey(): number {
     try {
-      const key = Number(settingsStorage?.getItem(`evejs.user.${store.session.get().accountID ?? 0}.accountkey`) ?? 1000);
+      const key = Number(settingsStorage?.getItem(`companion.user.${store.session.get().accountID ?? 0}.accountkey`) ?? 1000);
       return Number.isInteger(key) && key >= 1000 && key <= 1006 ? key : 1000;
     } catch { return 1000; }
   }
@@ -21769,7 +21771,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     if (!Number.isInteger(accountKey) || accountKey < 1000 || accountKey > 1006) throw new Error("Choose a corporation wallet division.");
     // CorpTransactionsPanel's accountkey is a user setting, independent of
     // the active spending division (session.corpAccountKey).
-    try { settingsStorage?.setItem(`evejs.user.${store.session.get().accountID ?? 0}.accountkey`, String(accountKey)); } catch { /* Keep the live choice. */ }
+    try { settingsStorage?.setItem(`companion.user.${store.session.get().accountID ?? 0}.accountkey`, String(accountKey)); } catch { /* Keep the live choice. */ }
     const held = corpWalletJournalSignal.get();
     if (held.accountKey !== accountKey || held.year !== year || held.month !== month || held.corporationID !== online.corporationID) {
       corpWalletJournalSignal.set({ ...NO_CORP_WALLET_JOURNAL, accountKey, year, month, corporationID: online.corporationID });
@@ -22362,7 +22364,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
   // (evemailingListConfig.py 463, 476 to 480: settings.user.ui 'welcomeToAllCB_<listID>'). Kept in this browser, by
   // the list.
   function welcomeToAllKey(listID: number): string {
-    return `evejs.mail.welcomeToAllCB_${listID}`;
+    return `companion.mail.welcomeToAllCB_${listID}`;
   }
 
   function welcomeToAll(listID: number): boolean {
@@ -22383,7 +22385,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
 
   // The mail list's sort, as the client keeps it in the user's settings (evemail.py 205 to 214, SortMail 910 to 917:
   // evemail_sortBy, a header but Labels, else Received; evemail_sortOrder, else True), kept in this browser.
-  const MAIL_SORT_KEPT = "evejs.mail.sort";
+  const MAIL_SORT_KEPT = "companion.mail.sort";
 
   function mailSort(): { readonly by: MailSortKey; readonly reversed: boolean } {
     let kept: { by?: unknown; reversed?: unknown } | null = null;
@@ -22406,7 +22408,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
 
   // An owner search window's Search By, as the client keeps it in the user's settings (ownerSearch.py 81, 95 to
   // 97: ownersSearchBy, else partial terms), kept in this browser.
-  const OWNERS_SEARCH_BY_KEPT = "evejs.search.ownersSearchBy";
+  const OWNERS_SEARCH_BY_KEPT = "companion.search.ownersSearchBy";
 
   function ownersSearchBy(): number {
     let kept: unknown = null;
@@ -22428,7 +22430,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
 
   // The Contacts window's last group viewed, as the client keeps it in the character's settings
   // (contactsForm.py 267 to 274, 424: contacts_lastselected), kept in this browser for each character.
-  const CONTACTS_LAST_SELECTED_KEPT = "evejs.contacts.lastselected";
+  const CONTACTS_LAST_SELECTED_KEPT = "companion.contacts.lastselected";
 
   function contactsLastSelected(contactType: ContactScope = "contact"): number | string | null {
     const characterID = store.station.get().online?.characterID ?? null;
@@ -22455,7 +22457,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
 
   // The Agents tab's folders, as the client's registry keeps them for the character (registry.py 431 to 540:
   // settings.char.ui 'listgroups'), kept in this browser for the pilot online.
-  const AGENT_FOLDERS_KEPT = "evejs.contacts.agentgroups";
+  const AGENT_FOLDERS_KEPT = "companion.contacts.agentgroups";
 
   function agentFolders(): AgentFolders {
     const characterID = store.station.get().online?.characterID ?? null;
@@ -22483,7 +22485,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
   // The Search tab's Search Type and Search By, as the client keeps them for the character (addressBookWindow.py
   // 319 to 320: CharSettingEnum contacts_window_search_type, Any by default; contacts_window_search_by, Partial Terms),
   // kept in this browser for the pilot online.
-  const CONTACTS_SEARCH_KEPT = "evejs.contacts.search";
+  const CONTACTS_SEARCH_KEPT = "companion.contacts.search";
 
   function contactsSearchSettings(): { readonly searchType: number; readonly searchBy: number } {
     const characterID = store.station.get().online?.characterID ?? null;
@@ -22512,7 +22514,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
 
   // The People & Places window's tab last chosen, as the client's tab group keeps it in the user's settings
   // (addressBookWindow.py 76 to 92: tabgroups 'addressbookpanel', AutoSelect), kept in this browser.
-  const ADDRESS_BOOK_TAB_KEPT = "evejs.contacts.addressbookpanel";
+  const ADDRESS_BOOK_TAB_KEPT = "companion.contacts.addressbookpanel";
 
   function addressBookTab(): string | null {
     try {
@@ -22533,7 +22535,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
 
   // The Contacts window's "Online only", as the client keeps it in the user's settings (contactsForm.py 136, 523 to
   // 526: onlinebuddyonly), kept in this browser.
-  const ONLINE_BUDDY_ONLY_KEPT = "evejs.contacts.onlinebuddyonly";
+  const ONLINE_BUDDY_ONLY_KEPT = "companion.contacts.onlinebuddyonly";
 
   function onlineBuddyOnly(): boolean {
     try {
@@ -22672,7 +22674,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
   const corporationApplicationsRequestedSignal = createSignal(0);
   const freelanceAdminDetailsRequestedSignal = createSignal<string | null>(null);
   function personalApplicationSetting(name: string): string {
-    return `evejs.corporationApplications.${onlineCharacterID()}.${name}`;
+    return `companion.corporationApplications.${onlineCharacterID()}.${name}`;
   }
   function corporationApplicationsExpanded(applicationID?: number | null): number | null {
     try {
@@ -23497,7 +23499,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
   }
   function memberDetailsPanel(panel?: MemberDetailsTabID): MemberDetailsTabID {
     // TabGroup.SelectByID and AutoSelect share the editmemberdialog user setting.
-    const key = "evejs-web-user-ui:editmemberdialog";
+    const key = "companion-user-ui:editmemberdialog";
     try {
       if (panel !== undefined) globalThis.localStorage?.setItem(key, panel);
       else return memberDetailsSavedTab(globalThis.localStorage?.getItem(key));
@@ -26727,7 +26729,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
         unclaimedRewards: completed && (p?.unclaimedLabel ?? false) };
     });
   }
-  const trackedCareerKey = () => { const me = store.station.get().online?.characterID ?? null; return me ? `evejs.play.${me}.careerPortal_trackedGoals` : null; };
+  const trackedCareerKey = () => { const me = store.station.get().online?.characterID ?? null; return me ? `companion.play.${me}.careerPortal_trackedGoals` : null; };
   const readTrackedCareer = (): readonly string[] => { const k = trackedCareerKey(); try { const v = k ? JSON.parse(settingsStorage?.getItem(k) ?? "[]") : []; return Array.isArray(v) ? v.map(String) : []; } catch { return []; } };
   const trackedCareerSignal = createSignal<readonly string[]>([]);
   let trackedCareerFor: string | null = null;
@@ -28379,7 +28381,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
   // 47: settings.user.suppress, 'suppress.' and the dialog's name; dialog_handler.py _persist_prompt_suppress_choice),
   // kept in this browser. Only Yes is kept here, the page asking only the dialogs the client asks with
   // suppress=ID_YES (bridge/dialogSuppression.ts).
-  const DIALOG_ANSWER_KEPT = "evejs.suppress.";
+  const DIALOG_ANSWER_KEPT = "companion.suppress.";
 
   function dialogYesKept(dialog: string): boolean {
     try {
@@ -28429,7 +28431,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
 
   // The notification window's group last shown, as the client keeps it in the character's settings
   // (neocom/notifications.py 161: settings.char.ui 'mail_lastnotification'), kept in this browser for the pilot.
-  const NOTIFICATION_GROUP_KEPT = "evejs.mail.lastnotification";
+  const NOTIFICATION_GROUP_KEPT = "companion.mail.lastnotification";
 
   function notificationGroupShown(): number | null {
     const characterID = store.character.get().selectedCharacterID;
@@ -28532,7 +28534,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     if (method === "OnContractAssigned") {
       // OnContractAssigned (228 to 237): an assignment from an ignored issuer says nothing.
       let ignored: unknown = [];
-      try { ignored = JSON.parse(localStorage.getItem(`evejs.user.${store.session.get().accountID ?? 0}.contracts_ignorelist`) ?? "[]"); } catch { /* none */ }
+      try { ignored = JSON.parse(localStorage.getItem(`companion.user.${store.session.get().accountID ?? 0}.contracts_ignorelist`) ?? "[]"); } catch { /* none */ }
       if (Array.isArray(ignored) && ignored.includes(c.forCorp ? c.issuerCorpID : c.issuerID)) return;
     }
     // MAX_NUM_MESSAGES 5: the oldest let go.
@@ -32948,7 +32950,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
   }
 
   const hyperNetWinnerState = createSignal<{ pilot: number; unseen: ReadonlySet<number> } | null>(null);
-  const hyperNetWinnerStorageKey = (pilot: number) => `evejs-hypernet-winners:${pilot}`;
+  const hyperNetWinnerStorageKey = (pilot: number) => `companion-hypernet-winners:${pilot}`;
 
   function loadHyperNetWinnerState() {
     const pilot = onlineCharacterID();
@@ -36225,7 +36227,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
   const settingsStorage: SettingsStorage | null = options.storage !== undefined ? options.storage : typeof localStorage === "undefined" ? null : localStorage;
   // settings.user.ui useFittingNameForShips (the fitting display window's settings, fittingMgmtCont.SettingMenu): a ship
   // named after a fitting loaded on it, off until set. Kept in this browser, as the client keeps it for the account.
-  const USE_FITTING_NAME_KEPT = "evejs.useFittingNameForShips";
+  const USE_FITTING_NAME_KEPT = "companion.useFittingNameForShips";
   const useFittingNameForShipsSignal = createSignal<boolean>(((): boolean => {
     try {
       return settingsStorage?.getItem(USE_FITTING_NAME_KEPT) === "1";

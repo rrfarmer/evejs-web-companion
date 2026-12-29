@@ -46,7 +46,7 @@
     from: number; to: number; minMembers: number; maxMembers: number; maxIsk: number; maxLp: number;
     excludeFriendlyFire: boolean; excludeAlliances: boolean; excludeNotEnoughSP: boolean;
   }
-  const KEY = `evejs.play.corpRecruitment.${$station.online?.characterID ?? 0}`;
+  const KEY = `companion.play.corpRecruitment.${$station.online?.characterID ?? 0}`;
   function load(): Saved | null { try { const raw = localStorage.getItem(KEY); return raw ? JSON.parse(raw) as Saved : null; } catch { return null; } }
   let saved = $state<Saved | null>(null);
   $effect(() => { if (saved) try { localStorage.setItem(KEY, JSON.stringify(saved)); } catch { /* not kept */ } });
@@ -75,8 +75,8 @@
   }
 
   // corporation_recruitmentad_expanded: the expanded ad, by the view (the corporation's own or the finder)
-  function expandedOf(view: boolean): number | null { try { return (JSON.parse(localStorage.getItem("evejs.play.corpRecruitmentExpanded") ?? "{}") as Record<string, number | null>)[String(view)] ?? null; } catch { return null; } }
-  function keepExpanded(view: boolean, adID: number | null): void { try { const all = JSON.parse(localStorage.getItem("evejs.play.corpRecruitmentExpanded") ?? "{}") as Record<string, number | null>; all[String(view)] = adID; localStorage.setItem("evejs.play.corpRecruitmentExpanded", JSON.stringify(all)); } catch { /* not kept */ } }
+  function expandedOf(view: boolean): number | null { try { return (JSON.parse(localStorage.getItem("companion.play.corpRecruitmentExpanded") ?? "{}") as Record<string, number | null>)[String(view)] ?? null; } catch { return null; } }
+  function keepExpanded(view: boolean, adID: number | null): void { try { const all = JSON.parse(localStorage.getItem("companion.play.corpRecruitmentExpanded") ?? "{}") as Record<string, number | null>; all[String(view)] = adID; localStorage.setItem("companion.play.corpRecruitmentExpanded", JSON.stringify(all)); } catch { /* not kept */ } }
   let expandedAd = $state<number | null>(expandedOf(false));
   let lastSearch = $state<EntrySearch | null>(null);
   let searching = 0;

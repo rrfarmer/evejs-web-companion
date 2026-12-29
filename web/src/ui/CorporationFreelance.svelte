@@ -113,8 +113,8 @@
   let page = $state<"active" | "history">("active"), filterText = $state(""), monthsSince = $state<number | null>(null);
   let read = $state<Awaited<ReturnType<AppFlow["corporationFreelanceProjects"]>> | null>(null), loading = $state(true);
   let career = $state<number | null>(null), menu = $state<"filter" | "sort" | null>(null);
-  let sortBy = $state((() => { try { return localStorage.getItem("evejs.play.ActiveFreelanceProjectsSortBy") ?? "name"; } catch { return "name"; } })());
-  function setSort(v: string): void { sortBy = v; menu = null; try { localStorage.setItem("evejs.play.ActiveFreelanceProjectsSortBy", v); } catch { /* the session keeps it */ } }
+  let sortBy = $state((() => { try { return localStorage.getItem("companion.play.ActiveFreelanceProjectsSortBy") ?? "name"; } catch { return "name"; } })());
+  function setSort(v: string): void { sortBy = v; menu = null; try { localStorage.setItem("companion.play.ActiveFreelanceProjectsSortBy", v); } catch { /* the session keeps it */ } }
   async function load(): Promise<void> { loading = true; try { read = await flow.corporationFreelanceProjects(monthsSince); } finally { loading = false; } }
   // CorpUIFreelanceProjects.on_view_project_details: a job's admin details asked from elsewhere (the job board's
   // ViewParticipants) - show_selected_details over the browser.

@@ -80,7 +80,7 @@ export function createChatConversations(hooks: Hooks) {
     return activity.get().disabled;
   }
   function loadBlinkPreference(scope: Scope): string {
-    const key = `evejs.user.${scope.accountID ?? `character-${scope.me}`}.chatWindowBlinkDisabled`;
+    const key = `companion.user.${scope.accountID ?? `character-${scope.me}`}.chatWindowBlinkDisabled`;
     if (key !== blinkKey) {
       blinkKey = key;
       activity.set({ ...activity.get(), disabled: readDisabled(key) });
@@ -105,7 +105,7 @@ export function createChatConversations(hooks: Hooks) {
   // uses it only for player rooms missing from the server's current listing.
   function loadRemembered(scope: Scope): string {
     scope.current();
-    const key = `evejs.user.${scope.accountID ?? `character-${scope.me}`}.chatPlayerChannelsJoined`;
+    const key = `companion.user.${scope.accountID ?? `character-${scope.me}`}.chatPlayerChannelsJoined`;
     if (rememberedKey === key) return key;
     let saved: Record<string, JsonValue> = {};
     try { saved = record(JSON.parse(globalThis.localStorage?.getItem(key) ?? "{}")); } catch { /* browser storage unavailable */ }
@@ -185,7 +185,7 @@ export function createChatConversations(hooks: Hooks) {
     patch({ rooms: [...state.get().rooms.filter(entry => entry.channel !== channel), room] });
   }
   const passwordKey = (scope: Scope, room: string): string =>
-    `evejs.user.${scope.accountID ?? `character-${scope.me}`}.${room}Password`;
+    `companion.user.${scope.accountID ?? `character-${scope.me}`}.${room}Password`;
   function readPassword(scope: Scope, room: string): string {
     try { return globalThis.localStorage?.getItem(passwordKey(scope, room)) ?? ""; } catch { return ""; }
   }

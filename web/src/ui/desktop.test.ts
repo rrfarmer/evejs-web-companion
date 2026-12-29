@@ -59,7 +59,7 @@ test("a layout saved before the expand toggle existed comes back un-expanded", (
   // layout predates the toggle.
   installStorage();
   localStorage.setItem(
-    "evejs-web-desktop:v1:140000006",
+    "companion-desktop:v1:140000006",
     JSON.stringify({ wins: [], dockCollapsed: false, dockWidth: 340, targetsX: 20, targetsY: 12 }),
   );
   assert.equal(loadLayout(140000006)?.stationExpanded, false);
@@ -82,7 +82,7 @@ test("the expand preference itself round-trips, so a dock comes back expanded", 
 test("a nonsense expand field is not truthy — only a real true expands", () => {
   installStorage();
   localStorage.setItem(
-    "evejs-web-desktop:v1:140000008",
+    "companion-desktop:v1:140000008",
     JSON.stringify({ wins: [], dockWidth: 340, stationExpanded: "yes" }),
   );
   assert.equal(loadLayout(140000008)?.stationExpanded, false);

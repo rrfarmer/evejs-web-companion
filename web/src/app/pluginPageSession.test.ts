@@ -30,7 +30,7 @@ function observe(id: string | null) {
 
 test("launch and refresh borrow the current roster; storage holds only the link ID", { timeout: 5000 }, async t => {
   t.after(closePageSource);
-  const entries = new Map([["wc-plugin-page-sessions:v1", JSON.stringify([anna])], ["evejs_web_poc_session", anna.token]]);
+  const entries = new Map([["wc-plugin-page-sessions:v1", JSON.stringify([anna])], ["companion_session", anna.token]]);
   const writes: string[] = [];
   const storage = {
     getItem: (k: string) => entries.get(k) ?? null,

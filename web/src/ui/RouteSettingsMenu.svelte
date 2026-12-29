@@ -51,7 +51,7 @@
   let penalty = $state(penaltyOf(flow.autopilotSettings()));
   $effect(() => { penalty = penaltyOf($kept); });
   let searchText = $state("");
-  const ROUTE_PATH_KEPT = "evejs-web-user-ui:routeVisualizationEnabled";
+  const ROUTE_PATH_KEPT = "companion-user-ui:routeVisualizationEnabled";
   let showRoutePath = $state((() => { try { return localStorage.getItem(ROUTE_PATH_KEPT) !== "0"; } catch { return true; } })());
   function toggleRoutePath(): void {
     showRoutePath = !showRoutePath;

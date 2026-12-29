@@ -21,7 +21,7 @@ export interface PersistedSessions {
 }
 
 const STORAGE_VERSION = 1;
-const STORAGE_KEY = `evejs-web-online-pilots:v${STORAGE_VERSION}`;
+const STORAGE_KEY = `companion-online-pilots:v${STORAGE_VERSION}`;
 
 /** The slice of `Storage` this module needs; tests supply their own. */
 export interface PersistedSessionsStorage {

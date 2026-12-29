@@ -52,7 +52,7 @@ test("stale errors do not clear the latest search and a pilot change retires pen
 });
 
 test("Location Search options follow the online pilot", () => {
-  const values = new Map([["evejs.play.locations_window_search_type", "1"]]);
+  const values = new Map([["companion.play.locations_window_search_type", "1"]]);
   const store = createClientStore();
   const flow = createAppFlow(store, {
     storage: {

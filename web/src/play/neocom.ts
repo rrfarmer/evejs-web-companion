@@ -255,18 +255,18 @@ export function eveMenuFilter<T extends { label: string }>(commands: readonly T[
 }
 
 /** btnDataNode.IsBlinkingEnabled / _SetBlink: settings.char.ui 'neoblinkByID', a button's blinking on unless set off. */
-const BLINK_KEY = "evejs.play.neoblinkByID";
+const BLINK_KEY = "companion.play.neoblinkByID";
 function blinkSettings(): Record<string, boolean> {
   try { return JSON.parse(localStorage.getItem(BLINK_KEY) ?? "{}") as Record<string, boolean>; } catch { return {}; }
 }
 export function isBlinkEnabled(id: string): boolean { return blinkSettings()[id] !== false; }
 /** neocomUtil.IsBlinkingEnabled: the Neocom's own switch for all its buttons (Disable all button blinking). */
-const BLINK_ALL_KEY = "evejs.play.neoblinkAll";
+const BLINK_ALL_KEY = "companion.play.neoblinkAll";
 function isAllBlinkEnabled(): boolean { try { return localStorage.getItem(BLINK_ALL_KEY) !== "off"; } catch { return true; } }
 /** neocom_light_background_setting (CharSettingBool 'neocom_light_background_enabled', on by default): the Neocom's and its
  * panels' BlurredSceneUnderlay with the light background - natively saturation 0.85, effectOpacity 1 on; 0.30, 0.75 off
  * (native-eve-menu-14559), the page's --win-backdrop-light / --win-backdrop. Drawn by .nc-nolight on the document. */
-const LIGHT_KEY = "evejs.play.neocomLightBackground";
+const LIGHT_KEY = "companion.play.neocomLightBackground";
 function isLightBackground(): boolean { try { return localStorage.getItem(LIGHT_KEY) !== "off"; } catch { return true; } }
 function applyLightBackground(on: boolean): void {
   try { localStorage.setItem(LIGHT_KEY, on ? "on" : "off"); } catch { /* storage off */ }
@@ -274,19 +274,19 @@ function applyLightBackground(on: boolean): void {
 }
 /** neocom_align_setting (SetAlignRight / SetAlignLeft): the Neocom at the desktop's left (TOLEFT, the default) or right
  * (TORIGHT), its resize line on the other side; drawn by .nc-right on the document. */
-const ALIGN_KEY = "evejs.play.neocomAlign";
+const ALIGN_KEY = "companion.play.neocomAlign";
 function isAlignedRight(): boolean { try { return localStorage.getItem(ALIGN_KEY) === "right"; } catch { return false; } }
 function applyAlignRight(right: boolean): void {
   try { localStorage.setItem(ALIGN_KEY, right ? "right" : "left"); } catch { /* storage off */ }
   document.documentElement.classList.toggle("nc-right", right);
 }
 /** settings.char.ui 'neocomAutoHideActive' (SetAutoHideOn / SetAutoHideOff), off by default. */
-const AUTOHIDE_KEY = "evejs.play.neocomAutohide";
+const AUTOHIDE_KEY = "companion.play.neocomAutohide";
 function isAutoHideActive(): boolean { try { return localStorage.getItem(AUTOHIDE_KEY) === "on"; } catch { return false; } }
 function setAutoHideActive(on: boolean): void { try { localStorage.setItem(AUTOHIDE_KEY, on ? "on" : "off"); } catch { /* storage off */ } }
 /** neocom_width_setting (32 .. 72, 48) and settings.char.ui 'neocomSizeLocked' (Lock / Unlock Neocom). */
-const WIDTH_KEY = "evejs.play.neocomWidth";
-const LOCK_KEY = "evejs.play.neocomLocked";
+const WIDTH_KEY = "companion.play.neocomWidth";
+const LOCK_KEY = "companion.play.neocomLocked";
 function neocomWidth(): number {
   try { const w = Number(localStorage.getItem(WIDTH_KEY)); return w >= 32 && w <= 72 ? Math.round(w) : 48; } catch { return 48; }
 }
@@ -307,7 +307,7 @@ export function neocomSideOffset(): { left: number; right: number } {
   return isAlignedRight() ? { left: 0, right: w } : { left: w, right: 0 };
 }
 /** settings.char.ui 'neocomButtonRawData': the Neocom's main buttons in order (null: the default list). */
-const BUTTONS_KEY = "evejs.play.neocomButtons";
+const BUTTONS_KEY = "companion.play.neocomButtons";
 /** BtnDataNodeGroup (AddNewGroup): a folder of buttons on the Neocom - btnID 'group_<label>', its label, its abbreviation. */
 export interface NeocomGroup { group: string; label: string; abbrev: string; ids: string[]; icon?: string }
 export type NeocomEntry = string | NeocomGroup;
@@ -334,7 +334,7 @@ function keepButtons(ids: readonly NeocomEntry[] | null): void {
 }
 /** neocomIconColorSettings: settings 'neocom_icon_color_<btnID>' - 0 the default (white), 1 .. 12 the hues HSB((n - 1) / 12,
  * 0.75, 1) (get_neocom_icon_color). */
-const ICON_COLORS_KEY = "evejs.play.neocomIconColors";
+const ICON_COLORS_KEY = "companion.play.neocomIconColors";
 function iconColors(): Record<string, number> {
   try { const v = JSON.parse(localStorage.getItem(ICON_COLORS_KEY) ?? "{}") as unknown; return v && typeof v === "object" ? (v as Record<string, number>) : {}; } catch { return {}; }
 }

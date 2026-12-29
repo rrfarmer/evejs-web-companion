@@ -16,7 +16,7 @@
   const names = store.names;
   const planetName = (id: number) => resolvedName($names.resolved, "type", id, `Planet type ${id}`);
   const productName = (id: number) => commodityName(recipes, id) ?? resolvedName($names.resolved, "type", id, `Type ${id}`);
-  const storageKey = "evejs.play.planetaryTemplates";
+  const storageKey = "companion.play.planetaryTemplates";
   type SavedTemplate = { readonly id: string; readonly template: ColonyTemplate };
   let library = $state.raw<readonly SavedTemplate[]>([]);
   let textFilter = $state("");

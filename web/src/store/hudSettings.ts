@@ -1,5 +1,5 @@
 // The HUD's settings as the client keeps them in settings.user.ui (shipUI.GetHUDOptionMenu, 624 on, and what goes by
-// them), kept in this browser under evejs.ui.<name> ("1" or "0"), each a signal the rack and the ship's readout follow.
+// them), kept in this browser under companion.ui.<name> ("1" or "0"), each a signal the rack and the ship's readout follow.
 
 import { createSignal, type ReadableSignal, type WritableSignal } from "./signals.ts";
 
@@ -41,7 +41,7 @@ export const HUD_SETTING_DEFAULTS = Object.freeze({
 
 export type HudSettingName = keyof typeof HUD_SETTING_DEFAULTS;
 
-const storageKey = (name: HudSettingName): string => `evejs.ui.${name}`;
+const storageKey = (name: HudSettingName): string => `companion.ui.${name}`;
 
 function kept(name: HudSettingName): boolean {
   try {
@@ -85,7 +85,7 @@ export const DEFAULT_SLOT_ORDER: readonly number[] = Object.freeze([
   11, 12, 13, 14, 15, 16, 17, 18,
 ]);
 
-const SLOT_ORDER_KEY = "evejs.ui.slotOrder";
+const SLOT_ORDER_KEY = "companion.ui.slotOrder";
 
 /** settings.user.ui slotOrder: each ship's order of the places, where its pilot changed it (slotsContainer.SwapSlots). */
 const slotOrders = createSignal<Readonly<Record<string, readonly number[]>>>((() => {

@@ -36,7 +36,7 @@ export interface WindowOptions {
 }
 
 function kept(id: string): Partial<WindowOptions> {
-  try { return JSON.parse(localStorage.getItem(`evejs-play-window:${id}`) ?? "{}") as Partial<WindowOptions>; } catch { return {}; }
+  try { return JSON.parse(localStorage.getItem(`companion-play-window:${id}`) ?? "{}") as Partial<WindowOptions>; } catch { return {}; }
 }
 
 // one active window: a press anywhere outside the active PlayWindow (another window, the scene) ends its active state
@@ -65,7 +65,7 @@ export class PlayWindow {
     const at = { ...options, ...kept(options.id) };
     this.minWidthNow = options.minWidth ?? 180;
     this.root.className = options.chrome ? `pw pw-${options.chrome}` : "pw";
-    try { const f = JSON.parse(localStorage.getItem(`evejs-play-window-flags:${options.id}`) ?? "{}") as { locked?: boolean; lightOff?: boolean }; this.locked = !!f.locked; this.lightOff = !!f.lightOff; } catch { /* none kept */ }
+    try { const f = JSON.parse(localStorage.getItem(`companion-play-window-flags:${options.id}`) ?? "{}") as { locked?: boolean; lightOff?: boolean }; this.locked = !!f.locked; this.lightOff = !!f.lightOff; } catch { /* none kept */ }
     this.root.classList.toggle("pw-locked", this.locked);
     this.root.classList.toggle("pw-nolight", this.lightOff);
     Object.assign(this.root.style, { left: `${at.left}px`, top: `${at.top}px`, width: `${at.width}px`, height: `${at.height}px` });
@@ -165,7 +165,7 @@ export class PlayWindow {
     if (change.lightOff !== undefined) this.lightOff = change.lightOff;
     this.root.classList.toggle("pw-locked", this.locked);
     this.root.classList.toggle("pw-nolight", this.lightOff);
-    try { localStorage.setItem(`evejs-play-window-flags:${this.options.id}`, JSON.stringify({ locked: this.locked, lightOff: this.lightOff })); } catch { /* this visit only */ }
+    try { localStorage.setItem(`companion-play-window-flags:${this.options.id}`, JSON.stringify({ locked: this.locked, lightOff: this.lightOff })); } catch { /* this visit only */ }
   }
 
   /** MinimizeWindowAction (UI/Control/EveWindow/Minimize): the window folded to its header, or opened again. */
@@ -176,7 +176,7 @@ export class PlayWindow {
     for (const w of document.querySelectorAll(".pw.pw-active")) w.classList.remove("pw-active");
     this.root.classList.add("pw-active");
     // (the one active window: the page's other windows are not active now)
-    dispatchEvent(new CustomEvent("evejs:play-window-activated"));
+    dispatchEvent(new CustomEvent("companion:play-window-activated"));
   }
 
   private toggleMinimized(): void {
@@ -208,6 +208,6 @@ export class PlayWindow {
     const { left, top, width } = this.root.getBoundingClientRect();
     // A collapsed window keeps its expanded height when moved.
     const height = Number.parseFloat(this.root.style.height);
-    try { localStorage.setItem(`evejs-play-window:${this.options.id}`, JSON.stringify({ left, top, width, height })); } catch { /* kept for this visit only */ }
+    try { localStorage.setItem(`companion-play-window:${this.options.id}`, JSON.stringify({ left, top, width, height })); } catch { /* kept for this visit only */ }
   }
 }

@@ -37,8 +37,8 @@
   } satisfies Record<FleetBarBroadcast, string>;
   const scopeTexture = { 1: 28, 2: 27, 3: 29 } as const;
   const broadcasts = FLEET_BAR_BROADCASTS;
-  const accountKey = $derived($session.accountID === null ? null : `evejs.user.${$session.accountID}.fleetFinderBroadcastsVisible`);
-  const pilotKey = $derived($station.online ? `evejs.character.${$station.online.characterID}.fleetBroadcastHidden` : null);
+  const accountKey = $derived($session.accountID === null ? null : `companion.user.${$session.accountID}.fleetFinderBroadcastsVisible`);
+  const pilotKey = $derived($station.online ? `companion.character.${$station.online.characterID}.fleetBroadcastHidden` : null);
   let expanded = $state(true);
   let hidden = $state<readonly FleetBarBroadcast[]>([]);
   let width = $state(0);

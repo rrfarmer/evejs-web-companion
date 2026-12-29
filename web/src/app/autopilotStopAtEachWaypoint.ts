@@ -8,7 +8,7 @@
 
 import { createSignal, type ReadableSignal } from "../store/signals.ts";
 
-const KEPT = "evejs-web-user-ui:autopilot_stop_at_each_waypoint";
+const KEPT = "companion-user-ui:autopilot_stop_at_each_waypoint";
 
 function readKept(): boolean {
   try {

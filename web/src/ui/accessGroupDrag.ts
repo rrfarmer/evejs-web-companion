@@ -2,7 +2,7 @@ import { LINK_DRAG_TYPE } from "../bridge/skillPlanLink.ts";
 import { startLinkDrag } from "./linkFollowers.ts";
 import { parseAccessGroupUrl } from "./accessGroupInfo.ts";
 
-const ACCESS_GROUP_DRAG_TYPE = "application/x-evejs-access-group";
+const ACCESS_GROUP_DRAG_TYPE = "application/x-companion-access-group";
 
 export function startAccessGroupDrag(event: DragEvent, groupID: number, name: string): void {
   event.dataTransfer?.setData(ACCESS_GROUP_DRAG_TYPE, String(groupID));

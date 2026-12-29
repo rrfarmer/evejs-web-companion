@@ -36,7 +36,7 @@ export const unseenCargo = derived(unseenItems, (all) => all.filter((u) => u.pla
 /** Inventory windows open (Inventory.IsOpenByWindowClass). */
 export const inventoryWindowsOpen = writable(0);
 
-const key = (storage: { kind: string; id: number }) => `evejs.unseenInventoryItems.${storage.kind === "ship" ? "ShipCargo" : "Station"}_${storage.id}`;
+const key = (storage: { kind: string; id: number }) => `companion.unseenInventoryItems.${storage.kind === "ship" ? "ShipCargo" : "Station"}_${storage.id}`;
 function load(storage: { kind: "ship" | "station"; id: number }): Unseen[] {
   try {
     const v = JSON.parse(localStorage.getItem(key(storage)) ?? "[]");

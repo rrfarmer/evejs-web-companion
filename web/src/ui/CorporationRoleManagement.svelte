@@ -34,7 +34,7 @@
   interface Box { roleID: bigint; group: RoleGrouping; value: Check; disabled: boolean; director?: boolean }
 
   let view = $state<RoleManagementView | null>(null), error = $state("");
-  const savedState = () => { try { const v = Number(localStorage.getItem("evejs.play.selectedRoleGroupState")); return v >= 1 && v <= 5 ? v : PERMISSIONS; } catch { return PERMISSIONS; } };
+  const savedState = () => { try { const v = Number(localStorage.getItem("companion.play.selectedRoleGroupState")); return v >= 1 && v <= 5 ? v : PERMISSIONS; } catch { return PERMISSIONS; } };
   let selected = $state(savedState());
   let members = $state<readonly CorporationMember[]>([]), totalCount = $state(0), viewFrom = $state(0);
   let recs = $state<Record<number, Rec>>({});
@@ -136,7 +136,7 @@
       if (yes) await save();
     }
     selected = state;
-    try { localStorage.setItem("evejs.play.selectedRoleGroupState", String(state)); } catch { /* not kept */ }
+    try { localStorage.setItem("companion.play.selectedRoleGroupState", String(state)); } catch { /* not kept */ }
     try { if (reload) await loadMembers(); build(); } catch (e) { error = e instanceof Error ? e.message : String(e); }
   }
   onMount(() => {

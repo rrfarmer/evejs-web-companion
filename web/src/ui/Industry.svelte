@@ -129,7 +129,7 @@
    * OWNER_ME 1, OWNER_CORP 2): UI/Industry/OwnedByMe, and UI/Industry/OwnedByCorp where blueprintSvc.CanSeeCorpBlueprints
    * allows it. The corporation's rows are read when the choice is the corporation, and again as the pilot's own are.
    */
-  const ownerKey = $derived(`evejs.user.${$identity.accountID ?? 0}.IndustryBlueprintBrowserOwner`);
+  const ownerKey = $derived(`companion.user.${$identity.accountID ?? 0}.IndustryBlueprintBrowserOwner`);
   let ownerChosen = $state<1 | 2>(1);
   $effect(() => {
     let saved: string | null = null;
@@ -566,7 +566,7 @@
 
   // OnNewJobData's settings.user.ui IndustryCurrentActivityID: the activity of each job view shown, which the next blueprint
   // shown opens on where it can (_GetDefaultActivityID).
-  const lastActivityKey = () => `evejs.user.${store.session.get().accountID ?? 0}.IndustryCurrentActivityID`;
+  const lastActivityKey = () => `companion.user.${store.session.get().accountID ?? 0}.IndustryCurrentActivityID`;
   function lastUsedActivity(): IndustryActivity | null {
     let kept: string | null = null;
     try { kept = localStorage.getItem(lastActivityKey()); } catch { /* none */ }
@@ -630,7 +630,7 @@
    */
   function jobSettingsKey(): string | null {
     if (!startingBlueprint || !chosenActivity) return null;
-    return `evejs.user.${$identity.accountID ?? 0}.industry_b:${startingBlueprint.typeID}_a:${activityIDOf(chosenActivity)}`;
+    return `companion.user.${$identity.accountID ?? 0}.industry_b:${startingBlueprint.typeID}_a:${activityIDOf(chosenActivity)}`;
   }
   let jobSettingsApplied = $state<string | null>(null);
   function applyJobSettings(): void {
@@ -1216,7 +1216,7 @@
    * OnIndustryJobClient 454 to 456: a job installed or ready while another tab is selected blinks the Jobs tab
    * (Tab.Blink: the activity indicator marked new for 5 s, the label's glow waved three times over 1 s each).
    */
-  const browserTabKey = $derived(`evejs.user.${$identity.accountID ?? 0}.tabgroups.IndustryWindowBrowsers`);
+  const browserTabKey = $derived(`companion.user.${$identity.accountID ?? 0}.tabgroups.IndustryWindowBrowsers`);
   let browserTabRead = "";
   $effect(() => {
     const key = browserTabKey;
@@ -1254,14 +1254,14 @@
   // right, turned up while the view shows) hides the top - the job's view and its strip - or shows it, kept as
   // settings.user.ui industryWndIsViewCollapsed; a blueprint shown from outside (OpenOrShowBlueprint) or by a double-click
   // (OnBlueprintEntryDblClicked) shows it again. Not here: the height and fade animations.
-  const viewCollapsedKey = $derived(`evejs.user.${$identity.accountID ?? 0}.industryWndIsViewCollapsed`);
+  const viewCollapsedKey = $derived(`companion.user.${$identity.accountID ?? 0}.industryWndIsViewCollapsed`);
   let viewCollapsed = $state(false);
   $effect(() => { const key = viewCollapsedKey; try { viewCollapsed = localStorage.getItem(key) === "1"; } catch { /* expanded */ } });
   // industryWnd ExpandBrowser / CollapseBrowser (290 to 325): expandBottomBtn (arrowDown, 7 in 16, at the browser's top
   // right, 2 in and 3 up; turned up while it shows) hides the tabs and the browser - the window then 550 high and its height
   // locked - or shows them (a tab selected where none was), kept as industryWndIsBrowserCollapsed; the view's arrow is
   // hidden while the browser is collapsed and this one while the view is.
-  const browserCollapsedKey = $derived(`evejs.user.${$identity.accountID ?? 0}.industryWndIsBrowserCollapsed`);
+  const browserCollapsedKey = $derived(`companion.user.${$identity.accountID ?? 0}.industryWndIsBrowserCollapsed`);
   let browserCollapsed = $state(false);
   $effect(() => {
     const key = browserCollapsedKey;
@@ -1340,7 +1340,7 @@
   // OnOwnerCombo and OnActivityCombo keep BrowserFacilitiesOwner (OWNER_ANY 0, OWNER_NPC 1, OWNER_CORP 2) and
   // BrowserFacilitiesActivity (the activityID, 0 for all), as the range below.
   const FAC_OWNERS = ["any", "npc", "corp"] as const;
-  const facChoiceKey = (name: "Owner" | "Activity") => `evejs.user.${$identity.accountID ?? 0}.BrowserFacilities${name}`;
+  const facChoiceKey = (name: "Owner" | "Activity") => `companion.user.${$identity.accountID ?? 0}.BrowserFacilities${name}`;
   $effect(() => {
     let owner: string | null = null, activity: string | null = null;
     try { owner = localStorage.getItem(facChoiceKey("Owner")); activity = localStorage.getItem(facChoiceKey("Activity")); } catch { /* all */ }
@@ -1360,7 +1360,7 @@
   ] as const;
   type FacilityRange = typeof FACILITY_RANGES[number]["value"];
   let facRange = $state<FacilityRange>(0);
-  const facRangeKey = $derived(`evejs.user.${$identity.accountID ?? 0}.industry.BrowserFacilitiesRange`);
+  const facRangeKey = $derived(`companion.user.${$identity.accountID ?? 0}.industry.BrowserFacilitiesRange`);
   $effect(() => {
     let saved = 0;
     try { saved = Number(localStorage.getItem(facRangeKey)); } catch { /* default */ }
@@ -1583,7 +1583,7 @@
    */
   let bpGroup = $state("");
   /** browserBlueprints.py: each choice kept for the pilot's own blueprints and, with Corp after its name, for the corporation's. */
-  const bpUserKey = (name: string) => `evejs.user.${$identity.accountID ?? 0}.${name}${corporationShown ? "Corp" : ""}`;
+  const bpUserKey = (name: string) => `companion.user.${$identity.accountID ?? 0}.${name}${corporationShown ? "Corp" : ""}`;
   let bpKindRead = "";
   $effect(() => {
     const key = bpUserKey("BrowserBlueprintsBlueprintType");
@@ -1686,7 +1686,7 @@
   const BP_SETTINGS = { inUse: "industryShowBlueprintsInUse", availableOnly: "industryShowAvailableBlueprintsOnly", counter: "industryShowBlueprintCounter" } as const;
   type BpSetting = keyof typeof BP_SETTINGS;
   let bpSettings = $state<Record<BpSetting, boolean>>({ inUse: true, availableOnly: true, counter: true });
-  const bpSettingKey = (name: BpSetting) => `evejs.user.${$identity.accountID ?? 0}.${BP_SETTINGS[name]}`;
+  const bpSettingKey = (name: BpSetting) => `companion.user.${$identity.accountID ?? 0}.${BP_SETTINGS[name]}`;
   $effect(() => {
     const read = (name: BpSetting): boolean => {
       try { const saved = localStorage.getItem(bpSettingKey(name)); return saved === null ? true : saved === "1"; } catch { return true; }
@@ -1845,7 +1845,7 @@
    * never reaches carbonui's Combo, which reads only 'prefskey', so its choice is not kept: All Activities on each open.
    */
   const JOB_STATUS_SETTING = { active: 2, running: 4, ready: 3, paused: 5, history: 1 } as const;
-  const jobStatusKey = $derived(`evejs.user.${$identity.accountID ?? 0}.IndustryJobBrowserStatus`);
+  const jobStatusKey = $derived(`companion.user.${$identity.accountID ?? 0}.IndustryJobBrowserStatus`);
   $effect(() => {
     let saved = NaN;
     try { saved = Number(localStorage.getItem(jobStatusKey)); } catch { /* default */ }
@@ -1864,7 +1864,7 @@
    * 22 (blueprints) or 20 (jobs) high, no blueprint icon, the activity icons 14 (blueprints) or 16 (jobs) px.
    */
   let viewMode = $state<1 | 2>(1);
-  const viewModeKey = $derived(`evejs.user.${$identity.accountID ?? 0}.IndustryBlueprintBrowserViewMode`);
+  const viewModeKey = $derived(`companion.user.${$identity.accountID ?? 0}.IndustryBlueprintBrowserViewMode`);
   $effect(() => {
     let saved = 1;
     try { saved = Number(localStorage.getItem(viewModeKey)) || 1; } catch { /* default */ }
@@ -1884,7 +1884,7 @@
   const JOB_ACTIVITY_ORDER: readonly IndustryActivity[] = ["manufacturing", "research_material", "research_time", "copying", "invention", "reaction"];
   const jobActivityOptions = $derived(JOB_ACTIVITY_ORDER.map((id) => CLIENT_ACTIVITIES.find((a) => a.id === id)!));
   let jobActivity = $state<IndustryActivity | "">("");
-  const jobActivityKey = $derived(`evejs.user.${$identity.accountID ?? 0}.IndustryBlueprintActivity`);
+  const jobActivityKey = $derived(`companion.user.${$identity.accountID ?? 0}.IndustryBlueprintActivity`);
   let jobActivityRead = "";
   $effect(() => {
     const key = jobActivityKey;
@@ -1946,7 +1946,7 @@
   const INSTALLERS = [["1", "UI/Industry/InstalledByAnyone", "Installed by anyone"], ["2", "UI/Industry/InstalledByMe", "Installed by me"],
     ["3", "UI/Industry/InstalledByCorpmates", "Installed by corpmates"]] as const;
   let jobInstaller = $state("1");
-  const jobInstallerKey = $derived(`evejs.user.${$identity.accountID ?? 0}.IndustryJobsBrowserInstaller`);
+  const jobInstallerKey = $derived(`companion.user.${$identity.accountID ?? 0}.IndustryJobsBrowserInstaller`);
   $effect(() => {
     let saved: string | null = null;
     try { saved = localStorage.getItem(jobInstallerKey); } catch { /* default */ }
@@ -2013,7 +2013,7 @@
   type ScrollColumn = { readonly id: string; readonly label: string; readonly own: string; readonly width?: number; readonly fixed?: boolean };
   let scrollSorts = $state<Partial<Record<ScrollID, ScrollSort>>>({});
   let columnWidths = $state<Record<string, number>>({});
-  const scrollKey = (setting: string, id: string) => `evejs.user.${$identity.accountID ?? 0}.${setting}.${id}`;
+  const scrollKey = (setting: string, id: string) => `companion.user.${$identity.accountID ?? 0}.${setting}.${id}`;
   $effect(() => {
     const sorts: Partial<Record<ScrollID, ScrollSort>> = {};
     for (const id of ["BlueprintBrowser", "InstallationBrowser", "JobBrowser"] as const) {
@@ -2978,7 +2978,7 @@
    * settings.char.ui inputMaterialShowTotalRequired (default on); MaterialBase.UpdateLabel (material.py 99 to 105) shows the
    * quantity, or the missing where it is off.
    */
-  const totalRequiredKey = $derived(`evejs.char.${$station.online?.characterID ?? 0}.inputMaterialShowTotalRequired`);
+  const totalRequiredKey = $derived(`companion.char.${$station.online?.characterID ?? 0}.inputMaterialShowTotalRequired`);
   let showTotalRequired = $state(true);
   $effect(() => { const key = totalRequiredKey; try { showTotalRequired = localStorage.getItem(key) !== "0"; } catch { /* the default */ } });
   function materialShown(m: { readonly need: number; readonly have: number | null }): number {
@@ -3609,7 +3609,7 @@
   let placesKept = $state(0);
   function placeKey(kind: "input" | "output"): string | null {
     if (!startingBlueprint || !chosenActivity || chosenFacilityID === null) return null;
-    return `evejs.user.${$identity.accountID ?? 0}.industry_b:${startingBlueprint.typeID}_a:${activityIDOf(chosenActivity)}_f:${chosenFacilityID}_${kind}`;
+    return `companion.user.${$identity.accountID ?? 0}.industry_b:${startingBlueprint.typeID}_a:${activityIDOf(chosenActivity)}_f:${chosenFacilityID}_${kind}`;
   }
   function optionsFor(kind: "input" | "output") {
     return kind === "output" ? placeOptions.filter((o) => holdsOutput(o.place)) : placeOptions;
@@ -3651,7 +3651,7 @@
     return here?.corporationID && here.corpAccountKey && canReceiveCorporationWealth(here.corpRole, here.corpAccountKey) ? [here.corporationID, here.corpAccountKey] : null;
   });
   let accountsKept = $state(0);
-  const accountKey = $derived(`evejs.user.${$identity.accountID ?? 0}.industry_account:${jobOwnerID ?? $station.online?.characterID ?? 0}`);
+  const accountKey = $derived(`companion.user.${$identity.accountID ?? 0}.industry_account:${jobOwnerID ?? $station.online?.characterID ?? 0}`);
   const paidByCorporation = $derived.by(() => {
     void accountsKept;
     if (!corporationAccount) return false;

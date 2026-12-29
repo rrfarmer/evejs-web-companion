@@ -43,7 +43,7 @@
    * Agents where none is kept; each tab has its hint (GuestsTab_description, AgentsTab_descrtiption,
    * OfficesTab_description, and Hangars in bold over Hangars_description).
    */
-  const LOBBY_TAB_KEY = "evejs.user.stationsLobbyTabs";
+  const LOBBY_TAB_KEY = "companion.user.stationsLobbyTabs";
   const LOBBY_TABS: readonly Tab[] = ["guests", "agents", "offices", "hangars"];
   const keptTab = (): Tab => {
     try { const kept = localStorage.getItem(LOBBY_TAB_KEY); if (kept && (LOBBY_TABS as readonly string[]).includes(kept)) return kept as Tab; }
@@ -76,7 +76,7 @@
   const guestSettingsLabel = "UI/Chat/UserlistSettingButtonHint";
   const compactGuestsLabel = "UI/Chat/ShowCompactMemberList";
   const guestSettingsKey = $derived(
-    $identity.accountID === null ? null : `evejs.play.guestCondensedUserList.${$identity.accountID}`,
+    $identity.accountID === null ? null : `companion.play.guestCondensedUserList.${$identity.accountID}`,
   );
   const guestPortraitFallback = clientTexture(portraitDefaultPath(32));
   let guestSettingsOpen = $state(false);

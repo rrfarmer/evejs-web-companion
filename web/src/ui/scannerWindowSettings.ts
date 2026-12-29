@@ -4,7 +4,7 @@
 
 import { createSignal } from "../store/signals.ts";
 
-const KEY = "evejs.ui.probeScannerCompact";
+const KEY = "companion.ui.probeScannerCompact";
 export const probeScannerCompact = createSignal<boolean>((() => { try { return globalThis.localStorage?.getItem(KEY) === "1"; } catch { return false; } })());
 export function setProbeScannerCompact(on: boolean): void {
   try { globalThis.localStorage?.setItem(KEY, on ? "1" : "0"); } catch { /* lasts the page */ }

@@ -87,7 +87,7 @@ export function timeLeft(ms: number): string {
 }
 
 // rewardUiConst.REWARD_WND_OPEN_ON_LOGIN_SETTING: UserSettingBool('openRewardWindowOnLogin', True). Kept for this browser.
-const OPEN_ON_LOGIN = "evejs.ui.openRewardWindowOnLogin";
+const OPEN_ON_LOGIN = "companion.ui.openRewardWindowOnLogin";
 export function opensRewardsOnLogin(): boolean {
   try { return globalThis.localStorage?.getItem(OPEN_ON_LOGIN) !== "0"; } catch { return true; }
 }
@@ -96,7 +96,7 @@ export function setOpensRewardsOnLogin(on: boolean): void {
 }
 
 // loginRewardsWnd.TAB_SELECTED ('rewardWndTabSelected'): the header tab last chosen.
-const TAB_SELECTED = "evejs.ui.rewardWndTabSelected";
+const TAB_SELECTED = "companion.ui.rewardWndTabSelected";
 export function savedRewardsTab(): string | null {
   try { return globalThis.localStorage?.getItem(TAB_SELECTED) ?? null; } catch { return null; }
 }

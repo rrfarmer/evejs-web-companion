@@ -121,7 +121,7 @@
   let finderSelected = $state<number | null>(null);
   const INVITE_CORP = 1, INVITE_ALLIANCE = 2, INVITE_MILITIA = 4, INVITE_PUBLIC_OPEN = 16;
   // svelte-ignore state_referenced_locally
-  const groupFilterKey = `evejs.character.${store.station.get().online?.characterID ?? 0}.fleetfinder_showGroupAndHighStandingsFleets`;
+  const groupFilterKey = `companion.character.${store.station.get().online?.characterID ?? 0}.fleetfinder_showGroupAndHighStandingsFleets`;
   let groupFilter = $state(localStorage.getItem(groupFilterKey) === "true");
   let appliedGroupFilter = $state(false);
   const finderRanges = [
@@ -132,7 +132,7 @@
   ] as const;
   type FinderRange = (typeof finderRanges)[number]["value"];
   // svelte-ignore state_referenced_locally
-  const rangeKey = `evejs.user.${store.session.get().accountID ?? 0}.fleetfinder_rangeFilter`;
+  const rangeKey = `companion.user.${store.session.get().accountID ?? 0}.fleetfinder_rangeFilter`;
   const savedRange = Number(localStorage.getItem(rangeKey));
   let finderRange = $state<FinderRange>(finderRanges.find(option => option.value === savedRange)?.value ?? null);
   let appliedRange = $state<FinderRange>(null);
@@ -144,7 +144,7 @@
   ] as const;
   type FinderStanding = (typeof finderStandings)[number]["value"];
   // svelte-ignore state_referenced_locally
-  const standingKey = `evejs.user.${store.session.get().accountID ?? 0}.fleetfinder_standingFilter`;
+  const standingKey = `companion.user.${store.session.get().accountID ?? 0}.fleetfinder_standingFilter`;
   const savedStanding = Number(localStorage.getItem(standingKey));
   let finderStanding = $state<FinderStanding>(finderStandings.find(option => option.value === savedStanding)?.value ?? null);
   let appliedStanding = $state<FinderStanding>(null);

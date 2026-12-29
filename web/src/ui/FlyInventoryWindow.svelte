@@ -452,7 +452,7 @@
   let corpOpen = $state(false);
   const corpBays = $derived(bays.filter((b) => b.key.startsWith("corp:")));
   /** TreeDataPlexVault: the vault shown (PlayApp's inventoryVaultRequested). */
-  const openVault = () => { void playUiEvent("msg_ListEntryClick_play"); dispatchEvent(new CustomEvent("evejs:open-plex-vault")); };
+  const openVault = () => { void playUiEvent("msg_ListEntryClick_play"); dispatchEvent(new CustomEvent("companion:open-plex-vault")); };
   /** TreeDataShip.GetLabel: ShipNameAndType - the ship's own name (else its type's) and its type. */
   const hangarShipLabel = (itemID: number, typeID: number) => { if (!typeName(typeID)) return ""; const own = $names.resolved[nameKey("evelocation", itemID)]; return `${typeof own === "string" && own !== "" ? own : typeName(typeID)} (${typeName(typeID)})`; };
   let volumes = $state<Record<string, number>>({});
@@ -552,9 +552,9 @@
       current = history[to]!;
     };
     const back = step(-1), forward = step(1);
-    addEventListener("evejs:cmd-back", back);
-    addEventListener("evejs:cmd-forward", forward);
-    return () => { removeEventListener("evejs:cmd-back", back); removeEventListener("evejs:cmd-forward", forward); };
+    addEventListener("companion:cmd-back", back);
+    addEventListener("companion:cmd-forward", forward);
+    return () => { removeEventListener("companion:cmd-back", back); removeEventListener("companion:cmd-forward", forward); };
   });
   function takeRequest(): void {
     const asked = shipHoldTarget.take();
@@ -598,7 +598,7 @@
     const tail: ({ label: string; run: () => void } | null)[] = [];
     if (t.inRange) tail.push({ label: word("UI/Inventory/OpenInNewWindow", "Open in new window (SHIFT+Click)"), run: () => openTempInNewWindow(t.id) });
     tail.push(null, { label: word("UI/Common/Buttons/Close", "Close"), run: () => removeTemp(t.id) });
-    dispatchEvent(new CustomEvent("evejs:open-space-menu", { detail: { itemID: t.id, x: e.clientX, y: e.clientY, tail } }));
+    dispatchEvent(new CustomEvent("companion:open-space-menu", { detail: { itemID: t.id, x: e.clientX, y: e.clientY, tail } }));
   }
   /**
    * TreeDataInv.GetMenu on the ship's own entries (read through gridcheck on the client's): the cargo hold's controller
@@ -612,7 +612,7 @@
     if (!ship || !$space.snapshot?.ship) return;
     // TreeDataInv.GetMenu's Open in new window: for the ship's cargo, Inventory.OpenOrShow(('ShipCargo', shipID),
     // usePrimary=False) shows the Active ship window (read through gridcheck), this window: the cargo shown in it
-    dispatchEvent(new CustomEvent("evejs:open-space-menu", { detail: { itemID: ship.itemID, x: e.clientX, y: e.clientY, tail: [],
+    dispatchEvent(new CustomEvent("companion:open-space-menu", { detail: { itemID: ship.itemID, x: e.clientX, y: e.clientY, tail: [],
       beforeLogoff: [{ label: word("UI/Inventory/OpenInNewWindow", "Open in new window (SHIFT+Click)"), run: () => { current = "cargo"; } }] } }));
   }
   function bayNodeMenu(e: MouseEvent, key: string, label: string): void {
@@ -622,7 +622,7 @@
     const typeID = ship.typeID, itemID = ship.itemID;
     menu.open(e.clientX, e.clientY, [
       // OfferSimulateShipFitting (the pilot's own ship): UI/Fitting/FittingWindow/SimulateShipFitting, GhostFitShip
-      { label: word("UI/Fitting/FittingWindow/SimulateShipFitting", "Simulate Fit"), run: () => void flow.simulateShip().then(() => { dispatchEvent(new CustomEvent("evejs:open-fitting")); }).catch(() => {}) },
+      { label: word("UI/Fitting/FittingWindow/SimulateShipFitting", "Simulate Fit"), run: () => void flow.simulateShip().then(() => { dispatchEvent(new CustomEvent("companion:open-fitting")); }).catch(() => {}) },
       null,
       // (SHOWINFOGROUP's badge, info.png on circleBG: drawn by the client here too - g336b, its menu backgrounds read)
       { label: word(MENU.info, "Show Info"), info: true, run: () => showInfo({ kind: "type", typeID, itemID: itemID ?? undefined }) },
@@ -642,12 +642,12 @@
   /** TreeDataInv.OpenNewWindow on a ship bay: an inventory window of its own, captioned with the bay's name (PlayApp's). */
   // invWindow.OnTreeViewClick / OnTreeViewMouseEnter / OnTreeViewMouseExit: an entry of an object in space (the ship, a
   // container) selected in space on a click, its mouse-over state on while the mouse is over the entry
-  function spaceSelect(itemID: number | null): void { if (itemID === null) return; dispatchEvent(new CustomEvent("evejs:select-space-item", { detail: { itemID } })); }
-  function spaceHover(itemID: number | null, on: boolean): void { if (itemID === null) return; dispatchEvent(new CustomEvent("evejs:hover-space-item", { detail: { itemID, on } })); }
+  function spaceSelect(itemID: number | null): void { if (itemID === null) return; dispatchEvent(new CustomEvent("companion:select-space-item", { detail: { itemID } })); }
+  function spaceHover(itemID: number | null, on: boolean): void { if (itemID === null) return; dispatchEvent(new CustomEvent("companion:hover-space-item", { detail: { itemID, on } })); }
 
   function openBayInNewWindow(key: string, label: string): void {
     if (current === key) current = "cargo";
-    dispatchEvent(new CustomEvent("evejs:open-bay-window", { detail: { key, title: label } }));
+    dispatchEvent(new CustomEvent("companion:open-bay-window", { detail: { key, title: label } }));
   }
   /** TreeDataInv.OpenNewWindow: the container in an inventory window of its own (the cargo shown here again). */
   function openTempInNewWindow(id: number): void {
@@ -689,7 +689,7 @@
     const now = current;
     untrack(() => { if (shownBay !== null && now !== shownBay && !invKeepFilter.get()) filterSig.set(""); shownBay = now; });
   });
-  const KEPT = "evejs.ui.inventory.activeShipCargo";
+  const KEPT = "companion.ui.inventory.activeShipCargo";
   const kept = (() => { try { return JSON.parse(localStorage.getItem(KEPT) ?? "{}") as { viewMode?: string; sortBy?: string; sortDir?: number; column?: number | null; reversed?: boolean }; } catch { return {}; } })();
   /** The scroll's own sort (scroll.ChangeSortBy: the column clicked again turns about, another starts ascending; scrollsortby_). */
   let column = $state<number | null>(typeof kept.column === "number" ? kept.column : null);
@@ -772,7 +772,7 @@
   let checkedFilters = $state<readonly string[]>([]);
   // ExpandFilters / CollapseFilters, kept per window (invFiltersExpanded_<windowID>), collapsed where nothing is kept
   // svelte-ignore state_referenced_locally
-  const FILTERS_OPEN_KEY = `evejs.ui.invFiltersExpanded.${bayMode ?? (containerMode ? "container" : "ActiveShipCargo")}`;
+  const FILTERS_OPEN_KEY = `companion.ui.invFiltersExpanded.${bayMode ?? (containerMode ? "container" : "ActiveShipCargo")}`;
   let filtersOpen = $state((() => { try { return localStorage.getItem(FILTERS_OPEN_KEY) === "1"; } catch { return false; } })());
   // DragResizeCont (invFilters: TOBOTTOM, dragArea 8 above it): expanded, the area's height kept per window
   // (invFiltersHeight_<windowID>, 150 where none is kept), between minSize 100 and maxSize half the tree's height; the
@@ -802,23 +802,23 @@
   // OnInvFiltersChanged: the filters read again after a save
   let tempFilter = $state<InventoryFilter | null>(null);
   const activeFilters = $derived([...itemFilters.filter((f) => checkedFilters.includes(f[0])), ...(tempFilter ? [tempFilter] : [])]);
-  // FilterEntry.GetMenu: Edit (the filter in FilterCreationWindow - PlayApp opens it on evejs:open-filter-window) and Remove (FilterSvc.RemoveFilter: the
+  // FilterEntry.GetMenu: Edit (the filter in FilterCreationWindow - PlayApp opens it on companion:open-filter-window) and Remove (FilterSvc.RemoveFilter: the
   // RemoveFilterPrompt question, then every filter but it kept - PersistFilters)
   function filterMenu(e: MouseEvent, name: string): void {
     e.preventDefault();
     e.stopPropagation();
     const f = itemFilters.find((x) => x[0] === name) ?? null;
     menu.open(e.clientX, e.clientY, [
-      { label: word("UI/Inventory/Filters/Edit", "Edit"), run: () => { dispatchEvent(new CustomEvent("evejs:open-filter-window", { detail: { filter: f } })); } },
+      { label: word("UI/Inventory/Filters/Edit", "Edit"), run: () => { dispatchEvent(new CustomEvent("companion:open-filter-window", { detail: { filter: f } })); } },
       { label: word("UI/Commands/Remove", "Remove"), run: () => void removeFilter(name) },
     ]);
   }
   $effect(() => {
     const temp = (e: Event) => { tempFilter = (e as CustomEvent<{ filter: InventoryFilter | null }>).detail?.filter ?? null; };
     const changed = () => { void flow.readCharacterSetting(INVENTORY_FILTERS_SETTING).then((t) => { savedFilters = t === null ? null : readInventoryFilters(t); }).catch(() => {}); };
-    addEventListener("evejs:inventory-temp-filter", temp);
-    addEventListener("evejs:inventory-filters-changed", changed);
-    return () => { removeEventListener("evejs:inventory-temp-filter", temp); removeEventListener("evejs:inventory-filters-changed", changed); };
+    addEventListener("companion:inventory-temp-filter", temp);
+    addEventListener("companion:inventory-filters-changed", changed);
+    return () => { removeEventListener("companion:inventory-temp-filter", temp); removeEventListener("companion:inventory-filters-changed", changed); };
   });
   async function removeFilter(name: string): Promise<void> {
     if (!(await flow.askClientDialogWith("RemoveFilterPrompt", {}, "Are you sure you want to remove this filter?"))) return;
@@ -1110,10 +1110,10 @@
         : $stationState.station?.stationID === here && $stationState.station?.serviceIDs?.includes(21) === true;
       // OfferSimulateShipFitting: an assembled ship of the pilot's own - ACTIONSGROUP before Board Ship; tryFit.GhostFitShip (the
       // flown ship's own simulation, another ship's contents on its hull), the fitting window shown
-      if (first.singleton && row?.ownerID === $stationState.online?.characterID) entries.push({ label: word("UI/Fitting/FittingWindow/SimulateShipFitting", "Simulate Fit"), run: () => void (first.itemID === $inventoryState.activeShipID ? flow.simulateShip() : flow.simulateHangarShip(first.itemID, first.typeID)).then(() => { dispatchEvent(new CustomEvent("evejs:open-fitting")); }).catch(() => {}) }, 1, -1);
+      if (first.singleton && row?.ownerID === $stationState.online?.characterID) entries.push({ label: word("UI/Fitting/FittingWindow/SimulateShipFitting", "Simulate Fit"), run: () => void (first.itemID === $inventoryState.activeShipID ? flow.simulateShip() : flow.simulateHangarShip(first.itemID, first.typeID)).then(() => { dispatchEvent(new CustomEvent("companion:open-fitting")); }).catch(() => {}) }, 1, -1);
       if (first.singleton) entries.push({ label: word("UI/Inflight/BoardShip", "Board Ship"), run: () => void act(() => flow.boardShip(first.itemID)) }, 1);
       if (own && repairHere && row && isRepairableItem(row)) entries.push({ label: word("UI/Inventory/ItemActions/GetRepairQuote", "Get Repair Quote"), run: () => void flow.openAssetRepair([sel]).catch(() => {}) }, 2.5);
-      if (own && insureHere && first.singleton && first.groupID !== 29) entries.push({ label: word("UI/Insurance/InsuranceWindow/Commands/Insure", "Insure"), run: () => { insuranceTarget.ask(first.itemID); dispatchEvent(new CustomEvent("evejs:open-insurance")); } }, 2.5);
+      if (own && insureHere && first.singleton && first.groupID !== 29) entries.push({ label: word("UI/Insurance/InsuranceWindow/Commands/Insure", "Insure"), run: () => { insuranceTarget.ask(first.itemID); dispatchEvent(new CustomEvent("companion:open-insurance")); } }, 2.5);
       if (own && first.singleton && first.groupID !== 29) entries.push({ label: word("UI/Inventory/ItemActions/ViewContents", "View Contents"), run: () => void flow.openAssetContainerContents(sel).catch(() => {}) }, 3);
       if (first.singleton) entries.push({ label: word("UI/Commands/OpenCargoHold", "Open Cargohold"), run: () => pickHangarShip(first.itemID) }, 3);
       // openFunctions.GetOpenShipBaysMenu: each hold the ship's type has (OfferOpen<hold>: OfferOpenCargoHold and the type's
@@ -1155,7 +1155,7 @@
           const [contractable, packages, marketable, trashable] = read;
           const sellable = owned.filter((r) => marketable.has(r.typeID) && (!r.singleton || packages.has(r.typeID)));
           if (sellable.length === owned.length) entries.push({ label: multi ? word("UI/Inventory/ItemActions/MultiSell", "Sell Items") : word("UI/Inventory/ItemActions/SellThisItem", "Sell This Item"), run: () => void flow.openAssetSale(sellable.map(sel)).catch(() => {}) }, 10, 1);
-          if (owned.every((r) => contractable.has(r.typeID))) entries.push({ label: word("UI/Inventory/ItemActions/CreateContract", "Create Contract"), run: () => { askContractItems(owned.map((r) => ({ itemID: r.itemID, stationID: r.locationID! }))); dispatchEvent(new CustomEvent("evejs:open-create-contract")); } }, 10, 3);
+          if (owned.every((r) => contractable.has(r.typeID))) entries.push({ label: word("UI/Inventory/ItemActions/CreateContract", "Create Contract"), run: () => { askContractItems(owned.map((r) => ({ itemID: r.itemID, stationID: r.locationID! }))); dispatchEvent(new CustomEvent("companion:open-create-contract")); } }, 10, 3);
           const repack = assembled.filter((r) => packages.has(r.typeID));
           if (repack.length && repack.length === owned.length) entries.push({ label: word("UI/Inventory/ItemActions/Repackage", "Repackage"), run: () => void act(() => flow.repackageAssets(repack.map(sel))) }, 17);
           // OfferStripFitting (itemCheckers 846): an assembled ship, not a capsule, docked, directly in the personal hangar here -
@@ -1187,7 +1187,7 @@
       // no group (menusvc's unparsed entries) - ShowInIndustryWindow, the industry window with it in its view
       if (!multi && pilotRow && (pilotRow.categoryID === 9 || pilotRow.categoryID === 34)) {
         const formula = pilotRow.categoryID === 9 && [1888, 1889, 1890, 4097].includes(pilotRow.groupID ?? 0);
-        entries.push({ label: formula ? word("UI/Industry/UseFormula", "Use Formula") : word("UI/Industry/UseBlueprint", "Use Blueprint"), run: () => { industryBlueprintTarget.ask(pilotRow.itemID); dispatchEvent(new CustomEvent("evejs:open-industry")); } }, 14, -1);
+        entries.push({ label: formula ? word("UI/Industry/UseFormula", "Use Formula") : word("UI/Industry/UseBlueprint", "Use Blueprint"), run: () => { industryBlueprintTarget.ask(pilotRow.itemID); dispatchEvent(new CustomEvent("companion:open-industry")); } }, 14, -1);
       }
     }
     // OfferReprocess for the hangars' items and the Ship hangar's ships not flown (read natively 14666: an unfitted hangar
@@ -1199,7 +1199,7 @@
         : $stationState.station?.stationID === here && $stationState.station?.serviceIDs?.includes(5) === true;
       const reprocessable = $inventoryState.hangar.rows.filter((r) => ids.includes(r.itemID) && r.reprocessable && r.quantity > 0 && r.itemID !== $inventoryState.activeShipID);
       if (reprocessHere && reprocessable.length && reprocessable.length === items.length)
-        entries.push({ label: word("UI/Inventory/ItemActions/Reprocess", "Reprocess"), run: () => dispatchEvent(new CustomEvent("evejs:reprocess", { detail: { itemIDs: reprocessable.map((r) => r.itemID) } })) }, 18, 1);
+        entries.push({ label: word("UI/Inventory/ItemActions/Reprocess", "Reprocess"), run: () => dispatchEvent(new CustomEvent("companion:reprocess", { detail: { itemIDs: reprocessable.map((r) => r.itemID) } })) }, 18, 1);
     }
     const sorted: (ContextEntry | null)[] = [];
     ranked.map((r, n) => [r, n] as const).sort((a, b) => a[0][0] - b[0][0] || a[0][2] - b[0][2] || a[1] - b[1]).forEach(([[rank, entry]], n, all) => {
@@ -1237,7 +1237,7 @@
   /** The scroll's hidden columns (filteredColumns, by default uix.GetInvItemDefaultHiddenHeaders: Category, Meta Level, Tech
    * Level), kept; its header's menu (allowFilterColumns, no smartSort): Hide <label> while more than one shows, a line, then
    * Show <label> for each hidden one. */
-  const HIDDEN_KEY = "evejs.ui.inventory.hiddenColumns";
+  const HIDDEN_KEY = "companion.ui.inventory.hiddenColumns";
   let hiddenCols = $state<number[]>((() => { try { const v = JSON.parse(globalThis.localStorage?.getItem(HIDDEN_KEY) ?? "null"); return Array.isArray(v) ? v.filter((n) => typeof n === "number") : [3, 7, 8]; } catch { return [3, 7, 8]; } })());
   function setHiddenCols(next: number[]): void {
     hiddenCols = next;
@@ -1246,7 +1246,7 @@
   /** The scroll's column widths (columnWidths): each header's ScaleHandle (8 wide at its right, the 1 px line at 3) dragged
    * to a width no narrower than MINCOLUMNWIDTH 24, kept; a double-click on it fits the column to its content again
    * (ResetColumnWidth). The inventory scroll has no smartSort, so no column reordering (ChangeColumnOrder). */
-  const WIDTHS_KEY = "evejs.ui.inventory.columnWidths";
+  const WIDTHS_KEY = "companion.ui.inventory.columnWidths";
   let colWidths = $state<Record<number, number>>((() => { try { const v = JSON.parse(globalThis.localStorage?.getItem(WIDTHS_KEY) ?? "null"); return v && typeof v === "object" ? v : {}; } catch { return {}; } })());
   function keepWidths(next: Record<number, number>): void {
     colWidths = next;
@@ -1535,7 +1535,7 @@
     <!-- InvFilters' header (a double-click expands or collapses it), FilterEntry rows under it while expanded -->
     <div class="fbox" class:open={filtersOpen} style:height={filtersOpen ? `${clampFilters(filtersHeight)}px` : undefined}>
     <div class="fdrag" class:live={filtersOpen} role="presentation" onpointerdown={startFiltersDrag}></div>
-    <div class="filters" role="presentation" ondblclick={toggleFiltersOpen}><span class="caret" class:open={filtersOpen} role="button" tabindex="-1" onclick={toggleFiltersOpen} onkeydown={() => {}}></span><span class="flabel">{word("UI/Inventory/Filters/MyFilters", "My filters")}</span><span class="fon" class:lit={activeFilters.length > 0} role="button" tabindex="-1" onclick={() => (checkedFilters = [])} onkeydown={() => {}}></span><span class="plus" role="button" tabindex="-1" onkeydown={() => {}} onclick={() => dispatchEvent(new CustomEvent("evejs:open-filter-window", { detail: { filter: null } }))} title={word("UI/Inventory/CreateFilter", "Create Filter")} style:background-image={`url("${clientTexture("res:/ui/texture/eveicon/system_icons/add_16px.png")}")`}></span></div>
+    <div class="filters" role="presentation" ondblclick={toggleFiltersOpen}><span class="caret" class:open={filtersOpen} role="button" tabindex="-1" onclick={toggleFiltersOpen} onkeydown={() => {}}></span><span class="flabel">{word("UI/Inventory/Filters/MyFilters", "My filters")}</span><span class="fon" class:lit={activeFilters.length > 0} role="button" tabindex="-1" onclick={() => (checkedFilters = [])} onkeydown={() => {}}></span><span class="plus" role="button" tabindex="-1" onkeydown={() => {}} onclick={() => dispatchEvent(new CustomEvent("companion:open-filter-window", { detail: { filter: null } }))} title={word("UI/Inventory/CreateFilter", "Create Filter")} style:background-image={`url("${clientTexture("res:/ui/texture/eveicon/system_icons/add_16px.png")}")`}></span></div>
     {#if filtersOpen}
       <div class="flist">
         {#each itemFilters as f (f[0])}

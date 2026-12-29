@@ -69,7 +69,7 @@ test("a squad round-trips through storage with its members, pins and collapses",
 });
 
 test("junk in storage reads back as an empty arrangement, never a throw", () => {
-  setHangarPrefsStorage(memoryStorage({ "evejs-web-hangar-prefs:v1": "{not json" }));
+  setHangarPrefsStorage(memoryStorage({ "companion-hangar-prefs:v1": "{not json" }));
   try {
     assert.deepEqual(loadHangarPrefs(), EMPTY_PREFS);
   } finally {
@@ -80,7 +80,7 @@ test("junk in storage reads back as an empty arrangement, never a throw", () => 
 test("a half-written arrangement keeps the parts that are valid", () => {
   setHangarPrefsStorage(
     memoryStorage({
-      "evejs-web-hangar-prefs:v1": JSON.stringify({
+      "companion-hangar-prefs:v1": JSON.stringify({
         squads: [MINING, { id: 7 }, null],
         members: { s1: [1, "two", 3] },
         pinnedSquads: ["s1", 9],
@@ -199,7 +199,7 @@ test("a field this build does not know survives a save, so a plugin switched off
   const store = memoryStorage();
   setHangarPrefsStorage(store);
   store.setItem(
-    "evejs-web-hangar-prefs:v1",
+    "companion-hangar-prefs:v1",
     JSON.stringify({
       squads: [MINING],
       members: { [MINING.id]: [PILOT_A] },
@@ -211,7 +211,7 @@ test("a field this build does not know survives a save, so a plugin switched off
   );
   const prefs = toggleSquadMember(loadHangarPrefs(), MINING.id, PILOT_B);
   saveHangarPrefs(prefs);
-  const raw = JSON.parse(store.getItem("evejs-web-hangar-prefs:v1")!);
+  const raw = JSON.parse(store.getItem("companion-hangar-prefs:v1")!);
   assert.deepEqual(raw.somePluginField, { [MINING.id]: { [String(PILOT_A)]: { keep: true } } });
   assert.deepEqual(raw.members[MINING.id], [PILOT_A, PILOT_B], "core's own fields are still written");
   setHangarPrefsStorage(null);
@@ -259,7 +259,7 @@ test("an arrangement saved by an older build, lacking newer keys, still loads", 
   const store = memoryStorage();
   setHangarPrefsStorage(store);
   store.setItem(
-    "evejs-web-hangar-prefs:v1",
+    "companion-hangar-prefs:v1",
     JSON.stringify({ squads: [MINING], members: { [MINING.id]: [PILOT_A] }, pinnedSquads: [MINING.id] }),
   );
   const back = loadHangarPrefs();

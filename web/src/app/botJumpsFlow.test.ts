@@ -77,7 +77,7 @@ test("an agent two jumps off through Jita is three by the autopilot's route, and
 });
 
 test("with the pilot's avoiding turned off the same agent is two jumps off, and the bot goes on to ask it", async (t) => {
-  const said = await findWithinTwoJumps(t, { [`evejs.autopilot.settings.${PILOT}`]: JSON.stringify({ pfAvoidSystems: false }) });
+  const said = await findWithinTwoJumps(t, { [`companion.autopilot.settings.${PILOT}`]: JSON.stringify({ pfAvoidSystems: false }) });
   // Near enough now: the bot got as far as asking whether the agent will have this pilot, which nothing here answers.
   assert.doesNotMatch(said, /No eligible/);
   assert.match(said, /agent access could not be confirmed/);

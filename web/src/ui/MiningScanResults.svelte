@@ -180,7 +180,7 @@
   // The scroll's id (mining_scan_scroll) makes its columns scalable (Scroll: scalable = sr.id and not fixed): each header's
   // ScaleHandle (8 wide at its right, the 1 px line at 3) dragged to a width no narrower than MINCOLUMNWIDTH 24, kept in
   // columnWidths for the scroll's id; a double-click on it fits the column to its content again (ResetColumnWidth)
-  const WIDTHS_KEY = "evejs.ui.columnWidths.mining_scan_scroll";
+  const WIDTHS_KEY = "companion.ui.columnWidths.mining_scan_scroll";
   let colWidths = $state<Record<number, number>>((() => { try { const v = JSON.parse(globalThis.localStorage?.getItem(WIDTHS_KEY) ?? "null"); return v && typeof v === "object" ? v : {}; } catch { return {}; } })());
   function keepWidths(next: Record<number, number>): void {
     colWidths = next;
@@ -228,7 +228,7 @@
                 onkeydown={(e) => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "c") { e.preventDefault(); e.stopPropagation(); const t = (e.currentTarget as HTMLElement).closest("table"); if (t) void copyEntries(t); } }}
                 onmouseenter={() => { void playUiEvent("ui_button_soft2_play"); flightView?.()?.hoverObject(row.itemID); }}
                 onmouseleave={() => flightView?.()?.hoverObject(null)}
-                oncontextmenu={(e) => { e.preventDefault(); clickRock(row.itemID, e); dispatchEvent(new CustomEvent("evejs:open-space-menu", { detail: { itemID: row.itemID, x: e.clientX, y: e.clientY } })); }}>
+                oncontextmenu={(e) => { e.preventDefault(); clickRock(row.itemID, e); dispatchEvent(new CustomEvent("companion:open-space-menu", { detail: { itemID: row.itemID, x: e.clientX, y: e.clientY } })); }}>
                 <td>
                   <span class="tgt-icon">{#if locked}<img src={clientTexture("res:/UI/Texture/classes/Bracket/activeTarget.png")} alt="" />{:else if acquiring}<span class="tgt-frame" style:border-image-source={`url(${clientTexture("res:/UI/Texture/classes/Bracket/targetFrame.png")})`}></span>{/if}</span>
                   {#if flightView}

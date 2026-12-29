@@ -186,7 +186,7 @@
   let selectedGroupID = $state<number | null>(null);
   let catalogueFilter = $state("");
   // SkillFilterCombo: its choice kept (settings.char.ui skillEditorCatalogueCombo), Show All where none was kept.
-  const CATALOGUE_COMBO_KEY = "evejs.skillEditorCatalogueCombo";
+  const CATALOGUE_COMBO_KEY = "companion.skillEditorCatalogueCombo";
   function keptCatalogueFilter(): CatalogueFilter {
     try {
       const kept = localStorage.getItem(CATALOGUE_COMBO_KEY);
@@ -350,7 +350,7 @@
 
   function draggedOf(event: DragEvent): { readonly typeID: number; readonly level: number | null } | null {
     if (dragging !== null) return dragging;
-    const raw = event.dataTransfer?.getData("application/x-evejs-skill-level");
+    const raw = event.dataTransfer?.getData("application/x-companion-skill-level");
     if (!raw) return null;
     try {
       const data = JSON.parse(raw) as { typeID?: unknown; level?: unknown };
@@ -374,7 +374,7 @@
   /** What the plan's skills take dropped: a level or a catalogue skill, an item or a fitted module, a saved fitting. */
   function dropTaken(event: DragEvent): boolean {
     const types = event.dataTransfer?.types ?? [];
-    return types.includes("application/x-evejs-skill-level") || types.includes(DRAG_MIME) || isFittingDrag(event);
+    return types.includes("application/x-companion-skill-level") || types.includes(DRAG_MIME) || isFittingDrag(event);
   }
 
   /** OnEntryDragEnter: the line above the level, its colour by whether a level dragged may move there (any other drag's: valid). */
@@ -398,7 +398,7 @@
   function contentsDragOver(event: DragEvent): void {
     if (!dropTaken(event)) return;
     event.preventDefault();
-    if (!event.dataTransfer?.types.includes("application/x-evejs-skill-level")) return;
+    if (!event.dataTransfer?.types.includes("application/x-companion-skill-level")) return;
     let valid = true;
     if (dragging !== null && dragging.level !== null && dragFacts !== null) {
       valid = moveIsValid(requirements, planLevelIndex(requirements, dragging.typeID, dragging.level), requirements.length, dragFacts);
@@ -670,7 +670,7 @@
 
   /** A skill level, or a skill, dragged (skillPlanUtil: SkillLevelDragData, or a type's). */
   function dragStart(event: DragEvent, typeID: number, level: number | null): void {
-    event.dataTransfer?.setData("application/x-evejs-skill-level", JSON.stringify({ typeID, level }));
+    event.dataTransfer?.setData("application/x-companion-skill-level", JSON.stringify({ typeID, level }));
     if (event.dataTransfer) event.dataTransfer.effectAllowed = "copyMove";
     dragging = { typeID, level };
     // A TypeDragData (a SkillLevelDragData is one too), for a drop onto the skill queue.
@@ -689,7 +689,7 @@
   async function dropMilestone(event: DragEvent, onMilestoneID: string | null): Promise<void> {
     event.preventDefault();
     event.stopPropagation();
-    const raw = event.dataTransfer?.getData("application/x-evejs-skill-level");
+    const raw = event.dataTransfer?.getData("application/x-companion-skill-level");
     // GetDragDataTypeIDAndLevel: an item's or a fitted module's type; a fitting has none (CantAddAsMilestone).
     const item = raw ? null : decodeDrag(event.dataTransfer?.getData(DRAG_MIME) ?? null);
     if (!raw && item === null) {

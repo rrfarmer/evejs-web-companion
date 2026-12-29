@@ -18,7 +18,7 @@ const defaults = {
 type WalletSettings = typeof defaults;
 type Setting = keyof WalletSettings;
 const walletSettings = new SvelteMap<number, Partial<WalletSettings>>();
-const storageKey = (characterID: number, name: Setting) => `evejs.play.${characterID}.${name}`;
+const storageKey = (characterID: number, name: Setting) => `companion.play.${characterID}.${name}`;
 
 export function walletSetting<K extends Setting>(characterID: number | null | undefined, name: K): WalletSettings[K] {
   const fallback = defaults[name];

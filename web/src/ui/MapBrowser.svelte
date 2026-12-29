@@ -66,8 +66,8 @@
   let abstract = $state(false);
   const mapMenu = new ContextMenu();
   onDestroy(() => mapMenu.close());
-  const alignmentPreference = $derived(`evejs.user.${$auth.accountID ?? "local"}.mapbrowseralign`);
-  const abstractPreference = $derived(`evejs.user.${$auth.accountID ?? "local"}.solarsystemmapabstract`);
+  const alignmentPreference = $derived(`companion.user.${$auth.accountID ?? "local"}.mapbrowseralign`);
+  const abstractPreference = $derived(`companion.user.${$auth.accountID ?? "local"}.solarsystemmapabstract`);
   const label = (key: string, fallback: string, name = "") =>
     plainText(formatTemplate($words.templates[key] ?? fallback, { name }, { nameOf: () => name }));
 

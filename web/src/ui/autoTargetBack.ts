@@ -5,7 +5,7 @@
 // being auto-targeted.
 import { writable } from "svelte/store";
 
-const KEY = "evejs.play.autoTargetBack";
+const KEY = "companion.play.autoTargetBack";
 export const AUTO_TARGET_BACK_MAX = 12;
 export const AUTO_TARGET_BACK_WORDS: readonly string[] = [
   "UI/SystemMenu/GeneralSettings/Inflight/Header", "UI/SystemMenu/GeneralSettings/Inflight/AutoTargetBack",

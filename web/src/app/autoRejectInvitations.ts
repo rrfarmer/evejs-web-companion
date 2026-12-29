@@ -8,7 +8,7 @@
 
 import { createSignal, readonlySignal, type ReadableSignal } from "../store/signals.ts";
 
-const KEPT = "evejs-web-user-ui:autoRejectInvitations";
+const KEPT = "companion-user-ui:autoRejectInvitations";
 
 function readKept(): boolean {
   try {

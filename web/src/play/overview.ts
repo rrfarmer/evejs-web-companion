@@ -84,7 +84,7 @@ function openColorPanel(anchor: HTMLElement, word: (label: string, own: string) 
   });
 }
 /** The pilot's tabs once changed (added, renamed, filtered, deleted): the whole list, kept per pilot in this browser. */
-const TABS_KEY = "evejs-play-overview-tabSettings";
+const TABS_KEY = "companion-play-overview-tabSettings";
 /** categories.CATEGORY_ICONS (eveicon star, warp_to, target, user_plus, mining at 16). */
 const CATEGORY_ICONS: Readonly<Record<number, string>> = {
   1: "res:/UI/Texture/eveicon/system_icons/star_16px.png", 2: "res:/UI/Texture/eveicon/control_icons/warp_to_16px.png",
@@ -141,7 +141,7 @@ interface AppearanceSettings { smallTags: boolean; smallFont: boolean; applyStru
   flag?: { flag: number; on: boolean }[]; background?: { flag: number; on: boolean }[];
   /** stateSvc's SETTING_STATE_COLORS / SETTING_STATE_BLINKS: "where:flag" to the colour / blink set */
   colors?: Record<string, number[]>; blinks?: Record<string, boolean> }
-const APPEARANCE_KEY = "evejs.ui.overview.appearance";
+const APPEARANCE_KEY = "companion.ui.overview.appearance";
 function readAppearance(): AppearanceSettings {
   const base: AppearanceSettings = { smallTags: false, smallFont: false, applyStructures: true, applyOther: false };
   try { return { ...base, ...(JSON.parse(localStorage.getItem(APPEARANCE_KEY) ?? "{}") as Partial<AppearanceSettings>) }; } catch { return base; }
@@ -151,23 +151,23 @@ function overviewPresets() {
   presetsRead ??= readFlightMetadata<OverviewPresets>("overviewPresets");
   return presetsRead;
 }
-const TAB_KEY = "evejs-play-overview-tab";
-const SORT_KEY = "evejs-play-overview-sort";
-const SORT_ENABLED_KEY = "evejs-play-overview-headerSortingEnabled";
+const TAB_KEY = "companion-play-overview-tab";
+const SORT_KEY = "companion-play-overview-sort";
+const SORT_ENABLED_KEY = "companion-play-overview-headerSortingEnabled";
 /** SETTING_RESTORE_DATA: the profile stored before Reset All ({data, name, timestamp}); SETTING_HISTORY_KEYS: the shared profiles loaded. */
-const RESTORE_KEY = "evejs-play-overviewProfile-restore";
+const RESTORE_KEY = "companion-play-overviewProfile-restore";
 /** settings.user.ui overviewProfileName: the name the pilot gave the overview (DraggableShareContainer's LabelEditable). */
-const PROFILE_NAME_KEY = "evejs-play-overviewProfileName";
-const HISTORY_KEY = "evejs-play-overviewProfile-history";
+const PROFILE_NAME_KEY = "companion-play-overviewProfileName";
+const HISTORY_KEY = "companion-play-overviewProfile-history";
 /** The first overview window, which a followed profile link loads into (LoadSharedOverviewProfile). */
 let profileTarget: Overview | null = null;
 if (typeof window !== "undefined") {
-  window.addEventListener("evejs:overview-profile", (e) => {
+  window.addEventListener("companion:overview-profile", (e) => {
     const d = (e as CustomEvent<{ text: string; name: string; key: OverviewPresetKey }>).detail;
     if (d && profileTarget) profileTarget.loadSharedProfile(d.text, d.name, d.key);
   });
 }
-const isOverviewSettingKey = (k: string) => k.startsWith("evejs.ui.overview.") || k.startsWith(TABS_KEY) || k.startsWith(SORT_KEY) || k.startsWith(TAB_KEY) || k.startsWith(SORT_ENABLED_KEY);
+const isOverviewSettingKey = (k: string) => k.startsWith("companion.ui.overview.") || k.startsWith(TABS_KEY) || k.startsWith(SORT_KEY) || k.startsWith(TAB_KEY) || k.startsWith(SORT_ENABLED_KEY);
 /** FmtDate: 2026.11.20 22:16 */
 const fmtDate = (ms: number) => { const d = new Date(ms), p = (n: number) => String(n).padStart(2, "0"); return `${d.getFullYear()}.${p(d.getMonth() + 1)}.${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`; };
 type SortColumn = "icon" | "distance" | "name" | "type" | "size" | "velocity" | "angular" | "radial" | "transversal" | "tag" | "corporation" | "alliance" | "faction" | "militia";
@@ -247,11 +247,11 @@ function readSort(key: string, fallback: OverviewSort = DEFAULT_SORT): OverviewS
  * overviewPresetSvc.AddGroupToOverview / RemoveGroupFromOverview: the pilot's changes to a preset's groups, kept per
  * preset in this browser (the client keeps its edited copy of the preset in its settings).
  */
-const CUSTOM_PRESETS_KEY = "evejs.ui.overview.customPresets";
+const CUSTOM_PRESETS_KEY = "companion.ui.overview.customPresets";
 const CUSTOM_PREFIX = "custom:";
 /** overviewPresetSvc.GetDefaultPreset (General: General, as read from the client). */
 const DEFAULT_PRESET = "DefaultPreset_639452";
-const groupOverrideKey = (presetID: string) => `evejs.ui.overview.preset.${presetID}`;
+const groupOverrideKey = (presetID: string) => `companion.ui.overview.preset.${presetID}`;
 /** The pilot's changes to a preset: groups added and removed, and its exception states where changed (whole lists). */
 interface PresetOverrides { add: number[]; remove: number[]; filtered?: number[]; alwaysShown?: number[] }
 function groupOverrides(presetID: string): PresetOverrides {
@@ -415,7 +415,7 @@ export class Overview {
     this.tabKey = TAB_KEY + pilotSuffix;
     this.sortKey = SORT_KEY + pilotSuffix;
     this.sortEnabledKey = SORT_ENABLED_KEY + pilotSuffix;
-    this.compactKey = "evejs.ui.overviewCompact" + (this.instanceID ? `:w${this.instanceID}` : "");
+    this.compactKey = "companion.ui.overviewCompact" + (this.instanceID ? `:w${this.instanceID}` : "");
     this.sort = readSort(this.sortKey, readSort(SORT_KEY));
     try { this.sortEnabled = localStorage.getItem(this.sortEnabledKey) !== "false"; } catch { /* enabled by default */ }
     this.setupHeaders();
@@ -505,7 +505,7 @@ export class Overview {
       const idx = at < 0 ? (up ? order.length - 1 : 0) : at + (up ? -1 : 1);
       if (idx < 0 || idx >= order.length) return;
       const id = order[idx]!;
-      dispatchEvent(new CustomEvent("evejs:select-space-item", { detail: { itemID: id } }));
+      dispatchEvent(new CustomEvent("companion:select-space-item", { detail: { itemID: id } }));
       requestAnimationFrame(() => this.tbody.querySelector<HTMLElement>(`tr[data-id="${id}"]`)?.scrollIntoView({ block: "nearest" }));
     });
     this.tbody.addEventListener("click", (e) => {
@@ -662,7 +662,7 @@ export class Overview {
   }
 
   /** SortHeadersSizes[(overviewScroll2, tabID)]: the tab's columns' widths as the pilot left them. */
-  private sizesKey(tab = this.tab): string { return `evejs-play-overview-sizes:${this.hooks.pilotID ?? 0}:${this.instanceID}:${tab}`; }
+  private sizesKey(tab = this.tab): string { return `companion-play-overview-sizes:${this.hooks.pilotID ?? 0}:${this.instanceID}:${tab}`; }
   private columnSizes(tab = this.tab): Partial<Record<ColumnID, number>> {
     try { const v = JSON.parse(localStorage.getItem(this.sizesKey(tab)) ?? "{}") as unknown; return v && typeof v === "object" ? v as Partial<Record<ColumnID, number>> : {}; } catch { return {}; }
   }
@@ -1641,7 +1641,7 @@ export class Overview {
    * header (extend_content_into_header), no add_16px (ReconstructTabs: not compact), entries GetEntryHeight(compact) 19.
    */
   private compact = false;
-  private compactKey = "evejs.ui.overviewCompact";
+  private compactKey = "companion.ui.overviewCompact";
   setCompact(on: boolean): void {
     this.compact = on;
     try { localStorage.setItem(this.compactKey, on ? "1" : "0"); } catch { /* lasts the page */ }

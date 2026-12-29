@@ -35,7 +35,7 @@
     corporation: $station.online?.corporationID,
     alliance: $station.online?.allianceID,
   });
-  const preferenceKey = $derived(`evejs.user.${$identity.accountID ?? 0}.savedFittingsCombo`);
+  const preferenceKey = $derived(`companion.user.${$identity.accountID ?? 0}.savedFittingsCombo`);
   let owner = $state<Owner>("personal");
   let query = $state("");
   let opened = $state<Record<string, boolean>>({});

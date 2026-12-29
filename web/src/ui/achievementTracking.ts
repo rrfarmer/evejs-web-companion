@@ -14,7 +14,7 @@ type LocalSettings = Pick<Storage, "getItem" | "setItem">;
 
 /** The activity repository's ordered tracked list and the info panel's expanded row are pilot UI settings. */
 export function createAchievementTracking(characterID: number | null, storage?: LocalSettings) {
-  const key = `evejs.play.${characterID}.trackedAchievements`;
+  const key = `companion.play.${characterID}.trackedAchievements`;
   let initial: Tracking = { ids: [], expanded: null };
   if (characterID) try {
     const raw = JSON.parse(storage?.getItem(key) ?? "null");

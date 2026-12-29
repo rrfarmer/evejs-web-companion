@@ -176,7 +176,7 @@ export function mountStarMapFilterControls(map: StarMap, session: Session, openL
   heatLegend.append(heatCaption, heatMin, heatBar, heatMax, heatSettingsButton);
   // mapFilterSettings: each filter's settings (settings.char.ui mapView_filter_<id>_<key>; here the page's storage per
   // character, by filter)
-  const FILTER_SETTINGS_KEY = "evejs.starMap.filterSettings";
+  const FILTER_SETTINGS_KEY = "companion.starMap.filterSettings";
   const filterSettingsKey = () => `${FILTER_SETTINGS_KEY}.${session.store.station.get().online?.characterID ?? 0}`;
   const readFilterSettings = (): Record<string, HeatmapUserSettings> => {
     try {
@@ -668,7 +668,7 @@ export function mountStarMapFilterControls(map: StarMap, session: Session, openL
   let unavailableFilter: string | null = null;
   // MapViewColorModeController's favorites: the map view setting CATEGORY_FAVORITE_COLOR_MODES (settings.char.ui,
   // here the page's storage per character), in the order added, at most 12
-  const FAVORITES_KEY = "evejs.starMap.favoriteColorModes";
+  const FAVORITES_KEY = "companion.starMap.favoriteColorModes";
   const favoritesKey = () => `${FAVORITES_KEY}.${session.store.station.get().online?.characterID ?? 0}`;
   const readFavorites = (): string[] => {
     try {

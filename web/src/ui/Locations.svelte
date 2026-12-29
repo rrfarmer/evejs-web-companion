@@ -234,7 +234,7 @@
 
   // The groups open (the list registry's open states, kept for the character): closed until opened.
   let open = $state<readonly string[]>([]);
-  const openKey = (id: number | null): string => `evejs.locations.open.${id ?? 0}`;
+  const openKey = (id: number | null): string => `companion.locations.open.${id ?? 0}`;
   $effect(() => {
     try {
       const kept: unknown = JSON.parse(globalThis.localStorage?.getItem(openKey(pilotID)) ?? "[]");
@@ -450,7 +450,7 @@
   }
 
   /** What a dragged row carries: the bookmarks' numbers. */
-  const BOOKMARK_DRAG = "application/x-evejs-bookmarks";
+  const BOOKMARK_DRAG = "application/x-companion-bookmarks";
   /** The folder or subfolder a drag is over, for its mark. */
   let dropOver = $state<string | null>(null);
 

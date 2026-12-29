@@ -102,7 +102,7 @@
       progress = await readProgress();
       if (progress.finishedTutorial) {
         try {
-          const key = `evejs.user.${store.session.get().accountID ?? "local"}.projectDiscoveryRetrainingOffered`;
+          const key = `companion.user.${store.session.get().accountID ?? "local"}.projectDiscoveryRetrainingOffered`;
           retrainingOffer = localStorage.getItem(key) !== "yes";
           if (retrainingOffer) localStorage.setItem(key, "yes");
         } catch {

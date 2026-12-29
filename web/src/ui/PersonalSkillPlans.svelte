@@ -239,7 +239,7 @@
   // The panels (skillPlansBrowserPanel's toggle buttons): Certified Plans, Personal Plans, and Corporation Plans for a
   // pilot in a player corporation; the choice kept (skillPlanUtil.GetPersistedPanelID, its default the certified one;
   // the certified one shown where the corporation's is kept and not had).
-  const PANEL_KEY = "evejs.skillPlansPanel";
+  const PANEL_KEY = "companion.skillPlansPanel";
   type Panel = "certified" | "personal" | "corporation";
   function storedPanel(): Panel {
     try {
@@ -262,7 +262,7 @@
 
   // The Certified Plans panel (certifiedPlansPanel.py).
   let certified = $state<Awaited<ReturnType<AppFlow["certifiedSkillPlans"]>> | undefined>(undefined);
-  const CAREER_KEY = "evejs.skillPlanCareerPathID";
+  const CAREER_KEY = "companion.skillPlanCareerPathID";
   let careerPathID = $state<number | null>(null);
   let factionID = $state<number | null>(null);
 
@@ -804,7 +804,7 @@
   let training = $state(false);
   let filter = $state("");
 
-  const HIDE_TRAINED_KEY = "evejs.SkillPlanContentsHideTrained";
+  const HIDE_TRAINED_KEY = "companion.SkillPlanContentsHideTrained";
   function hideTrainedSetting(): boolean {
     try {
       return localStorage.getItem(HIDE_TRAINED_KEY) !== "false";

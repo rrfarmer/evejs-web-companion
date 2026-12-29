@@ -73,8 +73,8 @@ test("settings are kept by character, under the client's names, and read back as
   assert.deepEqual(loadAutopilotSettings(kept, 140000002), {});
   const set: StoredAutopilotSettings = { pfRouteType: "unsafe", pfPenalty: 77, pfAvoidSystems: false, autopilot_avoidance2: [30000142] };
   saveAutopilotSettings(kept, 140000002, set);
-  assert.equal(autopilotSettingsKey(140000002), "evejs.autopilot.settings.140000002");
-  assert.deepEqual(JSON.parse(kept.kept.get("evejs.autopilot.settings.140000002")!), { pfRouteType: "unsafe", pfPenalty: 77, pfAvoidSystems: false, autopilot_avoidance2: [30000142] });
+  assert.equal(autopilotSettingsKey(140000002), "companion.autopilot.settings.140000002");
+  assert.deepEqual(JSON.parse(kept.kept.get("companion.autopilot.settings.140000002")!), { pfRouteType: "unsafe", pfPenalty: 77, pfAvoidSystems: false, autopilot_avoidance2: [30000142] });
   assert.deepEqual(loadAutopilotSettings(kept, 140000002), set);
   // Another character has its own.
   assert.deepEqual(loadAutopilotSettings(kept, 140000003), {});
@@ -110,6 +110,10 @@ test("the settings are worded with the client's own labels, and with this page's
     unsafe: "UI/Map/MapPallet/cbPreferRisky",
     penalty: "UI/Map/MapPallet/lblSecurityPenelity",
     avoidSystems: "UI/Map/MapPallet/cbAdvoidSystemsOnList",
+    includeJumpGates: "UI/Map/MapPallet/IncludeJumpGates",
+    pfAvoidPodKill: "UI/Map/MapPallet/cbAdvoidPodkill",
+    pfAvoidTriglavianTales: "UI/Map/MapPallet/cbAvoidTriglavianTales",
+    pfAvoidEdencomSystems: "UI/Map/MapPallet/cbAvoidEdencomSystems",
   });
   assert.deepEqual([...ROUTE_SETTING_WORD_LABELS].sort(), Object.values(ROUTE_SETTING_LABELS).sort());
   const client = (label: string): string | null => (label === "UI/Map/MapPallet/cbPreferSafer" ? "The careful way" : null);
@@ -118,6 +122,10 @@ test("the settings are worded with the client's own labels, and with this page's
   assert.equal(routeSettingWords("unsafe", client), "Prefer less secure");
   assert.equal(routeSettingWords("penalty", client), "Security penalty");
   assert.equal(routeSettingWords("avoidSystems", client), "Avoid the systems on the list");
+  assert.equal(routeSettingWords("includeJumpGates", client), "Take jump gates");
+  assert.equal(routeSettingWords("pfAvoidPodKill", client), "Avoid where pods were killed");
+  assert.equal(routeSettingWords("pfAvoidTriglavianTales", client), "Avoid the Triglavians' minor victories");
+  assert.equal(routeSettingWords("pfAvoidEdencomSystems", client), "Avoid EDENCOM's systems");
   // The slider's label: the words, then the value as a whole number.
   assert.equal(penaltyWords("Penalty", 50), "Penalty 50");
   assert.equal(penaltyWords("Penalty", 37.9), "Penalty 37");

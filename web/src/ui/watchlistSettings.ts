@@ -1,5 +1,5 @@
 export const WATCHLIST_AUTO_OPEN = "UI/Fleet/FleetWindow/AutoOpenWatchlist";
-const storageKey = (characterID: number) => `evejs:watchlist:auto-open:${characterID}`;
+const storageKey = (characterID: number) => `companion:watchlist:auto-open:${characterID}`;
 
 export function autoOpenWatchlist(characterID: number): boolean {
   try { return localStorage.getItem(storageKey(characterID)) !== "false"; }
@@ -25,7 +25,7 @@ interface WatchlistColorSettings {
 
 export function watchlistColorSettings(characterID: number): WatchlistColorSettings {
   try {
-    const saved = JSON.parse(localStorage.getItem(`evejs:watchlist:colors:${characterID}`) ?? "null");
+    const saved = JSON.parse(localStorage.getItem(`companion:watchlist:colors:${characterID}`) ?? "null");
     if (saved && typeof saved === "object") {
       const colors: Record<number, number> = {};
       for (const [key, index] of Object.entries(saved.colors ?? {})) {
@@ -41,7 +41,7 @@ export function watchlistColorSettings(characterID: number): WatchlistColorSetti
 }
 
 export function saveWatchlistColors(characterID: number, settings: WatchlistColorSettings): void {
-  try { localStorage.setItem(`evejs:watchlist:colors:${characterID}`, JSON.stringify(settings)); }
+  try { localStorage.setItem(`companion:watchlist:colors:${characterID}`, JSON.stringify(settings)); }
   catch { /* The browser has disabled storage. */ }
 }
 

@@ -3,7 +3,7 @@
 import { writable } from "svelte/store";
 
 export type MiningScanSort = "name" | "value" | "type";
-const key = (characterID: number | null) => `evejs.miningScanSortGroupsBy.${characterID ?? 0}`;
+const key = (characterID: number | null) => `companion.miningScanSortGroupsBy.${characterID ?? 0}`;
 
 export const miningScanSort = writable<MiningScanSort>("name");
 let keptFor: number | null | undefined;

@@ -746,7 +746,7 @@ test("a v5 store round-trips through storage", () => {
     hidden.hide("mining", PLANET, "planet");
     hidden.addCategory("mining", "gate");
 
-    assert.ok(store.has("evejs-web:overview-hidden:v5"), "the write went to the wrong key");
+    assert.ok(store.has("companion:overview-hidden:v5"), "the write went to the wrong key");
 
     // A fresh store must read back exactly what the first one wrote.
     const reloaded = createTabHiddenStore();
@@ -771,12 +771,12 @@ test("⚠ v3 and v4 group stores are NOT read — the hard cut, asserted", () =>
     },
   });
 
-  withStorage({ "evejs-web:overview-hidden:v4": legacy }, (store) => {
+  withStorage({ "companion:overview-hidden:v4": legacy }, (store) => {
     const reloaded = createTabHiddenStore();
     assert.deepEqual(reloaded.stateFor("mining"), EMPTY_STATE, "a v4 store leaked through");
   });
 
-  withStorage({ "evejs-web:overview-hidden:v3": legacy }, (store) => {
+  withStorage({ "companion:overview-hidden:v3": legacy }, (store) => {
     const reloaded = createTabHiddenStore();
     assert.deepEqual(reloaded.stateFor("mining"), EMPTY_STATE, "a v3 store leaked through");
   });
@@ -784,9 +784,9 @@ test("⚠ v3 and v4 group stores are NOT read — the hard cut, asserted", () =>
   // ⚠ AND THE DEAD KEYS ARE LEFT ALONE, not deleted. Nothing reads them and
   // nothing writes them, but they are the player's browser and this module does
   // not get to decide to destroy data it merely no longer understands.
-  withStorage({ "evejs-web:overview-hidden:v4": legacy }, (store) => {
+  withStorage({ "companion:overview-hidden:v4": legacy }, (store) => {
     createTabHiddenStore();
-    assert.ok(store.has("evejs-web:overview-hidden:v4"), "the v4 record was destroyed");
+    assert.ok(store.has("companion:overview-hidden:v4"), "the v4 record was destroyed");
   });
 });
 
@@ -806,7 +806,7 @@ test("a stored record naming an unknown category is dropped, not coerced", () =>
     },
   });
 
-  withStorage({ "evejs-web:overview-hidden:v5": hostile }, () => {
+  withStorage({ "companion:overview-hidden:v5": hostile }, () => {
     const reloaded = createTabHiddenStore();
     const state = reloaded.stateFor("mining");
     assert.equal(state.hidden.length, 1, "a forged category survived the sanitizer");

@@ -1,3 +1,5 @@
+import "./app/importPreferences.ts";
+
 // R2 entry: the first real page on the new stack (view-lib spike: Svelte 5).
 // login form -> character selection -> docked station panel, all state in the
 // framework-agnostic client-state store, all fetch/decode logic in

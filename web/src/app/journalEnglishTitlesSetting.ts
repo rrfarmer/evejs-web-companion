@@ -6,7 +6,7 @@ interface StorageLike {
 }
 
 function makeSetting(accountID: number, storage: StorageLike | null) {
-  const key = `evejs.user.${accountID}.AgentMissionsInEnglish`;
+  const key = `companion.user.${accountID}.AgentMissionsInEnglish`;
   let initial = false;
   try { initial = storage?.getItem(key) === "1"; } catch { /* Use the default. */ }
   const value = createSignal(initial);

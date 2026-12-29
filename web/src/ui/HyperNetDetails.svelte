@@ -172,7 +172,7 @@
   async function choosePurchase(target: PurchaseTarget) {
     if (!details || !active || buying !== null || !pilot) return;
     if (target === "multiple" ? quantity < 1 || quantity > maximum : details.ticketOwners.has(target)) return;
-    const learnedKey = `evejs-hypernet-confirm:${pilot}`;
+    const learnedKey = `companion-hypernet-confirm:${pilot}`;
     if (armed !== target) {
       clearConfirmation();
       purchaseError = null;

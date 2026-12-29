@@ -11,7 +11,7 @@ import { filetimeOf } from "../bridge/journalWords.ts";
 import type { JournalMission } from "../store/types.ts";
 
 const PROVIDER_ID = "freelance_projects";
-const key = (characterID: number, provider = PROVIDER_ID) => `evejs.play.${characterID}.tracked_opportunities_${provider}`;
+const key = (characterID: number, provider = PROVIDER_ID) => `companion.play.${characterID}.tracked_opportunities_${provider}`;
 const changes = createSignal(0);
 /** Bumped at each change of any character's tracked jobs. */
 export const trackedJobsChanged: ReadableSignal<number> = readonlySignal(changes);
@@ -87,7 +87,7 @@ export function toggleTrackedFreelanceJob(characterID: number | null, jobID: str
   else trackFreelanceJob(characterID, jobID);
 }
 
-const militiaKey = (characterID: number) => `evejs.play.${characterID}.tracked_opportunities_factional_warfare_enlistment`;
+const militiaKey = (characterID: number) => `companion.play.${characterID}.tracked_opportunities_factional_warfare_enlistment`;
 
 export function readTrackedMilitiaJob(characterID: number | null): { readonly factionID: MilitiaFactionID; readonly since: number } | null {
   if (!characterID) return null;
@@ -117,7 +117,7 @@ export function untrackMilitiaJob(characterID: number | null, factionID?: Militi
   changes.set(changes.get() + 1);
 }
 
-const dungeonKey = (characterID: number, kind: TrackedDungeonKind) => `evejs.play.${characterID}.tracked_opportunities_${kind}`;
+const dungeonKey = (characterID: number, kind: TrackedDungeonKind) => `companion.play.${characterID}.tracked_opportunities_${kind}`;
 function readDungeonJobs(characterID: number, kind: TrackedDungeonKind): Record<string, number> {
   try {
     const value = JSON.parse(localStorage.getItem(dungeonKey(characterID, kind)) ?? "{}");

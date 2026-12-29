@@ -13,8 +13,8 @@ export interface DroneGroup {
   readonly droneGroupID: string;
 }
 
-const KEY = "evejs.ui.droneGroups";
-const favoriteKey = (shipTypeID: number | null) => `evejs.ui.drones_favoriteGroupID_${shipTypeID ?? "None"}`;
+const KEY = "companion.ui.droneGroups";
+const favoriteKey = (shipTypeID: number | null) => `companion.ui.drones_favoriteGroupID_${shipTypeID ?? "None"}`;
 
 function read(): Record<string, DroneGroup> {
   try {
@@ -24,7 +24,7 @@ function read(): Record<string, DroneGroup> {
 }
 function readFavorites(): Record<string, string> {
   const out: Record<string, string> = {};
-  try { for (const k of Object.keys(localStorage)) if (k.startsWith("evejs.ui.drones_favoriteGroupID_")) out[k] = localStorage.getItem(k)!; } catch { /* none */ }
+  try { for (const k of Object.keys(localStorage)) if (k.startsWith("companion.ui.drones_favoriteGroupID_")) out[k] = localStorage.getItem(k)!; } catch { /* none */ }
   return out;
 }
 
@@ -129,10 +129,10 @@ export function watchLaunches(flow: { onItemLaunch(listener: (ids: ReadonlyMap<n
 }
 
 /** The drones window's drag payload (DronesDragData), for a drop outside the window: the 3D view's. */
-export const DRONE_DRAG_TYPE = "application/x-evejs-drones";
+export const DRONE_DRAG_TYPE = "application/x-companion-drones";
 /** The active ship's inventory items dragged out of its window (xtriui.InvItem drag data): each item and its type. */
-export const INV_ITEMS_DRAG_TYPE = "application/x-evejs-inv-items";
+export const INV_ITEMS_DRAG_TYPE = "application/x-companion-inv-items";
 export type InvItemsDragPayload = readonly { itemID: number; typeID: number }[];
 /** Where an inventory drag's items lie (an InventoryPlace as JSON), for a drop that moves them (the HUD's cargo button). */
-export const INV_FROM_DRAG_TYPE = "application/x-evejs-inv-from";
+export const INV_FROM_DRAG_TYPE = "application/x-companion-inv-from";
 export interface DroneDragPayload { readonly section: "bay" | "space"; readonly ids: readonly number[] }

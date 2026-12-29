@@ -8,7 +8,7 @@ const EXPIRE_MS = 1000 * (3600 * 2 + 60 * 5);
 let characterID: number | null = null;
 let viewed = new Map<number, number>();
 
-const keyOf = (id: number) => `evejs.viewedWrecks.${id}`;
+const keyOf = (id: number) => `companion.viewedWrecks.${id}`;
 
 /** LoadViewedWrecks for the pilot at the helm: those still within their 2 h 5 min, the rest let go. */
 export function viewedWrecksFor(id: number | null): void {

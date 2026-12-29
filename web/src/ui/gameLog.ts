@@ -36,7 +36,7 @@ export const LOG_TYPE_COLOURS: Readonly<Record<string, string>> = {
 /** log_message_count_setting's options. */
 export const LOG_COUNTS: readonly number[] = [100, 1000];
 
-const key = (name: string) => `evejs.play.${name}`;
+const key = (name: string) => `companion.play.${name}`;
 const readBool = (name: string): boolean => { try { const v = localStorage.getItem(key(name)); return v === null ? true : v === "1"; } catch { return true; } };
 
 export const logFilters = writable<Readonly<Record<string, boolean>>>(Object.fromEntries(LOG_FILTERS.map((f) => [f.type, readBool(f.key)])));

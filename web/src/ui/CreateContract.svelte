@@ -118,7 +118,7 @@
   let name = $state("");
   // settings.char.ui contracts_searchNameBy (MatchBy.partial_terms by default).
   // svelte-ignore state_referenced_locally
-  const searchByKey = `evejs.char.${$station.online?.characterID ?? 0}.contracts_searchNameBy`;
+  const searchByKey = `companion.char.${$station.online?.characterID ?? 0}.contracts_searchNameBy`;
   let searchBy = $state(Number(localStorage.getItem(searchByKey) ?? 0) || 0);
   let assignee = $state.raw<{ id: number; name: string } | null>(null);
   let choices = $state.raw<readonly { id: number; name: string }[] | null>(null);
@@ -239,7 +239,7 @@
    * 1728) keys a checked row (sortDirection, value) and the others (not sortDirection, value), so the checked rows
    * come first either way.
    */
-  const ITEM_SORT_KEY = `evejs.user.${store.session.get().accountID ?? 0}.scrollsortby.itemsScroll`;
+  const ITEM_SORT_KEY = `companion.user.${store.session.get().accountID ?? 0}.scrollsortby.itemsScroll`;
   const ITEM_COLUMNS = [WORD.type, WORD.qty, WORD.volume, WORD.details] as const;
   const ITEM_HEADERS: readonly (readonly [string, string])[] = [[WORD.type, "Type"], [WORD.qty, "Qty"], [WORD.volume, "Volume"], [WORD.details, "Details"]];
   let itemSort = $state<{ by: string; reversed: boolean } | null>((() => {
@@ -388,7 +388,7 @@
    */
   const EXPIRE_TIMES = [1440, 3 * 1440, 7 * 1440, 14 * 1440, 28 * 1440];
   // svelte-ignore state_referenced_locally
-  const settingPrefix = `evejs.char.${$station.online?.characterID ?? 0}.contracts_`;
+  const settingPrefix = `companion.char.${$station.online?.characterID ?? 0}.contracts_`;
   let reward = $state("0");
   let price = $state("0");
   let collateral = $state("0");

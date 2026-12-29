@@ -115,7 +115,7 @@
     (await flow.searchDestinations(text, "system")).map(({ id, name }) => ({ id, name }));
   const filtersChanged = $derived(Object.keys(defaultFilters).some(key =>
     filters[key as keyof Filters] !== defaultFilters[key as keyof Filters]));
-  const filterStorage = (owner: number) => `evejs.hypernet.history-filters.${owner}`;
+  const filterStorage = (owner: number) => `companion.hypernet.history-filters.${owner}`;
   function restoreFilters(stored: unknown): Filters {
     const restored = { ...defaultFilters };
     if (!stored || typeof stored !== "object" || Array.isArray(stored)) return restored;
@@ -178,7 +178,7 @@
   // Native History snapshots the sort when the filter controller opens or its criteria change.
   let presetSnapshot = $state.raw<Preset>({ filters: defaultFilters, sorting: defaultSorting });
   const presetIsDefault = $derived(samePreset(presetSnapshot, { filters: defaultFilters, sorting: defaultSorting }));
-  const sortStorage = (owner: number) => `evejs.hypernet.history-sort.${owner}`;
+  const sortStorage = (owner: number) => `companion.hypernet.history-sort.${owner}`;
   function isSortKey(value: unknown): value is SortKey {
     return sortKeys.some(key => key === value);
   }

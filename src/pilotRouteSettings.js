@@ -30,7 +30,7 @@ const MAX_SETTINGS_BYTES = 64 * 1024;
  * pilotRouteSettings.test.js pins the two together.
  */
 function routeSettingsKey(characterID) {
-  return `evejs.autopilot.settings.${characterID}`;
+  return `companion.autopilot.settings.${characterID}`;
 }
 
 function fail(code, message) {

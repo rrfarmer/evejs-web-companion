@@ -116,7 +116,7 @@
   const stationState = store.station;
   // svelte-ignore state_referenced_locally
   const inventory = store.inventory;
-  const presetsKey = $derived(`evejs.char.${$stationState.online?.characterID ?? 0}.lpStorePresets`);
+  const presetsKey = $derived(`companion.char.${$stationState.online?.characterID ?? 0}.lpStorePresets`);
   let presets = $state<readonly { readonly label: string; readonly filters: LpFilters }[]>([]);
   let presetLabel = $state<string | null>(null);
   $effect(() => {

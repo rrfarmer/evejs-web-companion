@@ -6,7 +6,7 @@
 
 import { createSignal, type ReadableSignal } from "../store/signals.ts";
 
-const KEPT = "evejs-web-user-ui:expandwaypoints";
+const KEPT = "companion-user-ui:expandwaypoints";
 
 function readKept(): boolean {
   try {

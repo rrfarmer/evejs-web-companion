@@ -191,8 +191,8 @@
     e.dataTransfer.setData(ITEM_FILTER_DRAG_TYPE, JSON.stringify({ text: name, filter: f }));
     e.dataTransfer.effectAllowed = "copy";
   }
-  function applyTemp(): void { dispatchEvent(new CustomEvent("evejs:inventory-temp-filter", { detail: { filter: currentFilter() } })); }
-  onDestroy(() => { dispatchEvent(new CustomEvent("evejs:inventory-temp-filter", { detail: { filter: null } })); });
+  function applyTemp(): void { dispatchEvent(new CustomEvent("companion:inventory-temp-filter", { detail: { filter: currentFilter() } })); }
+  onDestroy(() => { dispatchEvent(new CustomEvent("companion:inventory-temp-filter", { detail: { filter: null } })); });
 
   let busy = $state(false);
   async function save(): Promise<void> {
@@ -211,7 +211,7 @@
       await flow.saveCharacterSetting(INVENTORY_FILTERS_SETTING, writeInventoryFilters([...kept, [name, f[1], f[2]]]));
       original = name;
       filterName = name;
-      dispatchEvent(new CustomEvent("evejs:inventory-filters-changed"));
+      dispatchEvent(new CustomEvent("companion:inventory-filters-changed"));
       flow.sayDialog("FilterSaved", null, "The filter has been saved.");
     } catch { /* the save failed; the window stays as it was */ }
     finally { busy = false; }

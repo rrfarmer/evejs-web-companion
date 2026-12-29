@@ -25,9 +25,9 @@ const HangarPilotRow = (await import("./HangarPilotRow.svelte")).default;
 const HangarSquadAssign = (await import("./HangarSquadAssign.svelte")).default;
 const HangarSquadPicker = (await import("./HangarSquadPicker.svelte")).default;
 
-const ROSTER_KEY = "evejs-web-known-characters:v1";
+const ROSTER_KEY = "companion-known-characters:v1";
 
-const PREFS_KEY = "evejs-web-hangar-prefs:v1";
+const PREFS_KEY = "companion-hangar-prefs:v1";
 
 function storage(seed: Record<string, string> = {}) {
   const data: Record<string, string> = { ...seed };

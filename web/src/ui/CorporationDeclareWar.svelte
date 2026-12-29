@@ -58,7 +58,7 @@
   function back(): void { const i = steps.indexOf(page); page = steps[Math.max(i - 1, 0)]!; }
   // the opponent search
   let text = $state(initialOpponent?.name ?? ""), exact = $state(initialOpponent !== undefined || (() => {
-    try { return localStorage.getItem("evejs.play.declareWar_SearchExactChk") === "true"; } catch { return false; }
+    try { return localStorage.getItem("companion.play.declareWar_SearchExactChk") === "true"; } catch { return false; }
   })());
   let found = $state<WarableSearch | null>(null), hint = $state(""), busy = $state(false);
   async function search(): Promise<void> {
@@ -134,7 +134,7 @@
         <div class="dw-search">
           <input bind:value={text} maxlength="100" onkeydown={(e) => { if (e.key === "Enter") void search(); }} />
           <button type="button" disabled={busy} onclick={() => void search()}>{fill("UI/Corporations/CorporationWindow/Standings/Search", "Search")}</button>
-          <label><input type="checkbox" checked={exact} onchange={() => { exact = !exact; try { localStorage.setItem("evejs.play.declareWar_SearchExactChk", String(exact)); } catch { /* not kept */ } }} />{fill("UI/Corporations/CorporationWindow/Standings/SearchExact", "Exact")}</label>
+          <label><input type="checkbox" checked={exact} onchange={() => { exact = !exact; try { localStorage.setItem("companion.play.declareWar_SearchExactChk", String(exact)); } catch { /* not kept */ } }} />{fill("UI/Corporations/CorporationWindow/Standings/SearchExact", "Exact")}</label>
         </div>
         <div class="dw-list" role="listbox">
           {#if hint}<p class="dw-hint">{hint}</p>{:else if !found}<p class="dw-hint">{fill(W + "SearchForEntityToWarDeclare", "Search for a corporation or alliance to declare war on")}</p>{/if}

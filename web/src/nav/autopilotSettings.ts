@@ -211,7 +211,7 @@ export function penaltyWords(words: string, penalty: number): string {
 
 /** Where a character's settings are kept in this browser. */
 export function autopilotSettingsKey(characterID: number): string {
-  return `evejs.autopilot.settings.${characterID}`;
+  return `companion.autopilot.settings.${characterID}`;
 }
 
 /** The storage this needs of a browser's. */

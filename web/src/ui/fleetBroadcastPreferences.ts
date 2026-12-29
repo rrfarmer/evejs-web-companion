@@ -19,7 +19,7 @@ export interface FleetBroadcastPreferences {
   readonly colors: Partial<Record<BroadcastFilterRow, number | BroadcastColor>>;
 }
 const byAccount = new Map<number | null, WritableSignal<FleetBroadcastPreferences>>();
-const key = (account: number | null) => `evejs.user.${account ?? "local"}.fleetBroadcastFilters`;
+const key = (account: number | null) => `companion.user.${account ?? "local"}.fleetBroadcastFilters`;
 
 export function fleetBroadcastPreferences(account: number | null): WritableSignal<FleetBroadcastPreferences> {
   const cached = byAccount.get(account);
@@ -89,11 +89,11 @@ export function broadcastPreferencesOf(rows: readonly BroadcastSettingRow[]): Fl
 }
 
 export function broadcastShareName(character: number): string {
-  try { return localStorage.getItem(`evejs.character.${character}.sharedBroadcastDragCont_name`) ?? ""; }
+  try { return localStorage.getItem(`companion.character.${character}.sharedBroadcastDragCont_name`) ?? ""; }
   catch { return ""; }
 }
 
 export function saveBroadcastShareName(character: number, label: string): void {
-  try { localStorage.setItem(`evejs.character.${character}.sharedBroadcastDragCont_name`, label.trim().slice(0, 60)); }
+  try { localStorage.setItem(`companion.character.${character}.sharedBroadcastDragCont_name`, label.trim().slice(0, 60)); }
   catch { /* The name is available in the current window. */ }
 }

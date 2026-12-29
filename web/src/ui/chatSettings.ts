@@ -35,7 +35,7 @@ const changedSignal = createSignal(0);
 /** Counts the changes, so that a view is read again after each. */
 export const chatSettingsChanged: ReadableSignal<number> = readonlySignal(changedSignal);
 
-const storageKey = (account: number, key: string) => `evejs.user.${account}.${key}`;
+const storageKey = (account: number, key: string) => `companion.user.${account}.${key}`;
 function read<T>(account: number, key: string): T | undefined {
   try {
     const kept = globalThis.localStorage?.getItem(storageKey(account, key));

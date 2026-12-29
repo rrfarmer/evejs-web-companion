@@ -68,11 +68,11 @@
     void flow.paintToolData().then((d) => { data = d; }, () => { data = null; });
   });
   let page = $state<0 | 1 | 2 | 3>(0);
-  let selectedType = $state<number>(setting("evejs.paintTool_selectedStructure", 35832));
-  function selectType(typeID: number): void { selectedType = typeID; keep("evejs.paintTool_selectedStructure", typeID); }
+  let selectedType = $state<number>(setting("companion.paintTool_selectedStructure", 35832));
+  function selectType(typeID: number): void { selectedType = typeID; keep("companion.paintTool_selectedStructure", typeID); }
   // SELECTED_PAINTWORK: cleared as DesignCreationPage is made (here when it is first shown).
   let paintwork = $state<Record<Slot, number | null>>({ primary: null, secondary: null, detailing: null });
-  let targetSlot = $state<Slot>("primary"), showNames = $state<boolean>(setting("evejs.paintLibraryPanel_showNames", true));
+  let targetSlot = $state<Slot>("primary"), showNames = $state<boolean>(setting("companion.paintLibraryPanel_showNames", true));
   const icon = (paintID: number) => clientTexture(`res:/UI/Texture/classes/paintTool/paintIcons/${paintID}.png`);
   const structureIcon = (graphicID: number | null, glow = false) => clientTexture(`res:/UI/Texture/classes/paintTool/structureIcons/${glow ? "glows/" : ""}${graphicID}_512_tr.png`);
   const paintName = (id: number) => { const p = data?.paints.find((x) => x.id === id); return p?.nameID ? word(`#${p.nameID}`) : String(id); };
@@ -173,7 +173,7 @@
       <div class="pt-right">
         <div class="pt-libhead">
           <b>{word(P + "PaintLibrary/PaintSelection", { slotName: slotWord(targetSlot) })}</b>
-          <label><input type="checkbox" checked={showNames} onchange={(e) => { showNames = e.currentTarget.checked; keep("evejs.paintLibraryPanel_showNames", showNames); }} /> {word(P + "PaintLibrary/ShowNames")}</label>
+          <label><input type="checkbox" checked={showNames} onchange={(e) => { showNames = e.currentTarget.checked; keep("companion.paintLibraryPanel_showNames", showNames); }} /> {word(P + "PaintLibrary/ShowNames")}</label>
           <div class="pt-finishes"><span>{word(P + "PaintLibrary/Finishes/Matte")}</span><span>{word(P + "PaintLibrary/Finishes/Coated")}</span><span>{word(P + "PaintLibrary/Finishes/Satin")}</span></div>
         </div>
         <div class="pt-library">

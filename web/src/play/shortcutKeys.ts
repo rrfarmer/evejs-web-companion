@@ -58,7 +58,7 @@ export function parseShortcut(keys: string): ParsedShortcut | null {
 
 // settings.user.cmd.customCmds: the pilot's own shortcuts (CommandMap.RemapCommand), each command's keys as the client
 // writes them, "" where cleared; a command not in it has its default.
-const CUSTOM_KEY = "evejs-play-customCmds";
+const CUSTOM_KEY = "companion-play-customCmds";
 let custom: Record<string, string> = (() => {
   try { const v = JSON.parse(localStorage.getItem(CUSTOM_KEY) ?? "{}") as unknown; return v && typeof v === "object" ? v as Record<string, string> : {}; } catch { return {}; }
 })();

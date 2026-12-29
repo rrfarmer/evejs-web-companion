@@ -756,7 +756,7 @@
   const sellOrderColumns: readonly OrderColumn[] = ["type", "quantity", "price", "station", "region", "expires"];
   const buyOrderColumns: readonly OrderColumn[] = ["type", "quantity", "price", "station", "region", "range", "minimum", "expires"];
   const corporateOrderColumns = $derived(corporationOrderPage ? ["issuer", "division"] as const : []);
-  const orderLayoutKey = "evejs.ui.marketOrders.layout";
+  const orderLayoutKey = "companion.ui.marketOrders.layout";
   const orderHeaderWords = {
     primary: "/Carbon/UI/Commands/CmdMakePrimary",
     hide: "/Carbon/UI/Common/Hide",

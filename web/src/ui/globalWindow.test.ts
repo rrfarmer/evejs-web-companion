@@ -242,13 +242,13 @@ test("a window saved under the old single-window key is carried over, once", () 
   // so it can never drift back into use.
   installStorage();
   localStorage.setItem(
-    "evejs-web-global-window:v1",
+    "companion-global-window:v1",
     JSON.stringify({ id: "botManager", x: 240, y: 160, w: 700, h: 520, z: 1, minimized: false }),
   );
   const loaded = loadGlobalWindows();
   assert.deepEqual(loaded.map((w) => w.id), ["botManager"]);
   assert.equal(at(loaded, 0).x, 240);
-  assert.equal(localStorage.getItem("evejs-web-global-window:v1"), null);
+  assert.equal(localStorage.getItem("companion-global-window:v1"), null);
 });
 
 test("a stored id that is no longer global is dropped rather than drawn", () => {
@@ -256,7 +256,7 @@ test("a stored id that is no longer global is dropped rather than drawn", () => 
   // not open a window on a layer that no longer claims that panel.
   installStorage();
   localStorage.setItem(
-    "evejs-web-global-windows:v2",
+    "companion-global-windows:v2",
     JSON.stringify([{ id: "market", x: 10, y: 10, w: 400, h: 300, z: 1, minimized: false }]),
   );
   assert.deepEqual(loadGlobalWindows(), []);
@@ -268,7 +268,7 @@ test("retired windows are ignored when restoring other global windows", () => {
   // the core one open restores the rest, and the plugin's opens from its menu.
   installStorage();
   localStorage.setItem(
-    "evejs-web-global-windows:v2",
+    "companion-global-windows:v2",
     JSON.stringify([win("miningOperations"), win("botManager"), win("industryManager"), win("pluginManager")]),
   );
   assert.deepEqual(loadGlobalWindows().map(w => w.id), ["botManager", "pluginManager"]);
@@ -279,7 +279,7 @@ test("one window per tab, enforced on the way IN as well as by the reducers", ()
   // from then on, permanently, because the bad list is written straight back.
   installStorage();
   localStorage.setItem(
-    "evejs-web-global-windows:v2",
+    "companion-global-windows:v2",
     JSON.stringify([
       { id: "pluginManager", x: 10, y: 10, w: 400, h: 300, z: 1, minimized: false },
       { id: "pluginManager", x: 90, y: 90, w: 400, h: 300, z: 2, minimized: false },
@@ -292,10 +292,10 @@ test("one window per tab, enforced on the way IN as well as by the reducers", ()
 
 test("a corrupt record reads as 'no windows', never as a throw", () => {
   installStorage();
-  localStorage.setItem("evejs-web-global-windows:v2", "{not json");
+  localStorage.setItem("companion-global-windows:v2", "{not json");
   assert.deepEqual(loadGlobalWindows(), []);
   localStorage.setItem(
-    "evejs-web-global-windows:v2",
+    "companion-global-windows:v2",
     JSON.stringify([{ id: "botManager", x: "left", y: 10, w: 400, h: 300 }]),
   );
   assert.deepEqual(loadGlobalWindows(), []);

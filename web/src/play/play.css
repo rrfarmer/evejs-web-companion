@@ -1271,8 +1271,8 @@ body:not(.no-target-crosshair) .bracket.locked .t-line, body:not(.no-target-cros
 .space .combat-msg[data-text-align="right"] .combat-msg-fake { text-align: right; }
 
 /* CmdHideUI (Ctrl-F9): the UI layers hidden, the scene left (uiSvc.HideUi) */
-body.evejs-ui-hidden .fly-space ~ *:not(.fly-fade):not(.fly-map) { visibility: hidden; }
-body.evejs-ui-hidden .fly-space .space > *:not(canvas):not(.jump-flash) { visibility: hidden; }
+body.companion-ui-hidden .fly-space ~ *:not(.fly-fade):not(.fly-map) { visibility: hidden; }
+body.companion-ui-hidden .fly-space .space > *:not(canvas):not(.jump-flash) { visibility: hidden; }
 
 /* sensorSuite's overlay: SensorSuiteBracket (16 px; inner 20 px white 0.5; outer 22 px in the site's colour; label at 32 px) */
 .sensor-overlay { position: absolute; inset: 0; pointer-events: none; }

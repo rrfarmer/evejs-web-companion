@@ -40,8 +40,8 @@
   let filterText = $state(""), menu = $state<"filter" | "sort" | null>(null), career = $state<number | null>(null);
   let checks = $state<Record<string, boolean>>({});
   let careerNames = $state<Record<number, number>>({});
-  let sortBy = $state((() => { try { return localStorage.getItem("evejs.play.ActiveFreelanceProjectsSortBy") ?? "name"; } catch { return "name"; } })());
-  function setSort(v: string): void { sortBy = v; menu = null; try { localStorage.setItem("evejs.play.ActiveFreelanceProjectsSortBy", v); } catch { /* the window keeps it */ } }
+  let sortBy = $state((() => { try { return localStorage.getItem("companion.play.ActiveFreelanceProjectsSortBy") ?? "name"; } catch { return "name"; } })());
+  function setSort(v: string): void { sortBy = v; menu = null; try { localStorage.setItem("companion.play.ActiveFreelanceProjectsSortBy", v); } catch { /* the window keeps it */ } }
   async function load(): Promise<void> { loading = true; try { jobs = await flow.corporationFreelanceJobs(corporationID); } finally { loading = false; } }
   let section = $state<HTMLElement | null>(null);
   onMount(() => {

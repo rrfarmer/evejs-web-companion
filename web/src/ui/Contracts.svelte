@@ -168,12 +168,12 @@
   // contractsWnd.SelectTab (106 to 115): the first opening in a session shows the start page (hasContractWindowBeenOpened);
   // later ones the tab last chosen (tabGroup.AutoSelect over 'contractsTabs').
   // svelte-ignore state_referenced_locally
-  const CONTRACT_TABS_KEY = `evejs.user.${store.session.get().accountID ?? 0}.contractsTabs`;
+  const CONTRACT_TABS_KEY = `companion.user.${store.session.get().accountID ?? 0}.contractsTabs`;
   function firstContractsTab(): "board" | "mine" | "search" | null {
     if (getContext("retailChrome") !== true || detailsOnly) return null;
     try {
-      if (sessionStorage.getItem("evejs.contracts.hasContractWindowBeenOpened") !== "1") {
-        sessionStorage.setItem("evejs.contracts.hasContractWindowBeenOpened", "1");
+      if (sessionStorage.getItem("companion.contracts.hasContractWindowBeenOpened") !== "1") {
+        sessionStorage.setItem("companion.contracts.hasContractWindowBeenOpened", "1");
         return "board";
       }
       const kept = localStorage.getItem(CONTRACT_TABS_KEY);
@@ -239,7 +239,7 @@
    */
   // MyContractsPanel._OnClose (contractPanels.py 183 to 190) keeps the filters in settings.user.ui - mycontracts_filter_type,
   // _tofrom and _status - and ConstructFilters selects them again (an unset one the combo's first option).
-  const MY_FILTER_KEY = (name: string) => `evejs.user.${store.session.get().accountID ?? 0}.mycontracts_filter_${name}`;
+  const MY_FILTER_KEY = (name: string) => `companion.user.${store.session.get().accountID ?? 0}.mycontracts_filter_${name}`;
   function keptMyFilter<T>(name: string, allowed: readonly T[], fallback: T): T {
     try {
       const raw = localStorage.getItem(MY_FILTER_KEY(name));
@@ -278,7 +278,7 @@
    * other than the pilot the lists are read for that owner: GetContractListForOwner(ownerID, status) for Outstanding, In
    * Progress and Finished; Requires Attention GetMyExpiredContractList(True)'s list (myCorp); Bid On By GetMyBids(True).
    */
-  const OWNER_KEY = `evejs.char.${$station.online?.characterID ?? 0}.mycontracts_filter_owner`;
+  const OWNER_KEY = `companion.char.${$station.online?.characterID ?? 0}.mycontracts_filter_owner`;
   let ownerText = $state((() => { try { return localStorage.getItem(OWNER_KEY) ?? ""; } catch { return ""; } })());
   let ownerID = $state<number | null>(null);
   let ownerError = $state("");
@@ -576,7 +576,7 @@
     { key: "null", label: "UI/Common/NullSecurityShort", hint: "UI/Common/NullSec", fallback: "Null", classes: [SECURITY_CLASS.zero] },
   ] as const;
   // svelte-ignore state_referenced_locally
-  const searchPref = `evejs.user.${store.session.get().accountID ?? 0}.contracts.`;
+  const searchPref = `companion.user.${store.session.get().accountID ?? 0}.contracts.`;
   const maxPriceMillions = Math.floor(Number.MAX_SAFE_INTEGER / 1_000_000);
   function savedPrice(key: string): number | undefined {
     const value = Number(localStorage.getItem(searchPref + key));
@@ -632,7 +632,7 @@
    * of the contract's type) and two lines' height (GetDynamicHeight 628 to 633), in List neither. The page keeps the pref
    * outside any user's settings, as prefs is.
    */
-  const SIMPLE_VIEW_KEY = "evejs.prefs.contractsSimpleView";
+  const SIMPLE_VIEW_KEY = "companion.prefs.contractsSimpleView";
   let simpleView = $state((() => { try { return localStorage.getItem(SIMPLE_VIEW_KEY) === "1"; } catch { return false; } })());
   function setSimpleView(on: boolean): void { simpleView = on; try { localStorage.setItem(SIMPLE_VIEW_KEY, on ? "1" : "0"); } catch { /* kept for the window */ } }
   const SEARCH_CONTRACT_ICONS: Readonly<Record<number, string>> = { 1: "contractitemexchange", 2: "contractauction", 3: "contractcourier" };
@@ -706,7 +706,7 @@
   }
   let searchedAuction = $state(false);
   // svelte-ignore state_referenced_locally
-  const SEARCH_RESIZER_KEY = `evejs.user.${store.session.get().accountID ?? 0}.contractSearch_resizer`;
+  const SEARCH_RESIZER_KEY = `companion.user.${store.session.get().accountID ?? 0}.contractSearch_resizer`;
   let searchLeftWidth = $state((() => { try { const v = Number(localStorage.getItem(SEARCH_RESIZER_KEY)); return v >= 180 && v <= 280 ? v : 200; } catch { return 200; } })());
   // The mode the drawn results were searched in: OnButtonSelected (561 to 566) rebuilds the filters and the sort combo
   // only - the scroll keeps its rows, each drawn by its own entry class, until the next search.
@@ -1674,7 +1674,7 @@
     const number = Number(text.replace(/isk|,| /g, ""));
     return text !== "" && Number.isFinite(number) ? number : text;
   }
-  const MY_SORT_KEY = `evejs.user.${store.session.get().accountID ?? 0}.scrollsortby.mycontractlist`;
+  const MY_SORT_KEY = `companion.user.${store.session.get().accountID ?? 0}.scrollsortby.mycontractlist`;
   let mySort = $state<{ by: string; reversed: boolean } | null>((() => {
     try { const v = JSON.parse(localStorage.getItem(MY_SORT_KEY) ?? "null"); return v && typeof v.by === "string" ? { by: v.by, reversed: v.reversed === true } : null; } catch { return null; }
   })());
@@ -1736,7 +1736,7 @@
     }
     return a < b ? -1 : a > b ? 1 : 0;
   }
-  const SEARCH_SORT_KEY = `evejs.user.${store.session.get().accountID ?? 0}.scrollsortby.contractlist`;
+  const SEARCH_SORT_KEY = `companion.user.${store.session.get().accountID ?? 0}.scrollsortby.contractlist`;
   let searchSort = $state<{ by: string; reversed: boolean } | null>((() => {
     try { const v = JSON.parse(localStorage.getItem(SEARCH_SORT_KEY) ?? "null"); return v && typeof v.by === "string" ? { by: v.by, reversed: v.reversed === true } : null; } catch { return null; }
   })());
@@ -2373,8 +2373,8 @@
    * 'contracts_search_client_excludeignore' is on (default 1 - the page draws no checkbox for it), and its found line
    * then adds ContractsFilteredOut.
    */
-  const IGNORE_KEY = `evejs.user.${store.session.get().accountID ?? 0}.contracts_ignorelist`;
-  const EXCLUDE_IGNORE_KEY = `evejs.user.${store.session.get().accountID ?? 0}.contracts_search_client_excludeignore`;
+  const IGNORE_KEY = `companion.user.${store.session.get().accountID ?? 0}.contracts_ignorelist`;
+  const EXCLUDE_IGNORE_KEY = `companion.user.${store.session.get().accountID ?? 0}.contracts_search_client_excludeignore`;
   function readIgnoreList(): number[] {
     try {
       const raw = JSON.parse(localStorage.getItem(IGNORE_KEY) ?? "[]");
@@ -2407,7 +2407,7 @@
    * the same over a courier's route. The jumps are the autopilot's (names.autopilotJumps), 0 where the contract starts in
    * the pilot's station or system (1405 to 1408); a count not read yet leaves the contract in.
    */
-  const ACCOUNT_UI = `evejs.user.${store.session.get().accountID ?? 0}.`;
+  const ACCOUNT_UI = `companion.user.${store.session.get().accountID ?? 0}.`;
   function readSetting(key: string, fallback: number): number {
     try { const raw = localStorage.getItem(ACCOUNT_UI + key); const v = raw === null ? fallback : Number(JSON.parse(raw)); return Number.isFinite(v) ? v : fallback; } catch { return fallback; }
   }
@@ -2599,7 +2599,7 @@
   onDestroy(() => ignoreItemMenu.close());
   function dragIgnored(event: DragEvent, ownerID: number): void {
     if (isCharacterOwner(ownerID)) { dragCharacter(event, ownerID, ownerName(ownerID)); return; }
-    event.dataTransfer?.setData("application/x-evejs-link", JSON.stringify({ url: `showinfo:2//${ownerID}`, text: ownerName(ownerID) }));
+    event.dataTransfer?.setData("application/x-companion-link", JSON.stringify({ url: `showinfo:2//${ownerID}`, text: ownerName(ownerID) }));
     event.dataTransfer?.setData("text/plain", ownerName(ownerID));
   }
   function removeIgnore(ownerID: number): void {
@@ -2608,7 +2608,7 @@
     ignoreList = list;
   }
   type HistoryEntry = { contractID: number; solarSystemID: number; title: string };
-  const HISTORY_KEY = `evejs.user.${store.session.get().accountID ?? 0}.contracts_history`;
+  const HISTORY_KEY = `companion.user.${store.session.get().accountID ?? 0}.contracts_history`;
   const HISTORY_ICON = clientTexture("res:/ui/Texture/Icons/77_32_49.png");
   $effect(() => { flow.requestWords(["UI/Common/History", "UI/Contracts/ContractsWindow/PreviouslyViewedContracts"]); });
   function readHistory(): HistoryEntry[] {

@@ -30,7 +30,7 @@
   } as const;
   const words = $derived(store.words);
   const session = $derived(store.session);
-  const preferenceKey = $derived(`evejs.user.${$session.accountID ?? "local"}.pointerWindow`);
+  const preferenceKey = $derived(`companion.user.${$session.accountID ?? "local"}.pointerWindow`);
   function label(key: keyof typeof paths, fallback: string, values: Record<string, string> = {}): string {
     const template = $words.templates[paths[key]];
     return template ? plainText(formatTemplate(template, values, { nameOf: () => null })) : fallback;
@@ -45,7 +45,7 @@
    * client keeps and which starts closed; forced open where it holds the selected entry (forceOpen), and the only group
    * of the list opened (GetScrollList: a list of one).
    */
-  const groupStateKey = $derived(`evejs.user.${$session.accountID ?? "local"}.pointerWindowGroups`);
+  const groupStateKey = $derived(`companion.user.${$session.accountID ?? "local"}.pointerWindowGroups`);
   let openGroups = $state.raw<Readonly<Record<string, boolean>>>({});
   function rememberGroup(id: string, open: boolean): void {
     if ((openGroups[id] ?? false) === open) return;

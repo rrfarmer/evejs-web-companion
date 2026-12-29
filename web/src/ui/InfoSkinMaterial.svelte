@@ -30,7 +30,7 @@
   let hullIDs = $state.raw<readonly number[]>([]);
   let licenses = $state.raw<ReadonlyMap<number, readonly number[]>>(new Map());
   let offeredTypes = $state.raw<ReadonlySet<number>>(new Set());
-  const tabKey = $derived("evejs-skin-material-info:" + ($station.online?.characterID ?? "offline"));
+  const tabKey = $derived("companion-skin-material-info:" + ($station.online?.characterID ?? "offline"));
   let tab = $state<"description" | "attributes">("description");
   const word = (path: string, fallback: string) => plainText($words.templates[path] || fallback);
   const name = (typeID: number) => resolvedName($names.resolved, "type", typeID, "");

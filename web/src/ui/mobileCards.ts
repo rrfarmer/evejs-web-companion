@@ -60,7 +60,7 @@ export const MOBILE_CARDS: readonly MobileCard[] = [
   { id: "mining", title: "Mining", scrolls: true },
 ] as const;
 
-const STORAGE_KEY = "evejs.mobile.cards.collapsed";
+const STORAGE_KEY = "companion.mobile.cards.collapsed";
 
 /** Which cards are folded. Anything absent is OPEN. */
 export type CollapsedCards = Readonly<Record<string, boolean>>;

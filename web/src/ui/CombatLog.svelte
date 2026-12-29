@@ -50,7 +50,7 @@
   const menu = new ContextMenu();
   type Mode = "kills" | "losses";
   // svelte-ignore state_referenced_locally
-  const settingKey = `evejs.user.${store.session.get().accountID ?? "local"}.combatLog`;
+  const settingKey = `companion.user.${store.session.get().accountID ?? "local"}.combatLog`;
   const saved = (() => { try { return JSON.parse(localStorage.getItem(settingKey) ?? "{}") ?? {}; } catch { return {}; } })();
   let mode = $state<Mode>(saved.mode === "losses" ? "losses" : "kills");
   let condensed = $state(saved.condensed === true);

@@ -240,7 +240,7 @@
    */
   let view = $state<"radial" | "list">("radial");
   let showStats = $state(true);
-  const VIEW_STORAGE_KEY = "evejs.fitting.view";
+  const VIEW_STORAGE_KEY = "companion.fitting.view";
 
   /** Which socket the player has selected; its actions show beneath the ring. */
   let selected = $state<{ family: SlotFamily; index: number } | null>(null);
@@ -901,8 +901,8 @@
   // current-hull filter and the skills filter (godma.CheckSkillRequirementsForType: the flow's hullsWithSkills) let
   // through (GetAllShipGroupsAndShipsByGroupID, 359 to 383). The alliance's filter is off until set, and with the pilot in
   // no alliance its button is not shown nor its fittings read (fittings_show_alliance; GetFittingScrolllist, 70).
-  const HULL_SETTINGS_KEPT = "evejs.BrowserHullSettings";
-  const HULL_FILTER_KEPT = "evejs.lastHullFilterString";
+  const HULL_SETTINGS_KEPT = "companion.BrowserHullSettings";
+  const HULL_FILTER_KEPT = "companion.lastHullFilterString";
   const keptHullSettings = ((): { personal: boolean; corp: boolean; alliance: boolean; community: boolean; currentShip: boolean; skills: boolean } => {
     try {
       const kept = JSON.parse(localStorage.getItem(HULL_SETTINGS_KEPT) ?? "null") as Record<string, unknown> | null;
@@ -2453,7 +2453,7 @@
   let fighterDrag: FighterDrag | null = null;
   function startFighterDrag(event: DragEvent, drag: FighterDrag): void {
     fighterDrag = drag;
-    event.dataTransfer?.setData("application/x-evejs-simulated-fighter", String(drag.typeID));
+    event.dataTransfer?.setData("application/x-companion-simulated-fighter", String(drag.typeID));
   }
   /**
    * A tube given a fighter (SingleTube.OnDropDataOnTube): a picked one, a bay's type or a tube's squadron put on it, a full
@@ -4724,7 +4724,7 @@
               {/if}
             {/if}
             <button type="button" class="client-btn" disabled={busy} onclick={() => void flow.saveFitAs().catch(() => {})}>{fitWord("UI/Fitting/FittingWindow/SaveFitAs")}</button>
-            <button type="button" class="client-btn" title={fitWord("UI/Fitting/FittingWindow/BrowseTooltip")} onclick={() => window.dispatchEvent(new CustomEvent("evejs:open-fitting-management"))}>{fitWord("UI/Fitting/FittingWindow/Browse")}</button>
+            <button type="button" class="client-btn" title={fitWord("UI/Fitting/FittingWindow/BrowseTooltip")} onclick={() => window.dispatchEvent(new CustomEvent("companion:open-fitting-management"))}>{fitWord("UI/Fitting/FittingWindow/Browse")}</button>
             <button type="button" class="client-btn export" aria-haspopup="menu" aria-label={fitWord("UI/Fitting/FittingWindow/ImportAndExport")} title={fitWord("UI/Fitting/FittingWindow/ImportAndExport")}
               onclick={openExportMenu}><img src={clientTexture("res:/UI/Texture/eveicon/system_icons/export_16px.png")} alt="" /></button>
           </div>

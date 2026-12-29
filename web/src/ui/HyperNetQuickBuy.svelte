@@ -54,7 +54,7 @@
     const owner = pilot;
     const id = offer.id;
     if (!owner || !enabled || buying || offer.remaining === 0 || offer.expires <= Date.now()) return;
-    const key = `evejs-hypernet-confirm:${owner}`;
+    const key = `companion-hypernet-confirm:${owner}`;
     if (!armed) {
       error = null;
       armed = true;

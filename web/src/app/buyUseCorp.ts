@@ -2,7 +2,7 @@
 // 'buyUseCorp', off until ticked; OnUseCorp, 155 to 162, keeps it as it is ticked). The client keeps it for its user
 // on that machine; the page keeps it in this browser, for every pilot in it.
 
-const KEPT = "evejs-web-user-ui:buyUseCorp";
+const KEPT = "companion-user-ui:buyUseCorp";
 
 /** Whether the window buys from the corporation's wallet where it offers to. */
 export function buyUseCorp(): boolean {

@@ -4,7 +4,7 @@
 // tells the drag apart while it is dragged over; its text, read at the drop, is the fitting: its number where it is
 // saved, its hull, its items and its name.
 
-export const FITTING_DRAG_MIME = "application/x-evejs-fitting";
+export const FITTING_DRAG_MIME = "application/x-companion-fitting";
 
 /** What a fitting's drag carries. */
 export interface DraggedFitting {

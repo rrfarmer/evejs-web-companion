@@ -16,7 +16,7 @@ export const RADIAL_SETTING_WORDS: readonly string[] = [
   "UI/SystemMenu/GeneralSettings/Inflight/CompactBracketListWhenNotSnapped", "UI/SystemMenu/GeneralSettings/Inflight/DisableEmergencyWarp", "UI/Crimewatch/Duel/EscMenuSectionHeader", "UI/Crimewatch/Duel/AutoRejectDuelInvites", "UI/SystemMenu/GeneralSettings/Inflight/NoBracketListDelay", "UI/SystemMenu/GeneralSettings/Inflight/LongBracketListDelay",
   ...RADIAL_BUTTON_OPTIONS.map((o) => o[0]),
 ];
-const BTN = "evejs.play.actionmenuBtn", DELAY = "evejs.play.actionMenuExpandTime";
+const BTN = "companion.play.actionmenuBtn", DELAY = "companion.play.actionMenuExpandTime";
 const readNum = (k: string): number | null => { try { const v = localStorage.getItem(k); return v === null ? null : Number(v); } catch { return null; } };
 const writeNum = (k: string, v: number): void => { try { localStorage.setItem(k, String(v)); } catch { /* not kept */ } };
 
@@ -37,12 +37,12 @@ export function setRadialDelay(v: number): void { writeNum(DELAY, v); }
 /** The Inflight section's Bracket List Delay (tooltipHandler TOOLTIP_SETTINGS_BRACKET tooltipDelayBracket, 5 to 3005 ms, 50 by
  *  default: TOOLTIP_DELAY_MIN / MAX / BRACKET): what InSpaceBracket.GetTooltipDelay gives the overlapping brackets' list. */
 export const BRACKET_DELAY_MIN = 5, BRACKET_DELAY_MAX = 3005, BRACKET_DELAY_DEFAULT = 50;
-const BRACKET = "evejs.play.tooltipDelayBracket";
+const BRACKET = "companion.play.tooltipDelayBracket";
 /** The User Interface section's General Tooltips Delay (systemmenu GetTooltipSection: tooltipHandler TOOLTIP_SETTINGS_GENERIC
  *  tooltipDelayGeneric, TOOLTIP_DELAY_MIN 5 to TOOLTIP_DELAY_MAX 3005, TOOLTIP_DELAY_GENERIC 250 by default): the wait before a
  *  hint or a tooltip panel shows (_GetSleepTime; a fifth of it while one shows or just closed). */
 export const GENERIC_DELAY_DEFAULT = 250;
-const GENERIC = "evejs.play.tooltipDelayGeneric";
+const GENERIC = "companion.play.tooltipDelayGeneric";
 export function genericTooltipDelay(): number {
   const v = readNum(GENERIC);
   return v === null || !Number.isFinite(v) ? GENERIC_DELAY_DEFAULT : Math.min(BRACKET_DELAY_MAX, Math.max(BRACKET_DELAY_MIN, Math.round(v)));
@@ -55,7 +55,7 @@ export function bracketListDelay(): number {
 export function setBracketListDelay(v: number): void { writeNum(BRACKET, v); }
 /** Compact Bracket List When Snapped / Not Snapped (bracketmenu_docked False, bracketmenu_floating True): the list of a
  *  bracket at the layer's edge (InSpaceBracket.IsFloating false) or inside it is the compact one (icons, names beside). */
-const DOCKED = "evejs.play.bracketmenu_docked", FLOATING = "evejs.play.bracketmenu_floating";
+const DOCKED = "companion.play.bracketmenu_docked", FLOATING = "companion.play.bracketmenu_floating";
 const readBool = (k: string, d: boolean): boolean => { try { const v = localStorage.getItem(k); return v === null ? d : v === "1"; } catch { return d; } };
 export function bracketListCompact(floating: boolean): boolean { return floating ? readBool(FLOATING, true) : readBool(DOCKED, false); }
 export function setBracketListCompact(floating: boolean, v: boolean): void { try { localStorage.setItem(floating ? FLOATING : DOCKED, v ? "1" : "0"); } catch { /* not kept */ } }

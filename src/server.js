@@ -186,6 +186,7 @@ if (!["evesharper", "evejs"].includes(config.eveBackend)) {
   throw new Error(`EVE_BACKEND is "${config.eveBackend}": it is evesharper (the default) or evejs.`);
 }
 const noGateway = config.eveBackend === "evesharper" && !options.eveStore && !options.eveGatewayClient;
+const statusSource = config.localFlight ? "companion" : "evejs-web-bff";
   // invCache.GetCapacity is a client calculation. EveSharper has no such inventory RPC.
   const localCapacity = config.localFlight || noGateway;
 app.locals.noGateway = noGateway;
@@ -661,7 +662,7 @@ fs.mkdirSync(config.iconCacheDir, { recursive: true });
 
 app.disable("x-powered-by");
 // A native fitting batch can fill an owner's library in one write.
-app.use("/api/bridge/call", express.json({ limit: "4mb", type: "application/vnd.evejs.fitting-batch+json" }));
+app.use("/api/bridge/call", express.json({ limit: "4mb", type: "application/vnd.companion.fitting-batch+json" }));
 app.use(express.json({ limit: "64kb" }));
 app.use((req, res, next) => {
   if (req.path.startsWith("/api/")) {
@@ -1264,7 +1265,7 @@ const validCalendarCost = (kwargs, mayCharge) => kwargs == null || (mayCharge &&
 // signed login session. Wire contract: docs/bridge-wire-contract.md.
 app.post("/api/bridge/call", requireAuth, async (req, res, next) => {
   const body = req.body || {};
-  if (req.is("application/vnd.evejs.fitting-batch+json") && (body.method !== "SaveManyFittings" ||
+  if (req.is("application/vnd.companion.fitting-batch+json") && (body.method !== "SaveManyFittings" ||
       !["charFittingMgr", "corpFittingMgr", "allianceFittingMgr"].includes(body.service))) {
     return res.status(400).json({ ok: false, error: "INVALID_REQUEST", message: "Expected a fitting batch." });
   }
@@ -2131,7 +2132,7 @@ function publishStreamFrame(held, frame) {
 
 function publishStreamStatus(held, state, detail) {
   publishStreamFrame(held, {
-    source: "evejs-web-bff",
+    source: statusSource,
     type: "stream-status",
     state,
     detail: detail === undefined ? null : detail,
@@ -2247,7 +2248,7 @@ app.get("/api/bridge/events", requireStreamAuth, (req, res) => {
   held.streamSubscribers.add(res);
   publishStreamStatus(held, held.stream ? "live" : "connecting");
   const localChat = heldNativeLocal(held)?.snapshot() ?? held.chat?.snapshot?.("local");
-  if (localChat?.solarSystemID) writeSseFrame(res, { source: "evejs-web-bff", type: "local-chat", chat: localChat });
+  if (localChat?.solarSystemID) writeSseFrame(res, { source: statusSource, type: "local-chat", chat: localChat });
   openHeldStream(req.webSessionID, held);
 
   // SSE comment heartbeat: keeps intermediaries from reaping an idle stream.
@@ -2336,21 +2337,24 @@ function buildStationStatic(stationID) {
   const operationID = Number(record.operationID) || null;
   const operation = operationID && staticData.buildJsonlIndex("stationOperations.jsonl").get(operationID);
   const ownerID = Number(record.corporationID) || null;
-  const system = staticData.getSolarSystem(record.solarSystemID);
+  // A valid session may reference a location missing from the local station catalogue.
+  // Avoid loading the system and owner indexes for absent identifiers.
+  const solarSystemID = Number(record.solarSystemID) || null;
+  const system = solarSystemID ? staticData.getSolarSystem(solarSystemID) : null;
   return {
     stationID: numericStationID,
     stationName: String(record.stationName || `Station ${numericStationID}`),
     solarSystemName: String(record.solarSystemName || ""),
-    solarSystemID: Number(record.solarSystemID) || null,
+    solarSystemID,
     regionName: String(record.regionName || ""),
     stationTypeID,
     stationTypeName: stationTypeID ? staticData.getTypeName(stationTypeID) : null,
     operationID,
     serviceIDs: Array.isArray(operation?.services) ? operation.services : null,
     ownerID,
-    ownerFactionID: Number(staticData.getCorporation(ownerID)?.factionID) || null,
+    ownerFactionID: ownerID ? Number(staticData.getCorporation(ownerID)?.factionID) || null : null,
     systemFactionID: Number(system?.factionID) || null,
-    security: Number(record.security) || null,
+    security: record.security != null && Number.isFinite(Number(record.security)) ? Number(record.security) : null,
   };
 }
 
@@ -2446,7 +2450,7 @@ function handHeldSessionToHost(fromWebSessionID, toWebSessionID, claimSecret, do
       lootMemory.releaseClaims(fromWebSessionID);
       for (const stream of tabStreams) {
         if (!held.streamSubscribers.delete(stream)) continue;
-        writeSseFrame(stream, { source: "evejs-web-bff", type: "stream-status", state: "ended", detail: "session_released" });
+        writeSseFrame(stream, { source: statusSource, type: "stream-status", state: "ended", detail: "session_released" });
         try { stream.end(); } catch { /* The response is already gone. */ }
       }
     },
@@ -9564,7 +9568,7 @@ function heldChatSession(held) {
       characterID: held.characterID,
       log: (line) => console.log(line),
       login: heldChatLogin(held),
-      onLocalChange: nativeLocal ? null : (chat) => publishStreamFrame(held, { source: "evejs-web-bff", type: "local-chat", chat }),
+      onLocalChange: nativeLocal ? null : (chat) => publishStreamFrame(held, { source: statusSource, type: "local-chat", chat }),
       onLocalSystemLine: nativeLocal ? (systemID, entry) => nativeLocal.systemLine(systemID, entry) : null,
     });
   }

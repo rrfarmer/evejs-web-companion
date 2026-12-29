@@ -11,7 +11,7 @@ export function scrollWidthsSetting(accountID: number | null, scrollID: string, 
   if (!entries) { entries = new Map(); stores.set(storage!, entries); }
   const id = `${accountID ?? 0}:${scrollID}`, previous = entries.get(id);
   if (previous) return previous;
-  const key = `evejs.user.${accountID ?? 0}.columnWidths_3`;
+  const key = `companion.user.${accountID ?? 0}.columnWidths_3`;
   function read(): Record<string, unknown> {
     try { const value: unknown = JSON.parse(storage?.getItem(key) ?? "{}"); return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {}; }
     catch { return {}; }

@@ -1,5 +1,5 @@
 /** A character row, as opposed to the text or link dragged from a message body. */
-export const CHARACTER_DRAG_MIME = "application/x-evejs-character";
+export const CHARACTER_DRAG_MIME = "application/x-companion-character";
 
 export function dragCharacter(event: DragEvent, characterID: number, name: string): void {
   event.dataTransfer?.setData(CHARACTER_DRAG_MIME, String(characterID));

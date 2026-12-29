@@ -2,7 +2,7 @@ import { parse } from "yaml";
 import type { Ask } from "./ask.ts";
 import { readKeyVal } from "./wire.ts";
 
-export const FLEET_BROADCAST_SETTINGS_DRAG = "application/x-evejs-fleet-broadcast-settings";
+export const FLEET_BROADCAST_SETTINGS_DRAG = "application/x-companion-fleet-broadcast-settings";
 const SETTING_TYPE = 3;
 export const BROADCAST_SETTING_FLAGS = {
   EnemySpotted: 22, Target: 23, HealShield: 24, HealArmor: 25, HealCapacitor: 26,

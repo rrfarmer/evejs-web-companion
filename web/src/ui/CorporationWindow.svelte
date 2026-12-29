@@ -76,7 +76,7 @@
   let restoreTab = $state<CorpTab | null>(null);
   // svelte-ignore state_referenced_locally
   const station = store.station;
-  const settingsKey = $derived($station.online?.characterID ? `evejs.play.corporationPanels.${$station.online.characterID}` : null);
+  const settingsKey = $derived($station.online?.characterID ? `companion.play.corporationPanels.${$station.online.characterID}` : null);
   let sidebarPinned = $state(true);
   let sidebarOpen = $state(false);
   const sidebarExpanded = $derived(sidebarPinned || sidebarOpen);

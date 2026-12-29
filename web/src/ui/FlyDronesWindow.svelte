@@ -249,9 +249,9 @@
     // the drag over wherever it ended (UI_DRAGEXIT): HideDragHighlight
     const ended = () => { dragging = null; dropOn = null; };
     addEventListener("dragend", ended);
-    addEventListener("evejs:drones-space-drag-enter", enter);
-    addEventListener("evejs:drones-dropped-in-space", dropped);
-    return () => { removeEventListener("evejs:drones-space-drag-enter", enter); removeEventListener("evejs:drones-dropped-in-space", dropped); removeEventListener("dragend", ended); };
+    addEventListener("companion:drones-space-drag-enter", enter);
+    addEventListener("companion:drones-dropped-in-space", dropped);
+    return () => { removeEventListener("companion:drones-space-drag-enter", enter); removeEventListener("companion:drones-dropped-in-space", dropped); removeEventListener("dragend", ended); };
   });
   onMount(() => {
     document.body.appendChild(radial.root);
@@ -263,7 +263,7 @@
       return !el ? null : el.dataset.bayItem ? Number(el.dataset.bayItem) : -Number(el.dataset.spaceItem);
     }, (id, x, y) => {
       if (id > 0) openBayRadial(id, x, y);
-      else { tipOff(); dispatchEvent(new CustomEvent("evejs:open-space-radial", { detail: { itemID: -id, x, y, entry: heldEntry } })); }
+      else { tipOff(); dispatchEvent(new CustomEvent("companion:open-space-radial", { detail: { itemID: -id, x, y, entry: heldEntry } })); }
     }, false) : () => {};
     return () => { off(); radial.close(); radial.root.remove(); };
   });
@@ -488,11 +488,11 @@
   }
   const bayList = $derived(split(bayRows, (r) => r.quantity));
   const shipTypeID = $derived(ship?.typeID ?? null);
-  const favoriteID = $derived($droneGroups.favorites[`evejs.ui.drones_favoriteGroupID_${shipTypeID ?? "None"}`] ?? null);
+  const favoriteID = $derived($droneGroups.favorites[`companion.ui.drones_favoriteGroupID_${shipTypeID ?? "None"}`] ?? null);
   /** Groups shown open (ListGroup's open state; closed by default). */
   // ListGroup open state (uicore.registry.GetListGroupOpenState / SetListGroupOpenState): each drone group's, by its
   // drone state and group (the node id (state, groupID)), kept, closed where none is kept
-  const OPEN_GROUPS_KEY = "evejs.ui.listgroups.dronegroups";
+  const OPEN_GROUPS_KEY = "companion.ui.listgroups.dronegroups";
   let openGroups = $state(new Set<string>((() => { try { const v = JSON.parse(globalThis.localStorage?.getItem(OPEN_GROUPS_KEY) ?? "[]"); return Array.isArray(v) ? v.filter((x) => typeof x === "string") : []; } catch { return []; } })()));
   const toggleGroup = (key: string) => {
     // SE_ListGroupCore.Toggle: SOUND_EXPAND opening, SOUND_COLLAPSE closing
@@ -962,7 +962,7 @@
   // DroneEntry.OnStateChange(mouseOver): the entry's ShowHilite / HideHilite as the drone is hovered anywhere
   let spaceHovered = $state<number | null>(null);
   const onSpaceHover = (event: Event) => { spaceHovered = (event as CustomEvent<{ itemID: number | null }>).detail.itemID; };
-  onMount(() => { addEventListener("evejs:space-hover", onSpaceHover); return () => removeEventListener("evejs:space-hover", onSpaceHover); });
+  onMount(() => { addEventListener("companion:space-hover", onSpaceHover); return () => removeEventListener("companion:space-hover", onSpaceHover); });
   let gaugeTipTimer: ReturnType<typeof setInterval> | null = null;
   const GAUGE_ICONS = ["structureHP", "armorHP", "shieldHP"].map((n) => clientTexture(`res:/UI/Texture/classes/Fitting/StatsIcons/${n}.png`));
   function gaugeTipShow(el: HTMLElement): void {
@@ -1046,7 +1046,7 @@
         type Ctx = { label: string; run?: () => void; sub?: Ctx[] };
         const toContext = (m: MenuEntry): Ctx =>
           ({ label: m.label, ...(m.act ? { run: () => void m.act!() } : {}), ...(m.sub ? { sub: m.sub.map(toContext) } : {}) });
-        dispatchEvent(new CustomEvent("evejs:open-space-menu", { detail: { itemID: row.itemIDs[0], itemIDs: inSpaceNow, x: e.clientX, y: e.clientY, droneExtra: [toContext(moveMenu(same, row.typeID))] } }));
+        dispatchEvent(new CustomEvent("companion:open-space-menu", { detail: { itemID: row.itemIDs[0], itemIDs: inSpaceNow, x: e.clientX, y: e.clientY, droneExtra: [toContext(moveMenu(same, row.typeID))] } }));
         return;
       }
       openMenu(e, [moveMenu(same, row.typeID), ...spaceEntries(row.unavailable ? (row.recoverable ? all : []) : all.filter((id) => allDroneIDs.includes(id)), row.recoverable)]);

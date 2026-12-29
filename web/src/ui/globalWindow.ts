@@ -263,7 +263,7 @@ export function openGlobal(wins: readonly WinState[], id: TabID): WinState[] {
 // position per pilot — the same window jumping around as they switch, which is
 // exactly the behaviour being removed.
 
-const STORAGE_KEY = "evejs-web-global-windows:v2";
+const STORAGE_KEY = "companion-global-windows:v2";
 /**
  * The key v2 replaced, holding ONE window object.
  *
@@ -272,7 +272,7 @@ const STORAGE_KEY = "evejs-web-global-windows:v2";
  * away and reopen it in the default corner. It is migrated on the first load
  * and then removed, so this fallback cannot drift back into use.
  */
-const LEGACY_STORAGE_KEY = "evejs-web-global-window:v1";
+const LEGACY_STORAGE_KEY = "companion-global-window:v1";
 
 function isFiniteNumber(v: unknown): v is number {
   return typeof v === "number" && Number.isFinite(v);

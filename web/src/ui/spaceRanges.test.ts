@@ -164,7 +164,7 @@ test("⚠ a CUSTOM distance survives a reload", async () => {
   // validated orbit/hold against HOLD_RANGES, so a typed 7 km was accepted for
   // the session and silently reverted to 1 km on the next refresh.
   const map = new Map<string, string>([
-    ["evejs-web-flying-distances", JSON.stringify({ warp: "0", orbit: "7000", hold: "12500" })],
+    ["companion-flying-distances", JSON.stringify({ warp: "0", orbit: "7000", hold: "12500" })],
   ]);
   (globalThis as { localStorage?: unknown }).localStorage = {
     getItem: (key: string): string | null => map.get(key) ?? null,
@@ -183,7 +183,7 @@ test("⚠ but rubbish in storage still falls back to the default", async () => {
   // test above: the same door that lets 7000 in keeps "" and 0 out.
   const map = new Map<string, string>([
     [
-      "evejs-web-flying-distances",
+      "companion-flying-distances",
       JSON.stringify({ warp: "nonsense", orbit: "0", hold: "-4" }),
     ],
   ]);

@@ -159,7 +159,7 @@
   // notificationSettingHandler: popups (GetPopupsEnabled True), sound (GetNotificationSoundEnabled True), the fade
   // delay (GetFadeTime 5) and stack size (GetStackSize 3), the wanted expand directions (left / up), and the history
   // cleared up to a time (ClearHistory: lastHistoryCleanTime = the last seen time; UnClearHistory: 0) - here localStorage
-  const SETTINGS_KEY = "evejs.play.notificationSettings";
+  const SETTINGS_KEY = "companion.play.notificationSettings";
   interface FeedSettings { popups: boolean; sound: boolean; fade: number; stack: number; h: "left" | "right"; v: "up" | "down"; cleared: string;
     /** Per type, where not the default (showAtAll / showPopup both True): [shown in the history, popped up]. */
     types: Record<string, [boolean, boolean]> }
@@ -245,7 +245,7 @@
   // (notificationSettings.SetLastSeenTime - here localStorage); FillWithNotifications after the drawer opens calls the
   // provider, which resets the count to 0 and the time to the newest notification's. The history is read at login for
   // it, again every 30 s while it cannot be had (a read made as the session starts can fail).
-  const seenKey = () => `evejs.play.notificationsSeen.${store.character.get().selectedCharacterID ?? 0}`;
+  const seenKey = () => `companion.play.notificationsSeen.${store.character.get().selectedCharacterID ?? 0}`;
   function seenTime(): bigint {
     try { return BigInt(localStorage.getItem(seenKey()) ?? "0"); } catch { return 0n; }
   }
@@ -391,7 +391,7 @@
   // the drawer, badge and popups hang from it. ExpandEvaluator / AlignmentTransitioner: it opens up and to the left as
   // wanted, down when the drawer would have under MIN_HISTORY_HEIGHT 100 above it (its height cut to fit either way),
   // right when 300 does not fit to its left.
-  const OFFSET_KEY = "evejs.play.notificationFeedOffset";
+  const OFFSET_KEY = "companion.play.notificationFeedOffset";
   function loadOffset(): { x: number; y: number } {
     try { const v = JSON.parse(localStorage.getItem(OFFSET_KEY) ?? "null"); if (v && Number.isFinite(v.x) && Number.isFinite(v.y)) return v; } catch { /* default */ }
     return { x: 16, y: 16 };
@@ -407,7 +407,7 @@
   const ay = $derived(vh - cy);
   // the preferred height (GetPreferredHeight, default 400, kept MIN_HISTORY_HEIGHT 100 .. MAX 1000; the resize line
   // sets it 132 .. 1002 and saves it - here localStorage)
-  const HEIGHT_KEY = "evejs.play.notificationFeedHeight";
+  const HEIGHT_KEY = "companion.play.notificationFeedHeight";
   let prefH = $state((() => { try { const v = Number(localStorage.getItem(HEIGHT_KEY)); return v > 0 ? v : 400; } catch { return 400; } })());
   const upHeight = $derived(Math.min(prefH, vh - cy));
   const downHeight = $derived(prefH - Math.max(0, prefH + ay - vh));

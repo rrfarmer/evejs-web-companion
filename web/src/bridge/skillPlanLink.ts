@@ -51,4 +51,4 @@ export function parseSkillPlanUrl(url: string): { readonly skillPlanID: number |
 }
 
 /** The drag data's type the page puts a link in (the client's SkillPlanDragData: get_link). */
-export const LINK_DRAG_TYPE = "application/x-evejs-link";
+export const LINK_DRAG_TYPE = "application/x-companion-link";

@@ -42,7 +42,7 @@
   let tab = $state<"our" | "all">("our"), error = $state(""), declaring = $state(false);
   let ours = $state<readonly CorpWar[] | null>(null);
   let batches = $state<(readonly CorpWar[])[]>([]), page = $state<readonly CorpWar[] | null>(null);
-  const read = (k: string, d: boolean) => { try { const v = localStorage.getItem(`evejs.play.${k}`); return v === null ? d : v === "true"; } catch { return d; } };
+  const read = (k: string, d: boolean) => { try { const v = localStorage.getItem(`companion.play.${k}`); return v === null ? d : v === "true"; } catch { return d; } };
   let cryForHelp = $state(read("allwars_showcryforhelp", false)), searchText = $state("");
   let searchOwner = $state<{ id: number; name: string } | null>(null), searchWars = $state<readonly CorpWar[] | null>(null), picks = $state<readonly { id: number; name: string }[] | null>(null);
   // get_scroll_entries(myWars): the ally offers of every war (GetAllyNegotiations); a war one offered help in, not one's
@@ -135,7 +135,7 @@
   {:else}
     <div class="cw-settings">
       <label class="cw-cry" title={fill(W + "NotFilterWhenSearching", "")}><input type="checkbox" checked={cryForHelp}
-        onchange={() => { cryForHelp = !cryForHelp; try { localStorage.setItem("evejs.play.allwars_showcryforhelp", String(cryForHelp)); } catch { /* not kept */ } void top50(); }} />{fill(W + "ShowCryForHelp", "Show cry for help")}</label>
+        onchange={() => { cryForHelp = !cryForHelp; try { localStorage.setItem("companion.play.allwars_showcryforhelp", String(cryForHelp)); } catch { /* not kept */ } void top50(); }} />{fill(W + "ShowCryForHelp", "Show cry for help")}</label>
       <span class="cw-search"><input bind:value={searchText} maxlength="32" onkeydown={(e) => { if (e.key === "Enter") void search(); }} />
         <button type="button" onclick={() => void search()}>{fill(C + "Standings/Search", "Search")}</button></span>
     </div>

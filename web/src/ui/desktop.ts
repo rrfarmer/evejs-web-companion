@@ -264,7 +264,7 @@ const STORAGE_VERSION = 1;
 const isKnownTab = (id: string): boolean => allTabs().some((t) => t.id === id);
 
 const storageKey = (characterID: number): string =>
-  `evejs-web-desktop:v${STORAGE_VERSION}:${characterID}`;
+  `companion-desktop:v${STORAGE_VERSION}:${characterID}`;
 
 function isFiniteNumber(v: unknown): v is number {
   return typeof v === "number" && Number.isFinite(v);

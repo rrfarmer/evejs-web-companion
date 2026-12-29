@@ -231,7 +231,7 @@
     { key: "name", own: "Name", min: 70, def: 100 },
   ] as const;
   type Scalable = (typeof SCALABLE)[number];
-  const WIDTHS_KEY = "evejs.ui.columnWidths.probescannerwindow_resultScrollList";
+  const WIDTHS_KEY = "companion.ui.columnWidths.probescannerwindow_resultScrollList";
   let colWidths = $state<Record<string, number>>((() => { try { const v = JSON.parse(globalThis.localStorage?.getItem(WIDTHS_KEY) ?? "null"); return v && typeof v === "object" ? v : {}; } catch { return {}; } })());
   function keepWidths(next: Record<string, number>): void {
     colWidths = next;
@@ -255,7 +255,7 @@
     {#if retail}<span class="ps-caption">{word(PROBE_RESULT_LABELS.scanResults) ?? "Scan Results"}</span>
       <!-- ConstructFilterCont's solarSystemMapButton (24 wide, solarSystem.png, btnSolarsystemMap): MapBtnClicked -->
       <button type="button" class="ps-map" title={word("UI/Map/MapPallet/btnSolarsystemMap") ?? "Solar System Map"}
-        onclick={() => window.dispatchEvent(new CustomEvent("evejs:toggle-solar-system-map"))}><img alt="" src="/client-res/ui/texture/shared/brackets/solarsystem.png" /></button>{/if}
+        onclick={() => window.dispatchEvent(new CustomEvent("companion:toggle-solar-system-map"))}><img alt="" src="/client-res/ui/texture/shared/brackets/solarsystem.png" /></button>{/if}
     <!-- The filtered box and its panel, "Show results for" (_LoadFilterTooltipPanel, 445 to 480): the anomalies' box
          and each standard filter's. -->
     <div class="ignored-box">

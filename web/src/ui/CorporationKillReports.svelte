@@ -36,7 +36,7 @@
   const fill = (label: string, fallback: string, values: Record<string, string | number | null>) =>
     plainText(formatTemplate($words.templates[label] ?? fallback, Object.fromEntries(Object.entries(values).map(([k, v]) => [k, v === null ? "" : String(v)])), { nameOf: (kind, id) => resolvedName($names.resolved, kind, id, "") }));
 
-  const COMBO_KEY = "evejs.play.CorpCombatLogCombo";
+  const COMBO_KEY = "companion.play.CorpCombatLogCombo";
   let combat = $state<"kills" | "losses">((() => { try { return localStorage.getItem(COMBO_KEY) === "losses" ? "losses" : "kills"; } catch { return "kills"; } })());
   let filter = $state("");
   let rows = $state<readonly KillReport[] | null>(null);

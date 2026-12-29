@@ -36,7 +36,7 @@
   const manager = $derived((BigInt($station.online?.corpRole ?? "0") & 128n) === 128n);
   const me = $station.online?.characterID ?? 0;
   // settings.char.ui: applicationStatus_<n>, applicationsShowOld_<corpID>, applicationsQuickFilter_OwnerID<corpID>
-  const key = (k: string) => `evejs.play.corpApplications.${me}.${k}`;
+  const key = (k: string) => `companion.play.corpApplications.${me}.${k}`;
   const read = <T,>(k: string, d: T): T => { try { const v = localStorage.getItem(key(k)); return v === null ? d : JSON.parse(v) as T; } catch { return d; } };
   const keep = (k: string, v: unknown) => { try { localStorage.setItem(key(k), JSON.stringify(v)); } catch { /* not kept */ } };
   const STATUSES = Object.keys(APPLICATION_STATUS_LABELS).map(Number);

@@ -187,7 +187,7 @@ export async function callMethod<TResult = JsonValue>(
       // key present) uses this flow's token; otherwise the per-tab global.
       headers: {
         ...authHeaders,
-        "content-type": fittingBatch ? "application/vnd.evejs.fitting-batch+json" : "application/json",
+        "content-type": fittingBatch ? "application/vnd.companion.fitting-batch+json" : "application/json",
       },
       credentials,
       body: JSON.stringify(body),

@@ -59,8 +59,8 @@
   const text = (label: string, args: Record<string, unknown> = {}) => formatTemplate($words.templates[label] ?? "", args as never, { nameOf });
   const followerOf = (url: string, t: string) => linkFollowerOf(url, flow, null, (label) => plainText($words.templates[label] ?? LINK_WORDS[label] ?? ""), t);
   // settings.char.ui
-  const setting = (key: string): string | null => { try { return localStorage.getItem(`evejs.play.${key}`); } catch { return null; } };
-  const setSetting = (key: string, value: string) => { try { localStorage.setItem(`evejs.play.${key}`, value); } catch { /* not kept */ } };
+  const setting = (key: string): string | null => { try { return localStorage.getItem(`companion.play.${key}`); } catch { return null; } };
+  const setSetting = (key: string, value: string) => { try { localStorage.setItem(`companion.play.${key}`, value); } catch { /* not kept */ } };
 
   let which = $state<string>("offices"), error = $state("");
   let read = $state<Awaited<ReturnType<AppFlow["corporationAssetLocations"]>> | null>(null);
@@ -237,13 +237,13 @@
   type Column = InvItemColumn;
   const COLUMNS: readonly Column[] = invItemColumns({ text: (label, args) => text(label, args ?? {}), nameOf, facts: () => facts, templates: () => $words.templates });
   // Scroll 'CorporationAssets': settings.user.ui filteredColumns / filteredColumnsByDefault and scrollsortby.
-  const readList = (key: string, fallback: string[]) => { try { const v = JSON.parse(localStorage.getItem(`evejs.play.${key}`) ?? "null"); return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : fallback; } catch { return fallback; } };
+  const readList = (key: string, fallback: string[]) => { try { const v = JSON.parse(localStorage.getItem(`companion.play.${key}`) ?? "null"); return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : fallback; } catch { return fallback; } };
   let hidden = $state<string[]>(readList("filteredColumns_CorporationAssets", []));
   let hiddenByDefault = $state<string[]>(readList("filteredColumnsByDefault_CorporationAssets", [...INV_ITEM_DEFAULT_HIDDEN]));
   const shownColumns = $derived(COLUMNS.filter((c) => !hidden.includes(c.label) && !hiddenByDefault.includes(c.label)));
   const gridColumns = $derived(invItemGridColumns(shownColumns));
   let headerMenuFor = $state<string | null>(null);
-  function keep(key: string, list: string[]): void { try { localStorage.setItem(`evejs.play.${key}`, JSON.stringify(list)); } catch { /* not kept */ } }
+  function keep(key: string, list: string[]): void { try { localStorage.setItem(`companion.play.${key}`, JSON.stringify(list)); } catch { /* not kept */ } }
   // HideColumn / ShowColumn: hidden kept; shown taken off both lists.
   function hideColumn(label: string): void { headerMenuFor = null; if (!hidden.includes(label)) hidden = [...hidden, label]; keep("filteredColumns_CorporationAssets", hidden); }
   function showColumn(label: string): void {
@@ -252,11 +252,11 @@
     keep("filteredColumns_CorporationAssets", hidden); keep("filteredColumnsByDefault_CorporationAssets", hiddenByDefault);
   }
   // ChangeSortBy: the same column again turns the order round, another sorts forward; kept (scrollsortby).
-  const keptSort = (() => { try { return JSON.parse(localStorage.getItem("evejs.play.scrollsortby_CorporationAssets") ?? "null") as [string, boolean] | null; } catch { return null; } })();
+  const keptSort = (() => { try { return JSON.parse(localStorage.getItem("companion.play.scrollsortby_CorporationAssets") ?? "null") as [string, boolean] | null; } catch { return null; } })();
   let sortColumn = $state<string | null>(keptSort?.[0] ?? null), sortReversed = $state(keptSort?.[1] ?? false);
   function sortOn(label: string): void {
     sortReversed = sortColumn === label ? !sortReversed : false; sortColumn = label;
-    try { localStorage.setItem("evejs.play.scrollsortby_CorporationAssets", JSON.stringify([sortColumn, sortReversed])); } catch { /* not kept */ }
+    try { localStorage.setItem("companion.play.scrollsortby_CorporationAssets", JSON.stringify([sortColumn, sortReversed])); } catch { /* not kept */ }
   }
   function sorted(list: readonly CorpAssetItem[]): readonly CorpAssetItem[] {
     const col = COLUMNS.find((c) => c.label === sortColumn);

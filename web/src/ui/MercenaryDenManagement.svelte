@@ -66,7 +66,7 @@
   }
   type Tab = typeof tabs[number];
   let tab = $state<Tab>("evolution");
-  const tabKey = $derived(`evejs.play.${characterID}.MercenaryDen_MyMercenaryDensWindow_LastSelectedTab`);
+  const tabKey = $derived(`companion.play.${characterID}.MercenaryDen_MyMercenaryDensWindow_LastSelectedTab`);
   function selectTab(next: Tab) {
     tab = next;
     if (characterID) try { localStorage.setItem(tabKey, next); } catch { /* kept in this window */ }

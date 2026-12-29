@@ -75,7 +75,7 @@
   let noteWrites = Promise.resolve(true);
   let folderWrites = Promise.resolve();
   const pilotID = $derived($station.online?.characterID ?? null);
-  const activeKey = $derived(`evejs.play.notepad.activeNote.${pilotID ?? "none"}`);
+  const activeKey = $derived(`companion.play.notepad.activeNote.${pilotID ?? "none"}`);
   /** The nav's selected entry: a folder's id ("F:3"), a note in a folder ("E:7", its folder entry), or one under All
    *  Notes ("A:noteID"). */
   let selected = $state<string | null>(null);
@@ -84,7 +84,7 @@
   let error = $state("");
   let menu = $state<{ x: number; y: number; items: { label: string; run: () => void }[] } | null>(null);
   let popup = $state<{ caption: string; label: string; value: string; maxLength: number | null; onok: (name: string) => void } | null>(null);
-  let navWidth = $state((() => { try { const v = Number(localStorage.getItem("evejs.play.notepadscrollistwidth")); return v >= 100 && v <= 256 ? v : 128; } catch { return 128; } })());
+  let navWidth = $state((() => { try { const v = Number(localStorage.getItem("companion.play.notepadscrollistwidth")); return v >= 100 && v <= 256 ? v : 128; } catch { return 128; } })());
   let root: HTMLElement | undefined = $state();
 
   /** The client's note text is markup (EditPlainText): its line breaks shown as lines here, and written back. */
@@ -143,7 +143,7 @@
       folderLoaded = true;
       // the note open last (settings.char.notepad activeNote)
       let last: string | null = null;
-      try { last = localStorage.getItem(activeKey) ?? localStorage.getItem("evejs.play.notepad.activeNote"); } catch { /* none */ }
+      try { last = localStorage.getItem(activeKey) ?? localStorage.getItem("companion.play.notepad.activeNote"); } catch { /* none */ }
       const id = last ? characterIDOf(last.slice(2)) : null;
       if (id !== null && last?.startsWith("N:") && notes.has(id)) await show(noteKey(id));
       if (id !== null && last?.startsWith("I:") && id !== pilotID && characters.includes(id)) await show(characterKey(id));
@@ -348,7 +348,7 @@
   const allNotesKey = "All Notes";
 
   // GroupDropNode accepts a character or an owner note. Shift leaves the source entry as well.
-  const NOTE_DRAG_MIME = "application/x-evejs-notepad-entry";
+  const NOTE_DRAG_MIME = "application/x-companion-notepad-entry";
   let dragged: { key: NoteKey; entryID: number | null } | null = null;
   function startNoteDrag(event: DragEvent, key: NoteKey, entryID: number | null): void {
     dragged = { key, entryID };
@@ -398,7 +398,7 @@
     const up = () => {
       removeEventListener("pointermove", move);
       removeEventListener("pointerup", up);
-      try { localStorage.setItem("evejs.play.notepadscrollistwidth", String(navWidth)); } catch { /* not kept */ }
+      try { localStorage.setItem("companion.play.notepadscrollistwidth", String(navWidth)); } catch { /* not kept */ }
     };
     addEventListener("pointermove", move);
     addEventListener("pointerup", up);

@@ -7,7 +7,7 @@ interface StorageLike { getItem(key: string): string | null; setItem(key: string
 const stores = new WeakMap<StorageLike, Map<number, ReturnType<typeof makeSetting>>>();
 const volatile = new Map<number, ReturnType<typeof makeSetting>>();
 function makeSetting(accountID: number, storage: StorageLike | null) {
-  const key = `evejs.user.${accountID}.dblClickUser`;
+  const key = `companion.user.${accountID}.dblClickUser`;
   let initial: 0 | 1 = 0;
   try { if (storage?.getItem(key) === "1") initial = 1; } catch { /* Default Show Info. */ }
   const value = createSignal<0 | 1>(initial);

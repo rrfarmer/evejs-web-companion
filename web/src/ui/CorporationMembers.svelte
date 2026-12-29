@@ -98,7 +98,7 @@
       contactActions = [];
     });
   });
-  const onlineKey = () => `evejs.corpMembersOnline.${store.station.get().online?.characterID}`;
+  const onlineKey = () => `companion.corpMembersOnline.${store.station.get().online?.characterID}`;
   async function load(): Promise<void> {
     const request = ++serial;
     busy = true;

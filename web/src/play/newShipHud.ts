@@ -925,7 +925,7 @@ export class NewShipHud {
     b.addEventListener("mouseleave", () => { this.cargoHover = false; this.closeTooltip(); });
     b.addEventListener("mousedown", () => { b.style.transform = "translateY(2px)"; });
     b.addEventListener("mouseup", () => { b.style.transform = ""; });
-    b.addEventListener("dragover", (e) => { if (e.dataTransfer?.types.includes("application/x-evejs-inv-items")) { e.preventDefault(); this.cargoHover = true; } });
+    b.addEventListener("dragover", (e) => { if (e.dataTransfer?.types.includes("application/x-companion-inv-items")) { e.preventDefault(); this.cargoHover = true; } });
     b.addEventListener("dragleave", () => { this.cargoHover = false; });
     b.addEventListener("drop", (e) => { e.preventDefault(); this.cargoHover = false; if (e.dataTransfer) this.onDropOnCargo(e.dataTransfer); });
     // CargoButton.OnClick: PlaySound(SOUND_BUTTON_CLICK), the flyout closed, the tracked hold opened
@@ -1421,7 +1421,7 @@ export class NewShipHud {
   private setTrackedHold(key: string): void {
     this.trackedHold = key;
     this.cargoGlyph.src = holdGlyph(key);
-    try { if (this.holdShipType !== null) globalThis.localStorage?.setItem(`evejs.ui.trackedHold.${this.holdShipType}`, key); } catch { /* storage refused */ }
+    try { if (this.holdShipType !== null) globalThis.localStorage?.setItem(`companion.ui.trackedHold.${this.holdShipType}`, key); } catch { /* storage refused */ }
   }
 
   /** The ship's holds as read, and its type, for the cargo indicator. */
@@ -1430,7 +1430,7 @@ export class NewShipHud {
     if (shipTypeID !== this.holdShipType) {
       this.holdShipType = shipTypeID;
       let kept: string | null = null;
-      try { kept = shipTypeID === null ? null : globalThis.localStorage?.getItem(`evejs.ui.trackedHold.${shipTypeID}`) ?? null; } catch { kept = null; }
+      try { kept = shipTypeID === null ? null : globalThis.localStorage?.getItem(`companion.ui.trackedHold.${shipTypeID}`) ?? null; } catch { kept = null; }
       this.trackedHold = kept ?? "cargo";
       this.cargoGlyph.src = holdGlyph(this.trackedHold);
     }
@@ -1716,16 +1716,16 @@ export class NewShipHud {
       el.addEventListener("dragstart", (e) => {
         if (!slot.module || hudSettingNow("lockModules")) { e.preventDefault(); return; }
         this.hideTooltip(slot);
-        e.dataTransfer?.setData("application/x-evejs-hud-slot", String(slot.flag));
+        e.dataTransfer?.setData("application/x-companion-hud-slot", String(slot.flag));
         if (e.dataTransfer) { e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setDragImage(slot.icon, SLOT_ICON_SIZE / 2, SLOT_ICON_SIZE / 2); }
         this.dragging = true;
         this.placeSlots();
       });
       el.addEventListener("dragend", () => { this.dragging = false; this.placeSlots(); });
-      el.addEventListener("dragover", (e) => { if (e.dataTransfer?.types.includes("application/x-evejs-hud-slot")) { e.preventDefault(); slot.hover = true; } });
+      el.addEventListener("dragover", (e) => { if (e.dataTransfer?.types.includes("application/x-companion-hud-slot")) { e.preventDefault(); slot.hover = true; } });
       el.addEventListener("dragleave", () => { slot.hover = false; });
       el.addEventListener("drop", (e) => {
-        const from = Number(e.dataTransfer?.getData("application/x-evejs-hud-slot"));
+        const from = Number(e.dataTransfer?.getData("application/x-companion-hud-slot"));
         slot.hover = false;
         this.dragging = false;
         if (!from || from === slot.flag) { this.placeSlots(); return; }

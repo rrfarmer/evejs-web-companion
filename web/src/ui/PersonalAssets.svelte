@@ -224,8 +224,8 @@
   type FilterType = "allitems" | "regitems" | "conitems" | "sysitems";
   const FILTER_TYPES: readonly [FilterType, string, string][] = [["allitems", ASSET_WORDS.allItems, "All Items"], ["regitems", ASSET_WORDS.region, "Region"],
     ["conitems", ASSET_WORDS.constellation, "Constellation"], ["sysitems", ASSET_WORDS.system, "Solar System"]];
-  const keptJSON = <T,>(key: string, fallback: T): T => { try { const v = localStorage.getItem(`evejs.play.${key}`); return v === null ? fallback : JSON.parse(v) as T; } catch { return fallback; } };
-  const keepJSON = (key: string, value: unknown) => { try { localStorage.setItem(`evejs.play.${key}`, JSON.stringify(value)); } catch { /* not kept */ } };
+  const keptJSON = <T,>(key: string, fallback: T): T => { try { const v = localStorage.getItem(`companion.play.${key}`); return v === null ? fallback : JSON.parse(v) as T; } catch { return fallback; } };
+  const keepJSON = (key: string, value: unknown) => { try { localStorage.setItem(`companion.play.${key}`, JSON.stringify(value)); } catch { /* not kept */ } };
   let filterType = $state<FilterType>((() => { const k = keptJSON<string>("assets_window_filter_type", "allitems"); return FILTER_TYPES.some(([id]) => id === k) ? k as FilterType : "allitems"; })());
   // svelte-ignore state_referenced_locally
   let filterKeyID = $state<number>(keptJSON<number>(`assetsKeyID_${filterType}`, 0) || 0);
@@ -557,7 +557,7 @@
   let hiddenOpen = $state(false);
   /** The star map's places for the filter: each system's constellation and region, and their names. */
   let mapPlaces = $state.raw<{ systems: Map<number, { region: number; constellation: number }>; names: Map<number, string> } | null>(null);
-  const SORT_KEY = "evejs.play.assetsSortKey";
+  const SORT_KEY = "companion.play.assetsSortKey";
   let assetsSortKey = $state((() => { try { const k = Number(localStorage.getItem(SORT_KEY)); return k === 1 || k === 2 ? k : 0; } catch { return 0; } })());
   function setAssetsSort(key: number): void { assetsSortKey = key; try { localStorage.setItem(SORT_KEY, String(key)); } catch { /* not kept */ } }
   const nameOfRef = (k: Parameters<typeof resolvedName>[1], id: number) => resolvedName($names.resolved, k, id, "");
@@ -588,24 +588,24 @@
   // Hide / Show menu (Scroll.GetHeaderMenu).
   let typeFacts = $state<ReadonlyMap<number, AssetTypeFacts>>(new Map());
   const COLUMNS = invItemColumns({ text: (label, args) => text(label, args ?? {}), nameOf: nameOfRef, facts: () => typeFacts, templates: () => $words.templates });
-  const readKept = (key: string, fallback: string[]) => { try { const v = JSON.parse(localStorage.getItem(`evejs.play.${key}`) ?? "null"); return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : fallback; } catch { return fallback; } };
+  const readKept = (key: string, fallback: string[]) => { try { const v = JSON.parse(localStorage.getItem(`companion.play.${key}`) ?? "null"); return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : fallback; } catch { return fallback; } };
   let hiddenColumns = $state<string[]>(readKept("filteredColumns_assets", []));
   let hiddenByDefault = $state<string[]>(readKept("filteredColumnsByDefault_assets", [...INV_ITEM_DEFAULT_HIDDEN]));
   const shownColumns = $derived(COLUMNS.filter((c) => !hiddenColumns.includes(c.label) && !hiddenByDefault.includes(c.label)));
   const itemGrid = $derived(invItemGridColumns(shownColumns));
   let headerMenuFor = $state<{ stationID: number; label: string } | null>(null);
-  const keepList = (key: string, list: string[]) => { try { localStorage.setItem(`evejs.play.${key}`, JSON.stringify(list)); } catch { /* not kept */ } };
+  const keepList = (key: string, list: string[]) => { try { localStorage.setItem(`companion.play.${key}`, JSON.stringify(list)); } catch { /* not kept */ } };
   function hideColumn(label: string): void { headerMenuFor = null; if (!hiddenColumns.includes(label)) hiddenColumns = [...hiddenColumns, label]; keepList("filteredColumns_assets", hiddenColumns); }
   function showColumn(label: string): void {
     headerMenuFor = null;
     hiddenColumns = hiddenColumns.filter((l) => l !== label); hiddenByDefault = hiddenByDefault.filter((l) => l !== label);
     keepList("filteredColumns_assets", hiddenColumns); keepList("filteredColumnsByDefault_assets", hiddenByDefault);
   }
-  const keptSort = (() => { try { return JSON.parse(localStorage.getItem("evejs.play.scrollsortby_assets") ?? "null") as [string, boolean] | null; } catch { return null; } })();
+  const keptSort = (() => { try { return JSON.parse(localStorage.getItem("companion.play.scrollsortby_assets") ?? "null") as [string, boolean] | null; } catch { return null; } })();
   let sortColumn = $state<string | null>(keptSort?.[0] ?? "UI/Common/Name"), sortReversed = $state(keptSort?.[1] ?? false);
   function sortOn(label: string): void {
     sortReversed = sortColumn === label ? !sortReversed : false; sortColumn = label;
-    try { localStorage.setItem("evejs.play.scrollsortby_assets", JSON.stringify([sortColumn, sortReversed])); } catch { /* not kept */ }
+    try { localStorage.setItem("companion.play.scrollsortby_assets", JSON.stringify([sortColumn, sortReversed])); } catch { /* not kept */ }
   }
   /** The store's row as the columns read an item: its stack the units (1 for an assembled thing, whose quantity is -1), singleton 1. */
   const invItem = (item: AssetItemRow) =>

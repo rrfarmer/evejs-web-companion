@@ -1289,14 +1289,14 @@ test("a stream opens with a snapshot frame, then carries each notification in th
   assert.equal(heard.frames.length, 1);
   const [snapshot] = heard.frames;
   assert.deepEqual({ ...snapshot, cursor: { ...snapshot.cursor, epoch: "e" } }, {
-    source: "evejs-web-gateway", apiVersion: 1, streamVersion: 1, type: "snapshot",
+    source: "game-port", apiVersion: 1, streamVersion: 1, type: "snapshot",
     cursor: { epoch: "e", sequence: 1 }, reason: "no_cursor",
   });
   assert.match(snapshot.cursor.epoch, /^[A-Za-z0-9_-]{8,}$/);
 
   session.notify("OnItemsChanged", [7]);
   assert.deepEqual(heard.frames[1], {
-    source: "evejs-web-gateway", apiVersion: 1, streamVersion: 1, type: "event",
+    source: "game-port", apiVersion: 1, streamVersion: 1, type: "event",
     cursor: { epoch: snapshot.cursor.epoch, sequence: 2 },
     event: { kind: "notification", notification: { kind: "client", service: null, method: "OnItemsChanged", idType: "charid", args: [7], kwargs: null } },
   });

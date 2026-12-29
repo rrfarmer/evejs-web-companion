@@ -76,7 +76,7 @@ export interface ResolvedRosterNames {
 }
 
 const STORAGE_VERSION = 1;
-const STORAGE_KEY = `evejs-web-known-characters:v${STORAGE_VERSION}`;
+const STORAGE_KEY = `companion-known-characters:v${STORAGE_VERSION}`;
 // A sane cap so a long-lived roster can never grow without bound.
 const MAX_ENTRIES = 60;
 
@@ -156,7 +156,7 @@ function write(entries: readonly KnownCharacter[]): void {
 // the hangar's login closed, nothing appeared, and the player had no header to
 // hang "+ Add character" off. This list is what a sign-in saw, pilots or not.
 
-const ACCOUNTS_KEY = `evejs-web-known-accounts:v${STORAGE_VERSION}`;
+const ACCOUNTS_KEY = `companion-known-accounts:v${STORAGE_VERSION}`;
 
 function readAccounts(): string[] {
   if (!storage) return [];

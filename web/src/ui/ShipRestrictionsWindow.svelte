@@ -49,8 +49,8 @@
       // Storage refused: the box holds while the window is open.
     }
   }
-  const HIDE_KEPT = "evejs.ship_restrictions_hide_restricted_ships";
-  const UNLOCKED_KEPT = "evejs.ship_restrictions_show_unlocked_ships_only";
+  const HIDE_KEPT = "companion.ship_restrictions_hide_restricted_ships";
+  const UNLOCKED_KEPT = "companion.ship_restrictions_show_unlocked_ships_only";
   let hideRestricted = $state(keptBox(HIDE_KEPT, true));
   let unlockedOnly = $state(keptBox(UNLOCKED_KEPT, false));
   /** The types listed whose skill requirements the pilot meets, read once the box is ticked; null until read. */

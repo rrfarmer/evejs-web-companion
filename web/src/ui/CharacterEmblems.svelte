@@ -40,7 +40,7 @@
   let failed = $state(false);
   let revision = 0;
   const menu = new ContextMenu();
-  const preference = () => `evejs.user.${store.session.get().accountID}.characterSheetEmblems`;
+  const preference = () => `companion.user.${store.session.get().accountID}.characterSheetEmblems`;
 
   const word = (label: string, fallback: string, args: TemplateArguments = {}) =>
     plainText(formatTemplate($words.templates[label] || fallback, args, { nameOf: () => "" }));

@@ -100,12 +100,12 @@ test("no storage: reads empty and writes are no-ops, never throwing", () => {
 
 test("corrupt stored JSON reads back as empty, not a throw", () => {
   const storage = makeStorage();
-  storage.map.set("evejs-web-known-characters:v1", "{not json");
+  storage.map.set("companion-known-characters:v1", "{not json");
   setKnownCharacterStorage(storage);
   assert.deepEqual(loadKnownCharacters(), []);
 
   // A non-array payload is also ignored.
-  storage.map.set("evejs-web-known-characters:v1", JSON.stringify({ nope: true }));
+  storage.map.set("companion-known-characters:v1", JSON.stringify({ nope: true }));
   assert.deepEqual(loadKnownCharacters(), []);
 });
 

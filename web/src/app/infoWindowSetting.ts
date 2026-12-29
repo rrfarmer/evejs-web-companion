@@ -4,7 +4,7 @@ const stores = new WeakMap<StorageLike, Map<number, ReturnType<typeof makeSettin
 const volatile = new Map<number, ReturnType<typeof makeSetting>>();
 function makeSetting(accountID: number, storage: StorageLike | null) {
   // systemmenu2427-2430; the user section is keyed by userid, not charid.
-  const key = `evejs.user.${accountID}.useexistinginfownd`;
+  const key = `companion.user.${accountID}.useexistinginfownd`;
   let initial = true;
   try { initial = storage?.getItem(key) !== "0"; } catch { /* Native default1. */ }
   const value = createSignal(initial);

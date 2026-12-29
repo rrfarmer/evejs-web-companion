@@ -20,7 +20,7 @@
     selectedFilter?: string;
   } = $props();
   const words = $derived(store.words);
-  const savedKey = (owner: number) => `evejs.hypernet.${scope}-saved.${owner}`;
+  const savedKey = (owner: number) => `companion.hypernet.${scope}-saved.${owner}`;
   const labels = {
     savedFilters: ["UI/HyperNet/SavedFilters", "Saved filters"],
     saveFilter: ["UI/HyperNet/SaveFilterHint", "Save current filter settings"],

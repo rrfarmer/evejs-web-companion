@@ -123,8 +123,8 @@ class GamePortPilotError extends Error {
 const fail = (code, message) => new GamePortPilotError(code, message);
 
 const SESSION_GONE = "Unknown, expired, or released bridge session.";
-/** The gateway's event-stream envelope. The browser checks `source`, so it is the contract, not a label. */
-const STREAM_SOURCE = "evejs-web-gateway";
+/** Local event stream envelope. This field is only used between the companion and the browser. */
+const STREAM_SOURCE = "game-port";
 const STREAM_HISTORY_LIMIT = 256;
 /** A backlog nobody drains must not grow for ever; the stream and the next read still tell the story. */
 const BACKLOG_LIMIT = 4096;

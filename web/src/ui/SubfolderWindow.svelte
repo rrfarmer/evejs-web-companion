@@ -68,7 +68,7 @@
   }
 
   const pilotID = $derived($station.online?.characterID ?? null);
-  const keptFolderKey = (): string => `evejs.bookmarkSubfolderDefaultFolder.${pilotID ?? 0}`;
+  const keptFolderKey = (): string => `companion.bookmarkSubfolderDefaultFolder.${pilotID ?? 0}`;
 
   function readKept(): unknown {
     try {

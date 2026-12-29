@@ -7,7 +7,7 @@
 import { createSignal, readonlySignal, type ReadableSignal } from "../store/signals.ts";
 import { contentTagWeight } from "../bridge/jobBoardTags.ts";
 
-const PROFILE_KEY = "evejs.jobBoard.opportunitiesRelevanceProfile";
+const PROFILE_KEY = "companion.jobBoard.opportunitiesRelevanceProfile";
 const revision = createSignal(0);
 export const relevanceProfileRevision: ReadableSignal<number> = readonlySignal(revision);
 

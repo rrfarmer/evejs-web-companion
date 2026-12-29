@@ -11,7 +11,7 @@
 // HTTP, and so does the event stream: they carry what the socket cannot (a
 // request with no token, a session's first two), everything while a socket is
 // not to be had, and all of it where this browser is told so. To tell it: set
-// `evejs-web-transport:v1` to "http" in this browser's local storage and
+// `companion-transport:v1` to "http" in this browser's local storage and
 // reload; remove the key to go back to the socket.
 //
 // (Until 2026-10-10 it was the other way about: HTTP unless the key said
@@ -25,7 +25,7 @@
 
 import { createSocketFetch, type SocketFetch, type SocketLike } from "./socketFetch.ts";
 
-export const TRANSPORT_SETTING_KEY = "evejs-web-transport:v1";
+export const TRANSPORT_SETTING_KEY = "companion-transport:v1";
 
 export type PageTransport = "socket" | "http";
 

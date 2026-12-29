@@ -338,7 +338,7 @@
   // (the client keeps one per bay: windowID the bay's controller name; a second Open on a bay already open shows it)
   // Window.RegisterPositionAndSize / GetRegisteredPositionAndSize (settings.char.windows windowSizesAndPositions_1): a
   // window opened again where the pilot last left it, by its windowID, for the character
-  const placeKey = (windowID: string) => `evejs-play-subwin:${session?.store.station.get().online?.characterID ?? 0}:${windowID}`;
+  const placeKey = (windowID: string) => `companion-play-subwin:${session?.store.station.get().online?.characterID ?? 0}:${windowID}`;
   const flightDesktopSize = () => ({ w: windowsEl?.clientWidth || innerWidth, h: windowsEl?.clientHeight || innerHeight });
   function keptPlace(windowID: string): WindowRect | null {
     try {
@@ -1328,8 +1328,8 @@
       const d = (e as CustomEvent<{ key: string; title: string }>).detail;
       if (d && stage === "game") toggleBay(d.key, d.title);
     };
-    window.addEventListener("evejs:open-bay-window", show);
-    return () => window.removeEventListener("evejs:open-bay-window", show);
+    window.addEventListener("companion:open-bay-window", show);
+    return () => window.removeEventListener("companion:open-bay-window", show);
   });
   // FilterSvc.CreateFilter / EditFilter: FilterCreationWindow.Open (one window: an Edit closes the open one first), 450 x 250
   let filterWindow = $state<{ filter: InventoryFilter | null; n: number; win: { id: string; x: number; y: number; w: number; h: number; z: number; minimized: boolean } } | null>(null);
@@ -1341,8 +1341,8 @@
       filterWindow.win.minimized = false;
       activeWinKey = "FilterCreationWindow";
     };
-    window.addEventListener("evejs:open-filter-window", open);
-    return () => window.removeEventListener("evejs:open-filter-window", open);
+    window.addEventListener("companion:open-filter-window", open);
+    return () => window.removeEventListener("companion:open-filter-window", open);
   });
   let spaceContainer = $state.raw<{ itemID: number; title: string; windowID: string } | null>(null);
   /** The container window over the others (opened or clicked last) or under the one clicked since. */
@@ -1355,59 +1355,59 @@
       const character = (event as CustomEvent<{ character: number }>).detail?.character;
       if (character !== undefined && session?.store.station.get().online?.characterID === character) open("fleetBroadcastSettings");
     };
-    window.addEventListener("evejs:fleet-broadcast-settings", show);
-    return () => window.removeEventListener("evejs:fleet-broadcast-settings", show);
+    window.addEventListener("companion:fleet-broadcast-settings", show);
+    return () => window.removeEventListener("companion:fleet-broadcast-settings", show);
   });
   $effect(() => {
     const show = (event: Event) => {
       const request = (event as CustomEvent<{ characterID: number; fleetID: number }>).detail;
       if (stage === "game" && request?.characterID === chosenCharacterID && request.fleetID === bossFleetID) open("fleetJoinRequests");
     };
-    window.addEventListener("evejs:fleet-join-requests", show);
-    return () => window.removeEventListener("evejs:fleet-join-requests", show);
+    window.addEventListener("companion:fleet-join-requests", show);
+    return () => window.removeEventListener("companion:fleet-join-requests", show);
   });
   // ghostFittingSvc.SimulateFitting's OpenFittingWindowIfNeeded: a simulation started from elsewhere (an inventory bay's
   // Simulate Fit) shows the Fitting window
   $effect(() => {
     const show = () => open("fitting");
-    window.addEventListener("evejs:open-fitting", show);
-    return () => window.removeEventListener("evejs:open-fitting", show);
+    window.addEventListener("companion:open-fitting", show);
+    return () => window.removeEventListener("companion:open-fitting", show);
   });
   // the fitting browser's Browse button (FittingMgmt.Open)
   $effect(() => {
     const show = () => open("fittingManagement");
-    window.addEventListener("evejs:open-fitting-management", show);
-    return () => window.removeEventListener("evejs:open-fitting-management", show);
+    window.addEventListener("companion:open-fitting-management", show);
+    return () => window.removeEventListener("companion:open-fitting-management", show);
   });
   // an item menu's Reprocess (the docked Inventory's): the reprocessing window with its items
   $effect(() => {
     const take = (e: Event) => { const ids = (e as CustomEvent<{ itemIDs?: number[] }>).detail?.itemIDs; if (ids?.length) reprocessSelection(ids); };
-    window.addEventListener("evejs:reprocess", take);
-    return () => window.removeEventListener("evejs:reprocess", take);
+    window.addEventListener("companion:reprocess", take);
+    return () => window.removeEventListener("companion:reprocess", take);
   });
   // an item menu's Create Contract (the docked Inventory's): the contract window, its items asked for (askContractItems)
   $effect(() => {
     const show = () => open("createContract");
-    window.addEventListener("evejs:open-create-contract", show);
-    return () => window.removeEventListener("evejs:open-create-contract", show);
+    window.addEventListener("companion:open-create-contract", show);
+    return () => window.removeEventListener("companion:open-create-contract", show);
   });
   // an item menu's Use Blueprint (ShowInIndustryWindow): the industry window, which shows the blueprint the request names
   $effect(() => {
     const show = () => open("industry");
-    window.addEventListener("evejs:open-industry", show);
-    return () => window.removeEventListener("evejs:open-industry", show);
+    window.addEventListener("companion:open-industry", show);
+    return () => window.removeEventListener("companion:open-industry", show);
   });
   // an item menu's Insure (InsuranceSvc.Insure): the insurance window, which starts the Insure the request names
   $effect(() => {
     const show = () => open("insurance");
-    window.addEventListener("evejs:open-insurance", show);
-    return () => window.removeEventListener("evejs:open-insurance", show);
+    window.addEventListener("companion:open-insurance", show);
+    return () => window.removeEventListener("companion:open-insurance", show);
   });
   // the docked Inventory tree's PLEX Vault entry (TreeDataPlexVault): the Inventory window shows the vault
   $effect(() => {
     const show = () => { open("inventory"); inventoryVaultRequested = true; };
-    window.addEventListener("evejs:open-plex-vault", show);
-    return () => window.removeEventListener("evejs:open-plex-vault", show);
+    window.addEventListener("companion:open-plex-vault", show);
+    return () => window.removeEventListener("companion:open-plex-vault", show);
   });
   // the Pilot submenu's Place Bounty: openFunctions.OpenBountyOffice(charID), the owner's corporation and alliance kept
   type BountyTarget = { ownerID: number; corporationID: number | null; allianceID: number | null };
@@ -1538,8 +1538,8 @@
     };
     const pw = () => { activeWinKey = null; };
     document.addEventListener("pointerdown", press, { capture: true });
-    window.addEventListener("evejs:play-window-activated", pw);
-    return () => { document.removeEventListener("pointerdown", press, { capture: true }); window.removeEventListener("evejs:play-window-activated", pw); };
+    window.addEventListener("companion:play-window-activated", pw);
+    return () => { document.removeEventListener("pointerdown", press, { capture: true }); window.removeEventListener("companion:play-window-activated", pw); };
   });
 
   // The pilot's slices, once there is a session.
@@ -1581,7 +1581,7 @@
     });
   });
   const characterSheetPreference = $derived($station?.online && session
-    ? `evejs.user.${session.store.session.get().accountID ?? "local"}.characterSheetExpanded` : null);
+    ? `companion.user.${session.store.session.get().accountID ?? "local"}.characterSheetExpanded` : null);
   let characterSheetExpanded = $state(true);
   $effect(() => {
     const key = characterSheetPreference;
@@ -1593,7 +1593,7 @@
     try { if (characterSheetPreference) localStorage.setItem(characterSheetPreference, String(expanded)); }
     catch { /* this visit only */ }
   }
-  const fleetRosterPreference = $derived(session ? `evejs.user.${session.store.session.get().accountID ?? "local"}.flatFleetView` : null);
+  const fleetRosterPreference = $derived(session ? `companion.user.${session.store.session.get().accountID ?? "local"}.flatFleetView` : null);
   let fleetRosterFlat = $state(false);
   $effect(() => {
     try { fleetRosterFlat = fleetRosterPreference !== null && localStorage.getItem(fleetRosterPreference) === "true"; }
@@ -1650,8 +1650,8 @@
       const { w, dx } = (event as CustomEvent<{ w: number; dx: number }>).detail;
       wins = wins.map((win) => (win.id === "fitting" ? { ...win, w, x: Math.max(0, win.x + dx) } : win));
     };
-    window.addEventListener("evejs:fitting-size", size);
-    return () => window.removeEventListener("evejs:fitting-size", size);
+    window.addEventListener("companion:fitting-size", size);
+    return () => window.removeEventListener("companion:fitting-size", size);
   });
   /** The windows that draw a More menu with entries of their own (headerActions, and the chat in its tab strip). */
   const OWN_WINDOW_MENUS: ReadonlySet<TabID> = new Set<TabID>(["log", "fleet", "drones", "inventory", "scanner", "miningScan", "chat", "market", "marketOrders"]);
@@ -1801,7 +1801,7 @@
     return () => { stale = true; };
   });
   const controllingStructure = $derived(dockedStructureID !== null && $flight?.status?.shipID === dockedStructureID);
-  const dockedViewPreference = $derived($station?.online ? `evejs.user.${session?.store.session.get().accountID ?? "local"}.defaultStructureView` : null);
+  const dockedViewPreference = $derived($station?.online ? `companion.user.${session?.store.session.get().accountID ?? "local"}.defaultStructureView` : null);
   let dockedView = $state<"hangar" | "exterior">("hangar");
   const viewingStructureExterior = $derived(dockedStructureID !== null && !controllingStructure && dockedView === "exterior");
   const dockedViewWords = $derived(session?.store.words);
@@ -2975,7 +2975,7 @@
     current.flow.requestWords(labels);
     void current.flow.contractLoginInfo().then((info) => {
       let ignored: unknown = [];
-      try { ignored = JSON.parse(localStorage.getItem(`evejs.user.${current.store.session.get().accountID ?? 0}.contracts_ignorelist`) ?? "[]"); } catch { /* none */ }
+      try { ignored = JSON.parse(localStorage.getItem(`companion.user.${current.store.session.get().accountID ?? 0}.contracts_ignorelist`) ?? "[]"); } catch { /* none */ }
       const ignore = new Set(Array.isArray(ignored) ? ignored : []);
       const assigned = info.assignedToMe.filter((c) => !ignore.has(c.issuerID)).length;
       const t = current.store.words.get().templates;
@@ -3623,7 +3623,7 @@
   // all); expanded, back to the kept height (default_height 800), unlocked.
   let industryBrowserCollapsed = $state(false);
   function industryBrowserCollapse(collapsed: boolean): void {
-    const key = `evejs.user.${session?.store.session.get().accountID ?? 0}.industryWndExpandedHeight`;
+    const key = `companion.user.${session?.store.session.get().accountID ?? 0}.industryWndExpandedHeight`;
     const desktop = flightDesktopSize();
     const win = wins.find((w) => w.id === "industry");
     if (collapsed && win && !industryBrowserCollapsed) { try { localStorage.setItem(key, String(win.h)); } catch { /* not kept */ } }
@@ -4416,7 +4416,7 @@
     const dataIcon = document.createElement("img");
     dataIcon.alt = "";
     dataView.append(dataIcon);
-    const dataViewKey = `evejs.user.${s.store.session.get().accountID ?? "local"}.mapPreviewModeActive`;
+    const dataViewKey = `companion.user.${s.store.session.get().accountID ?? "local"}.mapPreviewModeActive`;
     let persistent = true;
     try { persistent = localStorage.getItem(dataViewKey) !== "false"; } catch { /* use the native default */ }
     const showDataView = () => {
@@ -4441,7 +4441,7 @@
     const exclude = document.createElement("input");
     exclude.type = "checkbox";
     jumpOptions.append(exclude, document.createTextNode(" Exclude ineligible systems"));
-    const jumpKey = `evejs.user.${s.store.session.get().accountID ?? "local"}.mapJumpRange`;
+    const jumpKey = `companion.user.${s.store.session.get().accountID ?? "local"}.mapJumpRange`;
     let showJump = true;
     try {
       showJump = localStorage.getItem(jumpKey) !== "false";
@@ -4749,7 +4749,7 @@
       if (cmd === "CmdToggleSystemMenu") { toggleSystemMenu(); return true; }
       if (cmd === "CmdHideUI") {
       if (systemMenu) return true;
-      document.body.classList.toggle("evejs-ui-hidden");
+      document.body.classList.toggle("companion-ui-hidden");
       return true;
     }
     // CmdRefreshProbeScan (B): the probe scanner's Analyze where its window is open (ProbeScannerWindow.Confirm);
@@ -4758,7 +4758,7 @@
     // given the step of its new range, msg_newscan_probe_scale_play
     if (cmd === "CmdRefreshProbeScan" || cmd === "CmdIncreaseProbeScanRange" || cmd === "CmdDecreaseProbeScanRange") {
       if (docked || !wins.some((w) => w.id === "scanner" && !w.minimized)) return true;
-      if (cmd === "CmdRefreshProbeScan") { window.dispatchEvent(new CustomEvent("evejs:probe-scan-confirm")); return true; }
+      if (cmd === "CmdRefreshProbeScan") { window.dispatchEvent(new CustomEvent("companion:probe-scan-confirm")); return true; }
       const ops = s.store.scanner.get().operations;
       if (ops.status !== "ready") return true;
       const scale = cmd === "CmdIncreaseProbeScanRange" ? 2 : 0.5;
@@ -6938,7 +6938,7 @@
     {#if spaceComing && !entry}<div class="scene-coming" role="status">Loading space...</div>{/if}
     <div class="fly-space" class:planet-covered={planetInMode !== null} bind:this={spaceHost} role="application"
       ondragover={(e) => { if (e.dataTransfer?.types.includes(DRONE_DRAG_TYPE) || e.dataTransfer?.types.includes(INV_ITEMS_DRAG_TYPE)) e.preventDefault(); }}
-      ondragenter={(e) => { if (e.dataTransfer?.types.includes(DRONE_DRAG_TYPE)) dispatchEvent(new CustomEvent("evejs:drones-space-drag-enter")); }}
+      ondragenter={(e) => { if (e.dataTransfer?.types.includes(DRONE_DRAG_TYPE)) dispatchEvent(new CustomEvent("companion:drones-space-drag-enter")); }}
       ondrop={(e) => {
         if (!session) return;
         const raw = e.dataTransfer?.getData(DRONE_DRAG_TYPE);
@@ -6948,7 +6948,7 @@
           if (d.section === "bay" && d.ids.length) {
             void session.flow.launchDrones(d.ids).catch(() => {});
             // droneSignals.on_drones_dropped_in_space: the drones window's Drones in Space header blinks
-            dispatchEvent(new CustomEvent("evejs:drones-dropped-in-space"));
+            dispatchEvent(new CustomEvent("companion:drones-dropped-in-space"));
           }
           return;
         }

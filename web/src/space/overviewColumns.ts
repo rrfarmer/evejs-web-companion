@@ -126,7 +126,7 @@ export function moveColumn(columns: TabColumns, column: OverviewColumnID, by: -1
   return { ...columns, order };
 }
 
-const STORAGE_KEY = "evejs-web:overview-columns:v1";
+const STORAGE_KEY = "companion:overview-columns:v1";
 
 function parseStored(raw: unknown): Record<string, TabColumns> {
   const out: Record<string, TabColumns> = {};

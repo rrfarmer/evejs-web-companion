@@ -6,7 +6,7 @@
 import { createSignal, readonlySignal, type ReadableSignal } from "../store/signals.ts";
 import { EMPTY_QUICKBAR, quickbarFromJson, type Quickbar } from "../bridge/marketQuickbar.ts";
 
-const KEPT = "evejs.quickbar";
+const KEPT = "companion.quickbar";
 
 function readKept(): Quickbar {
   try {

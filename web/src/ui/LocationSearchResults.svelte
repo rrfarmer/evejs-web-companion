@@ -81,7 +81,7 @@
   // A group's open state, kept per character as the client keeps a ListGroup's (carbonui registry Get/SetListGroupOpenState:
   // settings.char.ui listgroups['search_cat'][<searchGroupID>].open, closed by default): here per pilot in the browser.
   let openKept = $state(0);
-  const groupKey = (key: string): string => `evejs.char.${$station.online?.characterID ?? "local"}.listgroups.search_cat.${key}`;
+  const groupKey = (key: string): string => `companion.char.${$station.online?.characterID ?? "local"}.listgroups.search_cat.${key}`;
   function groupOpen(key: string): boolean {
     void openKept;
     try { return localStorage.getItem(groupKey(key)) === "1"; } catch { return false; }

@@ -68,7 +68,7 @@ test("militia initiation replaces the pilot's previous faction and leaves other 
   setDungeonTracked(140000002, guristasSite, true);
   setDungeonTracked(140000001, homefrontSite, true);
   assert.deepEqual(trackedDungeonJobs(140000001).map(dungeonJobID), ["factional_warfare:150", "pirate_insurgencies:150", "pirate_insurgencies:151", "homefront:150"]);
-  assert.deepEqual(Object.keys(JSON.parse(settings.get("evejs.play.140000001.tracked_opportunities_factional_warfare")!)), ["factional_warfare:150"]);
+  assert.deepEqual(Object.keys(JSON.parse(settings.get("companion.play.140000001.tracked_opportunities_factional_warfare")!)), ["factional_warfare:150"]);
   const siteRevision = trackedJobsChanged.get();
   setDungeonTracked(140000001, guristasSite, true);
   assert.equal(trackedJobsChanged.get(), siteRevision);

@@ -344,7 +344,7 @@
   type View = "ship" | "ships" | "hangar" | "corp" | "safety" | "container" | "services" | "plexVault";
 
   // the Hangars tab's Ships / Items TabGroup keeps its choice (settingsID lobbyInventoryPanel; AutoSelect: Ships first)
-  const LOBBY_INVENTORY_TAB_KEY = "evejs.user.tabgroup.lobbyInventoryPanel";
+  const LOBBY_INVENTORY_TAB_KEY = "companion.user.tabgroup.lobbyInventoryPanel";
   const keptLobbyView = (): View => {
     try { return localStorage.getItem(LOBBY_INVENTORY_TAB_KEY) === "hangar" ? "hangar" : "ships"; } catch { return "ships"; }
   };
@@ -353,7 +353,7 @@
     if (lobbyHangars && (view === "ships" || view === "hangar")) { try { localStorage.setItem(LOBBY_INVENTORY_TAB_KEY, view); } catch { /* not kept */ } }
   });
   const groupedViews: readonly View[] = ["ship", "hangar", "corp", "container"];
-  const displayKey = "evejs.ui.inventory.dockedView";
+  const displayKey = "companion.ui.inventory.dockedView";
   let displayMode = $state<"icons" | "details" | "list">("details");
   if (typeof localStorage !== "undefined") {
     try {
@@ -366,7 +366,7 @@
   const LOBBY_CONTAINER_MENU_WORDS = ["UI/Common/SelectAll", "UI/Inventory/InvertSelection", "UI/Common/SortBy", "UI/Inventory/StackAll", "UI/Common/Name", "UI/Inventory/NameReversed",
     "UI/Inventory/ItemQuantity", "UI/Inventory/QuantityReversed", "UI/Common/Type", "UI/Inventory/TypeReversed", "UI/Inventory/EstPrice", "UI/Inventory/EstPriceReversed"];
   const lobbyWord = (label: string, fallback: string) => plainText($words.templates[label] ?? "") || fallback;
-  const lobbyDisplayKey = "evejs.ui.inventory.lobbyView";
+  const lobbyDisplayKey = "companion.ui.inventory.lobbyView";
   // the lobby's Items view opens in Icons (natively: StationItems' InvItem rows of 64 x 103)
   let lobbyDisplay = $state<"icons" | "details" | "list">("icons");
   if (typeof localStorage !== "undefined") {
@@ -377,7 +377,7 @@
   }
   const groupDisplay = $derived(isDocked ? (lobbyHangars ? (view === "ships" ? (lobbyShipView === "cards" ? "details" : lobbyShipView) : lobbyDisplay) : displayMode) : "details");
   // the lobby ships' view (StationShips' availableViewModes): Cards (ShipItemCard, the client's lobby default), Icons, Details, List, kept apart
-  const lobbyShipViewKey = "evejs.ui.inventory.lobbyShipView";
+  const lobbyShipViewKey = "companion.ui.inventory.lobbyShipView";
   let lobbyShipView = $state<"cards" | "icons" | "details" | "list">("cards");
   if (typeof localStorage !== "undefined") {
     try { const saved = localStorage.getItem(lobbyShipViewKey); if (saved === "icons" || saved === "details" || saved === "list") lobbyShipView = saved; } catch {}
@@ -496,8 +496,8 @@
       const next = (event as CustomEvent<"ship" | "container">).detail;
       if (next === "ship" || next === "container") goTo(next);
     };
-    window.addEventListener("evejs:station-inventory-location", show);
-    return () => window.removeEventListener("evejs:station-inventory-location", show);
+    window.addEventListener("companion:station-inventory-location", show);
+    return () => window.removeEventListener("companion:station-inventory-location", show);
   });
   // neocomInventoryBadging docked: this panel is the station's Inventory - an item made while it shows a hangar is not
   // badged (Inventory.IsOpenByWindowClass), and a hangar shown is seen once another place is shown after it or the
@@ -1717,7 +1717,7 @@
       return;
     }
     onOpenInventory?.();
-    void tick().then(() => dispatchEvent(new CustomEvent("evejs:station-inventory-location", { detail: next })));
+    void tick().then(() => dispatchEvent(new CustomEvent("companion:station-inventory-location", { detail: next })));
   }
 
   function openInventoryContainer(row: InventoryItemRow): void {
@@ -2898,7 +2898,7 @@
         <!-- OfferSimulateShipFitting: Simulate Fit (ACTIONSGROUP) - the page simulates the active ship (flow.simulateShip) and opens the fitting window -->
         {#if active && ship.singleton}
           <button type="button" class="stn-menu-item" data-menu-group="10" data-menu-order="10"
-            onclick={() => contextAction(() => void flow.simulateShip().then(() => { dispatchEvent(new CustomEvent("evejs:open-fitting")); }).catch(() => {}))}>{plainText($words.templates["UI/Fitting/FittingWindow/SimulateShipFitting"] ?? "") || "Simulate Fit"}</button>
+            onclick={() => contextAction(() => void flow.simulateShip().then(() => { dispatchEvent(new CustomEvent("companion:open-fitting")); }).catch(() => {}))}>{plainText($words.templates["UI/Fitting/FittingWindow/SimulateShipFitting"] ?? "") || "Simulate Fit"}</button>
         {/if}
         <!-- OfferViewContents: the pilot's own assembled ship (no capsule) directly in the personal hangar - View Contents
              (CONTAINERS): invItemFunctions.GetContainerContents, the ContainerContentWindow (the page's ContainerContents) -->
@@ -2910,7 +2910,7 @@
              capsule) - Insure: InsuranceSvc.Insure (InsAskAcceptTerms, then the terms), here the insurance window asked for it -->
         {#if ship.singleton && ship.groupID !== 29 && insuranceOffered && ship.ownerID === $station?.online?.characterID && ship.locationID === ($inventory.structureID ?? $inventory.stationID)}
           <button type="button" class="stn-menu-item" disabled={busy} data-menu-group="30" data-menu-order="30.5"
-            onclick={() => contextAction((row) => { insuranceTarget.ask(row.itemID); dispatchEvent(new CustomEvent("evejs:open-insurance")); })}>{plainText($words.templates["UI/Insurance/InsuranceWindow/Commands/Insure"] ?? "") || "Insure"}</button>
+            onclick={() => contextAction((row) => { insuranceTarget.ask(row.itemID); dispatchEvent(new CustomEvent("companion:open-insurance")); })}>{plainText($words.templates["UI/Insurance/InsuranceWindow/Commands/Insure"] ?? "") || "Insure"}</button>
         {/if}
         {#if ship.singleton && ship.groupID !== 29}
           <button type="button" class="stn-menu-item" disabled={busy}

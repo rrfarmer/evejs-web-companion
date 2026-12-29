@@ -22,7 +22,7 @@
 // token" IS "this tab's token" — modelling several tokens inside one realm
 // would model something that cannot happen.
 
-const STORAGE_KEY = "evejs_web_poc_session";
+const STORAGE_KEY = "companion_session";
 
 /** The slice of `Storage` this module needs; tests supply their own. */
 export interface SessionTokenStorage {
@@ -93,7 +93,7 @@ export function setSessionToken(token: string | null): void {
 // password (a refresh's restore, the hangar's launch and roster refresh) can show the BFF that session and be let
 // back in without typing it again (src/server.js loginOnGamePort). sessionStorage, like the tab's own token: gone
 // with the tab, never the password itself.
-const ACCOUNT_TOKENS_KEY = "evejs_web_poc_account_tokens";
+const ACCOUNT_TOKENS_KEY = "companion_account_tokens";
 let accountTokens: Record<string, string> = {};
 
 function readAccountTokens(): Record<string, string> {

@@ -59,7 +59,7 @@
   };
 
   // settings.char.ui journalIncursionReportSort
-  const sortKey = $derived(`evejs.char.${$station.online?.characterID ?? 0}.journalIncursionReportSort`);
+  const sortKey = $derived(`companion.char.${$station.online?.characterID ?? 0}.journalIncursionReportSort`);
   let sortBy = $state(0);
   $effect(() => {
     let saved = NaN;
@@ -77,7 +77,7 @@
   // ShowIncursionTab keeps its flag (settings.char.ui journalIncursionTab: GlobalReport 0 by default, LPLog 2), and the
   // title link passes none, so it opens the view last shown: the LP log without a tale shows its Load hint
   // (incursionLPLogData None) where the window has read none
-  const tabKey = $derived(`evejs.char.${$station.online?.characterID ?? 0}.journalIncursionTab`);
+  const tabKey = $derived(`companion.char.${$station.online?.characterID ?? 0}.journalIncursionTab`);
   function keepTab(flag: 0 | 2): void {
     try { localStorage.setItem(tabKey, String(flag)); } catch { /* keep it for the window */ }
   }

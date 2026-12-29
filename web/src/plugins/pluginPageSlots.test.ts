@@ -67,18 +67,18 @@ test("storage that refuses keeps the setting for as long as the page is open", (
 });
 
 test("a setting takes over from where it was kept, once, and saves it as its own", () => {
-  const held = memoryStorage({ "evejs-web-hangar-prefs:v1": JSON.stringify({ oldField: 8 }) });
+  const held = memoryStorage({ "companion-hangar-prefs:v1": JSON.stringify({ oldField: 8 }) });
   const read = () => pluginSetting("plugin:trader", { initial: 1, decode: numberOrNothing, formerly: () => formerHangarSetting("oldField") });
   assert.equal(read().get(), 8);
   assert.equal(held.get(KEY), "8");
   resetPluginSettingsForTests();
-  held.set("evejs-web-hangar-prefs:v1", JSON.stringify({ oldField: 99 }));
+  held.set("companion-hangar-prefs:v1", JSON.stringify({ oldField: 99 }));
   assert.equal(read().get(), 8, "what is saved as its own wins");
 });
 
 test("a former setting that is absent, unreadable or throws gives the initial and saves nothing", () => {
   for (const formerly of [() => formerHangarSetting("nothing"), () => "words", () => { throw new Error("boom"); }]) {
-    const held = memoryStorage({ "evejs-web-hangar-prefs:v1": "{}" });
+    const held = memoryStorage({ "companion-hangar-prefs:v1": "{}" });
     assert.equal(pluginSetting("plugin:trader", { initial: 1, decode: numberOrNothing, formerly }).get(), 1);
     assert.equal(held.has(KEY), false);
   }
@@ -107,9 +107,9 @@ test("a decode that throws counts as bytes that mean nothing, saved or former", 
 test("the Hangar keeps a field it does not know when it saves, for a plugin yet to take it over", () => {
   const held = memoryStorage();
   setHangarPrefsStorage(globalThis.localStorage as never);
-  held.set("evejs-web-hangar-prefs:v1", JSON.stringify({ squads: [], members: {}, oldField: { kept: true } }));
+  held.set("companion-hangar-prefs:v1", JSON.stringify({ squads: [], members: {}, oldField: { kept: true } }));
   saveHangarPrefs({ ...loadHangarPrefs(), pinnedPilots: [90000001] });
-  const after = JSON.parse(held.get("evejs-web-hangar-prefs:v1")!);
+  const after = JSON.parse(held.get("companion-hangar-prefs:v1")!);
   assert.deepEqual(after.oldField, { kept: true });
   assert.deepEqual(after.pinnedPilots, [90000001]);
   assert.deepEqual(formerHangarSetting("oldField"), { kept: true });

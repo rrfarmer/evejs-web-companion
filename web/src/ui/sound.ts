@@ -90,7 +90,7 @@ export function cueDuration(name: CueName): number {
   return CUES[name].reduce((longest, tone) => Math.max(longest, tone.at + tone.seconds), 0);
 }
 
-const STORAGE_KEY = "evejs-web-sound";
+const STORAGE_KEY = "companion-sound";
 
 export interface SoundSettings {
   readonly enabled: boolean;

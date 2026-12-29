@@ -4,7 +4,7 @@
 import { createSignal, type WritableSignal } from "../store/signals.ts";
 
 const PREFIX = "evejs-web-plugin-settings:";
-const HANGAR_PREFS_KEY = "evejs-web-hangar-prefs:v1";
+const HANGAR_PREFS_KEY = "companion-hangar-prefs:v1";
 
 export interface PluginSettingsOptions<T> {
   /** What the setting is before anything was saved, and if what was saved cannot be read. */

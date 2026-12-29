@@ -8,7 +8,7 @@ const changes = createSignal(0);
 /** Counts the settings changed while the page is open. */
 export const marketSettingsChanged = readonlySignal(changes);
 
-const keyOf = (accountID: number | null | undefined, key: string): string => `evejs.user.${accountID ?? 0}.market.${key}`;
+const keyOf = (accountID: number | null | undefined, key: string): string => `companion.user.${accountID ?? 0}.market.${key}`;
 
 /** A setting as kept, of the same kind as `own`, which stands where nothing is kept. */
 export function marketSetting<T extends string | number | boolean>(accountID: number | null | undefined, key: string, own: T): T {

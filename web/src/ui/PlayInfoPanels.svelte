@@ -50,11 +50,11 @@
     return online?.structureID != null ? "structure" : "hangar";
   });
   /** A per-view key; the page's keys before 14524 had no view and are read as the station hangar's. */
-  const viewKey = (name: string): string | null => (me ? `evejs.play.${me}.${view}.${name}` : null);
+  const viewKey = (name: string): string | null => (me ? `companion.play.${me}.${view}.${name}` : null);
   function readKept(name: string): string | null {
     const k = viewKey(name);
     if (!k) return null;
-    try { return localStorage.getItem(k) ?? (view === "hangar" ? localStorage.getItem(`evejs.play.${me}.${name}`) : null); } catch { return null; }
+    try { return localStorage.getItem(k) ?? (view === "hangar" ? localStorage.getItem(`companion.play.${me}.${name}`) : null); } catch { return null; }
   }
   // Each remaining panel's mode by its panelTypeID. 24.02 removed the career panel (23).
   const modeKey = (panel: number) => viewKey(`infoPanelMode.${panel}`);

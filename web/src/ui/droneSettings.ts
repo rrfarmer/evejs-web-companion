@@ -7,7 +7,7 @@ import { createSignal } from "../store/signals.ts";
 export interface DroneSettings { readonly aggressive: boolean; readonly focusFire: boolean }
 
 const DEFAULTS: DroneSettings = { aggressive: true, focusFire: false };
-const key = (characterID: number, name: string) => `evejs.char.${characterID}.${name}`;
+const key = (characterID: number, name: string) => `companion.char.${characterID}.${name}`;
 
 function read(characterID: number): DroneSettings {
   const one = (name: string, fallback: boolean): boolean => {
@@ -75,7 +75,7 @@ export function setDroneWarpWarning(characterID: number, on: boolean): void {
  * CompactModeWindowAction: the window's compact mode (its caption hidden), kept for the window.
  */
 export const droneViewIcons = createSignal<boolean>(true);
-export const droneWindowCompact = createSignal<boolean>((() => { try { return globalThis.localStorage?.getItem("evejs.ui.dronesWindowCompact") === "1"; } catch { return false; } })());
+export const droneWindowCompact = createSignal<boolean>((() => { try { return globalThis.localStorage?.getItem("companion.ui.dronesWindowCompact") === "1"; } catch { return false; } })());
 let viewModeOf: number | null = null;
 const viewKey = (compact: boolean) => (compact ? "dronesViewModeCompact" : "dronesViewMode");
 function readViewMode(characterID: number, compact: boolean): boolean {
@@ -95,7 +95,7 @@ export function setDroneViewMode(characterID: number, icons: boolean): void {
   droneViewIcons.set(icons);
 }
 export function setDroneWindowCompact(on: boolean): void {
-  try { globalThis.localStorage?.setItem("evejs.ui.dronesWindowCompact", on ? "1" : "0"); } catch { /* lasts the page */ }
+  try { globalThis.localStorage?.setItem("companion.ui.dronesWindowCompact", on ? "1" : "0"); } catch { /* lasts the page */ }
   droneWindowCompact.set(on);
   if (viewModeOf !== null) droneViewIcons.set(readViewMode(viewModeOf, on));
 }

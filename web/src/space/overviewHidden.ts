@@ -477,7 +477,7 @@ export function combatStanceHides(
   return stance === "friendly" || stance === "neutral" ? toggles.has(stance) : false;
 }
 
-const STORAGE_KEY = "evejs-web:overview-hidden:v5";
+const STORAGE_KEY = "companion:overview-hidden:v5";
 
 /**
  * ⚠ THE v4 AND v3 KEYS ARE NOT READ, AND THAT IS THE POINT. Both held group-shaped
@@ -490,7 +490,7 @@ const STORAGE_KEY = "evejs-web:overview-hidden:v5";
  * ⚠ A GROUP ID IS STILL IN THE STORE UNTIL THE PLAYER CLEARS IT. Nothing reads
  * it and nothing writes it; it is simply dead weight in the player's browser.
  */
-const DEAD_STORAGE_KEYS = ["evejs-web:overview-hidden:v4", "evejs-web:overview-hidden:v3"];
+const DEAD_STORAGE_KEYS = ["companion:overview-hidden:v4", "companion:overview-hidden:v3"];
 
 /** One stored list: an array of category or stance records, all untrusted. */
 type StoredList = unknown;
@@ -911,7 +911,7 @@ export function createTabHiddenStore(): TabHiddenStore {
  */
 export type CombatStance = "friendly" | "neutral";
 
-const TOGGLE_STORAGE_KEY = "evejs-web:overview-combat-toggles:v1";
+const TOGGLE_STORAGE_KEY = "companion:overview-combat-toggles:v1";
 
 export type CombatToggleMap = ReadonlyMap<string, ReadonlySet<CombatStance>>;
 

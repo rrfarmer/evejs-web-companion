@@ -84,8 +84,8 @@
   $effect(() => {
     // (as the button: nothing while it is blocked)
     const confirm = () => { if (actions.analyze?.blocked === undefined) void analyze().catch(() => {}); };
-    window.addEventListener("evejs:probe-scan-confirm", confirm);
-    return () => window.removeEventListener("evejs:probe-scan-confirm", confirm);
+    window.addEventListener("companion:probe-scan-confirm", confirm);
+    return () => window.removeEventListener("companion:probe-scan-confirm", confirm);
   });
 
   function answerAbyssal(yes: boolean): void {

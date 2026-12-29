@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import type { TabBar } from "./overviewTabs.ts";
 
-const KEY = "evejs-web:overview-tabs:v1";
+const KEY = "companion:overview-tabs:v1";
 
 async function storedBar(seed: unknown[], suffix: string, run: (bar: TabBar, reload: () => TabBar) => void): Promise<void> {
   const previous = Object.getOwnPropertyDescriptor(globalThis, "localStorage");

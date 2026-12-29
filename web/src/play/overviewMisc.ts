@@ -17,7 +17,7 @@ export interface OverviewMiscSettings {
   inRangeDrones: boolean;
 }
 const DEFAULTS: OverviewMiscSettings = { broadcastsToTop: true, targetCrosshair: true, moduleLinks: true, damageIndications: true, inRange: true, inRangeShips: true, inRangeNPCs: true, inRangeDrones: true };
-const KEY = "evejs.ui.overview.misc";
+const KEY = "companion.ui.overview.misc";
 
 export function overviewMisc(): OverviewMiscSettings {
   try { return { ...DEFAULTS, ...(JSON.parse(localStorage.getItem(KEY) ?? "{}") as Partial<OverviewMiscSettings>) }; } catch { return { ...DEFAULTS }; }

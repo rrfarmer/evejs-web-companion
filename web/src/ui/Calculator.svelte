@@ -13,7 +13,7 @@
     r: "root", s: "square", p: "percent", "%": "percent", m: "negate",
   };
   const calculator = new Calculator();
-  const storageKey = "evejs.play.calculator";
+  const storageKey = "companion.play.calculator";
   const newSlots = () => Array.from({ length: 6 }, (_, index) => ({ name: `Memory ${index + 1}`, value: null as string | null }));
   let display = $state("0");
   let messages = $state("");

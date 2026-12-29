@@ -13,7 +13,7 @@ import {
   type PersistedSessionsStorage,
 } from "./persistedSessions.ts";
 
-const KEY = "evejs-web-online-pilots:v1";
+const KEY = "companion-online-pilots:v1";
 
 function makeStorage(): PersistedSessionsStorage & { readonly map: Map<string, string> } {
   const map = new Map<string, string>();

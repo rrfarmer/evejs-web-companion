@@ -31,7 +31,7 @@
     expired: "UI/Skins/ExpiredLicense",
     empty: "UI/SkillQueue/NoResultsForFilters", filter: "UI/Inventory/Filter" };
   type Mode = typeof options[number]["id"];
-  function key() { return `evejs.user.${store.session.get().accountID}.characterSheetSkins`; }
+  function key() { return `companion.user.${store.session.get().accountID}.characterSheetSkins`; }
   let mode = $state<Mode>("all");
   let filter = $state("");
   let rows = $state.raw<readonly CharacterSkin[]>([]);

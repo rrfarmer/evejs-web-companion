@@ -506,7 +506,7 @@ test("the settings are kept for the character: another flow reads them back, and
   const first = settingsFlow(kept);
   first.flow.setAutopilotRouteType("shortest");
   first.flow.setAutopilotPenalty(20);
-  assert.deepEqual(JSON.parse(kept.get("evejs.autopilot.settings.140000003")!), { pfRouteType: "shortest", pfPenalty: 20 });
+  assert.deepEqual(JSON.parse(kept.get("companion.autopilot.settings.140000003")!), { pfRouteType: "shortest", pfPenalty: 20 });
 
   const again = settingsFlow(kept);
   assert.deepEqual(again.flow.autopilotSettings(), { pfRouteType: "shortest", pfPenalty: 20 });
@@ -517,7 +517,7 @@ test("the settings are kept for the character: another flow reads them back, and
   assert.deepEqual(await other.wayTo(SETTINGS_DELTA), [BRAVO, CHARLIE, SETTINGS_DELTA]);
   other.flow.setAutopilotRouteType("unsafe");
   assert.deepEqual(again.flow.autopilotSettings(), { pfRouteType: "shortest", pfPenalty: 20 });
-  assert.deepEqual(Object.keys(Object.fromEntries(kept)).sort(), ["evejs.autopilot.settings.140000003", "evejs.autopilot.settings.140000009"]);
+  assert.deepEqual(Object.keys(Object.fromEntries(kept)).sort(), ["companion.autopilot.settings.140000003", "companion.autopilot.settings.140000009"]);
 
   // With nowhere to keep them they last as long as the flow does.
   const unkept = settingsFlow(null);

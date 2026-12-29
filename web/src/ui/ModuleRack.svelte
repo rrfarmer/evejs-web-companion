@@ -131,7 +131,7 @@
    * are locked in place. While it is, every place is shown to drop it on (StartDragMode, 729 to 742): the button
    * dragged dimmed, the others of its type highlighted where it is a weapon that groups.
    */
-  const RACK_DRAG_MIME = "application/x-evejs-rack-module";
+  const RACK_DRAG_MIME = "application/x-companion-rack-module";
   let rackDragging = $state<{ readonly flag: number; readonly itemID: number; readonly typeID: number; readonly groupable: boolean } | null>(null);
   const groupOfModule = (itemID: number): number | null => $fitting.slots.find((slot) => slot.module?.itemID === itemID)?.module?.groupID ?? null;
   function startRackDrag(event: DragEvent, flag: number, module: RackModule): void {

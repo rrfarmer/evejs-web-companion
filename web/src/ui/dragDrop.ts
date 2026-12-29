@@ -35,10 +35,10 @@ import type { InventoryPlace } from "../store/types.ts";
  * the only way a target can tell "one of ours" from a dragged file or a
  * selection of text BEFORE deciding whether to accept the drop.
  */
-export const DRAG_MIME = "application/x-evejs-item";
+export const DRAG_MIME = "application/x-companion-item";
 /** Personal Assets rows can be copied into text or the Quickbar. Inventory controllers take a different node. */
-export const ASSET_ITEM_DRAG_MIME = "application/x-evejs-asset-item";
-export const MARKET_ITEM_DRAG_MIME = "application/x-evejs-market-item";
+export const ASSET_ITEM_DRAG_MIME = "application/x-companion-asset-item";
+export const MARKET_ITEM_DRAG_MIME = "application/x-companion-market-item";
 
 /** MarketBase.OnDropOnMultibuyBtn: one entry per type, with the last dragged quantity winning. */
 export function decodeMarketItemDrag(raw: string | undefined): Map<number, number> {
@@ -91,7 +91,7 @@ export function decodeAssetItemDrag(raw: string | undefined): AssetItemDrag[] {
 }
 
 /** A catalogue charge carries a type only. It can only be used in simulation. */
-export const FITTING_CHARGE_DRAG_MIME = "application/x-evejs-fitting-charge";
+export const FITTING_CHARGE_DRAG_MIME = "application/x-companion-fitting-charge";
 
 export function decodeFittingChargeType(raw: string | undefined): number | null {
   if (!raw || !/^\d+$/.test(raw)) return null;

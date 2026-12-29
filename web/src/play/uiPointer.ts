@@ -10,7 +10,7 @@ export interface UiPointerTarget {
 }
 
 export const UI_POINTER_COMMAND = "CmdGetUiPointer";
-export const UI_POINTER_DRAG_TYPE = "application/x-evejs-ui-pointer";
+export const UI_POINTER_DRAG_TYPE = "application/x-companion-ui-pointer";
 
 export const STAR_MAP_POINTERS = {
   layout: "unique_UI_mapLayout",

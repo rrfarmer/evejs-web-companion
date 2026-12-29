@@ -52,7 +52,7 @@
       flow.requestNames(ids.map((id) => ({ kind: "owner" as const, id })));
       members = ids.map((id) => ({ id, name: "" }));
       // settings.user.ui memberID
-      try { const kept = Number(localStorage.getItem("evejs.play.auditMemberID")); memberID = ids.includes(kept) ? kept : ids[0] ?? null; } catch { memberID = ids[0] ?? null; }
+      try { const kept = Number(localStorage.getItem("companion.play.auditMemberID")); memberID = ids.includes(kept) ? kept : ids[0] ?? null; } catch { memberID = ids[0] ?? null; }
       void show();
     }).catch((e) => { error = e instanceof Error ? e.message : String(e); });
     // iter_role_names: the roles in their ids' order, each its nameID
@@ -116,7 +116,7 @@
         </span>
       {/each}
       <label class="au-member">{plainText(fill("UI/Wallet/WalletWindow/Member"))}
-        <select value={memberID} onchange={(e) => { memberID = Number(e.currentTarget.value); try { localStorage.setItem("evejs.play.auditMemberID", String(memberID)); } catch { /* not kept */ } void show(); }}>
+        <select value={memberID} onchange={(e) => { memberID = Number(e.currentTarget.value); try { localStorage.setItem("companion.play.auditMemberID", String(memberID)); } catch { /* not kept */ } void show(); }}>
           {#each members as m (m.id)}<option value={m.id}>{nameAny("owner", m.id) || m.id}</option>{/each}
         </select>
       </label>

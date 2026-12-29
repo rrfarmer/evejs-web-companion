@@ -86,8 +86,8 @@
   let sortBy = $state(readSetting("ActiveCorpProjectsSortBy", "name"));
   let canContribute = $state(false), participated = $state(false), unclaimedOnly = $state(false), career = $state<number | null>(null);
   let menu = $state<"filter" | "sort" | null>(null);
-  function readSetting(key: string, fallback: string): string { try { return localStorage.getItem(`evejs.play.${key}`) ?? fallback; } catch { return fallback; } }
-  function setSort(value: string): void { sortBy = value; menu = null; try { localStorage.setItem("evejs.play.ActiveCorpProjectsSortBy", value); } catch { /* kept for the session */ } }
+  function readSetting(key: string, fallback: string): string { try { return localStorage.getItem(`companion.play.${key}`) ?? fallback; } catch { return fallback; } }
+  function setSort(value: string): void { sortBy = value; menu = null; try { localStorage.setItem("companion.play.ActiveCorpProjectsSortBy", value); } catch { /* kept for the session */ } }
   async function load(): Promise<void> {
     loading = true;
     try {

@@ -31,7 +31,7 @@ export const SHIP_LABEL_PRESETS: Readonly<Record<"default" | "ally" | "corpally"
 /** stateSvc.GetAllShipLabels: the default a pilot has until they set their own (the Ships panel's default format). */
 export const DEFAULT_SHIP_LABELS: readonly ShipLabelPart[] = SHIP_LABEL_PRESETS.default;
 
-const KEY = "evejs.ui.overview.shipLabels";
+const KEY = "companion.ui.overview.shipLabels";
 export interface ShipLabelSettings { labels: ShipLabelPart[]; hideCorpTicker: boolean }
 export function shipLabelSettings(): ShipLabelSettings {
   try {

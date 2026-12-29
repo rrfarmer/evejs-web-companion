@@ -72,7 +72,7 @@
   const opponent = $derived(opponents[faction as keyof typeof opponents] ?? 500001);
   const pilot = $derived(`${characterID}:${$station.online?.corporationID ?? ""}:${$station.online?.allianceID ?? ""}`);
   const militiaID = $derived(MILITIA_FACTIONS[faction].corporationID);
-  const settingsKey = $derived(characterID === null ? null : `evejs.fwWarzoneMap.${characterID}`);
+  const settingsKey = $derived(characterID === null ? null : `companion.fwWarzoneMap.${characterID}`);
   let settings = $state<MapSettings>(defaults);
   let mapLegendOpen = $state(true);
   let selectedID = $state<number | null>(null);

@@ -132,7 +132,7 @@
     finally { if (!disposed) loading = false; }
   }
   onMount(() => {
-    pinKey = `evejs.play.${store.station.get().online?.characterID}.achievementPins`;
+    pinKey = `companion.play.${store.station.get().online?.characterID}.achievementPins`;
     try { const stored = JSON.parse(localStorage.getItem(pinKey) ?? "[]"); if (Array.isArray(stored)) pins = stored.filter(id => typeof id === "string"); } catch { /* optional storage */ }
     void load();
     const stop = flow.gatewayNotices.subscribe(notice => {

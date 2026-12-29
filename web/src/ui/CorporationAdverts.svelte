@@ -43,8 +43,8 @@
   const corpID = $derived($station.online?.corporationID ?? 0);
 
   // corporation_recruitmentad_expanded: the expanded ad, by the view (the corporation's own or the finder)
-  function expandedOf(view: boolean): number | null { try { return (JSON.parse(localStorage.getItem("evejs.play.corpRecruitmentExpanded") ?? "{}") as Record<string, number | null>)[String(view)] ?? null; } catch { return null; } }
-  function keepExpanded(view: boolean, adID: number | null): void { try { const all = JSON.parse(localStorage.getItem("evejs.play.corpRecruitmentExpanded") ?? "{}") as Record<string, number | null>; all[String(view)] = adID; localStorage.setItem("evejs.play.corpRecruitmentExpanded", JSON.stringify(all)); } catch { /* not kept */ } }
+  function expandedOf(view: boolean): number | null { try { return (JSON.parse(localStorage.getItem("companion.play.corpRecruitmentExpanded") ?? "{}") as Record<string, number | null>)[String(view)] ?? null; } catch { return null; } }
+  function keepExpanded(view: boolean, adID: number | null): void { try { const all = JSON.parse(localStorage.getItem("companion.play.corpRecruitmentExpanded") ?? "{}") as Record<string, number | null>; all[String(view)] = adID; localStorage.setItem("companion.play.corpRecruitmentExpanded", JSON.stringify(all)); } catch { /* not kept */ } }
   let expandedAd = $state<number | null>(expandedOf(true));
   let ads = $state<readonly RecruitmentAd[] | null>(null);
   // ConstructApplicationCheckbox: checked from the corporation's isRecruiting; a change - UpdateCorporation
@@ -113,7 +113,7 @@
   }
   function startNew(): void {
     // PopulateCorpAdvertsEdit(None): the last ad's masks (corp_recruitment_lastCreate*), else none; the session's language
-    const last = (() => { try { return JSON.parse(localStorage.getItem("evejs.play.corpRecruitmentLastAd") ?? "null") as { mask: number; lang: number } | null; } catch { return null; } })();
+    const last = (() => { try { return JSON.parse(localStorage.getItem("companion.play.corpRecruitmentLastAd") ?? "null") as { mask: number; lang: number } | null; } catch { return null; } })();
     types = last ? typesInMask(last.mask) : []; langs = last && last.lang ? typesInMask(last.lang) : [ENGLISH_TYPEID];
     const most = [0, 1, 2].map((g) => types.filter((id) => combinedGroupOf(id) === g).length);
     kind = most.indexOf(Math.max(...most));
@@ -149,7 +149,7 @@
       if (editingAd) {
         if (await flow.updateRecruitmentAd(editingAd.adID, form)) { editing = false; editingAd = null; loadAds(); }
       } else if (await flow.createRecruitmentAd(form)) {
-        try { localStorage.setItem("evejs.play.corpRecruitmentLastAd", JSON.stringify({ mask: typeMask, lang: langMask })); } catch { /* not kept */ }
+        try { localStorage.setItem("companion.play.corpRecruitmentLastAd", JSON.stringify({ mask: typeMask, lang: langMask })); } catch { /* not kept */ }
         editing = false; loadAds();
       }
     } catch (e) { error = e instanceof Error ? e.message : String(e); }

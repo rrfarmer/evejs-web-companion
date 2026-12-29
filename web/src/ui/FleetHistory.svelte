@@ -81,7 +81,7 @@
   const WARP_RANGES = [0, 10_000, 20_000, 30_000, 50_000, 70_000, 100_000];
   type Filter = "all" | "broadcasthistory" | "memberhistory" | "loothistory";
   /** settings.user.ui 'fleetHistoryFilter' (PostStartup, 51): the choice kept, Broadcast History at first. */
-  const FILTER_KEY = "evejs.fleet.historyFilter";
+  const FILTER_KEY = "companion.fleet.historyFilter";
   function keptFilter(): Filter {
     try {
       const kept = localStorage.getItem(FILTER_KEY);

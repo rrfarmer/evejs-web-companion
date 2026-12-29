@@ -128,8 +128,8 @@
   let busy = $state(false);
 
   const pilotID = $derived($station.online?.characterID ?? null);
-  const keptFolderKey = (): string => `evejs.bookmarkFolderAndSubfolder.${pilotID ?? 0}`;
-  const keptExpiryKey = (folderID: number, subfolderID: number | null): string => `evejs.bookmarkExpiryByFolder.${pilotID ?? 0}.${folderID}_${subfolderID ?? "None"}`;
+  const keptFolderKey = (): string => `companion.bookmarkFolderAndSubfolder.${pilotID ?? 0}`;
+  const keptExpiryKey = (folderID: number, subfolderID: number | null): string => `companion.bookmarkExpiryByFolder.${pilotID ?? 0}.${folderID}_${subfolderID ?? "None"}`;
 
   function readKept(key: string): unknown {
     try {

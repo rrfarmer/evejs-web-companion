@@ -78,7 +78,7 @@
   const activityRevisions = new SvelteMap<number, number>();
   let loadSerial = 0;
   let selection = $state(0);
-  const selectionKey = $derived(`evejs.play.${characterID}.mercDenSelected`);
+  const selectionKey = $derived(`companion.play.${characterID}.mercDenSelected`);
   const selectedID = $derived(directory?.owned.includes(selection) ? selection : directory?.owned[0]);
   const selected = $derived(directory?.rows.find(row => row.id === selectedID));
   let error = $state("");

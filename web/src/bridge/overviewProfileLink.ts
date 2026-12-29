@@ -17,7 +17,7 @@ type Ask = (service: string, method: string, args: readonly JsonValue[]) => Prom
 
 export const OVERVIEW_PRESET_SCHEME = "overviewPreset";
 /** The drag data's type the Share handle puts the profile in: {text, data} as JSON. */
-export const OVERVIEW_PROFILE_DRAG_TYPE = "application/x-evejs-overview-profile";
+export const OVERVIEW_PROFILE_DRAG_TYPE = "application/x-companion-overview-profile";
 
 export type OverviewPresetKey = readonly [hashvalue: string, sqID: number];
 

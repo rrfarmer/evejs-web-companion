@@ -53,8 +53,8 @@
     busy = true;
     try { if (await flow.allianceCapital("cancel")) await load(); } finally { busy = false; }
   }
-  let search = $state((() => { try { return localStorage.getItem("evejs.play.claimedSystemsDashboard_searchString") ?? ""; } catch { return ""; } })());
-  function setSearch(v: string): void { search = v; try { localStorage.setItem("evejs.play.claimedSystemsDashboard_searchString", v); } catch { /* the session keeps it */ } }
+  let search = $state((() => { try { return localStorage.getItem("companion.play.claimedSystemsDashboard_searchString") ?? ""; } catch { return ""; } })());
+  function setSearch(v: string): void { search = v; try { localStorage.setItem("companion.play.claimedSystemsDashboard_searchString", v); } catch { /* the session keeps it */ } }
   let sortBy = $state(0), ascending = $state(true);
   const rows = $derived.by(() => {
     const all = (read?.systems ?? []).map((s) => ({ s, sort: [s.systemName.toLowerCase(), s.constellationName.toLowerCase(), s.regionName.toLowerCase(), s.jumps ?? 1e9, s.multiplier, s.strategic, s.military, s.industrial] as const,

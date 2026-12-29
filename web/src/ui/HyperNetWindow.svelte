@@ -83,7 +83,7 @@
   const isBlueprint = $derived((selectedItem?.key === "category_id" ? selectedItem.id : selectedItem?.categoryID) === 9);
   const isDefault = $derived(!selectedItem && !values.system && !values.metaGroup && !values.blueprintType &&
     ranges.minPrice === 0 && ranges.maxPrice === 0 && ranges.minCount === 8 && ranges.maxCount === 512);
-  const storageKey = (owner: number) => `evejs.hypernet.ranges.${owner}`;
+  const storageKey = (owner: number) => `companion.hypernet.ranges.${owner}`;
 
   function restoreFilters(stored: unknown): Filters {
     if (!stored || typeof stored !== "object" || Array.isArray(stored)) return defaults;

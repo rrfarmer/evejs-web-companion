@@ -170,7 +170,7 @@ interface ItemAction {
 /** An anomaly as the space menu lists it: its scan id, strength attribute (its group) and dungeon name. */
 export interface AnomalySite { readonly targetID: string; readonly strength: number; readonly dungeonName: string; readonly position?: readonly [number, number, number] | null }
 /** settings.char.ui sensorSuiteEnabled: the sensor overlay shown (true by default). */
-const SENSOR_OVERLAY_KEY = "evejs-play-sensorSuiteEnabled";
+const SENSOR_OVERLAY_KEY = "companion-play-sensorSuiteEnabled";
 
 export interface JumpBridgePanelState {
   readonly bridge: JumpBridgeSlim;
@@ -623,14 +623,14 @@ type DefaultDistanceKind = "WarpTo" | "Orbit" | "KeepAtRange";
 const DEFAULT_DISTANCES: Readonly<Record<DefaultDistanceKind, number>> = { WarpTo: 0, Orbit: 1000, KeepAtRange: 1000 };
 export function defaultDistance(kind: DefaultDistanceKind): number {
   try {
-    const v = Number(localStorage.getItem(`evejs.ui.defaultDistance.${kind}`));
-    return localStorage.getItem(`evejs.ui.defaultDistance.${kind}`) !== null && Number.isFinite(v) ? v : DEFAULT_DISTANCES[kind];
+    const v = Number(localStorage.getItem(`companion.ui.defaultDistance.${kind}`));
+    return localStorage.getItem(`companion.ui.defaultDistance.${kind}`) !== null && Number.isFinite(v) ? v : DEFAULT_DISTANCES[kind];
   } catch {
     return DEFAULT_DISTANCES[kind];
   }
 }
 function setDefaultDistance(kind: DefaultDistanceKind, value: number): void {
-  try { localStorage.setItem(`evejs.ui.defaultDistance.${kind}`, String(value)); } catch { /* the default lasts the page */ }
+  try { localStorage.setItem(`companion.ui.defaultDistance.${kind}`, String(value)); } catch { /* the default lasts the page */ }
 }
 
 /** The asteroid beam's end: a ray from the shooter to the rock's centre (damageLocatorOf). */
@@ -1127,7 +1127,7 @@ export class SpaceView {
     this.overview.setHovered(id);
     for (const o of this.extraOverviews) o.setHovered(id);
     // stateSvc's mouseOver flag goes to every listener (OnStateChange): the drone window's entries among them
-    dispatchEvent(new CustomEvent("evejs:space-hover", { detail: { itemID: id } }));
+    dispatchEvent(new CustomEvent("companion:space-hover", { detail: { itemID: id } }));
   }
   private makeOverview: ((instanceID: number) => Overview) | null = null;
   /** Another overview window: made, put in the layer, its rows held and right-clicked as the first's. */
@@ -1753,7 +1753,7 @@ export class SpaceView {
       this.shipHud.tooltipRows = (m) => this.options.rack?.tooltip?.(m) ?? null;
       // ModuleController.ShowRange: bracketMgr.ShowModuleRange(maxRange + falloff) while a module is under the pointer
       this.shipHud.onModuleMenu = (m, x, y) => this.actions.moduleMenu?.(m.itemID, m.typeID, x, y);
-      if ("onShipMenu" in this.shipHud) this.shipHud.onShipMenu = (x, y) => { const id = this.snapshot?.ship?.itemID; if (id) dispatchEvent(new CustomEvent("evejs:open-space-menu", { detail: { itemID: id, x, y, tail: [] } })); };
+      if ("onShipMenu" in this.shipHud) this.shipHud.onShipMenu = (x, y) => { const id = this.snapshot?.ship?.itemID; if (id) dispatchEvent(new CustomEvent("companion:open-space-menu", { detail: { itemID: id, x, y, tail: [] } })); };
       this.shipHud.onModuleHover = (m) => {
         const [optimal, falloff] = m ? this.options.rack?.rangeParts?.(m) ?? [0, 0] : [0, 0];
         const r = optimal + falloff;
@@ -1822,7 +1822,7 @@ export class SpaceView {
         ]);
       } });
     this.selectedWin.body.classList.add("si");
-    try { if (localStorage.getItem("evejs.ui.selectedItemCompact") === "1") this.setSelectedCompact(true); } catch { /* not compact */ }
+    try { if (localStorage.getItem("companion.ui.selectedItemCompact") === "1") this.setSelectedCompact(true); } catch { /* not compact */ }
     // the space components the menu reads (deployableTypes.json), read before the first right-click
     void spaceComponents();
     // SelectedItemWnd._OnResize -> _UpdateButtonSize: the button size follows the window width
@@ -2047,7 +2047,7 @@ export class SpaceView {
           if (combat && combat !== "CmdSelectTargetItem" && this.snapshot?.entities.some((x) => x.itemID === itemID)) this.runCombat(combat, itemID);
         },
         showInfo: (itemID, typeID) => this.options.showInfo?.(itemID, typeID),
-        menu: (itemID, _typeID, x, y) => dispatchEvent(new CustomEvent("evejs:open-space-menu", { detail: { itemID, x, y } })),
+        menu: (itemID, _typeID, x, y) => dispatchEvent(new CustomEvent("companion:open-space-menu", { detail: { itemID, x, y } })),
       }, this.layer);
       this.dscan.window.root.classList.add("space-only-window");
       this.layer.appendChild(this.dscan.window.root);
@@ -2056,23 +2056,23 @@ export class SpaceView {
     addEventListener("keydown", this.onKey);
     // a panel's MapBtnClicked (the probe scanner's solar system map button): CmdToggleSolarSystemMap
     const toggleMap = () => this.systemMap?.toggle();
-    addEventListener("evejs:toggle-solar-system-map", toggleMap);
-    this.unhold.push(() => removeEventListener("evejs:toggle-solar-system-map", toggleMap));
+    addEventListener("companion:toggle-solar-system-map", toggleMap);
+    this.unhold.push(() => removeEventListener("companion:toggle-solar-system-map", toggleMap));
     // a window's entry for an object in space (the drones window's DroneInSpaceEntry: TryExpandActionMenu with its itemID)
     // opens that object's own radial menu
     const radialFor = (e: Event) => { const d = (e as CustomEvent<{ itemID: number; x: number; y: number; entry?: HTMLElement | null }>).detail; if (d) this.openRadial(d.itemID, d.x, d.y, 0, d.entry ?? null); };
-    addEventListener("evejs:open-space-radial", radialFor);
+    addEventListener("companion:open-space-radial", radialFor);
     // CmdBack / CmdForward (Mouse 4 / Mouse 5, commandSvc: the active window's OnBack / OnForward): to the windows; the
     // browser's own back / forward on those buttons kept from leaving the page
     const mouseCmd = (e: MouseEvent) => {
       if (e.button !== 3 && e.button !== 4) return;
       e.preventDefault();
-      if (e.type === "mouseup") dispatchEvent(new CustomEvent(e.button === 3 ? "evejs:cmd-back" : "evejs:cmd-forward"));
+      if (e.type === "mouseup") dispatchEvent(new CustomEvent(e.button === 3 ? "companion:cmd-back" : "companion:cmd-forward"));
     };
     addEventListener("mousedown", mouseCmd);
     addEventListener("mouseup", mouseCmd);
     this.unhold.push(() => { removeEventListener("mousedown", mouseCmd); removeEventListener("mouseup", mouseCmd); });
-    this.unhold.push(() => removeEventListener("evejs:open-space-radial", radialFor));
+    this.unhold.push(() => removeEventListener("companion:open-space-radial", radialFor));
     // and its context menu: DroneInSpaceEntry.GetMenu - the window's own entries (Move Drone) with CelestialMenu over the
     // drone, the window's merged into the drone group by menuHierarchy
     const menuFor = (ev: Event) => {
@@ -2094,15 +2094,15 @@ export class SpaceView {
       }
       this.contextMenu.open(d.x, d.y, d.tail?.length ? [...entries, null, ...d.tail] : entries);
     };
-    addEventListener("evejs:open-space-menu", menuFor);
+    addEventListener("companion:open-space-menu", menuFor);
     // invWindow.OnTreeViewClick / OnTreeViewMouseEnter / OnTreeViewMouseExit: an inventory tree entry of an object in the
     // ballpark (not the station docked at) sets its selected state on a click and its mouse-over state while under the mouse
     const selectFor = (ev: Event) => { const id = (ev as CustomEvent<{ itemID: number }>).detail.itemID; if (this.snapshot?.ship?.itemID === id || this.snapshot?.entities.some((x) => x.itemID === id)) this.setSelectedState(id); };
     const hoverFor = (ev: Event) => { const d = (ev as CustomEvent<{ itemID: number; on: boolean }>).detail; if (d.on) this.setHovered(d.itemID); else if (this.hoveredID === d.itemID) this.setHovered(null); };
-    addEventListener("evejs:select-space-item", selectFor);
-    addEventListener("evejs:hover-space-item", hoverFor);
-    this.unhold.push(() => { removeEventListener("evejs:select-space-item", selectFor); removeEventListener("evejs:hover-space-item", hoverFor); });
-    this.unhold.push(() => removeEventListener("evejs:open-space-menu", menuFor));
+    addEventListener("companion:select-space-item", selectFor);
+    addEventListener("companion:hover-space-item", hoverFor);
+    this.unhold.push(() => { removeEventListener("companion:select-space-item", selectFor); removeEventListener("companion:hover-space-item", hoverFor); });
+    this.unhold.push(() => removeEventListener("companion:open-space-menu", menuFor));
     addEventListener("keyup", this.onKeyUp);
     addEventListener("blur", this.onBlur);
     addEventListener("pointerdown", this.onPointer, true);
@@ -2229,7 +2229,7 @@ export class SpaceView {
     this.selectedWin.root.classList.toggle("si-compact", on);
     // _UpdateMinSize: 200 wide in compact mode, else default_minSize 256
     this.selectedWin.setMinWidth(on ? 200 : 256);
-    try { localStorage.setItem("evejs.ui.selectedItemCompact", on ? "1" : "0"); } catch { /* lasts the page */ }
+    try { localStorage.setItem("companion.ui.selectedItemCompact", on ? "1" : "0"); } catch { /* lasts the page */ }
   }
 
   /** The new HUD's top alignment followed (the indication moves with the band). */

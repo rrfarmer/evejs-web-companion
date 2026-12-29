@@ -63,7 +63,7 @@ export const GFX_DEFAULTS: Readonly<GfxSettings> = {
 
 import { setMipLevelSkipCount } from "../three/ddsTexture.ts";
 
-const KEY = "evejs.play.gfxSettings";
+const KEY = "companion.play.gfxSettings";
 type Listener = (settings: Readonly<GfxSettings>) => void;
 const listeners = new Set<Listener>();
 

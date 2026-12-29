@@ -49,7 +49,7 @@ export interface FlyingDistances {
  * It only affects somebody who has never chosen — a stored value always wins.
  */
 const DEFAULTS: FlyingDistances = { orbit: "5000", hold: "10000" };
-const STORAGE_KEY = "evejs-web-flying-distances";
+const STORAGE_KEY = "companion-flying-distances";
 
 /**
  * A range's label, read BACK OUT of the fixed menu — never formatted from the

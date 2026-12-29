@@ -165,7 +165,7 @@ export function movedWaypoint(waypoints: readonly number[], index: number, order
   return rest;
 }
 
-const KEPT = "evejs.autopilot_waypoints.";
+const KEPT = "companion.autopilot_waypoints.";
 
 /**
  * The character's waypoints as this browser keeps them; none where nothing is kept, or it cannot be read. A structure

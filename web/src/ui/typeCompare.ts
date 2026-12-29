@@ -84,7 +84,7 @@ export function compareTypes(typeIDs: readonly number[]): void {
   typeCompareTarget.ask(typeIDs.map(typeID => ({ typeID, itemID: null })));
 }
 
-const ONLY_DIFFERENT_KEY = "evejs.compare_onlyShowDifferent";
+const ONLY_DIFFERENT_KEY = "companion.compare_onlyShowDifferent";
 
 function storedOnlyDifferent(): boolean {
   try {

@@ -20,7 +20,7 @@ export const MARKET_SPECIAL_ASSETS = 1659;
 export const MARKET_MUTAPLASMIDS = 2436;
 
 /** A module dragged out of the browser (GenericMarketItem's drag data): its type alone. */
-export const FITTING_MODULE_DRAG_MIME = "application/x-evejs-fitting-module";
+export const FITTING_MODULE_DRAG_MIME = "application/x-companion-fitting-module";
 /** The type dragged, or null (written as a charge's is). */
 export const decodeFittingModuleType = decodeFittingChargeType;
 

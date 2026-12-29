@@ -45,8 +45,8 @@
     ...["VulnerableNowType", "VulnerableType", "ReinforcedType", "InvulnerableType", "ContestedType", "Overtime", "Unknown", "VulnerabilityWindow"].map((k) => S + "Status/" + k), S + "StatusOngoing"];
   const nameAny = (k: Parameters<typeof resolvedName>[1], id: number) => resolvedName($names.resolved, k, id, "");
   const word = (label: string, values: Record<string, unknown> = {}) => plainText(formatTemplate($words.templates[label] ?? "", values as never, { nameOf: nameAny }));
-  const read = (key: string, fallback: string) => { try { return localStorage.getItem(`evejs.play.${key}`) ?? fallback; } catch { return fallback; } };
-  const keep = (key: string, value: string) => { try { localStorage.setItem(`evejs.play.${key}`, value); } catch { /* the session keeps it */ } };
+  const read = (key: string, fallback: string) => { try { return localStorage.getItem(`companion.play.${key}`) ?? fallback; } catch { return fallback; } };
+  const keep = (key: string, value: string) => { try { localStorage.setItem(`companion.play.${key}`, value); } catch { /* the session keeps it */ } };
   let hubs = $state<readonly MySovHub[] | null>(null), loading = $state(true), details = $state<Record<number, SovHubDetails>>({}), now = $state(Date.now());
   let hubWindow = $state<MySovHub | null>(null);
   // After a save or a removal: the hub's details and extras read again (the window's simulation restarts from them).

@@ -323,7 +323,7 @@
   async function submit(event: SubmitEvent) {
     event.preventDefault();
     if (submitting || result || !terms || !pilot || !prize || !token || !quote) return;
-    const learnedKey = `evejs-hypernet-confirm:${pilot}`;
+    const learnedKey = `companion-hypernet-confirm:${pilot}`;
     if (armedFor !== terms) {
       cancelConfirmation();
       armedFor = terms;

@@ -34,7 +34,7 @@ import {
 import type { StanceContext } from "./stance.ts";
 import type { SpaceEntity } from "../store/types.ts";
 
-const STORAGE_KEY = "evejs-web:overview-tabs:v1";
+const STORAGE_KEY = "companion:overview-tabs:v1";
 
 /** Longest a tab name may be. Long enough to be useful, short enough to fit. */
 export const MAX_TAB_NAME_LENGTH = 24;

@@ -19,7 +19,7 @@ export interface FittingPanels {
   readonly tab: FittingBrowserTab;
 }
 
-const KEPT = "evejs.fitting.panels";
+const KEPT = "companion.fitting.panels";
 const DEFAULT: FittingPanels = { left: "browser", right: true, tab: "fittings" };
 
 export function readFittingPanels(): FittingPanels {
@@ -51,7 +51,7 @@ export function fittingWindowWidth(panels: Pick<FittingPanels, "left" | "right">
 
 /** The play page's window is told its new width; `dx` moves its left edge, so that the wheel stays where it is. */
 export function sizeFittingWindow(w: number, dx: number): void {
-  globalThis.window?.dispatchEvent(new CustomEvent("evejs:fitting-size", { detail: { w, dx } }));
+  globalThis.window?.dispatchEvent(new CustomEvent("companion:fitting-size", { detail: { w, dx } }));
 }
 
 /** The browser's module filters (filterSettings.BrowserModuleSettings): each slot's, what the ship takes, what is left of
@@ -68,7 +68,7 @@ export interface ModuleFilters {
   text: string;
 }
 
-const FILTERS_KEPT = "evejs.BrowserModuleSettings";
+const FILTERS_KEPT = "companion.BrowserModuleSettings";
 export const DEFAULT_MODULE_FILTERS: ModuleFilters = {
   low: false, mid: false, high: false, rig: false, drones: false, ship: true, resources: false, skills: false, text: "",
 };

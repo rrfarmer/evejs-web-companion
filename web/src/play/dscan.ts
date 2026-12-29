@@ -92,7 +92,7 @@ export const DSCAN_WORDS: readonly string[] = [...WINDOW_ACTION_WORDS, "UI/Infli
  * scan_angleSlider (radians; SetScanAngle), scanner_rangeEditMode (RANGEMODE_AU 1, RANGEMODE_KM 2). Here in the
  * browser's storage, for the page's user.
  */
-const SETTING = (name: string) => `evejs.play.${name}`;
+const SETTING = (name: string) => `companion.play.${name}`;
 function readSetting(name: string): number | null {
   try { const v = localStorage.getItem(SETTING(name)); return v === null || v === "" || !Number.isFinite(Number(v)) ? null : Number(v); } catch { return null; }
 }
@@ -100,13 +100,13 @@ function writeSetting(name: string, value: number): void {
   try { localStorage.setItem(SETTING(name), String(value)); } catch { /* kept for the page's life only */ }
 }
 /** settings.char.ui directionalScannerShowCone (IsDscanConeShown, default True): the cone in the solar system map. */
-const SHOW_CONE_KEY = "evejs.play.directionalScannerShowCone";
+const SHOW_CONE_KEY = "companion.play.directionalScannerShowCone";
 /** settings.char.ui directionalScannerMode: SCANMODE_TARGET 1 (the default), SCANMODE_CAMERA 2 (align with camera). */
-const SCAN_MODE_KEY = "evejs.play.directionalScannerMode";
+const SCAN_MODE_KEY = "companion.play.directionalScannerMode";
 /** settings.user.ui scanner_presetInUse: the scanner's own preset, none for the active overview's. */
-const PRESET_KEY = "evejs.play.scanner_presetInUse";
+const PRESET_KEY = "companion.play.scanner_presetInUse";
 /** The native scroll's user setting for scanner_dirscroll. The blank icon column sorts by group name. */
-const SORT_KEY = "evejs.play.scanner_dirscroll";
+const SORT_KEY = "companion.play.scanner_dirscroll";
 const SORT_COLUMNS = ["group", "name", "type", "distance"] as const;
 type SortColumn = typeof SORT_COLUMNS[number];
 interface DScanSort { column: SortColumn; reversed: boolean }
@@ -140,7 +140,7 @@ export class DScanWindow {
   private compact = false;
   setCompact(on: boolean): void {
     this.compact = on;
-    try { localStorage.setItem("evejs.ui.dscanCompact", on ? "1" : "0"); } catch { /* lasts the page */ }
+    try { localStorage.setItem("companion.ui.dscanCompact", on ? "1" : "0"); } catch { /* lasts the page */ }
     const head = this.window.body.querySelector<HTMLElement>(".dscan-head") ?? this.window.root.querySelector<HTMLElement>(".pw-head .dscan-head");
     if (!head) return;
     if (on) this.window.headSlot(head); else if (head.parentElement !== this.window.body) this.window.headUnslot(head, this.window.body, this.window.body.firstChild);
@@ -234,7 +234,7 @@ export class DScanWindow {
         icon: this.compact ? "res:/UI/Texture/eveicon/system_icons/uncompact_16px.png" : "res:/UI/Texture/eveicon/system_icons/compact_16px.png",
         run: () => this.setCompact(!this.compact) }, this.compact)); } }, () => { this.detached = true; });
     this.window.body.classList.add("dscan");
-    queueMicrotask(() => { try { if (localStorage.getItem("evejs.ui.dscanCompact") === "1") this.setCompact(true); } catch { /* not compact */ } });
+    queueMicrotask(() => { try { if (localStorage.getItem("companion.ui.dscanCompact") === "1") this.setCompact(true); } catch { /* not compact */ } });
     const icon = (path: string, title: string) => `<button type="button" class="dscan-ic" title="${title}" disabled><img alt="" src="/client-res/${path}"></button>`;
     this.window.body.innerHTML = `
       <div class="dscan-head"><span class="dscan-caption">${w("UI/Inflight/Scanner/ScanResults", "Scan Results")}</span><span class="dscan-filter">-</span>
@@ -441,7 +441,7 @@ export class DScanWindow {
    * header's text or a row's - with the tab margin either side (ResetColumnWidth).
    */
   private columnScaling(): void {
-    const KEY = "evejs.ui.columnWidths.scanner_dirscroll";
+    const KEY = "companion.ui.columnWidths.scanner_dirscroll";
     const read = (): Record<string, number> => { try { const v = JSON.parse(localStorage.getItem(KEY) ?? "{}") as unknown; return v && typeof v === "object" ? v as Record<string, number> : {}; } catch { return {}; } };
     const keep = (v: Record<string, number>) => { try { localStorage.setItem(KEY, JSON.stringify(v)); } catch { /* this visit only */ } };
     const setWidth = (th: HTMLElement, w: number) => { th.style.width = th.style.minWidth = th.style.maxWidth = `${w}px`; };

@@ -8,7 +8,7 @@ import { TRANSPORT_SETTING_KEY, pageCarries, pageFetch, socketAddress, socketOve
 const storing = (value: string | null) => ({ getItem: (key: string) => (key === TRANSPORT_SETTING_KEY ? value : "http") });
 
 test("the page is on the socket unless the setting says http, in so many letters", () => {
-  assert.equal(TRANSPORT_SETTING_KEY, "evejs-web-transport:v1");
+  assert.equal(TRANSPORT_SETTING_KEY, "companion-transport:v1");
   assert.equal(transportSetting(storing("http")), "http");
   for (const other of [null, "", "socket", "Http", "http ", "0", "false"]) assert.equal(transportSetting(storing(other)), "socket", JSON.stringify(other));
   // No storage to read, or storage that will not be read (a private window): nothing is said, so the socket.

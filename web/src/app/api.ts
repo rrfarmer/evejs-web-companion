@@ -2349,8 +2349,7 @@ export async function acknowledgeChatInvitation(id: string, options: ApiOptions 
 // --- R10 Live event channel (SSE) ------------------------------------------
 // The BFF republishes its gateway push WebSocket to the browser as Server-Sent
 // Events on GET /api/bridge/events (same-origin, cookie-authed). Frames are
-// either gateway frames (`source: "evejs-web-gateway"`) or BFF status frames
-// (`source: "evejs-web-bff"`, `type: "stream-status"`).
+// game frames (source "game-port") or companion status and local chat frames (source "companion").
 //
 // EventSource handles reconnection itself, so this is deliberately thin. It is
 // a LIVENESS channel only — every bridge response still carries its notification

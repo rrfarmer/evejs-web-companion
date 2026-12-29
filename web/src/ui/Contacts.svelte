@@ -1462,7 +1462,7 @@
   }
 
   /** What a dragged entry carries: the entries' keys. */
-  const AGENTS_DRAG = "application/x-evejs-agents";
+  const AGENTS_DRAG = "application/x-companion-agents";
 
   /** AgentEntry.GetDragData (947 to 952): the entries chosen, the entry chosen alone where it was not chosen. */
   function agentDragStart(event: DragEvent, key: string): void {

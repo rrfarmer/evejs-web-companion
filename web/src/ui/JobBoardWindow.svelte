@@ -148,13 +148,13 @@
   }
   let tagInfo = $state.raw<Readonly<Record<string, api.ContentTagFacts | null>>>({});
   // PageFilters._toggle_filters: settings.char.ui opportunitiesFiltersExpanded (default False)
-  const FILTERS_SHOWN_KEY = "evejs.jobBoard.opportunitiesFiltersExpanded";
+  const FILTERS_SHOWN_KEY = "companion.jobBoard.opportunitiesFiltersExpanded";
   let filtersShown = $state((() => { try { return localStorage.getItem(FILTERS_SHOWN_KEY) === "1"; } catch { return false; } })());
   function toggleFilters(): void {
     filtersShown = !filtersShown;
     try { localStorage.setItem(FILTERS_SHOWN_KEY, filtersShown ? "1" : "0"); } catch { /* the setting is a convenience */ }
   }
-  const viewSettingKey = $derived($station.online ? "evejs.play." + $station.online.characterID + ".opportunities_list_view" : null);
+  const viewSettingKey = $derived($station.online ? "companion.play." + $station.online.characterID + ".opportunities_list_view" : null);
   const savedListView = $derived.by(() => {
     try { return viewSettingKey !== null && localStorage.getItem(viewSettingKey) === "1"; }
     catch { return false; }
@@ -179,7 +179,7 @@
   let searchText = $state("");
   type BoardFilters = { tags: readonly string[]; keywords: readonly string[] };
   const emptyFilters: BoardFilters = { tags: [], keywords: [] };
-  const activeFilterKey = $derived($station.online ? "evejs.play." + $station.online.characterID + ".opportunities_active_page_filter" : null);
+  const activeFilterKey = $derived($station.online ? "companion.play." + $station.online.characterID + ".opportunities_active_page_filter" : null);
   const savedActiveFilters = $derived.by((): BoardFilters => {
     if (!activeFilterKey) return emptyFilters;
     try {
@@ -224,11 +224,11 @@
     else if (!pageFilters.keywords.includes(text)) setPageFilters({ ...pageFilters, keywords: [...pageFilters.keywords, text] });
   }
   // job_board_settings.sort_by_setting (BrowseSortBy) and PageFilters._get_sort_menu's radio items
-  const sortSettingKey = $derived($station.online ? "evejs.play." + $station.online.characterID + ".BrowseSortBy" : null);
+  const sortSettingKey = $derived($station.online ? "companion.play." + $station.online.characterID + ".BrowseSortBy" : null);
   const savedSort = $derived.by((): JobSort => {
     if (!sortSettingKey) return "relevance";
     try {
-      const saved = localStorage.getItem(sortSettingKey) ?? localStorage.getItem("evejs.jobBoard.BrowseSortBy");
+      const saved = localStorage.getItem(sortSettingKey) ?? localStorage.getItem("companion.jobBoard.BrowseSortBy");
       return JOB_SORTS.find(value => value === saved) ?? "relevance";
     } catch { return "relevance"; }
   });

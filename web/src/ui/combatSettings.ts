@@ -64,7 +64,7 @@ export const COMBAT_MENU_WORDS: readonly string[] = [
 /** damageMessages_config: (align, textAlign, left, topOffset); null for the default (GetDefaultAlignmentValues). */
 export interface CombatBoxConfig { readonly align: "CENTERTOP" | "TOPLEFT" | "TOPRIGHT"; readonly textAlign: "left" | "right" | "center"; readonly left: number; readonly topOffset: number }
 
-const key = (name: string) => `evejs.play.${name}`;
+const key = (name: string) => `companion.play.${name}`;
 const read = (name: string): string | null => { try { return localStorage.getItem(key(name)); } catch { return null; } };
 const write = (name: string, value: string | null): void => {
   try { if (value === null) localStorage.removeItem(key(name)); else localStorage.setItem(key(name), value); } catch { /* not kept */ }

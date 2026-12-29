@@ -57,7 +57,7 @@
 
   let { store, flow, onShowStoreProduct }: { store: ClientStore; flow: AppFlow; onShowStoreProduct?: (typeID: number) => void } = $props();
 
-  const topPanelKey = "evejs.skillsTopPanel";
+  const topPanelKey = "companion.skillsTopPanel";
   let topPanel = $state<"plans" | "catalogue">("plans");
   onMount(() => {
     try {
@@ -457,7 +457,7 @@
     if (!selectedKeys.includes(entryKey(entry.typeID, entry.toLevel))) selectEntry(idx, event.ctrlKey, event.shiftKey);
     const dragged = selectedEntries.length > 0 ? selectedEntries : [{ typeID: entry.typeID, level: entry.toLevel, idx }];
     const first = dragged[0]!;
-    event.dataTransfer?.setData("application/x-evejs-queue-entry", JSON.stringify(dragged.map(({ typeID, level }) => ({ typeID, level }))));
+    event.dataTransfer?.setData("application/x-companion-queue-entry", JSON.stringify(dragged.map(({ typeID, level }) => ({ typeID, level }))));
     if (event.dataTransfer) event.dataTransfer.effectAllowed = "move";
     startSkillDrag({ kind: "queueEntry", typeID: first.typeID, level: first.level, ...(dragged.length > 1 ? { selection: dragged } : {}) });
   }

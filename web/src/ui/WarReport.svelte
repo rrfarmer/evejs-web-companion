@@ -72,7 +72,7 @@
   const link = (id: number) => `<url=showinfo:${isAlliance(id) ? 16159 : isFaction(id) ? 30 : 2}//${id}>${nameOf(id)}</url>`;
   const date = (t: bigint | null, f: string) => (t === null ? "" : plainText(fill(DATE_LABELS[f]!, { datetime: { type: "long", value: t.toString() } })));
   let info = $state<WarReportInfo | null>(null), error = $state("");
-  const read = (k: string, d: number) => { try { const v = localStorage.getItem(`evejs.play.${k}`); return v === null ? d : Number(v); } catch { return d; } };
+  const read = (k: string, d: number) => { try { const v = localStorage.getItem(`companion.play.${k}`); return v === null ? d : Number(v); } catch { return d; } };
   let combo = $state(read("killComboValue", 0)), showGraph = $state(read("killShowGraph", 0) === 1);
   let kills = $state<readonly KillReport[] | null>(null);
   // the buttons: OpenSurrenderWnd (the war's surrender offer where there is one - the last of GetSurrenderNegotiations,
@@ -105,7 +105,7 @@
   function pickClass(c: number): void {
     // BarOnClick: the same class again clears it
     shownGroup = shownGroup === c ? null : c;
-    try { localStorage.setItem("evejs.play.killGroupDisplayed", shownGroup === null ? "-1" : String(shownGroup)); } catch { /* not kept */ }
+    try { localStorage.setItem("companion.play.killGroupDisplayed", shownGroup === null ? "-1" : String(shownGroup)); } catch { /* not kept */ }
     void loadKills();
   }
   const barHint = (k: WarClassKills) => info ? [nameOf(info.war.declaredByID), plainText(fill(W + "WarReportNumKills", { numKills: k.attackerKills })), isk(k.attackerKillsIsk, 0), "",
@@ -230,10 +230,10 @@
         </div>
       {/if}
       <div class="wr-filter">
-        <select value={combo} onchange={(e) => { combo = Number((e.currentTarget as HTMLSelectElement).value); try { localStorage.setItem("evejs.play.killComboValue", String(combo)); } catch { /* not kept */ } void loadKills(); }}>
+        <select value={combo} onchange={(e) => { combo = Number((e.currentTarget as HTMLSelectElement).value); try { localStorage.setItem("companion.play.killComboValue", String(combo)); } catch { /* not kept */ } void loadKills(); }}>
           <option value={0}>{plainText(fill(W + "ShowAllKills"))}</option><option value={1}>{plainText(fill(W + "ShowAggressorKills"))}</option><option value={2}>{plainText(fill(W + "ShowDefenderKills"))}</option>
         </select>
-        <label><input type="checkbox" checked={showGraph} onchange={() => { showGraph = !showGraph; try { localStorage.setItem("evejs.play.killShowGraph", showGraph ? "1" : "0"); } catch { /* not kept */ } if (showGraph) loadGraph(); void loadKills(); }} />{plainText(fill(W + "ShowGraph"))}</label>
+        <label><input type="checkbox" checked={showGraph} onchange={() => { showGraph = !showGraph; try { localStorage.setItem("companion.play.killShowGraph", showGraph ? "1" : "0"); } catch { /* not kept */ } if (showGraph) loadGraph(); void loadKills(); }} />{plainText(fill(W + "ShowGraph"))}</label>
         <span class="wr-delay">{plainText(fill("UI/Corporations/CorporationWindow/Wars/DelayedKillboardDetails"))}</span>
       </div>
       <div class="wr-kills">
