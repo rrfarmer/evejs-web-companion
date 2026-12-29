@@ -3790,6 +3790,7 @@
     pointerWindow: { w: 500, h: 500 },
     marketOrders: { w: 600, h: 500 },
     channels: { w: 440, h: 560 },
+    moonScan: { w: 360, h: 420 },
     characterSheet: { w: 1235, h: 768 }, assets: { w: 550, h: 450 }, locations: { w: 450, h: 450 }, contacts: { w: 600, h: 500 },
     mail: { w: 800, h: 600 }, finder: { w: 1188, h: 694 }, wallet: { w: 900, h: 600 }, planets: { w: 500, h: 500 }, log: { w: 400, h: 200 },
     notepad: { w: 400, h: 300 }, calendar: { w: 580, h: 400 }, jobBoard: { w: 720, h: 960 }, journal: { w: 525, h: 300 }, paintTool: { w: 1030, h: 650 }, locationSearch: { w: 340, h: 400 }, searchResults: { w: 340, h: 400 }, achievements: { w: 1040, h: 825 },
@@ -3811,6 +3812,7 @@
   };
   const FLIGHT_MINIMUMS: Partial<Record<TabID, { w: number; h: number }>> = {
     capitalNavigation: { w: 350, h: 200 },
+    moonScan: { w: 360, h: 420 },
     shipConfig: { w: 300, h: 230 },
     systemLocations: { w: 220, h: 120 }, fpsMonitor: { w: 248, h: 140 },
     engineTools: { w: 480, h: 230 },
@@ -4106,6 +4108,7 @@
       if (probeScannerSuppressed(locationSystem)) { cannotProbeScan(); return; }
     }
     if (tab === "drones" && (docked || inControlSeat)) return;
+    if (tab === "moonScan" && !canSurveyMoons) return;
     if (tab === "systemLocations" && !locationSystem) return;
     if (tab === "capitalNavigation" && (!session?.store.flight.get().status?.shipID || controllingStructure)) return;
     if (tab === "shipConfig" && !cloneHull) return;
@@ -4168,8 +4171,20 @@
   function miningScannerRequired() {
     notify({ kind: "info", title: "Mining Scan Results", detail: "Undock in a ship with an integrated mining scanner." });
   }
+  const canSurveyMoons = $derived(!docked && !inControlSeat && !!$flight?.status?.shipID && !$flight?.status?.structureID);
+  $effect(() => {
+    const requests = session?.flow.moonSurvey.openRequests;
+    if (!requests) return;
+    let served = requests.get();
+    return requests.subscribe(n => {
+      if (n === served) return;
+      served = n;
+      untrack(() => open("moonScan"));
+    });
+  });
   $effect(() => {
     if (docked && wins.some(win => win.id === "miningScan")) wins = closeWindow(wins, "miningScan");
+    if (!canSurveyMoons && wins.some(win => win.id === "moonScan")) wins = closeWindow(wins, "moonScan");
   });
   let openedMemberDetails: NonNullable<typeof $memberDetails> | null = null;
   $effect(() => {
@@ -4256,6 +4271,7 @@
     pointerWindow: "UI/Help/PointerWndName",
     marketOrders: "Tooltips/StationServices/MarketOrders",
     channels: "UI/Neocom/ChatChannelsBtn",
+    moonScan: "UI/Inflight/Scanner/MoonAnalysis",
     scanner: "UI/Inflight/Scanner/ProbeScanner", miningScan: "UI/Inflight/Scanner/MiningScanResults", miningLedger: "UI/Ledger/LedgerWnd", finder: "UI/Agency/Caption", contacts: "UI/PeopleAndPlaces/WindowTitle",
     mail: "Tooltips/Neocom/Mail", wallet: "UI/Wallet/WalletWindow/Wallet", characterSheet: "UI/CharacterSheet/CharacterSheetWindow/CharacterSheetCaption",
     assets: "Tooltips/Neocom/PersonalAssets", locations: "UI/PeopleAndPlaces/Locations", log: "UI/Accessories/Log/Log",
@@ -4384,6 +4400,7 @@
     ToggleCurrentSystemLocationWnd: "systemLocations", OpenFpsMonitor: "fpsMonitor", OpenLog: "log",
     OpenPaintToolWindow: "paintTool",
     OpenFleet: "fleet", OpenManageRoute: "routeWindow", OpenMoonMining: "moonMining",
+    OpenMoonScan: "moonScan",
     ToggleProbeScanner: "scanner", OpenInventory: "inventory", OpenFitting: "fitting", OpenMail: "mail", OpenMarket: "market", OpenMarketOrders: "marketOrders",
     OpenWallet: "wallet", OpenCharactersheet: "characterSheet", OpenSkillsWindow: "skills", OpenPeopleAndPlaces: "contacts",
     OpenLocations: "locations", OpenAgencyNew: "finder", OpenJobBoardWindow: "jobBoard", OpenJournal: "journal", OpenMyMercenaryDens: "mercenaryDens", OpenAssets: "assets", OpenIndustry: "industry", OpenLedger: "miningLedger",
@@ -4932,6 +4949,7 @@
     }
     if (!s || planetInMode) return false;
     if (cmd === "OpenProbeScanner") { open("scanner"); return true; }
+    if (cmd === "OpenMoonScan") { if (canSurveyMoons) toggleAppWindow("moonScan"); return true; }
     if (cmd === "OpenSeason") {
       if (windowsEl?.querySelector(`[data-win="finder"] [data-agency-group="${SEASONS_GROUP_ID}"]`)) {
         closePlayWindow("finder");

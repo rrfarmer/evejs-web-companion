@@ -5,10 +5,11 @@ type SlimItem = { kind: string; groupID: number | null; name: string | null };
 export function locatedItemName(item: SlimItem, location: string | null, type: string | null, wreckOf: string | null): string {
   if (wreckOf) return `${wreckOf} Wreck`;
   const placeholder = location === "Unnamed item" || location === "Unknown location";
-  if (placeholder && (item.kind === "fighter" || item.kind === "drone" || item.groupID === 479)) {
+  if (placeholder && (item.kind === "fighter" || item.kind === "drone" || item.kind === "probe")) {
     return type ?? item.name ?? item.kind;
   }
+  if (placeholder) return item.name || type || item.kind;
   if (location && item.groupID === 10) return /^Stargate \((.+)\)$/.exec(location)?.[1] ?? location;
-  if (location && !location.startsWith("@") && !(item.groupID === 186 && placeholder)) return location;
+  if (location && !location.startsWith("@")) return location;
   return item.name || type || item.kind;
 }

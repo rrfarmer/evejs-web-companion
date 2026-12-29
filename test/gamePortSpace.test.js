@@ -431,6 +431,17 @@ test("a missile's row, from a slim item as Tranquility sends one: what it is, wh
   assert.equal(probe.nameMessageID, undefined);
 });
 
+test("survey rays receive Destiny's global membership even for bodies beyond the local grid", () => {
+  const park = undockedPark();
+  for (const [itemID, isGlobal] of [[40000401, true], [40000402, false]]) {
+    park.ballpark.addBall({ id: itemID, isFree: false, isGlobal, radius: 5000, x: 99000000 });
+    park.slimItems.set(itemID, new Map(Object.entries({ itemID, typeID: 14, groupID: 8, categoryID: 2, name: "Moon" })));
+  }
+  const grid = projectSpace(park, { solarSystemID: SYSTEM, shipID: undock.shipID });
+  assert.equal(grid.entities.find(entity => entity.itemID === 40000401).isGlobal, true);
+  assert.equal(grid.entities.find(entity => entity.itemID === 40000402).isGlobal, undefined);
+});
+
 test("an authored hack cache projects both its dungeon object and localization IDs", () => {
   const park = undockedPark();
   const itemID = 9988400001511;
@@ -525,7 +536,8 @@ test("the snapshot of a real grid: every ball that has a slim item, with movemen
   // A station: no ship's fields, and the health the server sent for it.
   const station = row(60003760);
   assert.deepEqual(Object.keys(station), ["kind", "itemID", "typeID", "groupID", "categoryID", "name", "ownerID",
-    "corporationID", "allianceID", "warFactionID", "radius", "position", "velocity", "isSelf", "shieldRatio", "armorRatio", "hullRatio", "dunRotation"]);
+    "corporationID", "allianceID", "warFactionID", "radius", "position", "velocity", "isSelf", "isGlobal", "shieldRatio", "armorRatio", "hullRatio", "dunRotation"]);
+  assert.equal(station.isGlobal, true);
   assert.deepEqual([station.kind, station.name, station.typeID, station.ownerID, station.isSelf, station.velocity], ["station", "Jita IV - Moon 4 - Caldari Navy Assembly Plant", 52678, 1000035, false, { x: 0, y: 0, z: 0 }]);
   // A moon has no health; a sentry gun's slim item has no name.
   const moon = row(40009081);

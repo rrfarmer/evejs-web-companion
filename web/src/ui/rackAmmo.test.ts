@@ -18,8 +18,8 @@ import {
   applyChargeQuantityChanges,
   decodeChargeLoadNotification,
   decodeChargeQuantityChanges,
-  shipEffectsInMultiEvent,
 } from "../bridge/reloadNotifications.ts";
+import { multiEventShipEffects } from "../bridge/shipAttributeNotifications.ts";
 import type { RackModule, RackRow } from "./moduleRack.ts";
 import type { FittingSlot, InventoryItemRow } from "../store/types.ts";
 
@@ -230,11 +230,11 @@ test("the effects inside an OnMultiEvent are its OnGodmaShipEffect notices, as t
   const at = (tick: number) => ({ type: "long", value: String(133000000000000000n + BigInt(tick)) });
   const stop = ["OnGodmaShipEffect", 127, 10, 1, 0];
   const start = ["OnGodmaShipEffect", 128, 10, 1, 1];
-  const effects = shipEffectsInMultiEvent("OnMultiEvent", [
+  const effects = multiEventShipEffects([
     [[stop, at(2)], [quantityChange(27, INFERNO, 0, 1), at(1)], [start, at(1)]],
   ]);
   assert.deepEqual(effects, [start.slice(1), stop.slice(1)]);
-  assert.deepEqual(shipEffectsInMultiEvent("OnModuleAttributeChanges", [[]]), []);
+  assert.deepEqual(multiEventShipEffects([[]]), []);
 });
 
 function fitSlot(index: number, charge: { typeID: number; quantity: number } | null): FittingSlot {

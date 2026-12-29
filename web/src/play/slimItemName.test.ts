@@ -15,7 +15,11 @@ test("a player wreck keeps the ballpark name when the location cache has no usef
 test("gate destinations and type labels for probes, drones and fighters stay distinct", () => {
   const gate = { kind: "gate", groupID: 10, name: "Stargate" };
   assert.equal(locatedItemName(gate, "Stargate (Amarr)", null, null), "Amarr");
-  for (const item of [{ kind: "drone", groupID: 100 }, { kind: "fighter", groupID: 1 }, { kind: "probe", groupID: 479 }]) {
+  for (const item of [{ kind: "drone", groupID: 100 }, { kind: "fighter", groupID: 1 }, { kind: "probe", groupID: 479 },
+    { kind: "probe", groupID: 492 }, { kind: "probe", groupID: 548 }, { kind: "probe", groupID: 4088 }]) {
     assert.equal(locatedItemName({ ...item, name: "A" }, "Unnamed item", "B", null), "B");
   }
+  const caster = { kind: "celestial", groupID: null, name: null };
+  assert.equal(locatedItemName(caster, "Unknown location", "Shipcaster", null), "Shipcaster");
+  assert.equal(locatedItemName(caster, "My station", "Shipcaster", null), "My station");
 });

@@ -99,21 +99,6 @@ function multiEventEvents(args: readonly unknown[]): readonly (readonly unknown[
 }
 
 /**
- * The OnGodmaShipEffect notices inside an OnMultiEvent, each as its arguments,
- * in the order godma takes them. In space the server sends a module's effect
- * starting and stopping inside a destiny update or in a standalone event.
- */
-export function shipEffectsInMultiEvent(
-  method: string | null,
-  args: readonly unknown[],
-): readonly (readonly unknown[])[] {
-  if (method !== "OnMultiEvent") {
-    return [];
-  }
-  return multiEventEvents(args).filter((event) => event[0] === "OnGodmaShipEffect").map((event) => event.slice(1));
-}
-
-/**
  * The round counts a notice tells of: an OnModuleAttributeChanges batch, one
  * OnModuleAttributeChange, or the changes inside an OnMultiEvent. In space the
  * server can report each change separately inside the same event.

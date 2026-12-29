@@ -33,6 +33,7 @@
   import type { FleetBarBroadcast } from "../bridge/fleetBroadcasts.ts";
   import Scanner from "./Scanner.svelte";
   import MiningScanResults from "./MiningScanResults.svelte";
+  import MoonScanner from "./MoonScanner.svelte";
   import MiningLedger from "./MiningLedger.svelte";
   import CreateContract from "./CreateContract.svelte";
   import CreatedContracts from "./CreatedContracts.svelte";
@@ -317,6 +318,8 @@
   <FleetSetupList {store} {flow} />
 {:else if tab === "scanner"}
   <Scanner {store} {flow} />
+{:else if tab === "moonScan"}
+  <MoonScanner {store} {flow} {onClose} />
 {:else if tab === "miningScan"}
   <MiningScanResults {store} {flow} />
 {:else if tab === "miningLedger"}

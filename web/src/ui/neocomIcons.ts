@@ -57,6 +57,7 @@ export const NEOCOM_GLYPHS: Readonly<Record<CoreTabID, NeocomGlyph>> = {
   equipment: ["M4 7h16", "M4 12h16", "M4 17h16", "M8 4v16", "M16 4v16"],
   scanner: ["M21 12a9 9 0 1 1-9-9", "M12 12l7-3", "M12 12h.01"],
   miningScan: ["M3 15l6-8 6 8-6 5z", "M13 7a7 7 0 0 1 8 6", "M15 3a11 11 0 0 1 8 7"],
+  moonScan: ["M20 16a9 9 0 1 1-12-12 9 9 0 0 0 12 12Z", "M14 5h7m-3.5-3.5v7"],
   miningLedger: ["M5 3h14v18H5z", "M8 16v-3m4 3V9m4 7v-5"],
   moonMining: ["M20 15a8 8 0 1 1-11-11 8 8 0 0 0 11 11Z"],
   autoMoonMiner: ["M20 15a8 8 0 1 1-11-11 8 8 0 0 0 11 11Z"],

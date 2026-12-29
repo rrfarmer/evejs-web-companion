@@ -559,6 +559,8 @@ import { CARGO_DEPOSIT_FLAGS, decodeAutoMoonDetails, decodeAutoMoonQuantities, F
 import { readStructureCargo, changeStructureCargo, fittedFighterCapacity, checkedStructureRows, structureBayVolume, type StructureCargo, type StructureOrder } from "../bridge/structureCargo.ts";
 import { missingStructureCharges, serviceQuestion, serviceSelection, structureFuelPerDay, structureService, type ServiceChange } from "../bridge/structureFitting.ts";
 import { decodeCargoScan, decodeShipScan, groupShipScanHardware, type CargoScanResult, type ShipScanGroup, type ShipScanResult } from "../bridge/scannerResults.ts";
+import { decodeSurveyNotice } from "../bridge/moonSurvey.ts";
+import { createMoonSurvey, type MoonSurvey } from "./moonSurvey.ts";
 import { basicMiningScan, INTEGRATED_MINING_SCANNER, miningScanInWarp, miningSurveyDepletion, type MiningScanTypeFacts } from "../bridge/miningScanResults.ts";
 import {
   canViewCorporationMiningLedger, decodeCorporationMiningLedger, decodeMiningLedger, decodeMiningObservers,
@@ -1390,7 +1392,6 @@ import { decodeLockFailure, decodeTargetNotification, decodeTargeterNotification
 import {
   decodeChargeLoadNotification,
   decodeChargeQuantityChanges,
-  shipEffectsInMultiEvent,
 } from "../bridge/reloadNotifications.ts";
 import type { BotScript, WorldRef } from "../bots/botScript.ts";
 import { decodeScriptValue } from "../bots/scriptCodec.ts";
@@ -4674,6 +4675,7 @@ export interface AppFlow {
   readonly activeDungeon: ReadableSignal<CurrentDungeon | null>;
   readonly hackBoard: ReadableSignal<HackBoard | null>;
   readonly cargoScans: ReadableSignal<readonly CargoScanWindow[]>;
+  readonly moonSurvey: MoonSurvey;
   /** crimewatchSvc.disapprovalFlagsByCharID: the pilots in the system with an active disapproval (retribution) timer, as OnSystemDisapprovalFlagUpdates has said. */
   readonly disapprovedCharacters: ReadableSignal<ReadonlySet<number>>;
   closeCargoScan(targetID: number): void;
@@ -6977,6 +6979,12 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
   const globalConfigChanged = createSignal(0);
   const logonSkillsTrainedSignal = createSignal<{ readonly n: number; readonly args: readonly unknown[] } | null>(null);
   const moonExtractionChanged = createSignal(0);
+  const moonSurvey = createMoonSurvey(name => {
+    const itemName = name || "another celestial";
+    const message = templateWords("UI/Inflight/Scanner/SurveyProbeHitNonMoon", { itemName },
+      "Your survey probe hit " + itemName + " instead of a moon.");
+    sayDialog("CustomNotify", { type: "dict", entries: [["notify", message]] }, message, "notify");
+  });
   const characterAttributesChanged = createSignal(0);
   const killRightsChanged = createSignal(0);
   const accessGroupsChanged = createSignal(0);
@@ -8166,6 +8174,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     corpWalletSharesGeneration++;
     // scanSvc.OnSessionReset: the scan handlers, and their results, are the last character's; and so is the formation.
     probeResultsBySystem.clear();
+    moonSurvey.reset();
     probeFormation = INITIAL_FORMATION;
     probesInFormation = new Set();
     // skillQueueSvc.ReInitialize: and what the queue service had reckoned of the training slots.
@@ -8835,6 +8844,14 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       if (structureID != null && (method === "OnDockingAccessChangedForCurrentSolarSystem" || moonMiningID(args[0]) === structureID)) {
         void refreshStructureServices(structureID).catch(() => {});
       }
+      return;
+    }
+    if (method === "OnNewMoonProbe" || method === "OnRemoveMoonProbe" ||
+        method === "OnScanNoMaterials" || method === "OnMoonScanComplete") {
+      const notice = decodeSurveyNotice(method, args);
+      if (!notice) return;
+      if (notice.kind === "launch") requestWords(["UI/Inflight/Scanner/SurveyProbeHitNonMoon"]);
+      moonSurvey.receive(notice, store.space.get().snapshot, pilotPlace().solarSystemID);
       return;
     }
     if (method === "OnCargoScanComplete" || method === "OnShipScanCompleted") {
@@ -9539,7 +9556,9 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       hackBoard.set(null);
       void moduleRepairs.endAll();
     }
+    if (sessionNames?.some(name => name === "solarsystemid" || name === "structureid")) moonSurvey.leaveSystem();
     if (sessionNames?.includes("charid")) {
+      moonSurvey.reset();
       cargoScans.set([]);
       shipScans.set([]);
     }
@@ -9730,11 +9749,12 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       void loadSpaceSnapshot().catch(() => {});
       return;
     }
-    // godma.OnMultiEvent_ (212 to 239): the effects' starts and stops riding a multi-event go on as an
-    // OnGodmaShipEffect each, the last of each item's effect in a moment (BroadcastFilteredGSF). The server sends a
-    // module's start and stop this way, so a rack's cycle is heard only through it. The rest of the multi-event goes on
-    // below (the attribute changes).
-    if (method === "OnMultiEvent" && !insideMultiEvent) {
+    // Each OnMultiEvent has a single effect pass, even when carried by __MultiEvent.
+    // Publish ammunition first so every stop sees the remaining rounds. BroadcastFilteredGSF
+    // keeps the last change per item and effect at each moment. A second pass reloads twice.
+    if (method === "OnMultiEvent") {
+      const changes = decodeChargeQuantityChanges(method, args);
+      if (changes.length) store.apply({ type: "fitting/charge-quantity", changes });
       for (const effect of multiEventShipEffects(args)) applyPushedNotification("OnGodmaShipEffect", effect, receivedAtMs, true);
       // godma.OnMultiEvent_ gathers the damage messages too and hands each on (OnDamageMessages): the server sends a
       // shot's this way, so the damage log hears it only through here.
@@ -9772,18 +9792,6 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
         store.apply({ type: "fitting/charge-quantity", changes });
       }
       return;
-    }
-    // godma.OnMultiEvent_: in space the server sends both of the above this way (runtime/dogmaEvents.js), riding a
-    // destiny update or alone, so a gun's rounds and its starting and stopping are read out of it. The round counts
-    // first, then the effects, so a gun that ran dry is empty by the time its stop is taken (autoReloadOnStop).
-    if (method === "OnMultiEvent") {
-      const changes = decodeChargeQuantityChanges(method, args);
-      if (changes.length > 0) {
-        store.apply({ type: "fitting/charge-quantity", changes });
-      }
-      for (const effect of shipEffectsInMultiEvent(method, args)) {
-        applyPushedNotification("OnGodmaShipEffect", effect, receivedAtMs, true);
-      }
     }
     const chargeLoad = decodeChargeLoadNotification(method, args);
     if (chargeLoad !== null) {
@@ -15943,6 +15951,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
   // jammers, as tactical keeps them until the ball goes.
   let ballsLastSeen: ReadonlySet<number> | null = null;
   store.space.subscribe(() => {
+    moonSurvey.observe(store.space.get().snapshot);
     const entities = store.space.get().snapshot?.entities ?? null;
     const seen = entities === null ? null : new Set(entities.map((entity) => entity.itemID));
     const before = ballsLastSeen;
@@ -45763,6 +45772,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     setObjectiveDungeonTracked,
     activeDungeon: readonlySignal(currentDungeon),
     hackBoard: readonlySignal(hackBoard),
+    moonSurvey: moonSurvey.view,
     cargoScans: readonlySignal(cargoScans),
     disapprovedCharacters: readonlySignal(disapprovedSignal),
     closeCargoScan: targetID => cargoScans.update(windows => windows.filter(window => window.targetID !== targetID)),
@@ -47119,6 +47129,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
         corporationWealthSignal.set(null);
         closeMoneyTransfer();
         infoWindows.reset();
+        moonSurvey.reset();
         cargoScans.set([]);
         shipScans.set([]);
         corporationRecords.reset();
@@ -47156,6 +47167,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
         corporationWealthSignal.set(null);
         closeMoneyTransfer();
         infoWindows.reset();
+        moonSurvey.reset();
         cargoScans.set([]);
         shipScans.set([]);
         requestGeneration++;

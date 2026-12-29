@@ -21,20 +21,10 @@ const GROUP = {
   SUN: 6, PLANET: 7, MOON: 8, ASTEROID_BELT: 9, STARGATE: 10, CARGO_CONTAINER: 12, SENTRY_GUN: 99, WRECK: 186, BILLBOARD: 323,
   SECURE_CARGO_CONTAINER: 340, ACCELERATION_GATE: 366, AUDIT_LOG_SECURE_CONTAINER: 448, FREIGHT_CONTAINER: 649,
 };
-/**
- * A ball of the Charge category. The client draws any group its data marks "fittable non-singleton" as a Missile
- * (spaceObject/repository.py, GetGroupDict), unless the table beside it says otherwise: the three bomb groups a
- * Bomb, which is the missile's class with another explosion, and the scanner's, the interdiction's and the
- * burst's probes a ScannerProbe. In the client's own groups table (res:/staticdata/groups.fsdbinary, read with
- * its loader on 2026-10-12) 72 groups are marked so, every one of this category; the seven of the category that
- * are not have no class to be drawn by, and are never a ball: two unpublished groups, the guidance scripts, the
- * exotic plasma charges and the condenser packs.
- *
- * The word is the server's, as the gateway's rows have it: "missile" for a missile and for a bomb
- * (missileEntity.js, bombRuntime.js), "probe" for an interdiction probe and for a survey probe
- * (inventorySpaceEntity.js). A survey probe is the one the client and the server part on: the client draws it as
- * a missile, having no class of its own for group 492.
- */
+/** Classify charge balls from the slim item's group. The overview treats all four
+ * probe groups as probes, including the physical survey charge. Its private
+ * tracker arrives separately. Visuals can still use the type's missile graphic.
+ * The other seven non-fittable groups have no in-space representation. */
 const PROBE_GROUPS = new Set([479, 492, 548, 4088]);
 const CHARGE_GROUPS_NEVER_IN_SPACE = new Set([92, 892, 1400, 1987, 1989, 4061, 4062]);
 
@@ -268,6 +258,7 @@ function projectEntity(park, ball, slim, ego, placed) {
     velocity: vector(placed(ball).v),
     isSelf: ego !== null && ball.id === ego,
     // The ball's own flags the menus read: free (CelestialChecker.IsFree, ball.isFree) and moribund (IsDead).
+    ...(ball.isGlobal ? { isGlobal: true } : {}),
     ...(ball.isFree ? { isFree: true } : {}),
     ...(ball.isMoribund ? { isMoribund: true } : {}),
     ...healthOf(park.damageState.get(ball.id), seen === undefined ? 0 : park.currentTime - seen),

@@ -65,6 +65,7 @@ export type CoreTabID =
   | "watchlist"
   | "scanner"
   | "miningScan"
+  | "moonScan"
   | "miningLedger"
   | "moonMining"
   | "autoMoonMiner"
@@ -248,6 +249,7 @@ export const TABS: readonly CoreTabDef[] = [
   { id: "equipment", label: "Equipment", where: "in-space" },
   { id: "scanner", label: "Scanner", where: "in-space" },
   { id: "miningScan", label: "Mining Scan Results", where: "in-space", launchable: false },
+  { id: "moonScan", label: "Moon Probe and Analysis", where: "in-space", launchable: false },
   { id: "miningLedger", label: "Mining Ledger", where: "both" },
   { id: "moonMining", label: "Moon Mining", where: "docked", launchable: false },
   { id: "autoMoonMiner", label: "Moon Drill Details", where: "both", launchable: false },

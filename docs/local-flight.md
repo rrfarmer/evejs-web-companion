@@ -42,6 +42,14 @@ New browser profiles start with the classic round ship HUD. A saved preview choi
 * Drag a fitted module to another slot to move its shortcut. **Shift-click** an overloadable module to toggle heat. Module and overload locks are separate settings.
 * When operating an Astrahus, the release arrow replaces the speed arc. Structure weapons use the same shortcuts as the ship rack. Ship navigation is unavailable from that seat. Selected deployed fighters keep their own orders.
 
+## Survey a moon
+
+1. Fit an online Survey Probe Launcher and load a survey probe. Put spares in cargo to test auto-reload.
+2. In space, use the scanner button on the legacy HUD and choose the moon at the top of the menu. The default window is 360 × 420. Drag the divider or focus it and use the arrow keys.
+3. Warp near a moon, align to it, wait for your ship to turn and activate the launcher. No target lock is required. The probe travels along the ship's heading. The destination comes from its initial velocity and the first global body along that path.
+4. The clock begins at launch. You can close the window or travel within the system. Leaving the system or docking ends tracking of unfinished probes. Completed surveys remain available for this pilot session.
+5. Open a moon to inspect quantities and use **Copy to Clipboard** for tab-separated results. The export includes full ore fractions, type IDs, system IDs, parent planet IDs and moon IDs. Deleting a scan asks for confirmation.
+
 ## Check a portrait
 
 * Before creating a new pilot, choose **Customize appearance**. Pick the clothing, camera, lighting and backdrop. F1 through F4 select the four shot slots. **Use portrait** returns to the identity form. The new pilot is created only when the form is confirmed.
