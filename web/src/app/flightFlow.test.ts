@@ -66,6 +66,54 @@ test("loadFlightStatus reads the current status into the store", async () => {
   assert.equal(flight.status?.stationID, 60003760);
 });
 
+test("taking and releasing docked control retires ship state, refreshes the new fitting and switches space polling", async (t) => {
+  t.mock.timers.enable({ apis: ["setInterval"] });
+  const place = 1990011110;
+  const berthed = { ...DOCKED, stationID: null, structureID: place };
+  const gunner = { ...berthed, shipID: place };
+  let current = berthed;
+  const store = createClientStore();
+  const { fetch, requests } = makeFakeFetch((path) => {
+    const ok = (row: Record<string, unknown>) => ({ status: 200, body: { ok: true, ...row, notifications: [] } });
+    if (path === "/api/bridge/flight/status") return ok({ flight: current });
+    if (path === "/api/bridge/space/snapshot") return ok({ space: { inSpace: true, solarSystemID: DOCKED.solarSystemID, shipID: place, entities: [] } });
+    if (path === "/api/bridge/fitting") return ok({ activeShipID: current.shipID, slots: [], errors: {} });
+    if (path === "/api/bridge/inventory") return ok({ activeShipID: current.shipID, structureID: place, hangar: { list: [] }, cargo: { list: [] } });
+    return ok({});
+  });
+  const flow = createAppFlow(store, { fetch });
+  await flow.loadFlightStatus();
+  await flow.loadFitting();
+  assert.equal(store.fitting.get().activeShipID, berthed.shipID);
+  current = gunner;
+  await flow.loadFlightStatus();
+  flow.startSpacePolling();
+  try {
+    t.mock.timers.tick(1000);
+    await waitFor(() => store.space.get().snapshot?.inSpace === true && store.fitting.get().activeShipID === place);
+    assert.equal(store.flight.get().status?.docked, true);
+    assert.equal(store.flight.get().status?.inSpace, false);
+    assert.equal(store.space.get().snapshot?.shipID, place);
+    assert.equal(store.fitting.get().activeShipID, place);
+    assert.equal(store.inventory.get().activeShipID, place);
+    store.apply({ type: "targeting/targets", targetIDs: [100201] });
+    current = berthed;
+    await flow.loadFlightStatus();
+    await waitFor(() => store.fitting.get().activeShipID === berthed.shipID);
+    assert.equal(store.fitting.get().activeShipID, berthed.shipID);
+    assert.equal(store.inventory.get().activeShipID, berthed.shipID);
+    assert.equal(store.space.get().snapshot, null);
+    assert.deepEqual(store.targeting.get().lockedTargetIDs, []);
+    const snapshots = () => requests.filter(r => r.path === "/api/bridge/space/snapshot").length;
+    assert.equal(snapshots(), 1);
+    t.mock.timers.tick(2000);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(snapshots(), 1);
+  } finally {
+    flow.stopSpacePolling();
+  }
+});
+
 /** What the page asked by the generic call, in order. */
 const calls = (requests: Recorded[]) => requests.filter((request) => request.path === "/api/bridge/call").map((request) => request.body);
 

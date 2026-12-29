@@ -30,6 +30,21 @@ function harness(now: FlightNow | Error = HERE, refusal: Error | null = null) {
   return { did, asked, act, flightNow };
 }
 
+test("control seats cannot send piloting orders from either a docked or a FLEX grid", async () => {
+  for (const inSpace of [true, false]) {
+    const { act, flightNow, asked } = harness({ ...HERE, inSpace, structureID: SHIP });
+    for (const order of [
+      () => goToPoint(act, flightNow, POINT, MEASURED),
+      () => approach(act, flightNow, SHIP + 1),
+      () => orbit(act, flightNow, SHIP + 1, 1500),
+      () => alignTo(act, flightNow, SHIP + 1),
+      () => stopShip(act, flightNow),
+      () => warpToItem(act, flightNow, SHIP + 1, 0),
+    ]) await assert.rejects(order(), /controlling a structure/);
+    assert.deepEqual(asked, []);
+  }
+});
+
 test("the point's three go to beyonce's CmdGotoPoint, once the pilot's flight has been read", async () => {
   const { did, asked, act, flightNow } = harness();
 

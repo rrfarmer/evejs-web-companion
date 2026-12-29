@@ -261,8 +261,15 @@ export interface FlightNow {
   readonly inSpace: boolean;
   readonly shipID: number | null;
   readonly solarSystemID: number | null;
-  /** The player structure the pilot is docked in, where the read says one; a station's dock says none. */
+  /** The player structure the pilot is docked in or controlling, where the read says one; a station's dock says none. */
   readonly structureID?: number | null;
+}
+
+function requirePilotedShip(now: FlightNow): void {
+  // eveCfg.InShipInSpace and movementFunctions._Ship_* exclude control
+  // seats, including a FLEX seat on a live, undocked grid.
+  if (now.structureID && now.shipID === now.structureID) throw new Error("Cannot move a ship while controlling a structure.");
+  if (!now.inSpace) throw new Error("The ship is not in space; undock first.");
 }
 
 /** A site as the page's read of the scanner has it: its own number, and the label a scan result of it goes by. */
@@ -307,9 +314,7 @@ async function aThingToOrderAbout(flightNow: () => Promise<FlightNow>, targetID:
     throw new Error("That target could not be identified.");
   }
   const now = await flightNow();
-  if (!now.inSpace) {
-    throw new Error("The ship is not in space; undock first.");
-  }
+  requirePilotedShip(now);
   if (now.shipID === targetID) {
     throw new Error(itself);
   }
@@ -326,9 +331,7 @@ export async function goToPoint(act: Ask, flightNow: () => Promise<FlightNow>, p
     throw new Error("Unknown movement geometry or scope.");
   }
   const now = await flightNow();
-  if (!now.inSpace) {
-    throw new Error("The ship is not in space; undock first.");
-  }
+  requirePilotedShip(now);
   if (now.shipID !== measured.shipID) {
     throw new Error("The observed movement ship changed.");
   }
@@ -354,9 +357,7 @@ export async function alignToPosition(
     throw new Error("Unknown place or ship position.");
   }
   const now = await flightNow();
-  if (!now.inSpace) {
-    throw new Error("The ship is not in space; undock first.");
-  }
+  requirePilotedShip(now);
   await act("beyonce", "CmdGotoDirection", [place[0] - shipPosition[0], place[1] - shipPosition[1], place[2] - shipPosition[2]]);
 }
 
@@ -429,9 +430,7 @@ export async function orbit(act: Ask, flightNow: () => Promise<FlightNow>, targe
  */
 export async function stopShip(act: Ask, flightNow: () => Promise<FlightNow>): Promise<void> {
   const now = await flightNow();
-  if (!now.inSpace) {
-    throw new Error("The ship is not in space; undock first.");
-  }
+  requirePilotedShip(now);
   await act("beyonce", "CmdStop", []);
 }
 
@@ -449,9 +448,7 @@ export async function warpToScanResult(act: Ask, flightNow: () => Promise<Flight
     throw new Error("A scan-site label is required.");
   }
   const now = await flightNow();
-  if (!now.inSpace) {
-    throw new Error("The ship is not in space; undock first.");
-  }
+  requirePilotedShip(now);
   const sites = kept !== null && kept.solarSystemID !== null && kept.solarSystemID === now.solarSystemID ? kept : await readSites();
   const siteID = [...sites.anomalies, ...sites.structures].find((each) => each.targetID === label)?.siteID;
   if (minRange !== null && !(Number.isFinite(minRange) && minRange >= 0)) {
@@ -467,9 +464,7 @@ async function aPlaceToWarpTo(flightNow: () => Promise<FlightNow>, id: number, n
     throw new Error(none);
   }
   const now = await flightNow();
-  if (!now.inSpace) {
-    throw new Error("The ship is not in space; undock first.");
-  }
+  requirePilotedShip(now);
 }
 
 /**
@@ -530,7 +525,7 @@ export async function warpToLaunch(act: Ask, flightNow: () => Promise<FlightNow>
 export async function warpToExpedition(act: Ask, flightNow: () => Promise<FlightNow>, instanceID: number, systemID: number): Promise<void> {
   if (!isAnID(instanceID)) throw new Error("An expedition is required.");
   const flight = await flightNow();
-  if (!flight.inSpace) throw new Error("The ship is not in space; undock first.");
+  requirePilotedShip(flight);
   if (flight.solarSystemID !== systemID) throw new Error("The expedition is in another solar system.");
   await act("beyonce", "CmdWarpToStuff", ["epinstance", instanceID]);
 }
@@ -538,7 +533,7 @@ export async function warpToExpedition(act: Ask, flightNow: () => Promise<Flight
 /** InExternalActivitySiteTask.double_click sends the started operation's activity UUID. */
 export async function warpToMercenaryOperation(act: Ask, flightNow: () => Promise<FlightNow>, activityID: string, systemID: number): Promise<void> {
   const flight = await flightNow();
-  if (!flight.inSpace) throw new Error("The ship is not in space; undock first.");
+  requirePilotedShip(flight);
   if (flight.solarSystemID !== systemID) throw new Error("The operation is in another solar system.");
   await act("beyonce", "CmdWarpToStuff", ["externalDungeon", activityID]);
 }
@@ -678,9 +673,7 @@ export async function warpToMissionLocation(act: Ask, flightNow: () => Promise<F
     throw new Error("The warp range must be one of the offered distances.");
   }
   const now = await flightNow();
-  if (!now.inSpace) {
-    throw new Error("The ship is not in space; undock first.");
-  }
+  requirePilotedShip(now);
   const warpRange: JsonValue = fromBookmarkMenu ? { type: "real", value: range } : range;
   await act("agentMgr", "WarpToLocation", [spot.locationType, spot.locationNumber, warpRange, false, spot.referringAgentID ?? null, { ...formation }], undefined, spot.agentID);
 }
@@ -699,8 +692,6 @@ export async function approachMissionLocation(act: Ask, flightNow: () => Promise
     throw new Error("That is no spot of a mission's.");
   }
   const now = await flightNow();
-  if (!now.inSpace) {
-    throw new Error("The ship is not in space; undock first.");
-  }
+  requirePilotedShip(now);
   await act("agentMgr", "GotoLocation", [spot.locationType, spot.locationNumber, spot.referringAgentID ?? null], undefined, spot.agentID);
 }

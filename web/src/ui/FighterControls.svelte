@@ -1,6 +1,7 @@
 <script lang="ts">
   import { getContext } from "svelte";
   import type { AppFlow } from "../app/flow.ts";
+  import { hasSpaceView } from "../bridge/flight.ts";
   import type { ClientStore } from "../store/clientStore.ts";
   import { resolvedName } from "../store/names.ts";
   import type { TubeTask } from "../bridge/fighterControls.ts";
@@ -106,7 +107,7 @@
       const origin = system;
       spaceView()?.aimFighterAbility(async point => {
         const location = store.flight.get().status;
-        if (!location?.inSpace || location.shipID !== p.shipID || location.solarSystemID !== origin) return;
+        if (!location || !hasSpaceView(location) || location.shipID !== p.shipID || location.solarSystemID !== origin) return;
         await current.ability(ids, slot, spec, false, sim?.() ?? 0, security, point);
       });
     }
@@ -143,7 +144,7 @@
     <span>{selected.length} selected</span>
     <button type="button" onclick={() => controls.command("CmdSelectAllFighters")}>Select all</button>
     <button type="button" disabled={!selected.length} onclick={() => controls.command("CmdDeselectAllFighters")}>Clear</button>
-    {#if $panel.inSpace}
+    {#if $panel.inSpace && !$panel.structure}
       <button type="button" aria-pressed={$panel.shipSelected} class:chosen={$panel.shipSelected}
         title="Include the carrier in movement orders for selected squadrons"
         onclick={() => controls.command("CmdToggleShipSelection")}>Include ship</button>
@@ -228,10 +229,10 @@
     <div class="orders">
       <button type="button" title="Launch selected ready tubes" disabled={locked || !ready} onclick={() => void controls.launch(true)}>Launch</button>
       <button type="button" title="Recall selected squadrons" disabled={locked || !active} onclick={() => void controls.recall(true)}>Recall</button>
-      <button type="button" title="Orbit this carrier at 1,500 m" disabled={locked || !active} onclick={() => void controls.orbitShip()}>Orbit ship</button>
+      <button type="button" title={$panel.structure ? "Orbit this structure at 1,500 m" : "Orbit this carrier at 1,500 m"} disabled={locked || !active} onclick={() => void controls.orbitShip()}>{$panel.structure ? "Orbit structure" : "Orbit ship"}</button>
       <button type="button" title="Stop the selected squadrons" disabled={locked || !active} onclick={() => void controls.move(["STOP"])}>Stop</button>
     </div>
-    <p class="hint">Movement orders apply to {active ? $panel.shipSelected ? "the ship and selected squadrons" : "selected squadrons only" : "the ship"}.</p>
+    <p class="hint">Movement orders apply to {$panel.structure ? "selected squadrons only" : active ? $panel.shipSelected ? "the ship and selected squadrons" : "selected squadrons only" : "the ship"}.</p>
   {:else}
     <p class="hint">Load squadrons here. Launch and recall are available in space.</p>
   {/if}

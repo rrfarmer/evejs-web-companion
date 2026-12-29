@@ -4,7 +4,7 @@ import type { InventoryItemRow } from "../store/types.ts";
 import type { Ask } from "./ask.ts";
 import type { JsonValue } from "./wire.ts";
 import {
-  changeStructureCargo, readStructureCargo, structureBayAccepts, structurePlaces, type StructureCargo,
+  changeStructureCargo, fittedFighterCapacity, readStructureCargo, structureBayAccepts, structureBayVolume, structurePlaces, type StructureCargo,
 } from "./structureCargo.ts";
 
 const station = 1990001011, corp = 98000001, pilot = 140000002;
@@ -36,6 +36,22 @@ test("a dockable structure has a core, ammo and fuel, and a fighter bay only whe
   assert.equal(structureBayAccepts(172, fuel), true);
   assert.equal(structureBayAccepts(180, core), true);
   assert.equal(structureBayAccepts(180, fuel), false);
+});
+
+test("occupied bay volume includes each stack and stays unknown when volume is missing", () => {
+  assert.equal(structureBayVolume([]), 0);
+  assert.equal(structureBayVolume([{ ...fighters, volume: 2000 }, { ...fighters, volume: 2000, quantity: 123 }]), 250000);
+  assert.equal(structureBayVolume([fighters, { ...fighters, volume: null }]), null);
+  assert.equal(structureBayVolume([{ ...fighters, volume: NaN }]), null);
+});
+
+test("fighter bay volume uses the active gunner's applied attribute and preserves a real zero", () => {
+  const gunner = { activeShipID: station, shipAttributes: { 2055: 250000 } };
+  assert.equal(fittedFighterCapacity(station, gunner), 250000);
+  assert.equal(fittedFighterCapacity(station + 1, gunner), null);
+  assert.equal(fittedFighterCapacity(station, { activeShipID: station }), null);
+  assert.equal(fittedFighterCapacity(station, { ...gunner, shipAttributes: { 2055: 0 } }), 0);
+  assert.equal(fittedFighterCapacity(station, { ...gunner, shipAttributes: { 2055: NaN } }), null);
 });
 
 test("lists are bound to the same structure and filtered by owner, location and flag", async () => {

@@ -352,6 +352,8 @@ export class NewShipHud {
   private readonly canvas = document.createElement("canvas");
   private readonly ctx: CanvasRenderingContext2D;
   private readonly speedLabel = document.createElement("div");
+  private readonly speedReadout = document.createElement("div");
+  private readonly speedControl = document.createElement("div");
   private readonly tray = document.createElement("div");
   private readonly slots: Slot[] = [];
   private state: NewShipHudState | null = null;
@@ -520,7 +522,7 @@ export class NewShipHud {
     this.root.append(this.groupAll.el);
 
     // speedometer.py _ConstructReadout: the 75x16 pill at medallion (-135..-60, 68..84), its text right-aligned 4 px in.
-    const pill = document.createElement("div");
+    const pill = this.speedReadout;
     Object.assign(pill.style, {
       position: "absolute", left: `${cx - 135}px`, top: `${cy + 68}px`, width: "75px", height: "16px", borderRadius: "8px",
       background: css(SMOKE_BLUE, 0.2), pointerEvents: "auto",
@@ -769,7 +771,7 @@ export class NewShipHud {
     const [cx, cy] = MEDALLION_CENTRE;
     this.watchRing();
     // The speedometer widget, 75x160 at medallion (-135, -76): every action wants the cursor 90..122 px out.
-    const speed = document.createElement("div");
+    const speed = this.speedControl;
     Object.assign(speed.style, { position: "absolute", left: `${cx - 135}px`, top: `${cy - 76}px`, width: "75px", height: "144px", pointerEvents: "auto", cursor: "pointer" });
     const angleAt = (ev: MouseEvent): { deg: number; r: number } => {
       const box = this.root.getBoundingClientRect();
@@ -1948,6 +1950,19 @@ export class NewShipHud {
   }
 
   update(s: NewShipHudState): void {
+    // shipUI.ConstructOverlayContainer / hudButtonsCont. A gunner can command
+    // squadrons, but has no ship throttle or autopilot.
+    const fixed = !!s.controllingStructure;
+    if (fixed !== !!this.state?.controllingStructure) {
+      for (const control of [this.speedReadout, this.speedControl, this.fullSpeedButton, this.stopButton]) {
+        if (control) control.style.display = fixed ? "none" : "";
+      }
+      this.autopilotButton.disabled = fixed;
+      this.autopilotButton.style.opacity = fixed ? ".35" : "";
+      this.autopilotButton.style.pointerEvents = fixed ? "none" : "auto";
+      this.speedHover = false;
+      this.hoverDeg = null;
+    }
     // HudLayer.OnShipChanged: _EndButtonOverload - a button-started overload ends with the ship (Shift held keeps it)
     if (s.shipID != null && this.lastShipID != null && s.shipID !== this.lastShipID && !this.shiftHeld && this.overloadMode) {
       this.overloadMode = false;
@@ -2275,7 +2290,7 @@ export class NewShipHud {
     c.save();
     c.translate(MEDALLION_CENTRE[0], MEDALLION_CENTRE[1]);
     this.drawHeat(c);
-    this.drawSpeedometer(c, now);
+    if (!this.state?.controllingStructure) this.drawSpeedometer(c, now);
     this.drawCapacitor(c, now);
     this.drawConsumption(c, now);
     this.drawOverload(c);

@@ -2544,7 +2544,7 @@
     // (on the play page in CargoSlots' two lines: the use, then the capacity and the m3 label)
     return `${used === null ? "—" : amount(used)}${retail ? "\n" : " "}${usage} ${simulationWord("UI/Fitting/FittingWindow/CubicMeters")}`;
   }
-  /** A figure as the server sent it: EveJS's marshal writes a whole number as an int (marshal.js), any other as a float. */
+  /** The decoded value is a JS number. Keep whole quantities distinct for FmtAmt. */
   function sentNumber(value: number | null | undefined): PyNumber | null {
     if (value === null || value === undefined || !Number.isFinite(value)) return null;
     return Number.isInteger(value) ? { int: value } : value;
@@ -5311,7 +5311,7 @@
             <button type="button" role="menuitem" onclick={() => { importExportOpen = false; importFileOpen = false; exportFileOpen = true; }}>
               {fitWord("UI/Fitting/ExportFittings")}
             </button>
-            <hr />
+            <span role="separator" class="fitting-menu-divider"></span>
             <button type="button" role="menuitem"
               onclick={() => { importExportOpen = false; void flow.currentFitSkillsText().then(text => text === null ? undefined : navigator.clipboard.writeText(text)).catch(() => {}); }}>
               {fitWord("UI/Fitting/FittingWindow/CopyAllSkills")}

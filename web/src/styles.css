@@ -10299,6 +10299,7 @@
 .marked-run.underline { text-decoration: underline; }
 /* The fitting browser's import and export menu (ui/Fitting.svelte). */
 .import-export { position: relative; display: inline-block; }
+.import-export-menu .fitting-menu-divider { display: block; margin: 4px 0; border-top: 1px solid #ffffff42; }
 .import-export-menu { position: absolute; left: 0; top: 100%; z-index: 5; display: flex; flex-direction: column; white-space: nowrap;
   background: var(--panel, #1b2230); border: 1px solid rgba(255, 255, 255, 0.2); padding: 0.2rem; }
 /* A fitting's row in the browser, its name the selecting click (ui/Fitting.svelte selectFitting), and a row selected

@@ -1,4 +1,4 @@
-import type { InventoryItemRow } from "../store/types.ts";
+import type { FittingState, InventoryItemRow } from "../store/types.ts";
 import type { Ask } from "./ask.ts";
 import { decodeInventoryRowsChecked } from "./inventoryShip.ts";
 import { mergeStacks, moveItems, stackAll } from "./inventoryWrites.ts";
@@ -36,6 +36,24 @@ export interface StructureCargo {
 
 export function structurePlaces(capacity: number): StructurePlace[] {
   return [STRUCTURE_HANGAR, ...STRUCTURE_BAYS.filter(b => b.flag !== 158 || capacity > 0).map(b => b.flag)];
+}
+
+/** Use the same cargo snapshot for occupied volume and the partial-stack prompt.
+ * A missing unit volume must not be counted as spare room. */
+export function structureBayVolume(rows: readonly InventoryItemRow[]): number | null {
+  let used = 0;
+  for (const { quantity, volume } of rows) {
+    if (volume == null || !Number.isFinite(volume) || volume < 0) return null;
+    used += quantity * volume;
+  }
+  return used;
+}
+
+/** The server reserves against the active gunner's fitted capacity. A
+ * previous hull's attributes must never override this structure's base. */
+export function fittedFighterCapacity(structureID: number, fit: Pick<FittingState, "activeShipID" | "shipAttributes">): number | null {
+  const value = fit.activeShipID === structureID ? fit.shipAttributes?.[2055] : null;
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : null;
 }
 
 interface CargoReader {
@@ -78,7 +96,7 @@ export type StructureOrder =
   | { kind: "stack"; flag: 172 }
   | { kind: "move"; to: StructurePlace; rows: readonly InventoryItemRow[]; quantity?: number; mergeInto?: number };
 
-function checkRows(cargo: StructureCargo, requested: readonly InventoryItemRow[]): InventoryItemRow[] {
+export function checkedStructureRows(cargo: StructureCargo, requested: readonly InventoryItemRow[]): InventoryItemRow[] {
   if (!requested.length || new Set(requested.map(r => r.itemID)).size !== requested.length) {
     throw new Error("Select one or more stacks.");
   }
@@ -102,7 +120,7 @@ export async function changeStructureCargo(act: Ask, cargo: StructureCargo, orde
     return stackAll(act, id, { kind: "structureBay", flag: 172 });
   }
   const { to, quantity, mergeInto } = order;
-  const rows = checkRows(cargo, order.rows);
+  const rows = checkedStructureRows(cargo, order.rows);
   const first = rows[0]!;
   const from = first.flagID;
   const places = structurePlaces(cargo.fighterCapacity);

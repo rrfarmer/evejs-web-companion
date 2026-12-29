@@ -152,6 +152,7 @@ function heatTextureIndex(v: number): number {
 }
 
 export interface ShipHudState {
+  readonly controllingStructure?: boolean;
   shieldRatio: number | null;
   armorRatio: number | null;
   hullRatio: number | null;
@@ -364,6 +365,7 @@ export class ShipHud {
 
   private readonly needle: HTMLDivElement;
   private readonly speedLabel: HTMLDivElement;
+  private readonly speedControl: HTMLDivElement;
   private speedPortion = -1;
   private speedText = "";
 
@@ -389,6 +391,7 @@ export class ShipHud {
 
     // SpeedGauge
     const pick = div(root, SPEED_PICK.left, SPEED_PICK.top, 144, 144, "speedCircularPickParent");
+    this.speedControl = pick;
     // speedoUnderlay: BLACK at 0.8 through TR2_SFX_COLOROVERLAY (the texture's alpha in the colour), (0, 48) from centre
     tintedSprite(pick, TEX.speedoUnderlay, [BLACK[0], BLACK[1], BLACK[2], 0.8], mid(144, 104), mid(144, 44) + 48, 104, 44, "speedoUnderlay");
     const clip = div(pick, SPEED_CLIP.left - SPEED_PICK.left, SPEED_CLIP.top - SPEED_PICK.top, 124, 42, "speedGaugeParent");
@@ -514,7 +517,8 @@ export class ShipHud {
   /** Called every frame; work is done only where something changed. */
   update(s: ShipHudState): void {
     const now = performance.now();
-    this.setSpeed(s.speed, s.maxSpeed, s.warping === true);
+    if (this.speedControl.hidden !== !!s.controllingStructure) this.speedControl.hidden = !!s.controllingStructure;
+    if (!s.controllingStructure) this.setSpeed(s.speed, s.maxSpeed, s.warping === true);
 
     // ShipUI.UpdateGauges reads HP every 500 ms; each gauge morphs to a new value over 0.5 s.
     if (now - this.lastHpRead >= 500) {

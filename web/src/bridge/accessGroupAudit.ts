@@ -1,5 +1,5 @@
 import { filetimeToUnixMs } from "./activity.ts";
-import { isListValue, readRowField, unwrapLong, type JsonValue } from "./wire.ts";
+import { readCRowset, readRowField, unwrapLong, type JsonValue } from "./wire.ts";
 
 export interface AccessGroupAuditRow {
   readonly actionID: number;
@@ -13,7 +13,7 @@ export interface AccessGroupAuditRow {
 }
 
 export function decodeAccessGroupAudit(result: JsonValue): AccessGroupAuditRow[] {
-  const items = isListValue(result) ? result.items : Array.isArray(result) ? result : [];
+  const items = readCRowset(result) ?? [];
   return items.flatMap(row => {
     const int = (key: string) => {
       const raw = readRowField(row, key);

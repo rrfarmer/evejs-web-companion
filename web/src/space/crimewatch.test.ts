@@ -91,7 +91,14 @@ test("the safety level is said in a word, and what is no level is not said at al
 // is the level shown whatever the server said. And an alpha clone in high security or above cannot press None
 // (IsSafetyAlphaLocked; SecurityButton.IsAlphaLockedAndRed).
 
-test("the safety level is held at Full in a system of the safest class of security, and nowhere else", () => {
+test("controlling a structure in high security forces Full regardless of clone grade", () => {
+  for (const grade of [0, 1, null] as const) {
+    for (const security of [1, 0.95, 0.9, 0.5, 0.45]) assert.equal(safetyLocks(grade, security, true).full, true);
+    for (const security of [0.4499, 0, -0.4, null]) assert.equal(safetyLocks(grade, security, true).full, false);
+  }
+});
+
+test("a ship’s safety level is held at Full in a system of the safest class of security, and nowhere else", () => {
   for (const [security, held] of [[1, true], [0.95, true], [0.9499, false], [0.9, false], [0.5, false], [0.45, false], [0.2, false], [0, false], [-0.4, false]] as const) {
     for (const grade of [0, 1, null] as const) assert.equal(safetyLocks(grade, security).full, held, `${security} ${grade}`);
   }

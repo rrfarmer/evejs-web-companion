@@ -138,9 +138,8 @@ function isSuccessBody(data: unknown): data is BridgeCallSuccessBody<JsonValue> 
 }
 
 /**
- * Invoke a whitelisted EveJS service method through the bridge:
- * browser -> POST /api/bridge/call -> gateway /_evejs-web/v1/call ->
- * serviceManager.lookup(service).callMethod(method, args, session, kwargs).
+ * Send an allowed service call through the local session bridge. The game
+ * port binds any remote object and sends the call to EveSharper.
  *
  * Resolves with the handler result plus captured notifications; rejects with
  * BridgeCallError carrying the wire error code (CALL_NOT_ALLOWED, ...) or a

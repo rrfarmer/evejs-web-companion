@@ -22,6 +22,7 @@ export interface FighterPanel {
   readonly selected: ReadonlySet<number>;
   readonly slots: FighterSlots;
   readonly abilities: AbilityStates;
+  readonly structure: boolean;
   readonly shipSelected: boolean;
   readonly busy: boolean;
   readonly loading: boolean;
@@ -44,7 +45,7 @@ export const fighterCommands = [
 ] as const;
 
 const cleanState = (): FighterPanel => ({
-  shipID: null, inSpace: false, tubes: [], stock: null, selected: new Set(), shipSelected: false,
+  shipID: null, inSpace: false, structure: false, tubes: [], stock: null, selected: new Set(), shipSelected: false,
   abilities: new Map(), slots: new Map(),
   busy: false, loading: false, warning: null, error: null,
 });
@@ -79,11 +80,11 @@ export class FighterControls {
   constructor(ports: FighterPorts) { this.ports = ports; }
   private update(changes: Partial<FighterPanel>) { this.panel.update(s => ({ ...s, ...changes })); }
 
-  async attach(shipID: number | null, tubeCount: number, inSpace: boolean): Promise<void> {
+  async attach(shipID: number | null, tubeCount: number, inSpace: boolean, structure = false): Promise<void> {
     const count = shipID !== null && positive(shipID) && positive(tubeCount) ? Math.min(tubeCount, FIGHTER_TUBE_FLAGS.length) : 0;
     const s = this.state.get();
     if (!count) shipID = null;
-    if (s.shipID === shipID && s.tubes.length === count && (!shipID || s.inSpace === inSpace)) return;
+    if (s.structure === structure && s.shipID === shipID && s.tubes.length === count && (!shipID || s.inSpace === inSpace)) return;
     ++this.generation;
     ++this.readVersion;
     clearTimeout(this.refreshTimer);
@@ -91,7 +92,7 @@ export class FighterControls {
     this.confirmations.clear();
     this.tasks.clear();
     const tubes = FIGHTER_TUBE_FLAGS.slice(0, count).map(flag => ({ flag, task: "EMPTY" as const, squadron: null }));
-    this.panel.set({ ...cleanState(), shipID, inSpace, tubes });
+    this.panel.set({ ...cleanState(), shipID, inSpace, structure, tubes });
     if (shipID !== null) await this.refresh();
   }
 
@@ -206,7 +207,7 @@ export class FighterControls {
     if (!s.shipID || !s.inSpace || itemID !== s.shipID && !s.tubes.some(t => deployed(t) && t.squadron?.itemID === itemID)) return;
     const selected = new Set(additive ? s.selected : []);
     if (itemID !== s.shipID) selected.add(itemID);
-    this.update({ selected, shipSelected: itemID === s.shipID || (additive && s.shipSelected) });
+    this.update({ selected, shipSelected: !s.structure && (itemID === s.shipID || (additive && s.shipSelected)) });
   }
 
   command(cmd: string): boolean {
@@ -216,7 +217,7 @@ export class FighterControls {
     switch (cmd) {
       case "CmdSelectAllFighters": this.update({ selected: new Set(s.tubes.filter(hasItem).map(t => t.squadron.itemID)) }); break;
       case "CmdDeselectAllFighters": this.update({ selected: new Set() }); break;
-      case "CmdToggleShipSelection": this.update({ shipSelected: !s.shipSelected }); break;
+      case "CmdToggleShipSelection": if (!s.structure) this.update({ shipSelected: !s.shipSelected }); break;
       case "CmdLaunchAllFighters": void this.launch(); break;
       case "CmdRecallAllFightersToTubes": void this.recall(); break;
       case "CmdLaunchSelectedFighters": void this.launch(true); break;
@@ -376,17 +377,17 @@ export class FighterControls {
     }
   }
 
-  /** GetSelectedShipAndFighters always includes the hull when no deployed squadron is selected. */
+  /** Only a ship can move along with its selected squadrons. */
   navigation() {
     const s = this.state.get();
     const ids = s.inSpace ? this.pick(true).filter(deployed).map(t => t.squadron.itemID) : [];
-    return { ids, ship: !ids.length || s.shipSelected };
+    return { ids, ship: !s.structure && (!ids.length || s.shipSelected) };
   }
 
   async move(orders: ["STOP"] | ["ORBIT" | "FOLLOW", number, number] | ["GOTO_POINT", [number, number, number]],
              ship?: () => Promise<void>) {
     const { ids, ship: includeShip } = this.navigation();
-    if (!ids.length) { if (ship) await ship(); return; }
+    if (!ids.length) { if (includeShip && ship) await ship(); return; }
     const generation = this.generation;
     if (includeShip && ship) await ship();
     if (generation !== this.generation) return;

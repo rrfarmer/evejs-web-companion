@@ -15,6 +15,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createAppFlow } from "./flow.ts";
 import { createClientStore } from "../store/clientStore.ts";
+import { decodeFlightStatus } from "../bridge/flight.ts";
 
 const ALPHA = 30000001;
 const BRAVO = 30000002;
@@ -103,6 +104,24 @@ function onboard(docked = false, onPlan?: () => Promise<void>) {
   });
   return h;
 }
+
+test("neither courier departure nor a shortcut starts autopilot in a structure seat", async () => {
+  for (const inSpace of [true, false]) {
+    const { flow, store, asked } = onboard();
+    const status = decodeFlightStatus({ ...IN_SPACE, docked: !inSpace, inSpace, structureID: SHIP });
+    store.apply({ type: "flight/status", status });
+    try {
+      await flow.setAutopilotToDropoff(DROPOFF);
+      await flow.activateAutopilot();
+      assert.deepEqual(flow.waypoints.get(), [DROPOFF]);
+      assert.equal(flow.autopilotOn.get(), false);
+      assert.equal(store.travel.get().status, "idle");
+      assert.deepEqual(asked.filter((call) => call.service === "beyonce" || call.confirm === true), []);
+    } finally {
+      flow.deactivateAutopilot();
+    }
+  }
+});
 
 test("a courier uses the HUD autopilot, keeps the waypoint on stop, and can resume", async () => {
   const { flow, store, paths } = onboard();

@@ -56,7 +56,7 @@
     const memberIDs = new Set<number>();
     for (const [groupID, rows] of searchableGroups) {
       for (const row of rows) {
-        const name = row.memberID === 0 ? "Item 0" : resolvedName($names.resolved, "owner", row.memberID, "");
+        const name = row.memberID === 0 ? word("PublicUser", "Everyone") : resolvedName($names.resolved, "owner", row.memberID, "");
         if (!name.toLowerCase().includes(memberTerm)) continue;
         groupIDs.add(groupID);
         memberIDs.add(row.memberID);
@@ -363,8 +363,18 @@
     editor = null;
     busy = false;
     error = "";
-    if (pilot !== null) void refresh();
-    return () => { ++readGeneration; };
+    // Owner updates can come from a different pilot. Keep the selection,
+    // editor and search while refreshing the list, members and history.
+    if (pilot === null) return;
+    let revision = flow.accessGroupsChanged.get();
+    const stop = flow.accessGroupsChanged.subscribe(next => {
+      if (next === revision) return;
+      revision = next;
+      ++memberRefresh;
+      void refresh();
+    });
+    void refresh();
+    return () => { stop(); ++readGeneration; };
   });
 
   function startEditor(group: AccessGroup | null) {

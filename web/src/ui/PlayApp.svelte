@@ -249,6 +249,7 @@
   import { spaceOffersOf, subfolderNameOf, unzipMemo, type SpaceBall } from "../bridge/locationsList.ts";
   import type { ActiveBookmarks, Bookmark } from "../bridge/bookmarks.ts";
   import { safetyBadge, safetyLocks } from "../space/crimewatch.ts";
+  import { controllingStructure as hasControlSeat } from "../bridge/flight.ts";
   import { OVERVIEW_WORDS, typeNames as typeData } from "../play/overview.ts";
   import { loadFirstPartySkinCatalog } from "../bridge/firstPartySkins.ts";
   import type { OverviewRelationships } from "../play/overviewFilters.ts";
@@ -1731,7 +1732,7 @@
   $effect(() => {
     const size = (event: Event) => {
       const { w, dx } = (event as CustomEvent<{ w: number; dx: number }>).detail;
-      wins = wins.map((win) => (win.id === "fitting" ? { ...win, w, x: Math.max(0, win.x + dx) } : win));
+      wins = wins.map((win) => (win.id === "fitting" ? { ...win, w, x: fitLeft(win.x + dx, w) } : win));
     };
     window.addEventListener("companion:fitting-size", size);
     return () => window.removeEventListener("companion:fitting-size", size);
@@ -1885,6 +1886,9 @@
     return () => { stale = true; };
   });
   const controllingStructure = $derived(dockedStructureID !== null && $flight?.status?.shipID === dockedStructureID);
+  // gameui._HandleSessionChangeInStructure chooses space for the controller and preserves the pilot's docked view.
+  const inControlSeat = $derived(hasControlSeat($flight?.status));
+  const spaceViewActive = $derived(!docked || controllingStructure);
   const dockedViewPreference = $derived($station?.online ? `companion.user.${session?.store.session.get().accountID ?? "local"}.defaultStructureView` : null);
   let dockedView = $state<"hangar" | "exterior">("hangar");
   const viewingStructureExterior = $derived(dockedStructureID !== null && !controllingStructure && dockedView === "exterior");
@@ -2047,6 +2051,9 @@
     // Defense permissions may change with the corporation or pilot's roles.
     void structureControlCorporationID;
     void structureControlCorpRole;
+    // A profile edit publishes new service access without moving the pilot.
+    // Recheck defense permission even if the service IDs have the same values.
+    void structureServiceIDs;
     moonRefinery = null;
     structureControlAllowed = null;
     structureControlError = "";
@@ -2095,6 +2102,7 @@
     const pilot = session;
     const structureID = dockedStructureID;
     if (!pilot || structureID === null || structureControlPending || (take && structureControlAllowed !== true)) return;
+    hideLabelShortcutTooltip();
     structureControlPending = true;
     structureControlError = "";
     try {
@@ -2258,8 +2266,8 @@
 
   let live: LivePark | null = null;
   let fighterWin = $state<JobDetailsWindow | null>(null);
-  const fighterHull = $derived(stage === "game" && !controllingStructure ? $flight?.status?.shipID ?? null : null);
-  const cloneHull = $derived(fighterHull && $fitting?.activeShipID === fighterHull && cloneFacility($fitting.shipAttributes)
+  const fighterHull = $derived(stage === "game" ? $flight?.status?.shipID ?? null : null);
+  const cloneHull = $derived(!inControlSeat && fighterHull && $fitting?.activeShipID === fighterHull && cloneFacility($fitting.shipAttributes)
     ? fighterHull : null);
   let cloneLocation = "";
   $effect(() => {
@@ -2276,18 +2284,18 @@
   const tubeCount = $derived(fighterHull && $fitting?.activeShipID === fighterHull
     ? Math.trunc($fitting?.shipAttributes?.[2216] ?? 0) : 0);
   $effect(() => {
-    const id = docked ? "fighterStation" : "fighterFlight";
-    void session?.flow.fighters.attach(fighterHull, tubeCount, !docked);
+    const id = !spaceViewActive ? "fighterStation" : inControlSeat ? "fighterStructure" : "fighterFlight";
+    void session?.flow.fighters.attach(fighterHull, tubeCount, spaceViewActive, inControlSeat);
     if (!session || !fighterHull || !tubeCount) { fighterWin = null; return; }
     const { w, h } = flightDesktopSize();
     // Leave the first row of locked targets and its weapon buttons accessible.
     // On shorter screens the tubes can scroll above the ship controls.
-    const y = docked ? Math.min(68, Math.max(0, h - 310)) : Math.min(216, Math.max(0, h - 240));
+    const y = !spaceViewActive ? Math.min(68, Math.max(0, h - 310)) : Math.min(216, Math.max(0, h - 240));
     const right = w - 586 - 8; // Default overview edge and a small gutter
-    const width = Math.min(w - 54, docked ? 408 : Math.min(502, Math.max(312, right - 54)));
+    const width = Math.min(w - 54, !spaceViewActive ? 408 : Math.min(inControlSeat ? 428 : 502, Math.max(312, right - 54)));
     const rect = keptPlace(id) ?? {
-      x: Math.max(54, docked ? Math.round(w * .45 - 190) : Math.min(Math.round(w * .38 - 190), right - width)), y, w: width,
-      h: docked ? Math.min(h - y, 150 + 34 * Math.min(5, tubeCount))
+      x: inControlSeat ? Math.max(54, Math.min(68, right - width)) : Math.max(54, !spaceViewActive ? Math.round(w * .45 - 190) : Math.min(Math.round(w * .38 - 190), right - width)), y, w: width,
+      h: !spaceViewActive ? Math.min(h - y, 150 + 34 * Math.min(5, tubeCount))
         : Math.min(h - y, Math.max(282, h - y - 284), 186 + 65 * Math.min(5, tubeCount)),
     };
     fighterWin = { id, ...rect, z: 7, minimized: false };
@@ -2390,11 +2398,11 @@
       void session.flow.loadFleet(true).catch(() => {});
       const drawn = (): boolean => {
         if (stage !== "game") return true;
-        if (!docked) return view?.entryReady() ?? false;
+        if (spaceViewActive) return view?.entryReady() ?? false;
         // (the exterior of a structure and the structure's own controls have no hangar)
         return viewingStructureExterior || controllingMetenox || (dockedHangar?.entryReady() ?? false);
       };
-      void waitForEntry(docked ? "Loading the hangar" : "Loading space", docked ? DOCKED_LIMIT_MS : IN_SPACE_LIMIT_MS,
+      void waitForEntry(!spaceViewActive ? "Loading the hangar" : "Loading space", !spaceViewActive ? DOCKED_LIMIT_MS : IN_SPACE_LIMIT_MS,
         (_say, skip) => untilReady(drawn, skip)).then(() => { entry = null; });
     } catch (err) {
       error = (err as Error).message;
@@ -3724,6 +3732,12 @@
   /** The Neocom's width: a window opens right of it, as the eve-cs mirror's windows never sit on its Neocom. */
   // neocomUtil.GetSideOffset (the Neocom's width on its side - neocom.ts settings): a window opens off it
   const neocomSide = () => { const s = neocomSideOffset(); return s.left + s.right; };
+  // Keep Fitting's right-hand tabs and close button reachable when either
+  // panel expands or the initial position is already against the right edge.
+  function fitLeft(x: number, w: number): number {
+    const side = neocomSideOffset(), available = flightDesktopSize().w - w;
+    return Math.max(0, Math.min(Math.max(side.left, x), available - side.right));
+  }
   /** Window.UpdatePosition: a window at the desktop's left (here anywhere left of the push + 8 - the page's cascade) moves
    *  right by the left push; one at its right edge (or 16 px in) left by the right push. */
   function offNeocom<T extends { x: number; w: number }>(w: T): T {
@@ -3931,11 +3945,16 @@
     if (peer && next.some(w => w.id === tab)) return fitOpenStack(next, tab, peer);
     if (had) return next;
     const saved = keptPlace(tab);
+    if (tab === "fitting" && defaultPlace) {
+      const { w, h } = defaultPlace;
+      const x = fitLeft(saved?.x ?? defaultPlace.x, w);
+      const y = Math.max(0, Math.min(saved?.y ?? defaultPlace.y, flightDesktopSize().h - h));
+      return next.map(win => win.id === tab ? { ...win, x, y, w, h } : win);
+    }
     if (!saved) return next.map(w => w.id === tab ? offNeocom(w) : w);
     const desktop = flightDesktopSize();
     const min = flightWindowMinimum(tab);
-    // (the fitting and login rewards windows have one size)
-    const fixed = tab === "fitting" ? defaultPlace : tab === "loginRewards" ? { w: Math.min(1111, desktop.w), h: Math.min(724, desktop.h) } : null;
+    const fixed = tab === "loginRewards" ? { w: Math.min(1111, desktop.w), h: Math.min(724, desktop.h) } : null;
     const w = fixed ? fixed.w : Math.max(min.w, Math.min(saved.w, desktop.w));
     const h = fixed ? fixed.h : Math.max(min.h, Math.min(saved.h, desktop.h));
     const x = Math.max(0, Math.min(saved.x, desktop.w - 48));
@@ -4430,7 +4449,7 @@
   const hudSafetyLocks = $derived.by(() => {
     const systemID = $flight?.status?.solarSystemID ?? null;
     const sec = systemID === null ? null : $hudNames?.systemSecurity[systemID] ?? null;
-    return safetyLocks($station?.cloneGrade ?? null, sec);
+    return safetyLocks($station?.cloneGrade ?? null, sec, inControlSeat);
   });
   const hudSafety = $derived(session ? safetyBadge($flight?.crimewatch?.states ?? null, hudSafetyLocks.full) : null);
   const hudTop = hudSetting("shipuialigntop");
@@ -4840,7 +4859,7 @@
   function resetDisplay() { void resetViewport().catch(reportDisplayError); }
 
   const captureTarget = $derived(stage !== "game" || !session || planetInMode || viewingStructureExterior || controllingMetenox
-    ? null : docked ? "Hangar" : "Space");
+    ? null : spaceViewActive ? "Space" : "Hangar");
   let capturing = $state.raw<AbortController | null>(null);
   $effect(() => {
     // Never carry a capture across a logout or a scene switch.
@@ -5053,11 +5072,12 @@
     const s = session;
     if (!s || planetInMode) return false;
     if (cmd === "CmdCycleFleetBroadcastScope") { s.flow.cycleBroadcastScope(); return true; }
-    if (docked) return false;
+    if (!spaceViewActive) return false;
     const say = (title: string) => (cause: unknown) => notify({ kind: "danger", title, detail: cause instanceof Error ? cause.message : String(cause) });
     // eveCommands.CmdToggleAutopilot only operates in space. The HUD,
     // the destination menu and Ctrl+S must switch the same run.
     if (cmd === "CmdToggleAutopilot") {
+      if (inControlSeat) return true;
       if (s.flow.autopilotOn.get()) s.flow.deactivateAutopilot();
       else void s.flow.activateAutopilot().catch(say("Autopilot"));
       return true;
@@ -5339,7 +5359,7 @@
       e.preventDefault();
       if (e.repeat) return;
       if (cmd === "CmdAbortUndock") abortUndock();
-      else if (cmd === "CmdExitStation") { if (docked && !planetInMode) void undock(); }
+      else if (cmd === "CmdExitStation") { if (docked && !inControlSeat && !planetInMode) void undock(); }
       else if (cmd === "CmdLogOff") { if (!undockPending) neocomOpen("logoff"); }
       else open("auraGuidance");
       return;
@@ -5896,7 +5916,7 @@
     }
   });
   $effect(() => {
-    if (stage !== "game" || docked || !spaceHost || !session || !live) return;
+    if (stage !== "game" || !spaceViewActive || !spaceHost || !session || !live) return;
     // the view depends on these alone: what its setup reads (the opened container, the windows, the HUD settings)
     // must not rebuild it - opening a loot window did, and the new view had no snapshot for a while
     const host = spaceHost, sess = session, liveFeed = live;
@@ -6264,10 +6284,12 @@
       const here = f.status?.solarSystemID ?? null;
       if (here !== routeNextSystem) { routeNextSystem = here; readRouteNext(); }
     });
+    // A gunner can give orders to squadrons. The structure itself has no propulsion.
+    const fixed = () => hasControlSeat(s.store.flight.get().status);
     const v = new SpaceView(liveFeed, {
-      gotoDirection: (x, y, z) => act("beyonce", "CmdGotoDirection", [x, y, z]).then(() => undefined),
-      steerDirection: (x, y, z) => act("beyonce", "CmdSteerDirection", [x, y, z]).then(() => undefined),
-      setSpeedFraction: (fraction) => act("beyonce", "CmdSetSpeedFraction", [fraction]).then(() => undefined),
+      gotoDirection: (x, y, z) => fixed() ? Promise.resolve() : act("beyonce", "CmdGotoDirection", [x, y, z]).then(() => undefined),
+      steerDirection: (x, y, z) => fixed() ? Promise.resolve() : act("beyonce", "CmdSteerDirection", [x, y, z]).then(() => undefined),
+      setSpeedFraction: (fraction) => fixed() ? Promise.resolve() : act("beyonce", "CmdSetSpeedFraction", [fraction]).then(() => undefined),
       stop: () => s.flow.stopShip(),
       approach: (id) => s.flow.approach(id),
       // The client's default ranges where none is chosen (defaultRangeUtils.DEFAULT_RANGES: orbit and keep at range
@@ -6831,6 +6853,7 @@
           .map((b) => ({ key: b.key, used: b.capacity?.used ?? null, capacity: b.capacity?.capacity ?? null }));
       },
       autopilotOn: () => s.flow.autopilotOn.get(),
+      controllingStructure: fixed,
       runCommand: (cmd) => {
         if (cmd === "ToggleNewHud") {
           setHudSetting("shipHudNew_preview", false);
@@ -7126,7 +7149,8 @@
     v.combatMessage.exampleText = () => combatWord("UI/Accessories/Log/ExampleText", "Example Text");
     v.combatMessage.exitHint = () => combatWord("UI/Accessories/Log/ExitMessageMovingMode", "Exit Message Moving Mode");
     // The client's drones window comes up in space for a ship with a drone bay.
-    void s.flow.loadDrones().then(() => {
+    if (!fixed()) void s.flow.loadDrones().then(() => {
+      if (fixed() || s !== session || view !== v || docked) return;
       const d = s.store.drones.get();
       if ((d.limits.droneBandwidth ?? 0) > 0 || (d.bay?.length ?? 0) > 0) open("drones");
     }).catch(() => {});
@@ -7340,7 +7364,7 @@
         </div>
       </div>
     </div>
-  {:else if docked}
+  {:else if !spaceViewActive}
     <!-- The docked ship and Neocom sit below the Station Services window. -->
     <div class="station">
       {#if viewingStructureExterior && dockedStructureID !== null}
@@ -7378,16 +7402,32 @@
         e.preventDefault();
         void deployDropped(JSON.parse(items) as InvItemsDragPayload);
       }}></div>
+    {#if controllingStructure && !controllingMetenox && planetInMode === null}
+      <section class="gunner-controls" aria-label="Structure control">
+        <div class="gunner-title">
+          <span>Structure control</span>
+          <strong>{dockedHangarStructure?.name ?? moonRefinery?.name ?? $flight?.structureName ?? "Structure"}</strong>
+        </div>
+        <button type="button" class="lobby-structure-cargo" disabled={structureControlPending}
+          title={dockedViewWord("Tooltips/Hud/CargoHoldStructure_description", "Open structure cargo")}
+          onclick={() => openStructureCargo()}>{dockedViewWord("Tooltips/Hud/CargoHold", "Cargo Hold")}</button>
+        <button type="button" disabled={structureControlPending} onclick={() => toggleAppWindow("fitting")}>Fitting</button>
+        {#if moonRefinery}<button type="button" disabled={structureControlPending} onclick={() => open("moonMining")}>Moon Mining</button>{/if}
+        <button type="button" class="lobby-release-control" disabled={structureControlPending}
+          onclick={() => changeStructureControl(false)}>{dockedViewWord("UI/Inflight/HUDOptions/ReleaseControl", "Release Control")}</button>
+        {#if structureControlError}<div role="alert">{structureControlError}</div>{/if}
+      </section>
+    {/if}
     {#if controllingMetenox}
       <button class="metenox-controls" onclick={reopenMetenoxFuel}>Fuel Bay</button>
     {/if}
-    {#if !docked && session}
+    {#if !inControlSeat && !docked && session}
       <MiningOverlayControl store={session.store} survey={flightMiningSurvey}
         openResults={() => open("miningScan")} openLedger={() => open("miningLedger")} disable={disableMiningOverlay} requestWords={(labels) => session?.flow.requestWords(labels)} />
     {/if}
     <!-- hudLayer._ConstructKeepers: the new HUD's buff bar centred on the medallion, its foot on the band's top -->
     <div class="fly-buffs" class:new-hud={newHudOn} class:hud-top={$hudTop}><BuffBar store={session.store} flow={session.flow} effectSimNow={() => live?.effectSimNow()} /></div>
-    {#if hudSafety && !docked}
+    {#if hudSafety && spaceViewActive}
       <HudSafetySelector flow={session.flow} safety={hudSafety} locks={hudSafetyLocks} anchor={safetyAnchor} words={$hudWordStore?.templates ?? {}}
         onhover={() => view?.safetySelectorHover(true)} onleave={() => { view?.safetySelectorHover(false); }} />
     {/if}
@@ -7395,7 +7435,7 @@
   <!-- the notification feed: its widget and history drawer (NotificationFeed.svelte, notificationCenter.py), on the
        abovemain layer docked and in space alike (the live client g264 showed it in space; the layer is not the space view's) -->
   <!-- the crimewatch timers on the side panels (CrimewatchTimers.svelte, crimewatchTimers.py), in space -->
-  {#if session && !docked}<CrimewatchTimers store={session.store} />{/if}
+  {#if session && spaceViewActive}<CrimewatchTimers store={session.store} />{/if}
   {#if session}<NotificationFeed store={session.store} flow={session.flow} onOpen={(id) => open(id)} />{/if}
   {#if session && reagentBay}<SovReagentBay store={session.store} flow={session.flow} hubID={reagentBay.hubID} solarSystemID={reagentBay.solarSystemID} isStationMgr={reagentBay.isStationMgr} onClose={() => { reagentBay = null; }} />{/if}
   {#if session && sovHubConfig}
@@ -7424,7 +7464,7 @@
   <div class="fly-fade" bind:this={fadeEl}></div>
 
   <div class="fly-windows" class:planet-covered={planetInMode !== null} bind:this={windowsEl} onpointerdowncapture={() => (containerFront = false)}>
-    {#if docked && !controllingMetenox && planetInMode === null}
+    {#if !spaceViewActive && !controllingMetenox && planetInMode === null}
       <DesktopWindow win={stationServicesWindow} title="Station Services" killable={false}
         focused={activeWinKey === stationServicesID}
         minWidth={stationServicesMinimum.w} minHeight={stationServicesMinimum.h}
@@ -7457,20 +7497,6 @@
               </button>
             {/each}
           </div>
-          {#if controllingStructure}
-            <div class="station-name">{dockedHangarStructure?.name ?? moonRefinery?.name ?? "Structure"}</div>
-            <div class="station-sub">{$station?.station?.solarSystemName ?? ""}{#if typeof $station?.station?.security === "number"}<span class="lobby-sec"> {$station.station.security.toFixed(1)}</span>{/if}</div>
-            {/if}
-          {#if controllingStructure}
-            <div class="refinery-controls">
-              <button type="button" class="academy-service lobby-structure-cargo" disabled={structureControlPending}
-                title={dockedViewWord("Tooltips/Hud/CargoHoldStructure_description", "Open structure cargo")}
-                onclick={() => openStructureCargo()}>{dockedViewWord("Tooltips/Hud/CargoHold", "Cargo Hold")}</button>
-              {#if moonRefinery}<button class="academy-service" disabled={structureControlPending} onclick={() => open("moonMining")}>Moon Mining</button>{/if}
-              <button type="button" class="academy-service lobby-release-control" disabled={structureControlPending}
-                onclick={() => changeStructureControl(false)}>{dockedViewWord("UI/Inflight/HUDOptions/ReleaseControl", "Release Control")}</button>
-            </div>
-          {:else}
             {#if dockedStructureID !== null}
               <!-- StationButtonGrid: ControlButton and ModeButton in halves of one row where they fit, else stacked; the undock button under them -->
               <div class="lobby-structure-buttons">
@@ -7499,7 +7525,6 @@
             <button type="button" class="academy-service lobby-corvette" data-ui-pointer={LOBBY_POINTERS.corvette} onmouseenter={(event) => corvetteTip(event.currentTarget)} onmouseleave={hideLabelShortcutTooltip}
               disabled={corvettePending || undockPending || structureControlPending || aboardCorvette || !$flight?.status?.shipID}
               onclick={boardLobbyCorvette}>{corvetteLabel}</button>
-          {/if}
           {#if structureControlError}<div class="error lobby-error" role="alert">{structureControlError}</div>{/if}
           {#if academyAccess !== "hidden"}
             <button type="button" class="academy-service lobby-academy" disabled={academyAccess === "locked"}
@@ -7756,7 +7781,7 @@
           onToggleMinimize={() => { fw.minimized = true; activeWinKey = null; }}
           onMove={(x, y) => Object.assign(fw, { x, y })} onResizeRect={rect => Object.assign(fw, rect)}
           onGeometryCommit={() => keepPlace(fw)}>
-          <FighterControlsWindow store={session.store} flow={session.flow} onBay={() => toggleBay("fighter", "Fighter bay")} />
+          <FighterControlsWindow store={session.store} flow={session.flow} onBay={() => controllingStructure ? openStructureCargo(true) : toggleBay("fighter", "Fighter bay")} />
         </DesktopWindow>
       {/if}
     {/if}
@@ -9252,7 +9277,32 @@
   .metenox-lobby { min-height: 0; }
   .metenox-lobby .station-name { margin-bottom: 12px; }
   .metenox-controls { position: absolute; top: 160px; right: 16px; z-index: 5; }
-  .refinery-controls { display: flex; gap: 8px; flex-wrap: wrap; }
+  .gunner-controls {
+    position: absolute; top: 14px; right: max(594px, calc(50% - 210px)); z-index: 6;
+    display: flex; align-items: center; flex-wrap: wrap; justify-content: center; gap: 5px;
+    box-sizing: border-box; width: max-content; max-width: calc(100% - 782px);
+    padding: 6px 8px 6px 12px; background: rgba(7, 16, 24, .92);
+    border: 1px solid #607d8b87; border-top-color: #7ad5eead; box-shadow: 0 4px 14px #0007;
+  }
+  .gunner-title { display: grid; gap: 2px; margin-right: 8px; min-width: 0; max-width: min(18vw, 211px); }
+  .gunner-title span { font-size: 10px; line-height: 12px; text-transform: uppercase; letter-spacing: .1em; color: #80ccde; }
+  .gunner-title strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #edeff2; font-size: 14px; }
+  .gunner-controls button { padding: 6px 10px; background: #273641b5; border: 1px solid #8fabb94d; color: #d6e5eb; font: inherit; font-size: 13px; cursor: pointer; }
+  .gunner-controls .lobby-release-control { border-color: #7ad5ee73; background: #224655b8; }
+  .gunner-controls button:hover:enabled, .gunner-controls button:focus-visible { background: #395e70; color: white; }
+  .gunner-controls button:disabled { opacity: .55; cursor: default; }
+  .gunner-controls [role="alert"] { flex-basis: 100%; color: #f3b073; }
+  @media (max-width: 1230px) {
+    .gunner-title { display: none; }
+    .gunner-controls { padding: 4px; }
+    .gunner-controls button { font-size: 12px; padding: 6px; }
+  }
+  @media (max-width: 1100px) {
+    .gunner-controls { left: 178px; right: auto; max-width: calc(100% - 192px); z-index: 21; }
+  }
+  @media (max-width: 700px) {
+    .gunner-controls { left: 50px; max-width: calc(100% - 56px); }
+  }
   .lobby-body { padding: 10px 12px 14px; }
   /* LobbyWnd's content main: 16 in from the window's 2 px frame, under the 48 header (natively Undock 18 in, 244 wide) */
   .station-lobby-body { padding: 8px 7px 14px; }
@@ -9264,8 +9314,6 @@
   .lobby-owner-logo { width: 128px; height: 128px; }
   .lobby-owner-corp { width: 64px; height: 64px; display: block; }
   .lobby-owner-name { margin-top: 8px; font-size: 18px; color: #f0f1ee; text-align: center; }
-  .lobby-body .station-sub { position: static; margin-top: 2px; color: var(--text-dim); font-size: 12px; }
-  .lobby-sec { color: #5fd38c; }
   .lobby-body .undock { position: static; display: block; width: 100%; height: 40px; box-sizing: border-box; margin: 16px 0 0; }
   /* carbonui Buttons (button.py ButtonUnderlay: frame_cut_bottom_left_right / background_cut_bottom_left_right, cornerSize 9; the
      label EveLabelMedium 14 in white 0.75): Undock primary - the frame THEME_FOCUS 1.0 over the background THEME_FOCUSDARK 0.6, its

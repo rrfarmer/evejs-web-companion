@@ -1090,6 +1090,8 @@ async function loadModel(info: TypeModelInfo, typeID: number | null, materialOve
     turretLocators: (sof as { turretLocators?: unknown[] } | null)?.turretLocators ?? [],
     turretPrimary: (() => { const a = sof?.areas.find((x) => x.areaType === "Primary"); return a ? { materials: a.materials, glowColor: a.glowColor ?? null } : null; })(),
     faction: info.faction ?? null };
+  // The hangar VFX inherit the colors of the loaded variant, including any fallback.
+  if (typeID === null && sof?.colorSet) lod.userData.sofColorSet = sof.colorSet;
   const flames = sof ? await volumetricBoosters(sof.boosters, sof.booster?.volumetric).catch((e) => { console.warn("booster flames", e); return null; }) : null;
   const glows = flames && sof?.booster ? await boosterGlows(sof.boosters, sof.booster, sof.booster.volumetric).catch((e) => { console.warn("booster glows", e); return null; }) : null;
   const boosters = sof ? buildBoosters(sof, flames, glows) : null;

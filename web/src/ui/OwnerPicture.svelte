@@ -16,13 +16,14 @@
 
   let { name, urls, size = 32, height }: Props = $props();
   const pictureHeight = $derived(height ?? size);
+  const initialsSize = $derived(Math.max(8, Math.min(20, Math.floor(Math.min(size, pictureHeight) * 0.34))));
 
   /** The pictures already watched fail, by address, so a square reused for another owner tries that one's afresh. */
   let failed = $state<readonly string[]>([]);
   const src = $derived(urls.find((url) => !failed.includes(url)) ?? null);
 </script>
 
-<span class="owner-picture" style:width="{size}px" style:height="{pictureHeight}px">
+<span class="owner-picture" style:width="{size}px" style:height="{pictureHeight}px" style:font-size="{initialsSize}px">
   {#if src !== null}
     <img
       {src}
@@ -54,7 +55,13 @@
     object-fit: cover;
   }
   .owner-picture-tile {
-    font-size: 11px;
-    color: var(--color-muted);
+    display: grid;
+    place-items: center;
+    width: 100%;
+    height: 100%;
+    background: var(--color-panel-3);
+    box-shadow: inset 0 0 0 1px var(--color-line-strong);
+    color: var(--color-text);
+    line-height: 1;
   }
 </style>

@@ -35,6 +35,15 @@ export interface HangarGraphics {
   modular?: { dock: "small" | "medium" | "capital"; faction?: string; shipGroupID?: number; structureTypeID?: number };
 }
 
+/** Ship size selects a berth within a layout. Only the model, scene or material
+ * selection requires loading a new hangar. */
+export function hangarModelKey(graphics: HangarGraphics | null): string | null {
+  if (!graphics) return null;
+  const { model, scene, modular } = graphics;
+  const key = `${model}:${scene}`;
+  return modular ? `${key}:${modular.faction ?? modular.structureTypeID ?? ""}` : key;
+}
+
 export interface HangarTypeFacts {
   /** The station type's raceID (evetypes.GetRaceID). */
   raceID: number | null;

@@ -81,6 +81,22 @@ function transitionOrUndefined(value: JsonValue | undefined): FlightTransition |
   };
 }
 
+/** A docked gunner keeps the berth and receives space updates for the structure.
+ * A FLEX pilot is already in space. Only an actual control seat locks structure safety. */
+export function controllingStructure(status: FlightStatus | null | undefined): boolean {
+  return !!status?.structureID && status.shipID === status.structureID;
+}
+
+export function hasSpaceView(status: FlightStatus | null | undefined): boolean {
+  return !!status?.inSpace || controllingStructure(status);
+}
+
+export function changedDockedControl(before: FlightStatus | null, after: FlightStatus): boolean {
+  const from = before?.docked && controllingStructure(before) ? before.shipID : null;
+  const to = after.docked && controllingStructure(after) ? after.shipID : null;
+  return from !== to;
+}
+
 export function decodeFlightStatus(raw: JsonValue | undefined): FlightStatus {
   const flight =
     typeof raw === "object" && raw !== null && !Array.isArray(raw)

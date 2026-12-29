@@ -498,7 +498,7 @@ import {
   decodeHomeStationCandidates,
   type HomeStationCandidate,
 } from "../bridge/characterSheet.ts";
-import { decodeFlightStatus } from "../bridge/flight.ts";
+import { changedDockedControl, controllingStructure, decodeFlightStatus, hasSpaceView } from "../bridge/flight.ts";
 import { decodeSpaceSnapshot, decodeTargetIDs, isSceneBlind } from "../bridge/space.ts";
 import {
   decodeMiningHolds,
@@ -556,7 +556,7 @@ import { canManageMoonPull, decodeCorporationMoonPulls, decodeMoonResources, dec
 import { CARGO_DEPOSIT_FLAGS, decodeAutoMoonDetails, decodeAutoMoonQuantities, FUEL_BLOCK_GROUP_ID, METENOX_ACCESS_SETTING,
   METENOX_CONTROL_SETTING, METENOX_DRILL_SLOT, METENOX_DRILL_TYPE_ID, METENOX_FUEL_FLAG, METENOX_GAS_TYPE_ID, METENOX_TYPE_ID,
   type AutoMoonDetails, type AutoMoonMiner, type MoonMaterialBay } from "../bridge/autoMoonMining.ts";
-import { readStructureCargo, changeStructureCargo, type StructureCargo, type StructureOrder } from "../bridge/structureCargo.ts";
+import { readStructureCargo, changeStructureCargo, fittedFighterCapacity, checkedStructureRows, structureBayVolume, type StructureCargo, type StructureOrder } from "../bridge/structureCargo.ts";
 import { decodeCargoScan, decodeShipScan, groupShipScanHardware, type CargoScanResult, type ShipScanGroup, type ShipScanResult } from "../bridge/scannerResults.ts";
 import { basicMiningScan, INTEGRATED_MINING_SCANNER, miningScanInWarp, miningSurveyDepletion, type MiningScanTypeFacts } from "../bridge/miningScanResults.ts";
 import {
@@ -1290,7 +1290,7 @@ import { BULK_FIT_SHIPS_CONFIG, fitShips, isShipAssembled, listPlace, maxAvailab
 import { readAccessGroup, readFolderInfo, readFoldersWithAdminAccess, readMyAccessGroups, readMyActiveBookmarks } from "../bridge/bookmarkReads.ts";
 import { classifySalvageModules } from "../nav/salvageModules.ts";
 import { splitNeverFits } from "../bridge/bayRouting.ts";
-import { decodeAccessGroup, decodeAccessGroups, decodeAccessGroupMembers, type AccessGroup, type AccessGroupMember, type ActiveBookmarks, type BookmarkFolder } from "../bridge/bookmarks.ts";
+import { decodeAccessGroups, decodeAccessGroupMembers, type AccessGroup, type AccessGroupMember, type ActiveBookmarks, type BookmarkFolder } from "../bridge/bookmarks.ts";
 import { decodeAccessGroupAudit, type AccessGroupAuditRow } from "../bridge/accessGroupAudit.ts";
 import { agentsAtStation, readAgentsTable } from "../bridge/agentReads.ts";
 import { authoritativeFleetMemberCharacterIDs, decodeFleetCenter, decodeFleetInviteAnswerNotification, decodeFleetInviteNotification, fleetInviteAnswerWords, memberWhereabouts, type FleetInviteAnswer } from "../bridge/fleetCenter.ts";
@@ -10389,7 +10389,11 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
    * added. Any other refusal is thrown on as it is. Returns the quantity to try again with, or null where nothing more
    * is to be done (the question cancelled, or the second try's silence); throws DialogAlreadySaid where it is said.
    */
-  async function noRoomForAll(error: unknown, row: InventoryItemRow, to: InventoryPlace, mayAsk: boolean): Promise<number | null> {
+  async function noRoomForAll(
+    error: unknown, row: InventoryItemRow,
+    to: InventoryPlace | { kind: "structureFighterBay"; capacity: CapacityInfo | null },
+    mayAsk: boolean,
+  ): Promise<number | null> {
     const refusal = refusalDialogOf(error);
     if (refusal === null || !ONE_STACK_ANSWERED.has(refusal.dialog)) throw error;
     const message = errorWords(error);
@@ -10400,18 +10404,21 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     const stack = row.singleton ? 1 : row.quantity;
     const volume = typeof row.volume === "number" && row.volume > 0 ? row.volume : null;
     let allowed: number;
+    let capacity = to.kind === "structureFighterBay" ? to.capacity : capacityAt(to);
     if (refusal.dialog === "CannotAddToQtyLimit") {
       const maxToAdd = numberIn(refusal.values, "maxToAdd");
       if (maxToAdd === null || maxToAdd <= 0) toHandler();
       allowed = maxToAdd as number;
     } else {
-      await refreshOpenPlaces().catch(() => {});
-      // the client's GetCapacity asks the place itself: a bay of the ship flown the page has not read yet is read now
-      // (a drop on the drone window or a move from the fitting window reaches the drone bay with no bay window open)
-      if (capacityAt(to) === null && to.kind === "shipBay") {
-        await openShipBays(store.get().inventory.activeShipID).catch(() => {});
+      if (to.kind !== "structureFighterBay") {
+        await refreshOpenPlaces().catch(() => {});
+        // the client's GetCapacity asks the place itself: a bay of the ship flown the page has not read yet is read now
+        // (a drop on the drone window or a move from the fitting window reaches the drone bay with no bay window open)
+        if (capacityAt(to) === null && to.kind === "shipBay") {
+          await openShipBays(store.get().inventory.activeShipID).catch(() => {});
+        }
+        capacity = capacityAt(to);
       }
-      const capacity = capacityAt(to);
       if (capacity === null || volume === null) toHandler();
       const free = (capacity as CapacityInfo).capacity - (capacity as CapacityInfo).used;
       if (free < 0) toHandler();
@@ -10426,7 +10433,6 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     }
     if (!mayAsk) return null;
     // PromptUserForQuantity: the least of the stack, what is allowed, and what the place's room holds.
-    const capacity = capacityAt(to);
     const roomFor = capacity !== null && volume !== null ? Math.trunc((capacity.capacity - capacity.used) / volume + 1e-7) : null;
     const most = Math.min(...[stack, allowed, roomFor].filter((each): each is number => each !== null && each > 0));
     const whole = most === stack;
@@ -32177,13 +32183,15 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
   function observeFlightStatus(status: FlightStatus): Promise<void> {
     const previous = store.flight.get().status;
     const previousSystemID = previous?.solarSystemID ?? null;
-    const changedHull = previous?.inSpace && status.inSpace && previous.shipID && status.shipID && previous.shipID !== status.shipID;
+    const seatChange = changedDockedControl(previous, status);
+    if (controllingStructure(status) && autopilotSignal.get()) deactivateAutopilot();
+    const changedHull = seatChange || previous?.inSpace && status.inSpace && previous.shipID && status.shipID && previous.shipID !== status.shipID;
     const refresh = changedHull ? {
-      inventory: store.inventory.get().loaded && store.inventory.get().activeShipID !== status.shipID,
-      fitting: store.fitting.get().loaded && store.fitting.get().activeShipID !== status.shipID,
+      inventory: seatChange || store.inventory.get().loaded && store.inventory.get().activeShipID !== status.shipID,
+      fitting: seatChange || store.fitting.get().loaded && store.fitting.get().activeShipID !== status.shipID,
       dogma: store.dogma.get().loaded,
-      holds: store.mining.get().holdsLoaded,
-      drones: store.drones.get().loaded,
+      holds: !seatChange && store.mining.get().holdsLoaded,
+      drones: !seatChange && store.drones.get().loaded,
     } : null;
     if (changedHull) {
       hullGeneration++;
@@ -32240,7 +32248,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     // through the dock gets its feed back. This is the single funnel EVERY
     // flight status flows through (manual undock, autopilot tick, panel read),
     // which is exactly why the re-arm belongs here and nowhere else.
-    if (status.inSpace) {
+    if (hasSpaceView(status)) {
       resumeSpacePolling();
     }
     // Once the ship is NOT docked, forget which station the panels are synced to,
@@ -32354,11 +32362,13 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
   // overview, and the slice is cleared so the panel shows the docked message
   // instead of a stale grid.
   async function loadSpaceSnapshot(): Promise<void> {
+    const generation = hullGeneration;
     const acquiringBeforeRead = store.targeting.get().acquiringTargetIDs;
     let result;
     try {
       result = await api.getSpaceSnapshot({ ...callOptions, priority: "poll" });
     } catch (error) {
+      if (generation !== hullGeneration) return;
       if (isSessionLost(error)) {
         stopLiveStream();
         store.apply({ type: "character/offline" });
@@ -32370,6 +32380,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       });
       return;
     }
+    if (generation !== hullGeneration) return;
     const snapshot = decodeSpaceSnapshot(result.space);
     store.apply({
       type: "space/snapshot",
@@ -32476,7 +32487,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       if (space && !space.inSpace) {
         return false;
       }
-      return flight === null || flight.inSpace;
+      return flight === null || hasSpaceView(flight);
     },
   });
 
@@ -32905,7 +32916,8 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       }
       return readStructureCargo({
         ask: bridgeAsk, current, volumes: volumesOfTypes,
-        capacity: async typeID => (await attributesOfTypes([typeID], [2055]))[typeID]?.[2055] ?? 0,
+        capacity: async typeID => fittedFighterCapacity(structureID, store.fitting.get())
+          ?? (await attributesOfTypes([typeID], [2055]))[typeID]?.[2055] ?? 0,
       }, structureID, pilotID);
     };
     return { read, current };
@@ -32921,11 +32933,38 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
 
   async function moveStructureCargo(structureID: number, order: StructureOrder): Promise<void> {
     const seat = cargoSeat(structureID);
-    const cargo = await seat.read();
+    let move = order;
+    for (let attempt = 0; ; ++attempt) {
+      // Recheck the seat, inventory and original selection after the quantity dialog.
+      const cargo = await seat.read();
+      seat.current();
+      try {
+        await changeStructureCargo(inventoryMoves.act, cargo, move);
+        break;
+      } catch (error) {
+        seat.current();
+        if (move.kind !== "move" || move.to !== 158 || refusalDialogOf(error)?.dialog !== "NotEnoughFighterBaySpace") throw error;
+        if (move.rows.length !== 1) {
+          sayRefusalDialog(error, errorWords(error));
+          return;
+        }
+        const fresh = await seat.read();
+        seat.current();
+        const row = checkedStructureRows(fresh, move.rows)[0]!;
+        const used = structureBayVolume(fresh.rows.filter(r => r.flagID === 158));
+        const capacity = used === null ? null : { capacity: fresh.fighterCapacity, used };
+        const stack = { ...row, quantity: move.quantity ?? row.quantity };
+        try {
+          const quantity = await noRoomForAll(error, stack, { kind: "structureFighterBay", capacity }, attempt === 0);
+          if (quantity === null) return;
+          move = { ...move, quantity };
+        } catch (refusal) {
+          if (refusal instanceof DialogAlreadySaid) return;
+          throw refusal;
+        }
+      }
+    }
     seat.current();
-    await changeStructureCargo(inventoryMoves.act, cargo, order);
-    seat.current();
-    // The structure and the personal hangar share a location but have different owners.
     await loadInventory().catch(throwIfRequestRetired);
   }
 
@@ -37608,6 +37647,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
   // Only the explicit courier departure action includes undocking.
   // The HUD and its shortcut still operate in space.
   async function activateAutopilot(departStation = false): Promise<void> {
+    if (controllingStructure(store.flight.get().status)) return;
     const place = pilotPlace();
     if (autopilotSignal.get() || (!departStation && (place.stationID !== null || place.structureID !== null))) return;
     const first = heldWaypoints()[0];
@@ -46719,7 +46759,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       const requested = new Set(groupIDs);
       const groups = new Map<number, readonly AccessGroupMember[]>();
       for (const [key, rows] of readDictPairs(result)) {
-        const groupID = Number(key);
+        const groupID = Number(unwrapLong(key) ?? NaN);
         if (requested.has(groupID)) groups.set(groupID, decodeAccessGroupMembers(rows));
       }
       return groups;
@@ -46735,10 +46775,10 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     },
 
     async createAccessGroup(name, description) {
-      const group = decodeAccessGroup(await bridgeDo("ownerGroupManager", "Create", [name, description]));
-      if (group === null) throw new Error("The server did not return the new access list.");
+      const groupID = Number(unwrapLong(await bridgeDo("ownerGroupManager", "Create", [name, description])) ?? NaN);
+      if (!Number.isSafeInteger(groupID) || groupID <= 0) throw new Error("The server did not return the new access list.");
       accessGroupsChanged.update(revision => revision + 1);
-      return group.groupID;
+      return groupID;
     },
 
     async editAccessGroup(groupID, name, description) {

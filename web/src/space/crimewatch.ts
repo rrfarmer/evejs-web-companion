@@ -130,11 +130,7 @@ const SAFETY_LEVELS: ReadonlyArray<readonly [SafetyLevel, string, SafetyBadge["t
 
 /** What of the selector cannot be pressed where the pilot is. */
 export interface SafetyLocks {
-  /**
-   * Held at Full: only Full can be pressed, and Full is the level (crimewatchSvc.IsSafetyLockedToFullLevel). So in
-   * a solar system of the safest class of security. The client's other cause, a structure controlled in high
-   * security, is nothing this page does.
-   */
+  /** Safe systems and structure control in high security force Full (crimewatchSvc.IsSafetyLockedToFullLevel). */
   readonly full: boolean;
   /** None cannot be pressed: an alpha clone in high security or above (crimewatchSvc.IsSafetyAlphaLocked). */
   readonly alpha: boolean;
@@ -146,10 +142,10 @@ export const NO_SAFETY_LOCKS: SafetyLocks = Object.freeze({ full: false, alpha: 
  * The locks for a clone of this grade in a system of this security. Null for either is "not known": a system
  * whose security is not known holds nothing, and a grade not known is no alpha's.
  */
-export function safetyLocks(cloneGrade: CloneGrade | null, security: number | null): SafetyLocks {
+export function safetyLocks(cloneGrade: CloneGrade | null, security: number | null, structure = false): SafetyLocks {
   const kind = security === null ? null : securityClass(security);
   return {
-    full: kind === SECURITY_CLASS.safe,
+    full: kind === SECURITY_CLASS.safe || (structure && kind !== null && kind >= SECURITY_CLASS.high),
     alpha: cloneGrade === CLONE_GRADE_ALPHA && kind !== null && kind >= SECURITY_CLASS.high,
   };
 }

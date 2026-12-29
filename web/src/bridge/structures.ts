@@ -121,11 +121,11 @@ export interface StructureProfile {
 export function decodeStructureProfiles(result: JsonValue | null): Map<number, StructureProfile> {
   const profiles = new Map<number, StructureProfile>();
   for (const row of Array.isArray(result) ? result : listItems(result)) {
-    const id = toNumber(readKeyVal(row, "profileID"));
-    const name = readText(readKeyVal(row, "name"));
+    const id = toNumber(readRowField(row, "profileID"));
+    const name = readText(readRowField(row, "name"));
     if (Number.isSafeInteger(id) && id > 0 && name) {
       profiles.set(id, {
-        id, name, description: readText(readKeyVal(row, "description")), isDefault: toBool(readKeyVal(row, "isDefault")),
+        id, name, description: readText(readRowField(row, "description")), isDefault: toBool(readRowField(row, "isDefault")),
       });
     }
   }

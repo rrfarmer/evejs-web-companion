@@ -1947,6 +1947,7 @@ function createGamePortPilots({
       /** The pilot's ballpark while it is in space (pilotSpace.js), else null. */
       space: null,
       structureObserver: null,
+      flexSeatID: null,
       /** The pilot's ship as dogma has it (pilotDogma.js), and which ship and place that was loaded for. */
       dogma: createPilotDogma({
         characterID,
@@ -2336,6 +2337,14 @@ function createGamePortPilots({
       record(entry, carried);
     });
     session.onSessionChange((changes) => {
+      // Both a docked structure and a FLEX seat have the system as locationid. Only
+      // boarding a FLEX structure sets shipid and structureid together from space.
+      const fromFlex = entry.flexSeatID;
+      if ("structureid" in changes) {
+        const id = attribute(entry, "structureid");
+        entry.flexSeatID = id !== null && entry.space && !positive(changes.structureid[0]) &&
+          "shipid" in changes && positive(changes.shipid[1]) === id ? id : null;
+      }
       if (Object.keys(changes).length && session.attributes.charid) {
         const value = keptGlobalConfig(entry).get("sessionChangeDelay");
         const raw = textOf(value)?.trim();
@@ -2413,7 +2422,7 @@ function createGamePortPilots({
       // gameui.OnSessionChanged (462 to 469) and _HandleSessionChangeInSpace (619 to 630): in space after the
       // change, in another ship, in the same system, and with a ballpark. In another system the ballpark is a new
       // one, with a state of its own; docked, it is the station's or the structure's arm of gameui, which does neither.
-      if ("shipid" in changes && changes.shipid[1] !== null && !("solarsystemid" in changes) && entry.space && whereabouts(entry).inSpace) shipChangedInSpace(entry, changes.shipid[1]);
+      if ("shipid" in changes && changes.shipid[1] !== null && !("solarsystemid" in changes) && entry.space && !entry.flexSeatID && whereabouts(entry).inSpace) shipChangedInSpace(entry, changes.shipid[1]);
       // station/base.py OnSessionChanged and ProcessSessionChange: out of a station, its guests and its item are let go.
       if ("stationid" in changes) entry.station.left();
       // crimewatchSvc.ProcessSessionChange and OnSessionChanged: the states asked for at a change of place, and
@@ -2489,15 +2498,23 @@ function createGamePortPilots({
         // the character reads them itself, once the character is on the session.)
         if (changes.corpid[1] && sessions.has(entry.handle)) refreshStandings(entry);
       }
-      if (LOCATION_ATTRIBUTES.some((name) => name in changes)) {
-        if ("structureid" in changes || "solarsystemid" in changes || "stationid" in changes) releaseStructureObserver(entry);
-        // targetMgr.ProcessSessionChange: docked, or its ballpark let go, it has no targets. Undocking, or logging in
-        // in space, godma asks what the ship has locked and what has it locked, once its dogma location is primed.
-        entry.targetsOwed = arrivingInSpace(entry, changes);
+      // A docked control change replaces only shipid. Bind the gunner's park on entry and let it go on release.
+      const berth = attribute(entry, "structureid");
+      const seatChanged = berth !== null && "shipid" in changes &&
+        (positive(changes.shipid[0]) === berth || positive(changes.shipid[1]) === berth);
+      const moved = LOCATION_ATTRIBUTES.some((name) => name in changes);
+      if (seatChanged || moved) {
+        if (seatChanged || "structureid" in changes || "solarsystemid" in changes || "stationid" in changes) releaseStructureObserver(entry);
+        // Refresh locks after priming the new ego. Release clears both incoming and outgoing targets.
+        entry.targetsOwed = arrivingInSpace(entry, changes) || (seatChanged && whereabouts(entry).controlsDockedStructure);
         if (entry.targetsOwed) entry.targets.forget();
         else entry.targets.emptied();
-        forgetLocationObjects(entry);
-        if (sessions.has(entry.handle)) syncSpace(entry);
+        if (moved) forgetLocationObjects(entry);
+        if (sessions.has(entry.handle)) {
+          const before = entry.space;
+          syncSpace(entry);
+          if ((fromFlex || entry.flexSeatID) && before && entry.space === before && "shipid" in changes) tellSpace(entry, false);
+        }
       } else if ("shipid" in changes && entry.space && entry.spaceListeners.size > 0 && sessions.has(entry.handle)) {
         tellSpace(entry, false);
       }
@@ -2564,10 +2581,8 @@ function createGamePortPilots({
       // asks for the systems whose security is other than the map's (Initialize, 39 to 43). In the retail client's
       // own login it is asked ahead of the journal. A manager that refuses fails no choosing.
       await modifiedSystemsAsked(entry).catch(() => {});
-      // journal._UpdateMissionDataFull: a character chosen has its agents' journal read, for the missions it is on.
-      await journalUpToDate(entry).catch(() => {});
-      // missionObjectivesTracker.OnSessionChanged: a character chosen has each mission it has accepted asked after,
-      // of the journal just read. A manager that refuses fails no choosing.
+      // The tracker reads and caches the journal before asking about each accepted mission.
+      // A refusal leaves it unprimed for the next request. Avoid a second read during login.
       await missionInfoAsked(entry).catch(() => {});
       // achievementSvc.OnSessionChanged (182 to 188): a character on the session and nothing had yet of what it has
       // done, and that is asked for. In the retail client's own login, between the journal and the fighters. A
@@ -5228,13 +5243,17 @@ function createGamePortPilots({
   function whereabouts(entry) {
     const stationID = attribute(entry, "stationid");
     const structureID = attribute(entry, "structureid");
-    const inSpace = !stationID && !structureID && attribute(entry, "solarsystemid") !== null;
+    const shipID = attribute(entry, "shipid");
+    const system = attribute(entry, "solarsystemid");
+    const structureSeat = stationID === null && structureID !== null && structureID === shipID;
+    const inSpace = !stationID && system !== null && (!structureID || (structureSeat && entry.flexSeatID === structureID));
     return {
       inSpace,
       stationID,
       structureID,
       solarSystemID: attribute(entry, "solarsystemid2") ?? attribute(entry, "solarsystemid"),
-      shipID: attribute(entry, "shipid"),
+      shipID,
+      controlsDockedStructure: structureSeat && !inSpace,
     };
   }
 
@@ -5360,7 +5379,7 @@ function createGamePortPilots({
    */
   function syncSpace(entry) {
     const place = whereabouts(entry);
-    const wanted = place.inSpace ? attribute(entry, "solarsystemid") : null;
+    const wanted = place.controlsDockedStructure ? place.solarSystemID : place.inSpace ? attribute(entry, "solarsystemid") : null;
     const before = entry.space;
     try {
       syncSpaceTo(entry, wanted);
@@ -5528,7 +5547,7 @@ function createGamePortPilots({
     const place = whereabouts(entry);
     // The pace the pilot's clock is meant to hold (blue.os.desiredSimDilation): what the client's time dilation indicator reads.
     const timeDilation = entry.clock.timeDilation;
-    if (place.inSpace) {
+    if (place.inSpace || place.controlsDockedStructure) {
       const park = entry.space ? entry.space.park : null;
       const readings = park && park.validState ? await shipReadings(entry, place) : null;
       return {

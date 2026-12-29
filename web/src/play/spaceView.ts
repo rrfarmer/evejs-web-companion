@@ -515,6 +515,7 @@ export interface SpaceActions {
   cannotProbeScan?(): void;
   /** autoPilotSvc.GetState: whether the autopilot is on, for the new HUD's autopilot button. */
   autopilotOn?(): boolean;
+  controllingStructure?(): boolean;
 }
 
 
@@ -2373,7 +2374,7 @@ export class SpaceView {
    */
   private async fullSpeed(): Promise<void> {
     const ego = this.snapshot?.ship;
-    if (!ego) return;
+    if (!ego || this.actions.controllingStructure?.()) return;
     await this.act("Full speed", async () => {
       if (ego.mode === "STOP") {
         const holder = this.marks.get(ego.itemID);
@@ -2396,7 +2397,7 @@ export class SpaceView {
    */
   private async setSpeedRatio(ratio: number): Promise<void> {
     const ego = this.snapshot?.ship;
-    if (!ego || ego.mode === "WARP") return;
+    if (!ego || this.actions.controllingStructure?.() || ego.mode === "WARP") return;
     if (ratio <= 0) { await this.stopShip(); return; }
     await this.act("Set speed", async () => {
       if (ego.mode === "STOP") {
@@ -2413,6 +2414,7 @@ export class SpaceView {
   }
 
   private async stopShip(): Promise<void> {
+    if (this.actions.controllingStructure?.()) return;
     await this.act("Stop", async () => {
       await this.actions.stop();
       this.showTemporaryIndication(shipStoppingText(this.options.indicationWords?.() ?? {}));
@@ -5868,7 +5870,7 @@ export class SpaceView {
       }
       return [
         { label: word(e.groupID === 29 ? "UI/Inflight/StopMyCapsule" : "UI/Inflight/StopMyShip", e.groupID === 29 ? "Stop My Capsule" : "Stop My Ship"), run: run("Stop", () => this.actions.stop()) },
-        ...(this.actions.autopilotOn?.() ? [] : [{ path: "UI/Inflight/ActivateAutopilot", label: word("UI/Inflight/ActivateAutopilot", "Activate Autopilot"), run: () => this.actions.runCommand?.("CmdToggleAutopilot") }]),
+        ...(this.actions.controllingStructure?.() || this.actions.autopilotOn?.() ? [] : [{ path: "UI/Inflight/ActivateAutopilot", label: word("UI/Inflight/ActivateAutopilot", "Activate Autopilot"), run: () => this.actions.runCommand?.("CmdToggleAutopilot") }]),
         // (one group with Track and Look At My Ship: the menu as menuDataFactory.CreateMenuDataWithEntries shows it, read
         // through gridcheck on the client's own ship - no line between Activate Autopilot and Track)
         ...(this.trackedObjective === id ? [] : [{ path: "UI/Inflight/SetAsCameraInterest", label: word("UI/Inflight/SetAsCameraInterest", "Track"), run: () => this.trackObject(id) }]),
@@ -6713,6 +6715,15 @@ export class SpaceView {
     }
     if (!this.stepJumpCamera(now, ego, wormholeStopElapsed) && !this.stepExplosionCamera(now, dt, ego)) {
       if (ego && this.framedFor !== ego.itemID) {
+        if (this.actions.controllingStructure?.()) {
+          // Frame a stationary platform from its lit side on entry. No ship
+          // fly-in or subsequent tracking that would fight a manual orbit.
+          this.stopEntryCamera();
+          if (sun && this.sunDir.lengthSq() > 0) {
+            const facing = this.sunDir.clone().add(new THREE.Vector3(-.28, .35, .12));
+            setCameraDistance(this.camera.position, this.controls.target, facing, Math.max(1, ego.radius));
+          }
+        }
         this.framedFor = ego.itemID;
         this.frameShip(ego.radius);
         if (gfx().dynamicCameraMovement && this.options.undocking?.()) this.startUndockCamera(ego);
@@ -6791,6 +6802,7 @@ export class SpaceView {
         capacitorRatio: cap,
         capacitorMax: this.options.rack?.capacitor?.().max ?? null,
         speed, maxSpeed: ego.maxVelocity ?? null, warping: ego.mode === "WARP",
+        controllingStructure: this.actions.controllingStructure?.(),
         // the ring segments by each pool's max HP (shieldCapacity 263, armorHP 265, hp 9), the wanted speed fraction
         shieldMax: this.actions.shipAttribute?.(263) ?? null, armorMax: this.actions.shipAttribute?.(265) ?? null, hullMax: this.actions.shipAttribute?.(9) ?? null,
         desiredRatio: ego.speedFraction ?? null,

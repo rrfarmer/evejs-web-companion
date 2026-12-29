@@ -228,6 +228,8 @@ function fakeSession({ answers = {}, userid = ACCOUNT, loginError = null, comesO
         }
         return null;
       }
+      // AgentStartupService.JournalAsync also returns both lists to a pilot with no missions.
+      if (key === "agentMgr.GetMyJournalDetails" && !(key in answers)) return journalWith();
       const answer = key in answers ? answers[key] : null;
       return typeof answer === "function" ? answer(args, kwargs) : answer;
     },
@@ -594,6 +596,10 @@ test("select answers as the gateway's does: the call, the session echo, and what
     // session.allianceid, none for a corporation in none, and session.corprole as its digits, nought for no roles.
     allianceID: null,
     corpRole: "0",
+    role: "0",
+    raceID: null,
+    warFactionID: null,
+    corpAccountKey: null,
     shipID: SHIP,
   });
   // The character's session change, and not the account's from the login before it. It is the session's
@@ -1019,6 +1025,56 @@ test("docked in a structure, godma's priming asks for the structure too, at its 
   session.change({ shipid: [SHIP, 77] });
   await pilots.readFlightStatus(handle, FIELDS);
   assert.deepEqual(asked(), [[true, true, true], [false, true, true]]);
+});
+
+test("a docked gunner gets the structure grid without losing the berth, and releases the grid with control", async () => {
+  const structure = 1990011110;
+  const hand = handTicked();
+  const { pilots, handle, session } = await selected({}, hand.options);
+  const move = changes => {
+    for (const [key, [, value]] of Object.entries(changes)) session.attributes[key] = value;
+    session.change(changes);
+  };
+  const snapshot = async () => (await pilots.readSpaceSnapshot(handle, FIELDS)).space;
+  move({ stationid: [STATION, null], structureid: [null, structure], solarsystemid: [null, SYSTEM], locationid: [STATION, SYSTEM] });
+  assert.equal((await snapshot()).inSpace, false);
+  assert.equal(hand.parks.length, 0);
+  move({ shipid: [SHIP, structure] });
+  await new Promise(resolve => setImmediate(resolve));
+  const { flight } = await pilots.readFlightStatus(handle, FIELDS);
+  assert.deepEqual([flight.docked, flight.inSpace, flight.shipID, flight.structureID], [true, false, structure, structure]);
+  const grid = await snapshot();
+  assert.deepEqual([grid.inSpace, grid.shipID, grid.solarSystemID], [true, structure, SYSTEM]);
+  assert.equal(hand.parks.length, 1);
+  assert.equal(await pilots.readDockedStructureSnapshot(handle, FIELDS), null);
+  move({ shipid: [structure, SHIP] });
+  assert.deepEqual([hand.parks[0].stopped, (await snapshot()).inSpace], [true, false]);
+  move({ shipid: [SHIP, SHIP + 1] });
+  assert.equal(hand.parks.length, 1);
+  assert.deepEqual(hand.errors, []);
+});
+
+test("boarding a FLEX structure retains the same system grid and only clears targets on ejection", async () => {
+  const structure = 1990012110, hand = handTicked();
+  const { pilots, session, handle } = await selected(IN_SPACE, hand.options);
+  const changes = [];
+  const feed = pilots.openDestinyFeed(FIELDS, handle, () => {}, place => changes.push([place.shipID, place.reset]));
+  const clearCalls = () => session.boundCalls.filter(call => call.method === "ClearTargets");
+  Object.assign(session.attributes, { locationid: SYSTEM, shipid: structure, structureid: structure });
+  session.change({ shipid: [SHIP, structure], structureid: [null, structure] });
+  await new Promise(resolve => setImmediate(resolve));
+  const { flight } = await pilots.readFlightStatus(handle, FIELDS);
+  assert.deepEqual([flight.docked, flight.inSpace, flight.shipID, flight.structureID], [false, true, structure, structure]);
+  assert.equal(clearCalls().length, 0);
+  assert.equal((await pilots.readSpaceSnapshot(handle, FIELDS)).space.inSpace, true);
+  Object.assign(session.attributes, { shipid: SHIP, structureid: null });
+  session.change({ shipid: [structure, SHIP], structureid: [structure, null] });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(changes, [[structure, false], [SHIP, false]]);
+  assert.deepEqual([hand.parks.length, hand.parks[0].stopped], [1, false]);
+  assert.equal(clearCalls().length, 1);
+  assert.deepEqual(hand.errors, []);
+  feed.close();
 });
 
 test("a pilot docked in a structure is docked", async () => {
@@ -1987,6 +2043,10 @@ test("the transport keeps a tally of what it called and how each compared with t
   const tally = Object.fromEntries(pilots.callLedger().map((row) => [row.pair, row.statuses]));
   assert.deepEqual(tally, {
     "invbroker.GetCapacity": { "web-only": 3 },
+    "air_npe.is_air_npe_enabled": { same: 1 },
+    "config.GetBlackListedPlanets": { same: 1 },
+    "config.GetOldStationData": { same: 1 },
+    "populationCap.GetCharacterLoadSlot": { same: 1 },
     // The account's clone grade, asked as it logs in.
     "subscriptionMgr.GetCloneGrade": { same: 1 },
     "charUnboundMgr.GetCharacterLockType": { same: 1 },
@@ -2030,8 +2090,7 @@ test("the transport keeps a tally of what it called and how each compared with t
     "charMgr.GetContactList": { same: 1 },
     "onlineStatus.GetInitialState": { same: 1 },
     "corpRegistry.GetAggressionSettings": { same: 1 },
-    // bco_members.__PrimeEveOwners: the native reply is a list of owner rows; an empty list is valid.
-    "corpRegistry.GetEveOwners": { type: "list", items: [] },
+    "corpRegistry.GetEveOwners": { same: 1 },
     "corpRegistry.GetMyApplications": { same: 1 },
     "invbroker.Add": { differs: 1 },
     "invbroker.GetInventory": { reshaped: 1 },
@@ -2955,20 +3014,29 @@ test("a warp ordered at a thing is remembered as the client remembers its own or
   assert.equal(await warp(), null);
   // The pilot's own order, then the server's: a WarpTo for the ship, at the thing.
   await order("CmdWarpToStuff", ["item", there.id], { minRange: 0 });
-  built.session.notify("DoDestinyUpdate", [{ type: "list", items: [[park.currentTime, [Buffer.from("WarpTo"), [BigInt(park.ego), there.newPos.x, there.newPos.y, there.newPos.z, 20000, 3000]]]] }, false]);
-  hand.parks[0].tick();
-  assert.deepEqual(await warp(), { preparing: true, point: { ...there.newPos }, destinationID: there.id });
-  // The autopilot's warp is remembered the same way; here it names the other thing, which the warp is not aimed at.
+  const receiveWarp = () => {
+    built.session.notify("DoDestinyUpdate", [{ type: "list", items: [[park.currentTime, [Buffer.from("WarpTo"), [BigInt(park.ego), there.newPos.x, there.newPos.y, there.newPos.z, 20000, 3000]]]] }, false]);
+    hand.parks[0].tick();
+  };
+  receiveWarp();
+  const aimed = { preparing: true, effectStamp: -2, point: { ...there.newPos }, destinationID: there.id, destinationName: null, actualPoint: { ...there.newPos } };
+  assert.deepEqual(await warp(), aimed);
+  // A pending order cannot retarget the current WarpTo. A new WarpTo checks its own direction.
   await order("CmdWarpToStuffAutopilot", [elsewhere.id]);
-  assert.deepEqual(await warp(), { preparing: true, point: { ...there.newPos }, destinationID: null });
+  assert.deepEqual(await warp(), aimed);
+  receiveWarp();
+  assert.deepEqual(await warp(), { ...aimed, preparing: false, effectStamp: park.ballpark.ball(park.ego).effectStamp, destinationID: null, actualPoint: null });
   await order("CmdWarpToStuffAutopilot", [there.id]);
+  receiveWarp();
   assert.equal((await warp()).destinationID, there.id);
   // A warp to something that is no thing in space (a bookmark) forgets the thing, whatever number the bookmark has.
   await order("CmdWarpToStuff", ["bookmark", there.id], { minRange: 0 });
+  receiveWarp();
   assert.equal((await warp()).destinationID, null);
   // Another movement order leaves what was remembered alone.
   await order("CmdWarpToStuff", ["item", there.id], { minRange: 0 });
   await order("CmdStop", []);
+  receiveWarp();
   assert.equal((await warp()).destinationID, there.id);
   assert.deepEqual(hand.errors, []);
 });
@@ -3513,7 +3581,7 @@ test("whatever is asked of ship or dogmaIM by name is made on the moniker, read 
   const tally = Object.fromEntries(pilots.callLedger().map((row) => [row.pair, row.statuses]));
   assert.deepEqual(
     [tally["dogmaIM.ItemGetInfo"], tally["dogmaIM.AddTarget"], tally["dogmaIM.OverloadRack"], tally["ship.GetShipConfiguration"], tally["ship.LaunchDrones"], tally["ship.LeaveShip"], tally["dogmaIM.CreateNewbieShip"]],
-    [{ reshaped: 1 }, { reshaped: 1 }, { unchecked: 1 }, { reshaped: 1 }, { reshaped: 1 }, { reshaped: 1 }, { same: 1 }],
+    [{ reshaped: 1 }, { reshaped: 1 }, { reshaped: 1 }, { reshaped: 1 }, { reshaped: 1 }, { reshaped: 1 }, { same: 1 }],
   );
 });
 
@@ -3706,11 +3774,11 @@ test("an account's own call is sent as the retail client sends it, and counted",
   const { pilots, session: _unused, made } = accountBuild({ answers: { "charUnboundMgr.ValidateNameEx": 1, "charUnboundMgr.CreateCharacterWithDoll": 140000042 } });
   // The client's second argument: how many names it has checked before this one.
   assert.equal((await pilots.accountCall("charUnboundMgr", "ValidateNameEx", ["Zaphod Beeblebrox"], null, FIELDS)).result, 1);
-  assert.deepEqual(made[0].calls[0].args, ["Zaphod Beeblebrox", 0]);
+  assert.deepEqual(made[0].calls[0].args, [{ type: "wstring", value: "Zaphod Beeblebrox" }, 0]);
   // What the registry cannot make the client's goes as it was given, bridge JSON turned to what the wire takes.
   const created = await pilots.accountCall("charUnboundMgr", "CreateCharacterWithDoll", ["Zaphod Beeblebrox", 2, 1, 8, { type: "Buffer", data: [1, 2] }, null, 0], { flag: 1 }, FIELDS);
   assert.equal(created.result, 140000042);
-  assert.deepEqual(made[0].calls[1].args, ["Zaphod Beeblebrox", 2, 1, 8, Buffer.from([1, 2]), null, 0]);
+  assert.deepEqual(made[0].calls[1].args, [{ type: "wstring", value: "Zaphod Beeblebrox" }, 2, 1, 8, Buffer.from([1, 2]), null, 0]);
   assert.deepEqual(made[0].calls[1].kwargs, { flag: 1 });
   const tally = Object.fromEntries(pilots.callLedger().map((row) => [row.pair, row.statuses]));
   assert.deepEqual(tally["charUnboundMgr.ValidateNameEx"], { reshaped: 1 });
@@ -3929,7 +3997,7 @@ test("the corporation registry is asked on its moniker, bound for the pilot's co
   // Nothing was asked of the service by its name.
   assert.deepEqual(session.calls.filter((call) => call.service === "corpRegistry"), []);
   // Asked by name and made on the moniker: the ledger says the call was not the BFF's as it stood.
-  assert.deepEqual(pilots.callLedger().find((row) => row.pair === "corpRegistry.GetCorporation").statuses, { reshaped: 1 });
+  assert.deepEqual(pilots.callLedger().find((row) => row.pair === "corpRegistry.GetCorporation").statuses, { same: 1 });
 });
 
 test("the registry's moniker is the corporation's: kept when the pilot moves, bound again when the corporation changes", async () => {
@@ -3966,7 +4034,7 @@ const aggressionOf = (enableAfter) => ({ type: "object", name: "crimewatch.corp_
 // bco_applications70-95: corporationID -> list of application DBRows, not a
 // list of scalars. These are the DBRow fields exposed by the native decoder;
 // applicationText is Unicode (recorded acceptance, DBTYPE_WSTR130).
-const applicationsOf = (applicationID) => ({ type: "dict", entries: [[98000001, { type: "list", items: [{ type: "packedrow", fields: { applicationID, corporationID: 98000001, characterID: PILOT, applicationText: { type: "wstring", value: "" }, status: 0 } }] }]] });
+const applicationsOf = (applicationID) => ({ type: "dict", entries: [[98000001, { type: "list", items: [{ type: "packedrow", header: null, columns: [], values: [], fields: { applicationID, corporationID: 98000001, characterID: PILOT, applicationText: { type: "wstring", value: "" }, status: 0 } }] }]] });
 /** A registry that answers the settings and the applications with the count of times each was asked. */
 function registryAnswers(more = {}) {
   const times = {};
@@ -4097,16 +4165,30 @@ test("the settings that cannot be read at the choosing are asked for when they a
 const ADDRESS_BOOK_PAIRS = { allowed: new Set(["charMgr.GetContactList", "onlineStatus.GetInitialState", "onlineStatus.GetOnlineStatus", "onlineStatus.Prime", "corpRegistry.GetCorporateContacts", "station.GetGuests"]) };
 const byNameOf = (session, ...services) => session.calls.filter((call) => services.includes(call.service)).map((call) => [`${call.service}.${call.method}`, call.args, call.kwargs]);
 
+// addressbookService.GetContacts issues these reads in parallel. The registry
+// already has a binding so it may arrive before the character's cached read.
+function assertAddressBookReads(session, alliance = false) {
+  const group = ["GetContactList", "GetCorporateContacts", "GetInitialState"];
+  if (alliance) group.push("GetAllianceContacts");
+  const sent = sentLast(session, group.length + 2);
+  assert.deepEqual(sent.slice(0, 2), ["GetAggressionSettings", "GetEveOwners"]);
+  assert.deepEqual(sent.slice(2, 2 + group.length).sort(), group.sort());
+  assert.deepEqual(sent.slice(2 + group.length), CHOSEN_LAST);
+}
+
+function corporateContactReads(session) {
+  return [...session.registryAtChoosing.boundCalls, ...session.boundCalls].filter(call => call.method === "GetCorporateContacts");
+}
+
 test("a character chosen has its contacts, its corporation's and who of them is online asked for as the client's address book asks", async () => {
   // In a player's corporation: the pilot's own by name, the corporation's of its registry, the online state by name.
   const { pilots, session } = await selected({ corpid: 98000001 }, ADDRESS_BOOK_PAIRS);
-  assert.deepEqual(byNameOf(session, "charMgr", "onlineStatus"), [["charMgr.GetContactList", [], null], ["onlineStatus.GetInitialState", [], null]]);
+  assert.deepEqual(byNameOf(session, "charMgr", "onlineStatus"), [["charMgr.GetCharacterSettings", [], null], ["charMgr.GetContactList", [], null], ["onlineStatus.GetInitialState", [], null]]);
   // The corporation's, on the object the registry was bound to as the character was chosen, with nothing.
   assert.deepEqual([session.registryAtChoosing.binds.length, session.registryAtChoosing.boundCalls.map((call) => [call.objectID, call.method, call.args, call.kwargs])], [1, [
     ["N=2:1", "GetAggressionSettings", [], null], ["N=2:1", "GetEveOwners", [], null], ["N=2:1", "GetCorporateContacts", [], null], ["N=2:1", "GetMyApplications", [], null],
   ]]);
-  // Side by side, in the order of a recorded login, after the members' names and before the applications.
-  assert.deepEqual(sentLast(session, 5), ["GetAggressionSettings", "GetEveOwners", "GetContactList", "GetCorporateContacts", "GetInitialState", ...CHOSEN_LAST]);
+  assertAddressBookReads(session);
   // Each is in the ledger as the client's own call.
   assert.deepEqual(["charMgr.GetContactList", "corpRegistry.GetCorporateContacts", "onlineStatus.GetInitialState"].map((pair) => ledgerOf(pilots, pair)), [
     [{ same: 1 }, "eve/client/script/ui/shared/neocom/addressBook/addressbookService.py:207"],
@@ -4117,7 +4199,7 @@ test("a character chosen has its contacts, its corporation's and who of them is 
   // In an NPC corporation, as the stand-in pilot is by default, the corporation's are none and are not asked for.
   const npc = await selected({}, ADDRESS_BOOK_PAIRS);
   assert.deepEqual([byNameOf(npc.session, "charMgr", "onlineStatus").map(([pair]) => pair), npc.session.registryAtChoosing.boundCalls.map((call) => call.method)], [
-    ["charMgr.GetContactList", "onlineStatus.GetInitialState"], REGISTRY_READS,
+    ["charMgr.GetCharacterSettings", "charMgr.GetContactList", "onlineStatus.GetInitialState"], REGISTRY_READS,
   ]);
   assert.equal(ledgerOf(npc.pilots, "corpRegistry.GetCorporateContacts"), null);
 });
@@ -4133,7 +4215,7 @@ test("the pilot's own contacts, the corporation's and the watched contacts' onli
   // The corporation's contacts are kept too (addressbookService.GetContacts, 237 to 240): the read asks
   // nothing more than the choosing asked. Organization notices amend that dict (157 to 191, checked below).
   await read("corpRegistry", "GetCorporateContacts");
-  const corporateAsked = session.boundCalls.filter((call) => call.method === "GetCorporateContacts");
+  const corporateAsked = corporateContactReads(session);
   assert.deepEqual([ledgerOf(pilots, "onlineStatus.GetInitialState")[0], ledgerOf(pilots, "corpRegistry.GetCorporateContacts")[0], corporateAsked.length], [{ same: 1 }, { same: 1 }, 1]);
   // onlineStatus.GetOnlineStatus(charID) is the client's, for a character its kept state does not have.
   await read("onlineStatus", "GetOnlineStatus", [PILOT + 1]);
@@ -4168,13 +4250,14 @@ test("corporation contact notices and label deletion amend the held dict, preser
   // DeleteContactLabel, 1072-1084: deleting a label removes its bit from every contact without another contacts read.
   await pilots.callMethod("corpRegistry", "DeleteLabel", [2], null, FIELDS, handle);
   assert.equal(field((await read()).entries[0][1], "labelMask"), 0);
-  assert.equal(session.boundCalls.filter(call => call.method === "GetCorporateContacts").length, 1);
+  assert.equal(corporateContactReads(session).length, 1);
 });
 
 test("each of the address book's reads fails for itself, and the choosing is none the worse", async () => {
   // The pilot's own refused: the corporation's and the online state are asked all the same, and what follows them.
   const refused = await selected({ corpid: 98000001, answers: { "charMgr.GetContactList": () => { throw refusedBy("NotNow"); } } }, ADDRESS_BOOK_PAIRS);
-  assert.deepEqual([refused.outcome.session.characterID, sentLast(refused.session, 5)], [PILOT, ["GetAggressionSettings", "GetEveOwners", "GetContactList", "GetCorporateContacts", "GetInitialState", ...CHOSEN_LAST]]);
+  assert.equal(refused.outcome.session.characterID, PILOT);
+  assertAddressBookReads(refused.session);
   // The corporation's refused, and the online state.
   const others = await selected({ corpid: 98000001, answers: { "bound:GetCorporateContacts": () => { throw refusedBy("NotNow"); }, "onlineStatus.GetInitialState": () => { throw refusedBy("NotNow"); } } }, ADDRESS_BOOK_PAIRS);
   assert.deepEqual([others.outcome.session.characterID, sentLast(others.session, 0)], [PILOT, CHOSEN_LAST]);
@@ -4398,9 +4481,10 @@ test("a character chosen has what of its contracts wants attention asked for, an
   // Another month is asked for when it is first wanted, and kept. The same month of another year is another month.
   assert.deepEqual([await month([1, 2024]), await month([1, 2024]), await month([11, 2024])], [[1, 2024, 1], [1, 2024, 1], [11, 2024, 1]]);
   assert.deepEqual([atTheProxy(session).slice(3), ledgerOf(pilots, "calendarProxy.GetEventList")[0]], [[["calendarProxy.GetEventList", [1, 2024], null], ["calendarProxy.GetEventList", [11, 2024], null]], { same: 4 }]);
-  // The contracts' figures the client asks for once and keeps nowhere: a read of them through the BFF asks.
-  await pilots.callMethod("contractProxy", "GetLoginInfo", [], null, FIELDS, handle);
-  assert.deepEqual([atTheProxy(session).at(-1), ledgerOf(pilots, "contractProxy.GetLoginInfo")[0]], [["contractProxy.GetLoginInfo", [], null], { same: 2 }]);
+  // The page consumes the figures already fetched by NeocomBlink at character selection.
+  const login = await pilots.callMethod("contractProxy", "GetLoginInfo", [], null, FIELDS, handle);
+  assert.deepEqual([login.result, session.proxyCalls.length, ledgerOf(pilots, "contractProxy.GetLoginInfo")[0]],
+    [{ type: "list", items: ["figures"] }, 5, { same: 1 }]);
   // A read of the same name on another service is that service's own.
   await pilots.callMethod("someService", "GetEventList", NOVEMBER, null, FIELDS, handle);
   assert.deepEqual([session.calls.at(-1).service, ledgerOf(pilots, "someService.GetEventList")[0]], ["someService", { unchecked: 1 }]);
@@ -4484,8 +4568,7 @@ test("a pilot in an alliance has the alliance's moniker made and bound, and its 
   // Moniker('allianceRegistry', (session.allianceid, 1)), bound for its own sake (all_cso.GetMoniker), and then asked.
   assert.deepEqual([session.binds, session.carried], [[{ service: "allianceRegistry", params: [ALLIANCE, 1] }], [null]]);
   assert.deepEqual(session.boundCalls, [{ objectID: "N=1:1", method: "GetAllianceContacts", args: [], kwargs: null }]);
-  // The address book asks its four side by side: the bind is on its way while the online state is asked for.
-  assert.deepEqual(sentLast(session, 5), ["GetEveOwners", "GetContactList", "GetCorporateContacts", "GetInitialState", "GetAllianceContacts", ...CHOSEN_LAST]);
+  assertAddressBookReads(session, true);
   assert.deepEqual([session.calls.filter((call) => call.service === "allianceRegistry"), ledgerOf(pilots, "allianceRegistry.GetAllianceContacts")], [[], [{ same: 1 }, "eve/client/script/ui/services/alliances/all_cso.py:243"]]);
 
   // A pilot in no alliance has no such moniker: nothing of the alliance's is bound or asked.
@@ -4583,6 +4666,7 @@ test("the wallet's transactions go out with a bool for whose they are, however t
 test("a service the client reaches through its proxy is called at the proxy node, and any other by its name alone", async () => {
   const pairs = { allowed: new Set(["contractProxy.GetLoginInfo", "contractProxy.SearchContracts", "marketProxy.GetCharOrders", "account.GetCashBalance", "calendarMgr.GetResponsesForCharacter", "calendarProxy.GetEventList"]) };
   const { pilots, session, handle } = await selected({ answers: { "contractProxy.GetLoginInfo": 41, "account.GetCashBalance": 42 } }, pairs);
+  assert.deepEqual(session.proxyCalls.filter(call => call.service === "contractProxy").map(call => call.method), ["GetLoginInfo"]);
   session.calls.length = 0;
   session.proxyCalls.length = 0;
   const viaProxy = await pilots.callMethod("contractProxy", "GetLoginInfo", [], null, FIELDS, handle);
@@ -4592,14 +4676,14 @@ test("a service the client reaches through its proxy is called at the proxy node
   await pilots.callMethod("calendarProxy", "GetEventList", [10, 2026], null, FIELDS, handle);
   await pilots.callMethod("contractProxy", "SearchContracts", [], { contractType: 3, availability: 0, startNum: 0 }, FIELDS, handle);
   const named = (calls) => calls.map((call) => `${call.service}.${call.method}`);
-  assert.deepEqual(named(session.proxyCalls), ["contractProxy.GetLoginInfo", "marketProxy.GetCharOrders", "calendarProxy.GetEventList", "contractProxy.SearchContracts"]);
+  assert.deepEqual(named(session.proxyCalls), ["marketProxy.GetCharOrders", "calendarProxy.GetEventList", "contractProxy.SearchContracts"]);
   assert.deepEqual(named(session.calls), ["account.GetCashBalance", "calendarMgr.GetResponsesForCharacter"]);
   // The answer comes back the same either way, and the arguments go as they were shaped.
   assert.deepEqual([viaProxy.result, byName.result], [41, 42]);
-  assert.deepEqual(session.proxyCalls[2].args, [10, 2026]);
-  assert.equal(Object.keys(session.proxyCalls[3].kwargs).length, 26);
-  // Addressing a call is the transport's own business: the ledger counts the call as it was spelt. (Once at the choosing, once here.)
-  assert.deepEqual(pilots.callLedger().find((row) => row.pair === "contractProxy.GetLoginInfo").statuses, { same: 2 });
+  assert.deepEqual(session.proxyCalls[1].args, [10, 2026]);
+  assert.equal(Object.keys(session.proxyCalls[2].kwargs).length, 26);
+  // The login response came from the selection read, counted once.
+  assert.deepEqual(pilots.callLedger().find((row) => row.pair === "contractProxy.GetLoginInfo").statuses, { same: 1 });
 });
 
 test("the account's own connection addresses a call the same way: the proxy's services at the proxy node", async () => {
@@ -4607,7 +4691,7 @@ test("the account's own connection addresses a call the same way: the proxy's se
   const found = await pilots.accountCall("search", "QuickQuery", ["zaph", [2]], null, FIELDS);
   await creationInfo(pilots);
   assert.equal(found.result, 7);
-  assert.deepEqual(made[0].proxyCalls.map((call) => [call.service, call.method, call.args]), [["search", "QuickQuery", ["zaph", [2]]]]);
+  assert.deepEqual(made[0].proxyCalls.map((call) => [call.service, call.method, call.args]), [["search", "QuickQuery", [{ type: "wstring", value: "zaph" }, { type: "list", items: [2] }]]]);
   assert.deepEqual(made[0].calls.map((call) => call.method), ["GetCharCreationInfo"]);
 });
 
@@ -7479,10 +7563,10 @@ test("a call the session's object cache answers is not sent and not counted; a w
   await pilots.callMethod("slash", "SlashCmd", ["/giveitem 34 1"], null, WHO, handle);
   await pilots.callBoundMethod("invbroker", "Add", [1, STATION], { flag: 5 }, WHO, handle, hangar);
   assert.deepEqual(named, []);
-  // What was cached is still the cache's to answer; what a container lists is asked for again, as before.
+  // invCache retains its listing until the server sends item changes.
   await station(60003760);
   assert.equal(sent(), 1);
-  assert.notEqual(await list(hangar), listed);
+  assert.equal(await list(hangar), listed);
 });
 
 test("on a notice the client's code names cached calls on, the session forgets those; on any other notice, none", async () => {
@@ -7629,7 +7713,7 @@ test("a buy order goes out with the broker's fee rate worked out from the pilot'
   // What is no station (a structure): its rate is its own market tax, asked of its settings (the tests of it are
   // below). The stand-in answers none for it, which is no market for the pilot there: a rate of nothing.
   await pilots.callMethod("marketProxy", "PlaceBuyOrder", buyOrder(1030000000001), null, WHO, handle);
-  assert.equal(lastMarketCall(session).args[8], 0);
+  assert.deepEqual(lastMarketCall(session).args[8], { type: "real", value: 0 });
   assert.deepEqual(pilots.callLedger().find((row) => row.pair === "marketProxy.PlaceBuyOrder").statuses, { reshaped: 3 });
 });
 
@@ -7787,10 +7871,11 @@ test("a saved fitting is applied on the ship's own inventory, which the location
   session.boundCalls.length = 0;
   const answer = await pilots.callBoundMethod("invbroker", "FitFitting", [SHIP, null, { 483: [9001] }, STATION, { 27: 483 }, {}, false], null, WHO, handle, manager);
   assert.deepEqual(answer.result, null);
-  const [asked, fitted] = session.boundCalls.slice(-2);
-  // The ship's inventory, asked of the manager as invCache asks it: (itemID, passive).
-  assert.deepEqual([asked.method, asked.args], ["GetInventoryFromId", [SHIP, 0]]);
+  const [asked, turretSlots, fitted] = session.boundCalls.slice(-3);
+  // Dogma primes the ship passively. The turret read and FitFitting reuse this binding.
+  assert.deepEqual([asked.method, asked.args], ["GetInventoryFromId", [SHIP, 1]]);
   assert.equal(fitted.method, "FitFitting");
+  assert.deepEqual([turretSlots.objectID, turretSlots.method, turretSlots.args], [fitted.objectID, "GetAvailableTurretSlots", []]);
   // Applied on the object the manager answered (the stand-in's newest), not on the manager, nor on the route's own bind.
   assert.equal(fitted.objectID, `N=1:${session.objects}`);
   assert.notEqual(fitted.objectID, asked.objectID);
@@ -10249,7 +10334,7 @@ test("a job installed, and a job previewed, each go to the server as the client'
     { answers: { "industryManager.InstallJob": 970000000000005, "industryMonitor.ConnectJob": [7, { type: "dict", entries: [] }] } },
     { allowed: new Set(["industryManager.InstallJob", "industryMonitor.ConnectJob", "industryMonitor.DisconnectJob"]) },
   );
-  const place = { itemID: 60003760, typeID: 52678, ownerID: PILOT, flagID: 4, solarSystemID: 30000142, canView: true, canTake: true };
+  const place = { itemID: 60003760, typeID: 52678, ownerID: PILOT, flagID: 4, canView: true, canTake: true };
   const job = {
     blueprintID: 9988400109051, blueprintTypeID: 811, activityID: 1, facilityID: 60003760, solarSystemID: 30000142, characterID: PILOT, corporationID: 1000044,
     account: [PILOT, 1000], runs: 3, licensedRuns: 1, cost: 0, tax: 0, time: 0, materials: { 20410: 6 }, inputLocation: place, outputLocation: null, productTypeID: 0,
@@ -10261,7 +10346,7 @@ test("a job installed, and a job previewed, each go to the server as the client'
     assert.deepEqual([sent.service, sent.method, sent.kwargs, sent.args.length, sent.args[0].type, sent.args[0].entries.length], [service, method, null, 1, "dict", 17], method);
     const named = Object.fromEntries(sent.args[0].entries);
     assert.deepEqual([named.blueprintID, named.account, named.materials, named.time, named.outputLocation], [9988400109051, [PILOT, 1000], { type: "dict", entries: [[20410, 6]] }, { type: "real", value: 0 }, null], method);
-    assert.deepEqual([named.inputLocation.type, named.inputLocation.header[0], named.inputLocation.header[1].entries.length], ["objectex2", [{ type: "token", value: "industry.job.Location" }], 7], method);
+    assert.deepEqual([named.inputLocation.type, named.inputLocation.header[0], Object.fromEntries(named.inputLocation.header[1].entries), named.solarSystemID], ["objectex2", [{ type: "token", value: "industry.job.Location" }], place, 30000142], method);
     assert.deepEqual(pilots.callLedger().find((row) => row.pair === `${service}.${method}`).statuses, { reshaped: 1 }, method);
   }
   // The object the route held is not changed by the sending.
@@ -10878,12 +10963,12 @@ test("the reprocessing plant's quote goes with each item's own row from what the
   assert.deepEqual(await quoted([501, 777]), [[501, 777]]);
   // Nor is an item whose row is no packed row one the quote can be handed the row of.
   assert.deepEqual(await quoted([503]), [[503]]);
-  // The server's word of an item's change lets the listings go, and the rows with them, until they are listed again.
+  // An unrelated change to item 1 leaves item 501 in the inventory cache.
   session.notify("OnItemChange", hangarItemChange());
-  assert.deepEqual(await quoted([501]), [[501]]);
+  assert.deepEqual(await quoted([501]), [{ type: "dict", entries: [items.entries[0]] }, SHIP]);
   await listed();
   assert.equal((await quoted([501]))[0].type, "dict");
-  assert.deepEqual(ledgerOf(pilots, "reprocessingSvc.GetQuotes"), [{ reshaped: 2, differs: 4 }, "reprocessing/ui/quotes.py:20"]);
+  assert.deepEqual(ledgerOf(pilots, "reprocessingSvc.GetQuotes"), [{ reshaped: 3, differs: 3 }, "reprocessing/ui/quotes.py:20"]);
 
   // The reprocessing: the items a list, the rest as the route names it.
   await pilots.callBoundMethod("reprocessingSvc", "Reprocess", [[501], STATION, PILOT, STATION, 4], null, WHO, handle, plant);

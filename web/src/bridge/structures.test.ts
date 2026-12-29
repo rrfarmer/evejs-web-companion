@@ -11,11 +11,27 @@ import {
   decodeIDList,
   decodeStructureMapData,
   decodeStructureDescription,
+  decodeStructureProfiles,
+  decodeStructureProfileNames,
   decodeCynoBeacons,
   decodeValidWarHQs,
   decodeJumpBridgesWithMyAccess,
 } from "./structures.ts";
 import type { JsonValue } from "./wire.ts";
+
+test("GetProfiles resolves default and named profiles from a list of packed rows", () => {
+  const row = (id: number, name: string, isDefault: boolean): JsonValue => ({
+    type: "packedrow",
+    columns: [["profileID", 3], ["name", 130], ["description", 130], ["version", 17], ["isDefault", 11]],
+    fields: { profileID: id, name: { type: "wstring", value: name }, description: { type: "wstring", value: "Crew" }, version: 7, isDefault },
+  });
+  const result = { type: "list", items: [row(2, "Corporation", true), row(4, "Visitors", false), row(-1, "Invalid", true)] };
+  assert.deepEqual([...decodeStructureProfiles(result).values()], [
+    { id: 2, name: "Corporation", description: "Crew", isDefault: true },
+    { id: 4, name: "Visitors", description: "Crew", isDefault: false },
+  ]);
+  assert.deepEqual([...decodeStructureProfileNames(result)], [[2, "Corporation"], [4, "Visitors"]]);
+});
 
 // --- real captured bytes ----------------------------------------------------
 

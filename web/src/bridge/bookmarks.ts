@@ -290,11 +290,10 @@ export interface AccessGroupMember {
 
 export function decodeAccessGroupMembers(result: JsonValue): AccessGroupMember[] {
   const members: AccessGroupMember[] = [];
-  for (const row of listItems(result)) {
-    const rawID = readRowField(row, "memberID");
-    const memberID = toNumber(rawID);
+  for (const row of readCRowset(result) ?? []) {
+    const memberID = Number(unwrapLong(readRowField(row, "memberID")) ?? NaN);
     const membershipType = readRowField(row, "membershipType");
-    if ((rawID === 0 || memberID > 0) && Number.isSafeInteger(memberID) &&
+    if (memberID >= 0 && Number.isSafeInteger(memberID) &&
         typeof membershipType === "number" && Number.isInteger(membershipType) && membershipType >= 0 && membershipType <= 3) {
       members.push({ memberID, membershipType });
     }

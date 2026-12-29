@@ -98,6 +98,27 @@ test("all and selected commands filter by task and preserve native list, tube an
   ]);
 });
 
+test("gunner movement orders never include the structure, even on the ship-selection hotkey", async () => {
+  const { ctrl, writes } = make();
+  await ctrl.attach(ship, 4, true, true);
+  let sentToShip = 0;
+  const stop = () => ctrl.move(["STOP"], async () => { ++sentToShip; });
+  await stop();
+  ctrl.selectObject(deployed, false);
+  ctrl.command("CmdToggleShipSelection");
+  await stop();
+  assert.deepEqual(ctrl.navigation(), { ids: [deployed], ship: false });
+  assert.equal(ctrl.state.get().shipSelected, false);
+  ctrl.selectObject(ship, false);
+  await stop();
+  assert.deepEqual(ctrl.navigation(), { ids: [], ship: false });
+  assert.equal(sentToShip, 0);
+  assert.deepEqual(writes, [["fighterMgr", "ExecuteMovementCommandOnFighters", [list(deployed), "STOP"]]]);
+  await ctrl.attach(ship + 1, 0, true);
+  await stop();
+  assert.equal(sentToShip, 1);
+});
+
 test("movement follows selected deployed fighters, with ship included explicitly or by default", async () => {
   const { ctrl, writes } = make();
   await ctrl.attach(ship, 4, true);

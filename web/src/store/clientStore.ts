@@ -23,6 +23,7 @@ import type { FeedAdapter, FeedEvent, FeedSink, FeedStatus, HealthStatus } from 
 import { MAX_BROADCAST_HISTORY } from "../bridge/fleetBroadcasts.ts";
 import { mergeFleetLoot } from "../bridge/fleetLoot.ts";
 import { isSceneBlind } from "../bridge/space.ts";
+import { changedDockedControl, hasSpaceView } from "../bridge/flight.ts";
 // R43 — the bot registry owns the BotID union and what "holding the ship"
 // means, so the store and flow.ts can never disagree about either.
 import {
@@ -2228,9 +2229,11 @@ export function createClientStore(): ClientStore {
         const prev = flight.get();
         const prevStatus = prev.status;
         const next = event.status;
-        // An ejection, loss or boarding in space can arrive independently of
-        // inventory. Never display the previous hull's cargo or modules on it.
-        if (prevStatus?.inSpace && next.inSpace && prevStatus.shipID && next.shipID && next.shipID !== prevStatus.shipID) {
+        // A seat change at the same berth replaces just shipID. Retire the previous fitting,
+        // inventory and targets before any window observes the new ship.
+        const seatChange = changedDockedControl(prevStatus, next);
+        if (seatChange) space.set(INITIAL_SPACE);
+        if (seatChange || (prevStatus?.inSpace && next.inSpace && prevStatus.shipID && next.shipID && next.shipID !== prevStatus.shipID)) {
           if (inventory.get().activeShipID !== next.shipID) {
             inventory.set({ ...INITIAL_INVENTORY, activeShipID: next.shipID });
           }
@@ -2242,7 +2245,7 @@ export function createClientStore(): ClientStore {
           mining.set(INITIAL_MINING);
           targeting.set({ ...INITIAL_TARGETING, damageLog: targeting.get().damageLog });
         }
-        if (targeting.get().moduleStops && (!next.inSpace || next.shipID !== prevStatus?.shipID || next.solarSystemID !== prevStatus?.solarSystemID)) {
+        if (targeting.get().moduleStops && (!hasSpaceView(next) || next.shipID !== prevStatus?.shipID || next.solarSystemID !== prevStatus?.solarSystemID)) {
           targeting.set({ ...targeting.get(), moduleStops: {} });
         }
         flight.set({

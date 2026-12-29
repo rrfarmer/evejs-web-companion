@@ -26,8 +26,8 @@ import type { DepthOfField } from "../three/depthOfField.ts";
 import { gfx, spaceRendering } from "./gfxSettings.ts";
 import { DynamicExposure, type DynamicExposureParams } from "../three/exposure.ts";
 import { FOV, MAX_PITCH, MIN_PITCH, ENTRY_SECONDS, IDLE_AFTER_SECONDS, DEFAULT_SWING, zoomLimits, entryAt, idleAt, bobAt, swingOf, modularFocusDistance, modularEntryOffset, type Swing } from "./hangarCamera.ts";
-import { pickDockSwing, type DockSwing, type HangarGraphics } from "./hangarRegistry.ts";
-import { dockFlightPoints, hangarFaction, modularDock, modularDocks, modularHangar } from "./modularHangar.ts";
+import { hangarModelKey, pickDockSwing, type DockSwing, type HangarGraphics } from "./hangarRegistry.ts";
+import { dockFlightPoints, modularDock, modularDocks, modularHangar } from "./modularHangar.ts";
 import { DockFlight } from "./dockFlight.ts";
 import { DockingMotion, SHIP_DOCKING_POSITION } from "./dockingEffect.ts";
 import { CAPITAL_ORBIT_MOVE_DIST, CapitalHangarOrbit } from "./capitalHangarCamera.ts";
@@ -70,24 +70,7 @@ function hangarVfxTemplate(): Promise<THREE.Object3D | null> {
     .catch(() => null);
   return hangarVfx;
 }
-/** A hangar model's faction colour set (its SOF build's colorSet: EveChildInheritProperties' colours), or null. */
-const hangarColorSets = new Map<string, Promise<Record<string, number[]> | null>>();
-/** The hangar's faction colour set: its SOF faction's (hangarFaction - the structure type's), else its graphic's. */
-function hangarColorSet(graphics: HangarGraphics): Promise<Record<string, number[]> | null> {
-  const key = `${graphics.model}:${graphics.modular?.faction ?? ""}:${graphics.modular?.structureTypeID ?? ""}`;
-  if (!hangarColorSets.has(key)) {
-    hangarColorSets.set(key, requestAsset(`/client-assets/graphic/${graphics.model}`).then((r) => r.json())
-      .then(async (g: { sof?: string | null; faction?: string | null }) => {
-        if (!g.sof) return null;
-        const faction = graphics.modular ? await hangarFaction(graphics, g.faction ?? null) : g.faction;
-        const own = faction && g.faction && faction !== g.faction ? g.sof.replace(`.${g.faction}.sof.json`, `.${faction}.sof.json`) : null;
-        const s = (own ? await fetch(own).then((r) => (r.ok ? r.json() : null)).catch(() => null) : null) ?? await fetch(g.sof).then((r) => r.json());
-        return (s as { colorSet?: Record<string, number[]> | null } | null)?.colorSet ?? null;
-      })
-      .catch(() => null));
-  }
-  return hangarColorSets.get(key)!;
-}
+
 /**
  * boarding_moment get_ship_size_group's fall-back (ShipSize: 1 small, 2 medium, 3 large, 4 titan): by the bounding
  * radius, 234 m and 1877 m (its tables by type, hull and ship class not followed).
@@ -265,8 +248,6 @@ export class HangarView {
   /** A ship boarded in this hangar after the first: its VFX starts black and fades in (hangarView ship switch). */
   private switchFade = false;
   private fadeTimer: ReturnType<typeof setTimeout> | null = null;
-  /** The hangar model's faction colour set (the VFX's "Hangar" parameter's inherited properties). */
-  private hangarColors: Record<string, number[]> | null = null;
   /** The hangar's hangarType (hangarRegistry): the VFX's HangarType. */
   private hangarType = 0;
   /** The docked ship's dirt level (setDirt), kept for the next ship model shown too. */
@@ -376,12 +357,10 @@ export class HangarView {
 
   private async showNow(typeID: number | null, hangarGraphics: HangarGraphics | null,
     skin: ShipSkinrApplication | null, options: ApiOptions | undefined, skinMaterialSetID: number | null): Promise<void> {
-    const hangarKey = hangarGraphics ? `${hangarGraphics.model}:${hangarGraphics.scene}` : null;
+    const hangarKey = hangarModelKey(hangarGraphics);
     this.showLog.push({ at: Math.round(performance.now()), stage: "call", item: this.activeItemID, type: typeID, shownType: this.shownType, playerDockItem: this.playerDockItem });
     if (this.showLog.length > 20) this.showLog.shift();
     this.hangarType = hangarGraphics?.hangarType ?? 0;
-    if (hangarGraphics) void hangarColorSet(hangarGraphics).then((c) => { if (this.shownHangar === `${hangarGraphics.model}:${hangarGraphics.scene}`) this.hangarColors = c; });
-    else this.hangarColors = null;
     const skinKey = skin?.hex ?? (skinMaterialSetID ? String(skinMaterialSetID) : null);
     if (typeID === this.shownType && hangarKey === this.shownHangar && skinKey === this.shownSkin && (!hangarGraphics?.modular || this.playerDockItem === this.activeItemID)) return;
     const request = ++this.showRequest;
@@ -1254,8 +1233,9 @@ export class HangarView {
       return true;
     });
     if (!this.capitalCamera && !this.flight) this.controls.update();
-    // the VFX's bindings from the hangar's colours into the ship's child effects (the light rigs' colour)
-    if (this.vfx && this.hangarColors) this.applyExternalBindings(this.vfx, this.hangarColors);
+    // Light rigs inherit the exact SOF material selected when this hangar was built.
+    const colors = this.hangar?.userData.sofColorSet;
+    if (this.vfx && colors) this.applyExternalBindings(this.vfx, colors);
     // its bindings onto the ship (firstShipBoarding_CS), after the docking multi-effect's: the last writer, as the native
     // ship's boosters and activationStrength read
     if (this.vfx && this.ship) this.applyShipBindings(this.vfx, this.ship.model);

@@ -6,7 +6,7 @@
   import { resolvedName } from "../store/names.ts";
   import { plainText } from "../bridge/clientWords.ts";
   import {
-    STRUCTURE_BAYS, STRUCTURE_HANGAR, structureBayAccepts,
+    STRUCTURE_BAYS, STRUCTURE_HANGAR, structureBayAccepts, structureBayVolume, fittedFighterCapacity,
     type StructureBayFlag, type StructureCargo, type StructureOrder, type StructurePlace,
   } from "../bridge/structureCargo.ts";
   import { INV_ITEMS_DRAG_TYPE, INV_FROM_DRAG_TYPE } from "./droneGroups.ts";
@@ -31,14 +31,16 @@
   let confirmCore = $state(false);
   let busy = $state(false);
   let error = $state("");
-  const bays = $derived(STRUCTURE_BAYS.filter(b => (!fightersOnly || b.flag === 158) && (b.flag !== 158 || !!cargo?.fighterCapacity)));
+  const fitting = $derived(store.fitting);
+  const fighterCapacity = $derived(fittedFighterCapacity(structureID, $fitting) ?? cargo?.fighterCapacity ?? 0);
+  const bays = $derived(STRUCTURE_BAYS.filter(b => (!fightersOnly || b.flag === 158) && (b.flag !== 158 || fighterCapacity > 0)));
   const bay = $derived(STRUCTURE_BAYS.find(b => b.flag === selectedBay)!);
   const bayName = $derived(word(bay.label, bay.name));
   const inBay = $derived(cargo?.rows.filter(r => r.flagID === selectedBay) ?? []);
   const inHangar = $derived(cargo?.rows.filter(r => r.flagID === STRUCTURE_HANGAR && structureBayAccepts(selectedBay, r)) ?? []);
   const selection = $derived([...inBay, ...inHangar].filter(row => active.includes(row.itemID)));
   const depositing = $derived(selection[0]?.flagID === STRUCTURE_HANGAR);
-  const used = $derived(inBay.every(r => r.volume != null) ? inBay.reduce((v, r) => v + r.quantity * r.volume!, 0) : null);
+  const used = $derived(structureBayVolume(inBay));
   const valid = $derived(!busy && selection.length > 0 && (selection.length > 1 ||
     (Number.isSafeInteger(amount) && amount! > 0 && amount! <= selection[0]!.quantity)));
   const installed = $derived(selectedBay === 180 && inBay.length > 0);
@@ -176,11 +178,11 @@
       {#if personal}
         <span>Compatible items</span>
       {:else}
-        <span>{used === null ? "—" : volume(used)}{selectedBay === 158 ? " / " + volume(cargo!.fighterCapacity) : ""}</span>
+        <span>{used === null ? "—" : volume(used)}{selectedBay === 158 ? " / " + volume(fighterCapacity) : ""}</span>
       {/if}
     </header>
-    {#if !personal && selectedBay === 158 && used !== null && cargo?.fighterCapacity}
-      <progress aria-label="Fighter bay volume" value={used} max={cargo.fighterCapacity}></progress>
+    {#if !personal && selectedBay === 158 && used !== null && fighterCapacity}
+      <progress aria-label="Fighter bay volume" value={used} max={fighterCapacity}></progress>
     {/if}
     <div class="items">
       {#each rows as row (row.itemID)}
