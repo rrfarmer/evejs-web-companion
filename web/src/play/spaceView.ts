@@ -128,6 +128,7 @@ import { hasJumpPolarization, POLARIZED_LABEL, polarizationTime, type WormholePo
 import { activateCargoTarget, OPEN_CARGO_ICON, OPEN_CARGO_LABEL, selectedCargo } from "./containerInteraction.ts";
 import { isNpcCorporation } from "../bridge/standingsReads.ts";
 import { isViewedWreck, markWreckViewed, viewedWrecksFor } from "./viewedWrecks.ts";
+import { locatedItemName } from "./slimItemName.ts";
 import { isActiveComponent, spaceComponents, spaceComponentsNow } from "../space/deployables.ts";
 
 export interface Entity {
@@ -1554,18 +1555,7 @@ export class SpaceView {
     if (e.categoryID === 25 || e.groupID === 711) return typeName ?? e.name ?? e.kind;
     // michelle's cfg.evelocations.Hint of a wreck's nameID, UI/Inflight/WreckNameTypeID: "<the ship's type> Wreck"
     const wreckOf = e.wreckTypeID !== undefined ? this.names?.types[String(e.wreckTypeID)]?.[0] ?? null : null;
-    if (wreckOf) return `${wreckOf} Wreck`;
-    const located = this.actions.locationName?.(e.itemID) ?? null;
-    // The location service has no proper name for a deployed squadron or
-    // drone. Keep an actual player name, otherwise show the visible type.
-    if ((e.kind === "fighter" || e.kind === "drone" || e.groupID === 479) && (located === "Unnamed item" || located === "Unknown location")) {
-      return typeName ?? e.name ?? e.kind;
-    }
-    // eveCfg._GetCelestialNameDataFromLocalRow: a stargate is named by UI/Locations/LocationStargateFormatter,
-    // "{[location]destinationSystemID.rawName}" - its destination alone (the server's row says "Stargate (X)").
-    if (located && e.groupID === 10) return /^Stargate \((.+)\)$/.exec(located)?.[1] ?? located;
-    if (located && located[0] !== "@") return located;
-    return e.name ?? typeName ?? e.kind;
+    return locatedItemName(e, this.actions.locationName?.(e.itemID) ?? null, typeName, wreckOf);
   }
   /** The ship whose holds the cargo indicator last asked for. */
   private holdsReadFor: number | null = null;
