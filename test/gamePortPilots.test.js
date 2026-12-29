@@ -10222,7 +10222,11 @@ test("a pilot's bookmarks are asked for as its character is chosen, once, and ke
   // bookmarkSvc.ACLPrimeBookmarks (163): by name, with nothing, after the journal's asking and the fighters', as a
   // client asks this server (its own login has them in that order).
   const chosen = session.calls.map((call) => `${call.service}.${call.method}`);
-  assert.deepEqual(chosen.slice(chosen.indexOf("agentMgr.GetMyJournalDetails") + 1, chosen.indexOf("agentMgr.GetMyJournalDetails") + 3), ["fighterMgr.GetFightersForShip", BOOKMARKS]);
+  const journal = chosen.lastIndexOf("agentMgr.GetMyJournalDetails");
+  assert.ok(journal >= 0);
+  assert.deepEqual(chosen.slice(journal + 1, journal + 4), [
+    "achievementTrackerMgr.GetCompletedAchievementsAndClientEventCount", "fighterMgr.GetFightersForShip", BOOKMARKS,
+  ]);
   assert.deepEqual(session.calls.filter((call) => call.service === "accessGroupBookmarkMgr").map((call) => [call.method, call.args, call.kwargs]), [["GetMyActiveBookmarks", [], null]]);
   // Read as often as it is wanted, by name and with nothing: what was answered at the choosing, and nothing sent.
   assert.deepEqual([await bookmarks(), await bookmarks(), await bookmarks(), asked.times], [1, 1, 1, 1]);
@@ -10281,11 +10285,11 @@ test("the bookmarks kept are let go at the server's word of a shared folder, and
 // bookmark of the eight and of what it sent, keeps it beside the rest, and asks nothing.
 
 /** A pilot in space whose bookmark manager answers one bookmark, numbered by the asking, and whose park answers a bookmarking as the test says. */
-async function inSpaceWithBookmarks(saved) {
+async function inSpaceWithBookmarks(saved, initial = n => threeLists(aBookmark(900000 + n))) {
   const hand = handTicked();
   const asked = { times: 0 };
   const allowed = new Set([BOOKMARKS, "beyonce.MachoBindObject", "beyonce.BookmarkLocation", "beyonce.BookmarkScanResult", "beyonce.CmdStop"]);
-  const built = build({ ...IN_SPACE, answers: { ...IN_SPACE.answers, [BOOKMARKS]: () => { asked.times += 1; return threeLists(aBookmark(900000 + asked.times)); }, "bound:BookmarkLocation": saved, "bound:BookmarkScanResult": [900077, null, 5, 1.5, 2.5, 3.5, 30000142, null] } }, { ...hand.options, allowed });
+  const built = build({ ...IN_SPACE, answers: { ...IN_SPACE.answers, [BOOKMARKS]: () => { asked.times += 1; return initial(asked.times); }, "bound:BookmarkLocation": saved, "bound:BookmarkScanResult": [900077, null, 5, 1.5, 2.5, 3.5, 30000142, null] } }, { ...hand.options, allowed });
   const { bridgeSessionID: handle } = await built.pilots.selectCharacter([PILOT, null, true], null, FIELDS);
   const read = async () => (await built.pilots.callMethod("accessGroupBookmarkMgr", "GetMyActiveBookmarks", [], null, WHOSE, handle)).result;
   const bookmark = (args, kwargs = { subfolderID: null }) => built.pilots.callMethod("beyonce", "BookmarkLocation", args, kwargs, WHOSE, handle);
@@ -10295,6 +10299,27 @@ async function inSpaceWithBookmarks(saved) {
 const A_PLACE = [1000000012345, 7000001, "A spot", "a note", 2];
 /** A bookmark as the transport hands one on, by its names in order. */
 const namesAndValues = (row) => row.args.entries;
+
+test("packed bookmarks survive expiry, local park additions, ID replacement and shared-folder invalidation", async () => {
+  const rows = (...list) => ({ type: "objectex2", header: [[{ type: "token", value: "carbon.common.script.sys.crowset.CRowset" }],
+    { type: "dict", entries: [] }], list, dict: [] });
+  const location = (bookmarkID, expiry) => ({ type: "packedrow", fields: { bookmarkID, expiry, folderID: 500001, locationID: 30000142 } });
+  const initial = n => [threeLists()[0], rows(location(42, null), location(44, null), location(50 + n, filetimeOf(0))), rows()];
+  let id = 45;
+  const { read, asked, bookmark, session } = await inSpaceWithBookmarks(() => [id, null, 5, 1, 2, 3, 30000142, null], initial);
+  const active = await read();
+  assert.equal(active[1].type, "objectex2");
+  assert.deepEqual(active[1].list.map(row => row.fields.bookmarkID), [42, 44]);
+  await bookmark(A_PLACE);
+  id = 42;
+  await bookmark(A_PLACE);
+  const updated = await read();
+  assert.deepEqual(updated[1].items.map(row => row.fields?.bookmarkID ?? Object.fromEntries(row.args.entries).bookmarkID), [44, 45, 42]);
+  assert.equal(asked.times, 1);
+  session.notify("OnSharedBookmarksFolderDeleted", [500002]);
+  assert.equal((await read())[1].type, "objectex2");
+  assert.equal(asked.times, 2);
+});
 
 test("a place bookmarked on the ballpark's object is kept beside the rest as the client keeps it, and nothing is asked for it", async () => {
   const NOW = 1_700_000_000_000;

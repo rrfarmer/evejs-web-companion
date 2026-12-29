@@ -55,7 +55,8 @@
   // item's place saved), and a shared bookmark shown dim before its delay has passed. Show Info shows a thing the page
   // has read in space as that thing, and any other place by its type (the info window has no station or system of its
   // own).
-  import { getContext, onDestroy, onMount } from "svelte";
+  import { getContext, onDestroy, onMount, untrack } from "svelte";
+  import { systemLocations, type LocationOrder } from "../play/systemLocations.ts";
   import { formatTemplate, plainText, templateNameRefs, type TemplateArguments } from "../bridge/clientWords.ts";
   import { resolvedName, type NameRef } from "../store/names.ts";
   import {
@@ -91,7 +92,7 @@
   import type { AppFlow } from "../app/flow.ts";
   import type { ClientStore } from "../store/clientStore.ts";
 
-  let { store, flow }: { store: ClientStore; flow: AppFlow } = $props();
+  let { store, flow, currentSystemOnly = false }: { store: ClientStore; flow: AppFlow; currentSystemOnly?: boolean } = $props();
   // svelte-ignore state_referenced_locally
   const warpDistance = flow.warpDistance;
 
@@ -121,6 +122,9 @@
     reg: "UI/PeopleAndPlaces/Reg",
     date: "UI/Common/Date",
     expiry: "UI/AclBookmarks/Expiry",
+    folderHeader: "UI/AclBookmarks/FolderHeader",
+    showFilters: "UI/AclBookmarks/ShowFilters",
+    noLocal: "UI/AclBookmarks/NoLocalSavedLocation",
     creator: "UI/PeopleAndPlaces/Creator",
     inSystem: "UI/AclBookmarks/LocationsInSystem",
     personal: "UI/PeopleAndPlaces/PersonalLocations",
@@ -258,6 +262,41 @@
 
   const sections = $derived<readonly LocationsSection[]>(active === null ? [] : [locationsSection(active, true, label), locationsSection(active, false, label)]);
   const local = $derived(active === null ? [] : placesInSystem(active, systemID));
+  let filter = $state("");
+  let showFilter = $state(true);
+  let order = $state<LocationOrder>("label");
+  let reverse = $state(false);
+  let nowMs = $state(Date.now());
+  const filterKey = $derived(`flight.locations.showFilter.${pilotID}`);
+  const current = $derived(systemLocations(active, systemID, pilotID, nowMs, showFilter ? filter : "", order, reverse, label));
+  const columns = [
+    ["label", WORDS.label, "Label"], ["folder", WORDS.folderHeader, "Folder"], ["expiry", WORDS.expiry, "Expiry"],
+  ] as const;
+  $effect(() => {
+    if (!currentSystemOnly || pilotID === null) return;
+    try { showFilter = localStorage.getItem(filterKey) !== "false"; } catch { showFilter = true; }
+  });
+  function toggleFilter(): void {
+    showFilter = !showFilter;
+    try { localStorage.setItem(filterKey, String(showFilter)); } catch { /* session only */ }
+  }
+  function sortCurrent(column: LocationOrder): void {
+    reverse = order === column ? !reverse : false;
+    order = column;
+    lastSelectedRow = null;
+  }
+  $effect(() => {
+    if (!currentSystemOnly) return;
+    const rows = current;
+    untrack(() => {
+      selected = selected.filter(id => rows.paths.has(id));
+      if (menuFor !== null && !rows.paths.has(menuFor)) menuFor = null;
+      lastSelectedRow = null;
+    });
+    if (rows.refreshAfter === null) return;
+    const timer = setTimeout(() => { nowMs = Date.now(); }, Math.max(1, nowMs + rows.refreshAfter - Date.now()));
+    return () => clearTimeout(timer);
+  });
 
   /** The bookmark window, open for a place, or none. */
   let bookmarking = $state<BookmarkPlace | null>(null);
@@ -909,20 +948,39 @@
     });
   }
 
-  const chosenBookmarks = $derived(active === null ? [] : active.bookmarks.filter((bookmark) => selected.includes(bookmark.bookmarkID)));
+  const chosenBookmarks = $derived(active === null ? [] : (currentSystemOnly ? current.list : active.bookmarks)
+    .filter((bookmark) => selected.includes(bookmark.bookmarkID)));
 
+  const changes = $derived(flow.locationsChanged);
+  let requested = "";
+  // A write may both complete an action here and invalidate all other open windows.
   async function load(): Promise<void> {
+    const key = `${pilotID}:${systemID}:${$changes}`;
+    if (requested === key) return;
+    requested = key;
     error = "";
     try {
-      active = await flow.readLocations();
+      const result = await flow.readLocations();
+      if (requested !== key) return;
+      active = result;
+      nowMs = Date.now();
     } catch (cause) {
+      if (requested !== key) return;
+      requested = "";
+      active = null;
       error = isSessionLost(cause) ? "Your session ended. Pick your character again." : cause instanceof Error ? cause.message : String(cause);
     }
   }
 
+  $effect(() => {
+    if (pilotID === null) { active = null; requested = ""; return; }
+    void systemID;
+    void $changes;
+    untrack(() => { void load(); });
+  });
   onMount(() => {
     flow.requestWords([...Object.values(WORDS), ...DISTANCE_WORD_LABELS, DO_NOT_ASK_AGAIN_LABEL, ...DIALOGS.flatMap((name) => [`dialog:${name}/title`, `dialog:${name}/body`, suppressableKey(name)])]);
-    void load();
+    if (currentSystemOnly) return;
     // The Agent Missions group's bookmarks are the journal's, as the window is built (GetAgentPlacesScrollList).
     void flow.loadJournal().catch(() => {});
   });
@@ -930,6 +988,7 @@
   // What the missions' groups and rows name: the missions' names, and their bookmarks' systems, constellations,
   // regions and types' groups, and the jumps to their systems.
   $effect(() => {
+    if (currentSystemOnly) return;
     const labels: string[] = [];
     const refs: NameRef[] = [];
     const systems = new Set<number>();
@@ -961,7 +1020,7 @@
     if (active === null) return;
     const refs: NameRef[] = [];
     const systems = new Set<number>();
-    for (const bookmark of active.bookmarks) {
+    for (const bookmark of currentSystemOnly ? [] : active.bookmarks) {
       const sol = solSystemOf(bookmark);
       if (sol !== null) refs.push({ kind: "system", id: sol }, { kind: "systemConstellation", id: sol }, { kind: "systemRegion", id: sol });
       const jumpsTo = jumpsSystemOf(bookmark);
@@ -992,6 +1051,9 @@
   /** A bookmark's line (GetPlacesScrollList, 502 to 528). */
   function rowOf(bookmark: Bookmark): { readonly cells: readonly string[]; readonly hint: string } {
     const [hint] = unzipMemo(bookmark.memo);
+    const note = bookmark.note.length > 50 ? `${bookmark.note.slice(0, 50)}...` : bookmark.note;
+    const tooltip = note === "" ? hint : `${hint}\n- ${note}`;
+    if (currentSystemOnly) return { cells: [hint, current.paths.get(bookmark.bookmarkID) ?? "", dateText(bookmark.expiry)], hint: tooltip };
     const type = isCoordinateBookmark(bookmark) ? word(WORDS.coordinate, "Coordinate") : resolvedName($names.resolved, "typeGroup", bookmark.typeID, "");
     const jumpsTo = jumpsSystemOf(bookmark);
     let jumps = "0";
@@ -1011,8 +1073,7 @@
       bookmark.expiry === null ? "-" : dateText(bookmark.expiry),
       bookmark.creatorID === null ? "" : resolvedName($names.resolved, "owner", bookmark.creatorID, ""),
     ];
-    const note = bookmark.note.length > 50 ? `${bookmark.note.slice(0, 50)}...` : bookmark.note;
-    return { cells, hint: note === "" ? hint : `${hint}\n- ${note}` };
+    return { cells, hint: tooltip };
   }
 
   const HEADERS = [
@@ -1081,9 +1142,17 @@
       <table class="guests locations-places">
         <thead>
           <tr>
-            {#each HEADERS as [path, own] (path)}
-              <th>{word(path, own)}</th>
-            {/each}
+            {#if currentSystemOnly}
+              {#each columns as [column, path, own] (column)}
+                <th aria-sort={order === column ? reverse ? "descending" : "ascending" : "none"}>
+                  <button type="button" class="column-sort" onclick={() => sortCurrent(column)}>{word(path, own)}{order === column ? reverse ? " ↓" : " ↑" : ""}</button>
+                </th>
+              {/each}
+            {:else}
+              {#each HEADERS as [path, own] (path)}
+                <th>{word(path, own)}</th>
+              {/each}
+            {/if}
             <th></th>
           </tr>
         </thead>
@@ -1101,6 +1170,7 @@
               ondragleave={() => { if (dropOver === `row:${bookmark.bookmarkID}`) dropOver = null; }}
               ondrop={(event) => dropOn(event, bookmark.folderID, bookmark.subfolderID)}
               onclick={(event) => rowClick(event, bookmark.bookmarkID)}
+              oncontextmenu={(event) => { event.preventDefault(); openMenu(bookmark.bookmarkID); }}
               ondblclick={() => editBookmark(bookmark)}
             >
               {#each row.cells as cell, at (at)}
@@ -1120,7 +1190,7 @@
               <!-- The bookmark's menu (PlaceEntry.GetMenu): several chosen, Remove Location alone; one, the part of
                    BookmarkMenu the page offers, in its order. -->
               <tr class="locations-menu">
-                <td colspan="10">
+                <td colspan={currentSystemOnly ? 4 : 10}>
                   <p class="controls">
                     {#if selected.length > 1 && selected.includes(bookmark.bookmarkID)}
                       <button type="button" class="minor" disabled={busy} onclick={() => askRemove(chosenBookmarks)}>{word(WORDS.removeBookmark, "Take them off")}</button>
@@ -1319,8 +1389,15 @@
   </button>
 {/snippet}
 
-<section class="panel locations" class:loc-retail={retail} class:loc-search={retail && locTab === "search"}>
-  {#if retail}
+<section class="panel locations" class:loc-retail={retail} class:loc-system={currentSystemOnly} class:loc-search={retail && locTab === "search"}>
+  {#if currentSystemOnly}
+    <div class="system-filter">
+      {#if showFilter}
+        <input type="search" aria-label="Filter locations by label" placeholder="Filter by label" bind:value={filter} />
+      {/if}
+      <button type="button" class="minor" aria-pressed={showFilter} onclick={toggleFilter}>{word(WORDS.showFilters, "Show filters")}</button>
+    </div>
+  {:else if retail}
     <!-- locations/window.py: the header's tabs Locations and Search -->
     <nav class="tabs loc-tabs">
       <button type="button" class:active={locTab === "locations"} onclick={() => (locTab = "locations")}>{word(WORDS.title, "Locations")}</button>
@@ -1396,6 +1473,15 @@
   {#if notice}
     <p class="note">{notice}</p>
   {/if}
+  {#if currentSystemOnly}
+    {#if active === null}
+      {#if !error}<p class="note">Loading locations…</p>{/if}
+    {:else if !current.list.length}
+      <p class="note">{showFilter && filter.trim() ? "No labels match this filter." : word(WORDS.noLocal, "No saved locations in this system.")}</p>
+    {:else}
+      {@render places(current.list, 0)}
+    {/if}
+  {:else}
   <!-- The window's bottom (window.py 104 to 110): Add Location, Create Folder and Create Subfolder. -->
   <p class="controls loc-bottom">
     <button type="button" class="minor" disabled={bookmarking !== null} onclick={addLocation}>{word(WORDS.addBookmark, "Save where I am")}</button>
@@ -1515,9 +1601,18 @@
       {/if}
     </div>
   {/if}
+  {/if}
 </section>
 
 <style>
+  .system-filter { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; }
+  .system-filter input { flex: 1; min-width: 40px; }
+  .system-filter button { margin-left: auto; white-space: nowrap; }
+  .system-filter button[aria-pressed="true"] { color: #addef0; border-bottom-color: #70cbea; }
+  .loc-system .column-sort { padding: 0; color: inherit; font: inherit; background: transparent; border: 0; cursor: pointer; }
+  .loc-system .column-sort:hover { color: white; }
+  .loc-system .locations-places { width: 100%; }
+  .loc-system > .table-wrap { overflow: auto; }
   .locations-list {
     display: flex;
     flex-direction: column;

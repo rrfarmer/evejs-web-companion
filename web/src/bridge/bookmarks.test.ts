@@ -113,6 +113,26 @@ const ACTIVE_BOOKMARKS: JsonValue = [
   { type: "list", items: [SUBFOLDER_ROW] },
 ];
 
+test("native active bookmarks contain packed bookmarks and subfolders alongside a list of folders", () => {
+  const packed = (fields: Record<string, JsonValue>) => ({
+    type: "objectex2", header: [[{ type: "token", value: "carbon.common.script.sys.crowset.CRowset" }], {}],
+    list: [{ type: "packedrow", fields }],
+  });
+  const made = { type: "long", value: "134277705426450000" };
+  const decoded = decodeActiveBookmarks([
+    { type: "list", items: [folderKeyVal([["folderID", 123], ["isActive", true]])] },
+    packed({ bookmarkID: 345, folderID: 123, memo: { type: "wstring", value: "Local dock" }, itemID: 60008494,
+      locationID: 30002187, created: made, subfolderID: 234, creatorID: 55, note: "Safe" }),
+    packed({ folderID: 123, subfolderID: 234, subfolderName: "Home", creatorID: 55 }),
+  ]);
+  assert.equal(decoded.folders[0]?.isActive, true);
+  assert.equal(decoded.bookmarks[0]?.created, 134277705426450000n);
+  assert.equal(decoded.bookmarks[0]?.memo, "Local dock");
+  assert.equal(decoded.bookmarks[0]?.subfolderID, 234);
+  assert.equal(decoded.bookmarks[0]?.locationID, 30002187);
+  assert.deepEqual(decoded.subfolders, [{ folderID: 123, subfolderID: 234, subfolderName: "Home", creatorID: 55 }]);
+});
+
 test("decodeActiveBookmarks decodes the real [folders, bookmarks, subfolders] 3-array", () => {
   const decoded = decodeActiveBookmarks(ACTIVE_BOOKMARKS);
   assert.equal(decoded.folders.length, 2);

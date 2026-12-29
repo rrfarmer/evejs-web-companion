@@ -6178,6 +6178,7 @@ export interface AppFlow {
    * client's bookmark service primes them): the Locations window's list.
    */
   readLocations(): Promise<ActiveBookmarks>;
+  readonly locationsChanged: ReadableSignal<number>;
   /**
    * The bookmark window's Submit in its edit (bookmarkLocationWindow.py _ConfirmAclBookmark, 219 to 220;
    * bookmarkSvc.UpdateACLBookmark): the bookmark's label, note, folder and subfolder, and optionally a new expiry mode.
@@ -6807,8 +6808,20 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     }
     return { ...callOptions, signal, captureRequestGuard: () => assertCurrent };
   }
-  const bridgeDo: Ask = (service, method, args, kwargs, of) => service === "invbroker" && of != null
-    ? inventoryPasswordScope().act(service, method, args, kwargs, of) : rawBridgeDo(service, method, args, kwargs, of);
+  const locationsChanged = createSignal(0);
+  let locationRead: Promise<ActiveBookmarks> | null = null;
+  function refreshBookmarks() {
+    locationRead = null;
+    locationsChanged.update(n => n + 1);
+  }
+  const bridgeDo: Ask = (service, method, args, kwargs, of) => {
+    if (service === "invbroker" && of != null) return inventoryPasswordScope().act(service, method, args, kwargs, of);
+    const action = rawBridgeDo(service, method, args, kwargs, of);
+    if (service === "accessGroupBookmarkMgr" || (service === "beyonce" && (method === "BookmarkScanResult" || method === "BookmarkLocation"))) {
+      return action.then(result => { refreshBookmarks(); return result; });
+    }
+    return action;
+  };
   const shipStances = new ShipStances(bridgeAsk, bridgeDo);
   const fighters = new FighterControls({
     ask: bridgeAsk, act: bridgeDo, dialog: sayDialog,
@@ -7927,6 +7940,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
 
   /** Everything a flow does for a pilot it now holds, however it came to hold it. */
   function pilotSelected(characterID: number, result: Pick<api.SelectResult, "character" | "station"> & { readonly droneRecoveryCheckID: string | null }): void {
+    locationRead = null;
     cameraTaskReporter.reset();
     resetExpeditionNotifications();
     expeditionJobsSnapshot = null;
@@ -8605,6 +8619,8 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       characterAttributesChanged.update(revision => revision + 1);
     }
     if (method === "OnOwnerGroupsUpdated") accessGroupsChanged.update(revision => revision + 1);
+    if (method === "OnSharedBookmarksFolderUpdated" || method === "OnSharedBookmarksFolderDeleted" ||
+        method === "OnSharedBookmarksFoldersAccessChanged" || method === "OnSharedBookmarksFoldersAccessLost") refreshBookmarks();
     if (method === "OnStructureServiceChanged" || method === "OnDockingAccessChangedForCurrentSolarSystem") {
       const structureID = store.station.get().online?.structureID;
       if (structureID != null && (method === "OnDockingAccessChangedForCurrentSolarSystem" || moonMiningID(args[0]) === structureID)) {
@@ -45869,8 +45885,13 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       return library.map((f) => ({ ...f, shipName: names[nameKey("type", f.shipTypeID)] ?? null }));
     },
 
+    locationsChanged: readonlySignal(locationsChanged),
     readLocations() {
-      return readMyActiveBookmarks(bridgeAsk);
+      // Locations and the compact system window can be open together.
+      if (locationRead) return locationRead;
+      const read = readMyActiveBookmarks(bridgeAsk).finally(() => { if (locationRead === read) locationRead = null; });
+      locationRead = read;
+      return read;
     },
 
     updateBookmark(change) {

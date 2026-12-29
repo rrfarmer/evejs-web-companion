@@ -127,6 +127,9 @@
   import PlayInfoPanels from "./PlayInfoPanels.svelte";
   import FlyDronesWindow from "./FlyDronesWindow.svelte";
   import FighterControlsWindow from "./FighterControls.svelte";
+  import Locations from "./Locations.svelte";
+  import FpsMonitor from "./FpsMonitor.svelte";
+  import { availableInSystem } from "../play/systemLocations.ts";
   import FlyInventoryWindow from "./FlyInventoryWindow.svelte";
   import FilterCreationWindow from "./FilterCreationWindow.svelte";
   import type { InventoryFilter } from "../bridge/inventoryFilters.ts";
@@ -3534,6 +3537,7 @@
    * agencyWnd (AgencyWndNew) 1188 x 694, walletWnd 900 x 600, planetWindow 500 x 500, uilog (logger) 400 x 200.
    */
   const CLIENT_SIZES: Partial<Record<TabID, { w: number; h: number }>> = {
+    systemLocations: { w: 382, h: 270 }, fpsMonitor: { w: 360, h: 180 },
     newEdenStore: { w: 960, h: 620 },
     projectDiscovery: { w: 1268, h: 726 },
     pvpFilamentEvents: { w: 912, h: 544 },
@@ -3570,6 +3574,7 @@
     characterRecustomization: { w: 610, h: 442 },
   };
   const FLIGHT_MINIMUMS: Partial<Record<TabID, { w: number; h: number }>> = {
+    systemLocations: { w: 220, h: 120 }, fpsMonitor: { w: 248, h: 140 },
     repairShop: { w: 350, h: 270 },
     // ListWindow.ShowList's minw 340 / minh 400 (both search windows natively 340 x 400, docked-search-windows-place.py)
     locationSearch: { w: 340, h: 400 }, searchResults: { w: 340, h: 400 },
@@ -3742,6 +3747,7 @@
     }
   }
   function open(tab: TabID, force = false) {
+    if (tab === "systemLocations" && !locationSystem) return;
     if (tab === "journal" && jobBoardMode === "full" && !force || tab === "jobBoard" && jobBoardMode === "disabled") return;
     if (tab === "hyperNet" && !hyperNetAvailable) return;
     if (tab === "projectDiscovery" && !discoveryAvailable) {
@@ -4058,6 +4064,7 @@
   // shortcuts (clientShortcuts.ts, matched by shortcutKeys.ts) - Alt-E People & Places, L Locations, as the client has
   // them. OpenDirectionalScanner (Alt-D) and CmdRefreshDirectionalScan (V) are the space view's own.
   const WINDOW_COMMANDS: Record<string, TabID> = {
+    ToggleCurrentSystemLocationWnd: "systemLocations", OpenFpsMonitor: "fpsMonitor",
     OpenFleet: "fleet", OpenManageRoute: "routeWindow", OpenMoonMining: "moonMining",
     ToggleProbeScanner: "scanner", OpenInventory: "inventory", OpenFitting: "fitting", OpenMail: "mail", OpenMarket: "market", OpenMarketOrders: "marketOrders",
     OpenWallet: "wallet", OpenCharactersheet: "characterSheet", OpenSkillsWindow: "skills", OpenPeopleAndPlaces: "contacts",
@@ -4113,6 +4120,10 @@
   /** Save Location... on an anomaly from the space menu: the bookmark window on the site. */
   let siteBookmark = $state<{ readonly resultID: string; readonly name: string } | null>(null);
   const hudNames = $derived(session?.store.names);
+  const locationSystem = $derived(sessionPlace($flight?.status ?? null, $station?.online ?? null).solarSystemID);
+  const locationsCaption = $derived(locationSystem && $hudNames
+    ? "Locations in " + resolvedName($hudNames.resolved, "system", locationSystem, String(locationSystem))
+    : "System locations");
   const hudWordStore = $derived(session?.store.words);
   const hudSafetyLocks = $derived.by(() => {
     const systemID = $flight?.status?.solarSystemID ?? null;
@@ -6247,7 +6258,7 @@
         };
         const nowFiletime = BigInt(Date.now()) * 10_000n + 116_444_736_000_000_000n;
         const pilot = s.store.station.get().online?.characterID ?? null;
-        const valid = read.bookmarks.filter((b) => b.locationID === systemID && (b.creatorID === null || b.creatorID === 0 || b.creatorID === pilot || (b.created !== null && b.created + 1_200_000_000n < nowFiletime)));
+        const valid = read.bookmarks.filter(b => availableInSystem(b, systemID, pilot, nowFiletime));
         if (!valid.length) return [];
         const snapshot = s.store.space.get().snapshot;
         const ship = snapshot?.ship ?? null;
@@ -7281,7 +7292,7 @@
         {@const collapsedWidth = Math.min(396, flightDesktopSize().w)}
         <DesktopWindow
           win={sheetCollapsed ? { ...win, w: collapsedWidth } : win}
-          title={win.id === "drones" ? ($dronesCompact ? "" : dronesTitle) : win.id === "scanner" && !docked && $scannerCompact ? "" : win.id === "inventory" && !docked ? (inventoryPrimary ? captions[win.id] ?? tabLabel(win.id) : activeShipCaption) : (win.id === "market" && marketCaption) || (captions[win.id] ?? tabLabel(win.id))}
+          title={win.id === "systemLocations" ? locationsCaption : win.id === "drones" ? ($dronesCompact ? "" : dronesTitle) : win.id === "scanner" && !docked && $scannerCompact ? "" : win.id === "inventory" && !docked ? (inventoryPrimary ? captions[win.id] ?? tabLabel(win.id) : activeShipCaption) : (win.id === "market" && marketCaption) || (captions[win.id] ?? tabLabel(win.id))}
           caption={win.id === "drones" ? dronesTitle : win.id === "scanner" ? captions[win.id] ?? tabLabel(win.id) : null}
           frame={windowFrame(win.id)}
           showTitle={win.id !== "fitting" && win.id !== "chat" && win.id !== "marketOrders"}
@@ -7326,6 +7337,10 @@
             <!-- the Neocom's Inventory in the client's layout: in space the active ship's (ActiveShipCargo), docked InventoryPrimary's
                  tree with the station's hangars -->
             {#key docked}<FlyInventoryWindow store={session.store} flow={session.flow} {docked} />{/key}
+          {:else if win.id === "fpsMonitor"}
+            <FpsMonitor />
+          {:else if win.id === "systemLocations"}
+            <Locations store={session.store} flow={session.flow} currentSystemOnly />
           {:else if win.id === "repairShop"}
             {#if visibleRepairShop}<RepairShop store={session.store} flow={session.flow} shop={visibleRepairShop} embedded />{/if}
           {:else}

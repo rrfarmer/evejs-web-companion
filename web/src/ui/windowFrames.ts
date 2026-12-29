@@ -31,7 +31,7 @@ const ICONS: Partial<Record<CoreTabID, string>> = {
 const OTHER = `${W}other.png`;
 
 /** The windows with the 32 px header: the widgets, and the chat, whose header is its channels' tabs. */
-const SMALL: ReadonlySet<TabID> = new Set<TabID>(["drones", "scanner", "chat", "miningScan"]);
+const SMALL: ReadonlySet<TabID> = new Set<TabID>(["drones", "scanner", "chat", "miningScan", "systemLocations", "fpsMonitor"]);
 /** default_apply_content_padding False: the window's own panels reach its frame. */
 const UNPADDED: ReadonlySet<TabID> = new Set<TabID>(["market", "corporation", "shipSkinr", "omegaUpsell"]);
 

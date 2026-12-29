@@ -15,6 +15,7 @@
 // mirrored), and a horizontal orbit drag turns the other way.
 
 import * as THREE from "three";
+import { recordFrame } from "./frameStats.ts";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { projectSpace } from "virtual:destiny";
 import { LivePark } from "../three/livePark.ts";
@@ -7056,6 +7057,7 @@ export class SpaceView {
       ? { meshes: cloudVolumes.map((vortex) => vortex.cloudOpacityMesh(scattering)), quality: settings.volumetricQuality, scattering }
       : undefined;
     this.bloom.render(environment, crossing.body === null ? sun : null, clouds);
+    recordFrame("Space", this.renderer.domElement);
   }
 
   /** Show acquisition from the request through confirmation, refusal or cancellation. */

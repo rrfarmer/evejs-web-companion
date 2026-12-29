@@ -22,7 +22,7 @@
 // and joins), so a one-point "path" like `M12 12h.01` renders as a DOT. That
 // trick is used for eyes, studs and indicator lights throughout.
 
-import { allTabs, isPluginTab, type CoreTabID, type TabID } from "./tabs.ts";
+import { allTabs, isFlightTool, isPluginTab, type CoreTabID, type TabID } from "./tabs.ts";
 
 /** One glyph: the primitives to stroke, in a 24x24 box. */
 export type NeocomGlyph = readonly string[];
@@ -168,6 +168,7 @@ const PLUGIN_FALLBACK_GLYPH: NeocomGlyph = ["M5 5h14v14H5z", "M12 9v6M9 12h6"];
  * registered (tabs.ts `registerTab`).
  */
 export function neocomGlyph(id: TabID): NeocomGlyph {
+  if (isFlightTool(id)) return id === "systemLocations" ? NEOCOM_GLYPHS.locations : NEOCOM_GLYPHS.log;
   if (!isPluginTab(id)) return NEOCOM_GLYPHS[id];
   return allTabs().find((tab) => tab.id === id)?.glyph ?? PLUGIN_FALLBACK_GLYPH;
 }

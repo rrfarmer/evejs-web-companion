@@ -607,8 +607,15 @@ function wholeOf(value) {
   return typeof value === "number" && Number.isSafeInteger(value) ? BigInt(value) : null;
 }
 
-/** Whether an answer is the bookmark manager's three lists: the folders, the bookmarks, the subfolders. */
-const isTheThreeLists = (answered) => Array.isArray(answered) && answered.length === 3 && answered.every(isAList);
+// Native bookmark and subfolder rows arrive as CRowsets. A local addition
+// from the park is a KeyVal, so the amended cache can contain both forms.
+const isBookmarkRowset = value => value?.type === "objectex2" &&
+  value.header?.[0]?.[0]?.value === "carbon.common.script.sys.crowset.CRowset" &&
+  Array.isArray(value.list) && value.list.every(row => row?.type === "packedrow");
+const isTheThreeLists = answered => Array.isArray(answered) && answered.length === 3 && isAList(answered[0]) &&
+  answered.slice(1).every(value => isAList(value) || isBookmarkRowset(value));
+const bookmarkRows = value => value.type === "objectex2" ? value.list : itemsOf(value);
+const bookmarkField = (row, key) => row?.type === "object" && row.args ? dictValue(row.args, key) : rowFields(row)?.[key];
 
 /**
  * bookmarkSvc.NewBookmarkCreated (634 to 640): the bookmark the client makes of a place it has just bookmarked, of
@@ -630,9 +637,9 @@ function bookmarkMade({ bookmarkID, folderID, itemID, typeID, name, comment, cre
 function withBookmark(lists, made, bookmarkID) {
   const [folders, bookmarks, subfolders] = lists;
   const id = wholeOf(bookmarkID);
-  const others = itemsOf(bookmarks).filter((row) => id === null || wholeOf(row && row.type === "object" && row.args ? dictValue(row.args, "bookmarkID") : undefined) !== id);
+  const others = bookmarkRows(bookmarks).filter(row => id === null || wholeOf(bookmarkField(row, "bookmarkID")) !== id);
   const all = [...others, made];
-  return [folders, Array.isArray(bookmarks) ? all : { ...bookmarks, items: all }, subfolders];
+  return [folders, Array.isArray(bookmarks) ? all : { type: "list", items: all }, subfolders];
 }
 
 /** eveCfg.GetAveragePricesThread (523): blue.pyos.synchro.SleepWallclock(2000), before the cfg's one asking for its prices. */
@@ -710,12 +717,15 @@ const jobsFacility = (job) => positive(job && job.type === "dict" ? dictValue(jo
 function withoutExpiredBookmarks(answered, nowMs) {
   const now = BigInt(Math.trunc(nowMs)) * 10000n + FILETIME_OF_UNIX_EPOCH;
   const [folders, bookmarks, subfolders] = answered;
-  const rows = itemsOf(bookmarks);
+  const rows = bookmarkRows(bookmarks);
   const live = rows.filter((row) => {
-    const expiry = wholeOf(row && row.type === "object" && row.args ? dictValue(row.args, "expiry") : undefined);
+    const expiry = wholeOf(bookmarkField(row, "expiry"));
     return expiry === null || expiry === 0n || expiry >= now;
   });
-  return live.length === rows.length ? answered : [folders, Array.isArray(bookmarks) ? live : { ...bookmarks, items: live }, subfolders];
+  if (live.length === rows.length) return answered;
+  const updated = bookmarks.type === "objectex2" ? { ...bookmarks, list: live } :
+    Array.isArray(bookmarks) ? live : { ...bookmarks, items: live };
+  return [folders, updated, subfolders];
 }
 
 /**

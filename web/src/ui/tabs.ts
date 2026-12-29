@@ -110,7 +110,14 @@ export type CoreTabID =
  */
 export type PluginTabID = `plugin:${string}`;
 
-export type TabID = CoreTabID | PluginTabID;
+// These windows use the ThreeJS desktop without adding entries to the shared navigation rail.
+const FLIGHT_TOOLS = {
+  systemLocations: "System locations",
+  fpsMonitor: "FPS Monitor",
+} as const;
+export type FlightToolID = keyof typeof FLIGHT_TOOLS;
+export const isFlightTool = (id: string): id is FlightToolID => Object.hasOwn(FLIGHT_TOOLS, id);
+export type TabID = CoreTabID | PluginTabID | FlightToolID;
 
 /** True for a plugin's tab, false for one of core's. */
 export function isPluginTab(id: TabID): id is PluginTabID {
@@ -403,6 +410,7 @@ export function visibleTabsFor(isDocked: boolean): readonly TabDef[] {
 
 /** The display label for a tab id (falls back to the id if somehow unknown). */
 export function tabLabel(id: TabID): string {
+  if (isFlightTool(id)) return FLIGHT_TOOLS[id];
   return allTabs().find((tab) => tab.id === id)?.label ?? id;
 }
 

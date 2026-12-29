@@ -1,22 +1,9 @@
-// Bookmark reads decoded to plain rows (goal R65, PLUMBING ONLY — no UI).
-//
-// GET /api/bridge/bookmarks batches three accessGroupBookmarkMgr reads. Their
-// retail wire shapes, captured live from Farmer (character 140000005) 2026-07-22:
-//   • GetMyActiveBookmarks() -> a 3-element ARRAY: [ {list of folder util.KeyVals},
-//       {list of bookmark util.KeyVals}, {list of subfolder util.KeyVals} ].
-//   • SearchFoldersWithAdminAccess() -> {type:"list", items:[folder KeyVal, …]}.
-//   • GetFolderInfo(folderID) -> one folder KeyVal (a folder the char cannot access
-//       is refused server-side, never returned).
-//
-// Field shapes seen live: folderName / description / memo / note are wstring
-// wrappers; created / expiry are long FILETIMEs; x / y / z are floats; every id
-// is a bare number; adminGroupID/manage/use/view and itemID/subfolderID/expiry are
-// null when absent.
-//
-// R7d: folderID / bookmarkID / itemID / typeID / locationID / creatorID / group
-// ids stay numeric fields for a future UI to resolve; the decoder renders nothing.
+// GetMyActiveBookmarks returns a list of folder KeyVals followed by two
+// CRowsets. A bookmark added by the pilot's cache can also be a KeyVal.
+// Keep timestamps as 100 ns ticks and preserve missing coordinates.
 
 import {
+  readCRowset,
   readKeyVal,
   readPlainJsonField,
   readRowField,
@@ -222,14 +209,14 @@ export function decodeActiveBookmarks(result: JsonValue): ActiveBookmarks {
   const parts = Array.isArray(result) ? result : listItems(result);
   const folders = decodeFolders(parts[0]);
   const bookmarks: Bookmark[] = [];
-  for (const item of listItems(parts[1])) {
+  for (const item of readCRowset(parts[1]) ?? listItems(parts[1])) {
     const row = decodeBookmarkRow(item);
     if (row) {
       bookmarks.push(row);
     }
   }
   const subfolders: Subfolder[] = [];
-  for (const item of listItems(parts[2])) {
+  for (const item of readCRowset(parts[2]) ?? listItems(parts[2])) {
     const row = decodeSubfolderRow(item);
     if (row) {
       subfolders.push(row);
