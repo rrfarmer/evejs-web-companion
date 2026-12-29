@@ -76,6 +76,7 @@
   import { findInPersonalAssets } from "./assetsSearch.ts";
   import { typeCompareTarget } from "./typeCompare.ts";
   import { insuranceTarget } from "./insuranceTarget.ts";
+  import { IMPLANT_CATEGORY, PLUG_IN_LABEL } from "../bridge/implants.ts";
   import { industryBlueprintTarget } from "./industryBlueprintTarget.ts";
   import { askContractItems } from "./contractCopy.ts";
   import { canRepackageAssetType } from "../bridge/assetRepackage.ts";
@@ -139,7 +140,7 @@
   const MENU = { market: "UI/Inventory/ItemActions/ViewTypesMarketDetails", buy: "UI/Inventory/ItemActions/BuyThisType", buyAll: "UI/Market/MarketQuote/BuyAll", compare: "UI/Compare/CompareButton",
     jettison: "UI/Inventory/ItemActions/Jettison", launch: "UI/Drones/LaunchDrone", info: "UI/Commands/ShowInfo", contracts: "UI/Inventory/ItemActions/FindInContracts",
     assets: "UI/Inventory/ItemActions/FindPersonalAssets", quickbar: "UI/Inventory/ItemActions/AddTypeToMarketQuickbar", compress: "UI/Commands/Compress",
-    compressNone: "UI/Compression/FailureToCompressAny", moveToDroneBay: "UI/Drones/MoveToDroneBay", loadCharges: "UI/Inventory/ItemActions/LoadCharges" } as const;
+    plugIn: PLUG_IN_LABEL, compressNone: "UI/Compression/FailureToCompressAny", moveToDroneBay: "UI/Drones/MoveToDroneBay", loadCharges: "UI/Inventory/ItemActions/LoadCharges" } as const;
   // godma hasShipMaintenanceBay (attribute 907) of the ship types on the grid, read once each
   const maintenanceBayTypes = new Map<number, boolean>();
   $effect(() => {
@@ -1058,6 +1059,14 @@
     const first = items[0]!;
     const count = (label: string, n: number) => (multi ? `${label} (${n})` : label);
     const units = items.reduce((n, i) => n + i.quantity, 0);
+    if ((fromBay === "itemHangar" || fromBay === "cargo") && items.every(item => item.categoryID === IMPLANT_CATEGORY)) {
+      const available = await flow.implantCandidates(items).catch(() => []);
+      if (current !== fromBay || selected.length !== ids.length || !ids.every(itemID => selected.includes(itemID))) return;
+      if (available.length === items.length) entries.push({
+        label: count(word(MENU.plugIn, "Plug in"), available.length), path: MENU.plugIn,
+        run: () => void act(() => flow.plugInImplants(available)),
+      }, 1);
+    }
     if (!multi && canUsePvpFilament(first, fromBay)) entries.push({
       path: PVP_FILAMENT_ACTIVATE_LABEL, label: filamentActionLabel(first.typeID),
       run: () => openFilament(first.itemID, fromBay),

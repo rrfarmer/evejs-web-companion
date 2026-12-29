@@ -66,8 +66,8 @@ test("the clone is the implants the skill handler answers, each in the slot the 
   const sheet = createCharacterSheetReads(ask, statics.typeAttributes);
   const reads = await sheet.read({ characterID: 140000005 });
   // In the form a clone is read in: a KeyVal of the implants, each a KeyVal of its type and its slot.
-  assert.deepEqual(reads.cloneInfo, keyVal([["implants", dict([[1, keyVal([["typeID", 9941], ["slot", 1]])], [2, keyVal([["typeID", 9899], ["slot", 6]])], [3, keyVal([["typeID", 9941], ["slot", 1]])]])]]));
-  assert.deepEqual(implantsOf(reads), [{ typeID: 9941, slot: 1 }, { typeID: 9941, slot: 1 }, { typeID: 9899, slot: 6 }]);
+  assert.deepEqual(reads.cloneInfo, keyVal([["implants", dict([[1, keyVal([["typeID", 9941], ["slot", 1], ["itemID", 990000001]])], [2, keyVal([["typeID", 9899], ["slot", 6]])], [3, keyVal([["typeID", 9941], ["slot", 1]])]])]]));
+  assert.deepEqual(implantsOf(reads), [{ itemID: 990000001, typeID: 9941, slot: 1 }, { typeID: 9941, slot: 1 }, { typeID: 9899, slot: 6 }]);
   // Each type asked for once, by the attribute the client sorts its implants by.
   assert.deepEqual([statics.asked, ATTRIBUTE_IMPLANTNESS], [[[[9941, 9899], [331]]], 331]);
   // Read again: nothing more is asked of the static data. With an implant of another type: that type alone.

@@ -1878,6 +1878,7 @@ export interface CharacterIdentity {
  * a name by the page (R7d); `slot` is the 1..10 implant slot, a plain ordinal.
  */
 export interface CharacterImplant {
+  readonly itemID?: number;
   readonly typeID: number;
   readonly slot: number;
 }

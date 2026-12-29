@@ -19,7 +19,12 @@
   // The skill history is the client's History panel's skills tab (bridge/skillHistoryPanel.ts): the date, the
   // skill, what happened and the level, the newest first, in the client's own words where the player's install
   // has them.
-  import { getContext, onMount } from "svelte";
+  import { getContext, onDestroy, onMount } from "svelte";
+  import type { CharacterImplant } from "../store/types.ts";
+  import { UNPLUG_LABEL } from "../bridge/implants.ts";
+  import { ContextMenu, type ContextEntry } from "../play/contextMenu.ts";
+  import { showInfo } from "./showInfo.ts";
+  import TypeIcon from "./TypeIcon.svelte";
   import { portraitDefaultPath, portraitUrl } from "./ownerImages.ts";
   import { clientTexture } from "./skillGroupIcons.ts";
   import { BridgeCallError } from "../bridge/callMethod.ts";
@@ -145,8 +150,28 @@
    * The page's identity, security status and home station fill it; Born, Net Worth and Skill Points are not read.
    */
   const retail = getContext("retailChrome") === true;
-  const imageServer = flow.imageServer;
-  const CS_WORDS = ["UI/CharacterSheet/CharacterSheetWindow/CharacterSheetCaption", "UI/CharacterSheet/CharacterSheetWindow/SecurityStatusTitle",
+  const imageServer = $derived(flow.imageServer);
+  const implantMenu = new ContextMenu();
+  onDestroy(() => implantMenu.close());
+  const showImplant = (implant: CharacterImplant) =>
+    showInfo({ kind: "type", typeID: implant.typeID, itemID: implant.itemID });
+  const implantSlot = (slot: number) => slot > 0 ? plainText(formatTemplate(
+    word("UI/Control/Entries/ImplantLabel", "Slot {[numeric]slotNum}"),
+    { implantName: "", slotNum: slot }, { nameOf: () => "" },
+  )).trim() : "";
+  function openImplantMenu(event: MouseEvent | KeyboardEvent, implant: CharacterImplant): void {
+    event.preventDefault();
+    event.stopPropagation();
+    const anchor = event.currentTarget as HTMLElement;
+    const rect = anchor.getBoundingClientRect();
+    const pointer = event instanceof MouseEvent && (event.clientX || event.clientY);
+    const entries: ContextEntry[] = [{ label: word("UI/Commands/ShowInfo", "Show Info"), info: true, run: () => showImplant(implant) }];
+    if (implant.itemID) entries.push({
+      label: word(UNPLUG_LABEL, "Unplug"), run: () => void run(() => flow.unplugImplant(implant)),
+    });
+    implantMenu.open(pointer ? event.clientX : rect.left, pointer ? event.clientY : rect.bottom, entries);
+  }
+  const CS_WORDS = [UNPLUG_LABEL, "UI/Control/Entries/ImplantLabel", "UI/Commands/ShowInfo", "UI/CharacterSheet/CharacterSheetWindow/CharacterSheetCaption", "UI/CharacterSheet/CharacterSheetWindow/SecurityStatusTitle",
     "UI/CharacterSheet/CharacterSheetWindow/HomeStationTitle", "UI/CharacterSheet/CharacterSheetWindow/SkillTabs/Skills"];
   $effect(() => { if (retail) { flow.requestWords(CS_WORDS); flow.loadImageServer(); } });
   // svelte-ignore state_referenced_locally
@@ -365,8 +390,16 @@
     <p class="empty">Your active clone has no implants.</p>
   {:else}
     <ul class="implants">
-      {#each $sheet.clone.implants as implant (implant.typeID)}
-        <li>{resolvedName($names.resolved, "type", implant.typeID, "Unknown implant")}</li>
+      {#each $sheet.clone.implants as implant (implant.slot + ":" + (implant.itemID ?? implant.typeID))}
+        {@const name = resolvedName($names.resolved, "type", implant.typeID, "Unknown implant")}
+        <li data-implant-slot={implant.slot}>
+          <button type="button" class="implant-row" disabled={busy} onclick={() => showImplant(implant)}
+            oncontextmenu={event => openImplantMenu(event, implant)}
+            onkeydown={event => { if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) openImplantMenu(event, implant); }}>
+            <TypeIcon typeID={implant.typeID} {name} size="sm" />
+            <span>{name}<small>{implantSlot(implant.slot)}</small></span>
+          </button>
+        </li>
       {/each}
     </ul>
   {/if}
@@ -509,6 +542,8 @@
     white-space: pre-wrap;
     max-width: 48rem;
   }
+  .implant-row { display: flex; gap: 8px; align-items: center; width: 100%; text-align: left; }
+  .implant-row small { display: block; opacity: .75; }
   ul.implants {
     list-style: none;
     margin: 0 0 0.75rem 0;

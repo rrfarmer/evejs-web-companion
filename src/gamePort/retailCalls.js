@@ -3578,6 +3578,8 @@ const RETAIL_CALLS = Object.freeze({
   "dogmaIM.LaunchProbes": same(`${SCAN_SVC}:494`, "LaunchProbes(moduleID, numProbes)"),
   "expertSystemMgr.GetMyExpertSystems": same(`${EXPERT_SYSTEM_SVC}:42`, "GetMyExpertSystems(), no arguments (a Tranquility recording has it so)"),
   "expertSystemMgr.RemoveMyExpertSystem": same(`${EXPERT_SYSTEM_SVC}:66`, "RemoveMyExpertSystem(expertSystemTypeID)"),
+  "dogmaIM.InjectImplant": same("eve/client/script/ui/services/menuSvcExtras/invItemFunctions.py:110", "The ship's dogma location takes one implant item ID per confirmed installation."),
+  "dogmaIM.DestroyImplant": same("eve/client/script/ui/control/entries/implant.py:93", "The ship's dogma location takes the installed item's ID after confirmation."),
   "dogmaIM.InjectSkillIntoBrain": reshaped(
     `${SKILL_SVC}:784`,
     (args, kwargs) => ({ args: [list(args[0]), ...args.slice(1)], kwargs }),

@@ -11,7 +11,20 @@ const path = require("node:path");
 const { CONTRACT_SEARCH_KEYWORDS, GAME_PORT_ONLY_CALLS, MONIKER_SERVICES, PROXY_SERVICES, REPEATS, RETAIL_CALLS, createCallLedger, list, madeAfresh, madeOnMoniker, retailForm, retailNeeds } = require("../src/gamePort/retailCalls");
 const { keywordOrder } = require("../src/gamePort/py27");
 const { pilotCallSet } = require("../src/gamePort/callPolicy");
-const { isBridgeWritePair } = require("../src/bridgeCallPolicy");
+const { isBridgeWritePair, isPageWritePair } = require("../src/bridgeCallPolicy");
+
+test("implant changes use a confirmed write to the selected pilot's dogma moniker", () => {
+  for (const method of ["InjectImplant", "DestroyImplant"]) {
+    assert.ok(pilotCallSet().has("dogmaIM." + method));
+    assert.ok(isBridgeWritePair("dogmaIM", method));
+    assert.ok(isPageWritePair("dogmaIM", method));
+    const sent = retailForm("dogmaIM", method, [990000001], null);
+    assert.equal(sent.moniker, true);
+    assert.equal(sent.status, "same");
+    assert.deepEqual(sent.args, [990000001]);
+    assert.equal(sent.kwargs, null);
+  }
+});
 
 const form = (pair, args, kwargs = null) => {
   const [service, method] = pair.split(".");

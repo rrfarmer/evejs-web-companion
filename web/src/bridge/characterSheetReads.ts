@@ -86,19 +86,24 @@ export function createCharacterSheetReads(ask: Ask, typeAttributes: TypeAttribut
   async function cloneOfImplants(answered: JsonValue): Promise<JsonValue> {
     const entries = answered !== null && typeof answered === "object" && (answered as { type?: unknown }).type === "dict" ? (answered as { entries?: unknown }).entries : null;
     if (!Array.isArray(entries)) throw notRead();
-    const implants: (readonly [JsonValue, number])[] = [];
+    const implants: (readonly [JsonValue, number, JsonValue | undefined])[] = [];
     for (const entry of entries as readonly (readonly JsonValue[])[]) {
       // (A type's ID is a number; what has none, or has something else there, is no implant.)
       const typeID = readRowField(entry[1], "typeID");
       if (typeof typeID !== "number" || !(typeID > 0)) throw notRead();
-      implants.push([entry[0] as JsonValue, typeID]);
+      implants.push([entry[0] as JsonValue, typeID, readRowField(entry[1], "itemID")]);
     }
     const unknown = [...new Set(implants.map(([, typeID]) => typeID))].filter((typeID) => !slots.has(typeID));
     if (unknown.length > 0) {
       const answeredFor = await typeAttributes(unknown, [ATTRIBUTE_IMPLANTNESS]);
       for (const typeID of unknown) slots.set(typeID, answeredFor[typeID]?.[ATTRIBUTE_IMPLANTNESS] ?? 0);
     }
-    return keyVal([["implants", { type: "dict", entries: implants.map(([key, typeID]) => [key, keyVal([["typeID", typeID], ["slot", slots.get(typeID) ?? 0]])]) } as unknown as JsonValue]]);
+    const entriesBySlot = implants.map(([key, typeID, itemID]) => {
+      const fields: [string, JsonValue][] = [["typeID", typeID], ["slot", slots.get(typeID) ?? 0]];
+      if (itemID != null) fields.push(["itemID", itemID]);
+      return [key, keyVal(fields)];
+    });
+    return keyVal([["implants", { type: "dict", entries: entriesBySlot }]]);
   }
 
   /** The home station as the client's sheet asks for it; where that is not carried, by the row its map reads. */

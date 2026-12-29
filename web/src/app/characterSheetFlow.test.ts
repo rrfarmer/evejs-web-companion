@@ -82,6 +82,7 @@ interface SheetBody {
   readonly securityStatus?: JsonValue;
   /** Why a call fails, by its method. */
   readonly errors?: Record<string, readonly [number, string]>;
+  readonly refuseImplantID?: number;
 }
 interface Asked {
   readonly path: string;
@@ -132,6 +133,8 @@ function sheetFetch(
       if (sent.pilot === true && !chosen) return json(409, { ok: false, error: "NO_LIVE_SESSION", message: "No pilot is selected." });
       // (A BFF given the row and not the service's answer is one that does not carry the service's call.)
       if (sent.method === "get_home_station" && body.homeStationRow !== undefined) return json(403, { ok: false, error: "CALL_NOT_ALLOWED", message: "home_station.get_home_station is not on the web-call allowlist." });
+      if (sent.method === "InjectImplant" && body.refuseImplantID && sent.args?.[0] === body.refuseImplantID)
+        return json(409, { ok: false, error: "OCCUPIED_SLOT", message: "Second implant refused." });
       const failure = body.errors?.[String(sent.method)];
       if (failure) return json(failure[0], { ok: false, error: failure[1], message: `${String(sent.method)} failed.` });
       return json(200, { ok: true, service: sent.service, method: sent.method, result: answers[String(sent.method)] ?? null, notifications: [] });
@@ -165,6 +168,102 @@ async function settle(): Promise<void> {
   await new Promise((resolve) => setTimeout(resolve, 0));
   await new Promise((resolve) => setTimeout(resolve, 0));
 }
+
+function approveImplantDialog(flow: ReturnType<typeof createAppFlow>): void {
+  const dialog = flow.dialogsSaid.get()[0];
+  assert.ok(dialog);
+  flow.answerDialog(dialog.n, true);
+}
+
+const firstSpare = { itemID: 990000011, typeID: 9941, categoryID: 20 };
+const secondSpare = { itemID: 990000012, typeID: 9899, categoryID: 20 };
+const installed = { itemID: 990000001, typeID: 9941, slot: 1 };
+
+function implantWrites(asked: Asked[]) {
+  return asked.filter(({ body }) => body.service === "dogmaIM" && body.confirm === true)
+    .map(({ body }) => [body.method, body.args, body.pilot]);
+}
+
+test("plugging in skips occupied slots, duplicates in a selection, and non-implants", async () => {
+  const { flow, asked } = await withPilot({ implants: dict([[1, keyval([["typeID", 9941], ["itemID", 990000001]])]]) });
+  const picks = [firstSpare, secondSpare, { ...secondSpare, itemID: 990000013 }, { ...firstSpare, categoryID: 7 }];
+  assert.deepEqual(await flow.implantCandidates(picks), [secondSpare]);
+  const cancelled = flow.plugInImplants([secondSpare]);
+  const dialog = flow.dialogsSaid.get()[0];
+  assert.equal(dialog?.dialog, "ConfirmPlugInImplant");
+  assert.equal(dialog.answers, "okcancel");
+  flow.answerDialog(dialog.n, false);
+  await cancelled;
+  const changed = flow.plugInImplants([firstSpare, secondSpare]);
+  approveImplantDialog(flow);
+  await assert.rejects(changed, /slots changed/);
+  assert.deepEqual(implantWrites(asked), []);
+});
+
+test("confirming two implants sends the two item IDs individually and refreshes the sheet", async () => {
+  const { flow, asked } = await withPilot({ implants: IMPLANTS_NONE });
+  const operation = flow.plugInImplants([firstSpare, secondSpare]);
+  approveImplantDialog(flow);
+  await operation;
+  assert.deepEqual(implantWrites(asked), [
+    ["InjectImplant", [firstSpare.itemID], true], ["InjectImplant", [secondSpare.itemID], true],
+  ]);
+  assert.ok(asked.some(({ body }) => body.method === "GetPublicInfo"));
+});
+
+test("a second installation refusal refreshes the first change without replaying it", async () => {
+  const { flow, asked } = await withPilot({ implants: IMPLANTS_NONE, refuseImplantID: secondSpare.itemID });
+  const operation = flow.plugInImplants([firstSpare, secondSpare]);
+  approveImplantDialog(flow);
+  await assert.rejects(operation, /second implant/i);
+  assert.deepEqual(implantWrites(asked), [
+    ["InjectImplant", [firstSpare.itemID], true], ["InjectImplant", [secondSpare.itemID], true],
+  ]);
+  const lastAttempt = asked.map(({ body }) => body.method).lastIndexOf("InjectImplant");
+  assert.ok(asked.slice(lastAttempt + 1).some(({ body }) => body.method === "GetImplants"));
+});
+
+test("a pilot change while the dialog is open cancels both implant actions", async () => {
+  for (const install of [true, false]) {
+    const { store, flow, asked } = await withPilot({ implants: install ? IMPLANTS_NONE : IMPLANTS });
+    const operation = install ? flow.plugInImplants([firstSpare]) : flow.unplugImplant(installed);
+    store.apply({ type: "session/logged-out" });
+    approveImplantDialog(flow);
+    await operation;
+    assert.deepEqual(implantWrites(asked), []);
+  }
+});
+
+test("unplugging requires the same installed item, slot and type after confirmation", async () => {
+  const { flow, asked } = await withPilot({ implants: IMPLANTS });
+  await flow.unplugImplant({ typeID: 9941, slot: 1 });
+  assert.deepEqual(flow.dialogsSaid.get(), []);
+  const no = flow.unplugImplant(installed);
+  const dialog = flow.dialogsSaid.get()[0];
+  assert.equal(dialog?.dialog, "ConfirmUnPlugInImplant");
+  assert.match(JSON.stringify(dialog.values), /showinfo:9941\/\/990000001/);
+  assert.equal(dialog.answers, "okcancel");
+  flow.answerDialog(dialog.n, false);
+  await no;
+  for (const other of [{ ...installed, itemID: 990000011 }, { ...installed, slot: 2 }, { ...installed, typeID: 9899 }]) {
+    const operation = flow.unplugImplant(other);
+    approveImplantDialog(flow);
+    await assert.rejects(operation, /no longer in the active clone/);
+  }
+  assert.deepEqual(implantWrites(asked), []);
+  const yes = flow.unplugImplant(installed);
+  approveImplantDialog(flow);
+  await yes;
+  assert.deepEqual(implantWrites(asked), [["DestroyImplant", [installed.itemID], true]]);
+});
+
+test("malformed implant lists cannot make an occupied slot look empty", async () => {
+  for (const implants of [null, dict([[2, keyval([])]]), dict([[1, keyval([["typeID", 9941]])], [1, keyval([["typeID", 9899]])]])]) {
+    const { flow, asked } = await withPilot({ implants });
+    await assert.rejects(flow.implantCandidates([firstSpare]), /Could not read/);
+    assert.deepEqual(implantWrites(asked), []);
+  }
+});
 
 test("the Memberships link requests Roles Summary for a verified corporation member", async () => {
   const { flow } = await withPilot({ corporationMemberIDs: [PILOT] });
@@ -224,12 +323,12 @@ test("the clone on show is the implants the skill handler answers, each in the s
   await flow.loadCharacterSheet();
   // The two types' slots, asked for once, by the attribute the client sorts its implants by.
   assert.deepEqual(asked.filter((request) => request.path === "/api/types/dogma").map((request) => request.body), [{ typeIDs: [9941, 9899], attributeIDs: [331] }]);
-  assert.deepEqual(store.characterSheet.get().clone?.implants, [{ typeID: 9941, slot: 1 }, { typeID: 9899, slot: 6 }]);
+  assert.deepEqual(store.characterSheet.get().clone?.implants, [{ itemID: 990000001, typeID: 9941, slot: 1 }, { itemID: 990000002, typeID: 9899, slot: 6 }]);
   // Read again: the calls again, and nothing of the static data, which does not change.
   asked.length = 0;
   await flow.loadCharacterSheet();
   assert.deepEqual([sheetCalls(asked).length, asked.filter((request) => request.path === "/api/types/dogma").length], [5, 0]);
-  assert.deepEqual(store.characterSheet.get().clone?.implants, [{ typeID: 9941, slot: 1 }, { typeID: 9899, slot: 6 }]);
+  assert.deepEqual(store.characterSheet.get().clone?.implants, [{ itemID: 990000001, typeID: 9941, slot: 1 }, { itemID: 990000002, typeID: 9899, slot: 6 }]);
 });
 
 test("R7d: loadCharacterSheet asks /api/names for corp, alliance, station and every implant type", async () => {

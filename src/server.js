@@ -1322,6 +1322,12 @@ app.post("/api/bridge/call", requireAuth, async (req, res, next) => {
     res.status(400).json({ ok: false, error: "INVALID_REPACKAGE_ITEMS", message: "Select items in a single personal hangar." });
     return;
   }
+  if (body.service === "dogmaIM" && (body.method === "InjectImplant" || body.method === "DestroyImplant")) {
+    const ids = body.args;
+    if (!Array.isArray(ids) || ids.length !== 1 || !Number.isSafeInteger(ids[0]) || ids[0] <= 0 || body.of != null || body.kwargs != null) {
+      return res.status(400).json({ ok: false, error: "INVALID_IMPLANT", message: "Select one implant item." });
+    }
+  }
   if (body.service === "insuranceSvc" && write) {
     const args = Array.isArray(body.args) ? body.args : [];
     const [shipID, premium, isCorp] = args;

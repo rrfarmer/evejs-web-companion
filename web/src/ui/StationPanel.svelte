@@ -135,6 +135,7 @@
   import { bracketIcon, loadBrackets } from "../play/brackets.ts";
   import type { ClientStore } from "../store/clientStore.ts";
   import type { AppFlow, PersonalAssetSelection } from "../app/flow.ts";
+  import { IMPLANT_CATEGORY, PLUG_IN_LABEL, type ImplantItem } from "../bridge/implants.ts";
   import type {
     CapacityInfo,
     InventoryItemRow,
@@ -570,6 +571,7 @@
     y: number;
     contextAnchor?: HTMLElement;
     anchorScrollTop?: number;
+    implants?: readonly ImplantItem[];
     ship?: boolean;
     repackageItems?: readonly PersonalAssetSelection[];
     marketDetails?: boolean;
@@ -833,7 +835,7 @@
 
   onMount(() => {
     flow.requestWords([ABYSS_WINDOW_LABELS.activateKey, PVP_FILAMENT_ACTIVATE_LABEL, CONFIRM_MOVE_TO_NEWBIE_SHIP, ASSEMBLE_CONTAINER_LABEL, RESCULPT_CERTIFICATE_LABEL,
-      "UI/Inventory/AssetSafety/AssetSafetyDeliveries", REPAIR_QUOTE_LABEL, REPACKAGE_LABEL, "UI/Inventory/ItemActions/CreateContract", SPLIT_STACK_LABEL,
+      "UI/Inventory/AssetSafety/AssetSafetyDeliveries", REPAIR_QUOTE_LABEL, REPACKAGE_LABEL, "UI/Inventory/ItemActions/CreateContract", SPLIT_STACK_LABEL, PLUG_IN_LABEL,
       MARKET_DETAILS_LABEL, SELL_ITEM_LABEL, SELL_ITEMS_LABEL, MOVE_TO_PLEX_VAULT, ...MARKET_MENU_WORDS]);
     void run(async () => {
       await flow.loadInventory();
@@ -1790,6 +1792,13 @@
     };
     void tick().then(() => alignPopover(false));
     const owned = saleOrRepackageSelection(row, place, ship);
+    const implantRead = !ship && (place.kind === "hangar" || place.kind === "cargo") && row.categoryID === IMPLANT_CATEGORY
+      ? flow.implantCandidates(owned.length ? owned : [row]).then(available => {
+          if (menu === opened && opened.building && available.length === (owned.length || 1) && available.some(item => item.itemID === row.itemID)) {
+            opened.implants = available;
+          }
+        }).catch(() => {})
+      : Promise.resolve();
     // MergeMenus keeps an entry only every item gives: Create Contract where each item's type is_contractable
     let contractRead: Promise<unknown> = Promise.resolve();
     if (onCreateContract && owned.some(item => item.itemID === row.itemID)) {
@@ -1820,7 +1829,7 @@
       await tick();
       alignPopover(false);
     }).catch(() => {});
-    void Promise.race([Promise.allSettled([contractRead, repackageRead, marketRead]), new Promise((done) => setTimeout(done, 2000))]).then(async () => {
+    void Promise.race([Promise.allSettled([contractRead, repackageRead, marketRead, implantRead]), new Promise((done) => setTimeout(done, 2000))]).then(async () => {
       if (menu !== opened) return;
       opened.building = false;
       await tick();
@@ -1837,6 +1846,11 @@
       event.preventDefault();
       activateShipRow(row);
     }
+  }
+
+  function plugFromMenu(): void {
+    const implants = menu?.implants;
+    if (implants?.length) contextAction(() => void run(() => flow.plugInImplants(implants)));
   }
 
   function contextAction(action: (row: InventoryItemRow) => void): void {
@@ -2941,6 +2955,13 @@
           {@const place = menu.place}
           <button type="button" class="stn-menu-item"
             data-menu-group="20" data-menu-order="20" data-menu-icon="info" onclick={() => contextAction(row => showInfo({ kind: "type", typeID: row.typeID, itemID: row.itemID }))}>Show Info</button>
+        {#if menu.implants?.length}
+          {@const implants = menu.implants}
+          <button type="button" class="stn-menu-item" disabled={busy} data-menu-group="10" data-menu-order="12"
+            onclick={plugFromMenu}>
+            {plainText($words.templates[PLUG_IN_LABEL] ?? "") || "Plug in"}{implants.length > 1 ? ` (${implants.length})` : ""}
+          </button>
+        {/if}
           {#if place.kind === "corp" && !menu.row.singleton && menu.row.quantity > 1 &&
             menu.row.ownerID === $station.online?.corporationID &&
             (!isPicked(menu.row, place) || selection.length === 1) &&

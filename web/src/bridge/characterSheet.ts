@@ -244,7 +244,8 @@ function decodeImplants(
     if (typeID <= 0) {
       continue;
     }
-    rows.push({ typeID, slot: toInt(readKeyVal(entryValue, "slot")) });
+    const itemID = toInt(readKeyVal(entryValue, "itemID"));
+    rows.push({ ...(Number.isSafeInteger(itemID) && itemID > 0 ? { itemID } : {}), typeID, slot: toInt(readKeyVal(entryValue, "slot")) });
   }
   return rows.sort((left, right) => left.slot - right.slot || left.typeID - right.typeID);
 }

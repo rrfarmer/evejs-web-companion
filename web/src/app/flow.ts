@@ -456,6 +456,7 @@ import { createCharacterSheetReads } from "../bridge/characterSheetReads.ts";
 import { CHARACTER_ATTRIBUTES, REMAP_MIN, REMAP_MAX, characterAttributeSnapshot,
   type CharacterAttributeSnapshot, type CharacterAttributeOverviewRow } from "../bridge/characterAttributes.ts";
 import { decodeImplants } from "../bridge/boundSkills.ts";
+import { IMPLANT_CATEGORY, IMPLANT_SLOT, implantsForEmptySlots, wornImplants, type ImplantItem } from "../bridge/implants.ts";
 import { readJournal } from "../bridge/journalReads.ts";
 import {
   applyFreePoints, applyFreePointsToSkills, freePointsAppliedToSkills, pauseTraining, purchaseSkills, saveQueue, type QueuePlace, type SkillLevel,
@@ -1044,6 +1045,7 @@ import type {
   CapacityInfo,
   IndustryActivity,
   InventoryItemRow,
+  CharacterImplant,
   InventoryPlace,
   MiningHold,
   ShipBay,
@@ -4412,6 +4414,9 @@ export interface AppFlow {
    * with every entity id resolved to a name (R7d). Called on the panel's mount.
    */
   loadCharacterSheet(): Promise<void>;
+  implantCandidates(items: readonly ImplantItem[]): Promise<readonly ImplantItem[]>;
+  plugInImplants(items: readonly ImplantItem[]): Promise<void>;
+  unplugImplant(implant: CharacterImplant): Promise<void>;
   loadCharacterAttributes(): Promise<CharacterAttributeSnapshot>;
   loadCharacterAttributeOverview(): Promise<readonly CharacterAttributeOverviewRow[]>;
   remapCharacterAttributes(attributes: Readonly<Record<number, number>>): Promise<void>;
@@ -31391,6 +31396,70 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
 
   // Read identity, description, home station and implants independently. A failed
   // read leaves the other sections available, and names resolve through /api/names.
+  function implantSession() {
+    const pilot = onlineCharacterID(), generation = sessionCloseGeneration, hull = hullGeneration;
+    const ship = store.flight.get().status?.shipID, dock = dockedNow();
+    return () => !!pilot && onlineCharacterID() === pilot && generation === sessionCloseGeneration &&
+      !sessionClosing && hull === hullGeneration && dockedNow() === dock && store.flight.get().status?.shipID === ship;
+  }
+
+  async function implantCandidates(items: readonly ImplantItem[]): Promise<readonly ImplantItem[]> {
+    const types = [...new Set(items.filter(row => row.categoryID === IMPLANT_CATEGORY).map(row => row.typeID))];
+    if (!types.length) return [];
+    const current = implantSession();
+    const [active, attributes] = await Promise.all([
+      bridgeAsk("skillHandler", "GetImplants", []),
+      api.fetchTypeDogma(types, [IMPLANT_SLOT], callOptions),
+    ]);
+    return current() ? implantsForEmptySlots(items, wornImplants(active), attributes) : [];
+  }
+
+  async function changeImplants(method: "InjectImplant" | "DestroyImplant", ids: readonly number[], current: () => boolean): Promise<void> {
+    let changed = false;
+    try {
+      for (const id of ids) {
+        if (!current()) return;
+        await bridgeDo("dogmaIM", method, [id]);
+        changed = true;
+      }
+    } catch (error) {
+      if (isSessionLost(error) || !sayRefusalDialog(error, errorWords(error))) throw error;
+    } finally {
+      // A multi-selection is a sequence of individual calls. Refresh the
+      // successfully applied items even if a later call was refused.
+      if (changed && current()) {
+        await Promise.all([loadInventory(), loadCharacterSheet()]);
+      }
+    }
+  }
+
+  async function plugInImplants(items: readonly ImplantItem[]): Promise<void> {
+    const current = implantSession();
+    if (!items.length || !current()) return;
+    if (!await askDialog("ConfirmPlugInImplant", null, "Plug in the selected implants? Unplugging or losing the clone destroys them.", "okcancel")) return;
+    if (!current()) return;
+    const available = await implantCandidates(items);
+    if (!current()) return;
+    if (available.length !== items.length) throw new Error("The available implant slots changed. Check the active clone.");
+    await changeImplants("InjectImplant", available.map(row => row.itemID), current);
+  }
+
+  async function unplugImplant(implant: CharacterImplant): Promise<void> {
+    const { itemID, slot, typeID } = implant;
+    const current = implantSession();
+    if (!itemID || ![slot, typeID, itemID].every(id => Number.isSafeInteger(id) && id > 0) || !current()) return;
+    const name = nameCache.get(nameKey("type", typeID)) ?? `implant in slot ${slot}`;
+    const link = `<a href="showinfo:${typeID}//${itemID}">${labelEscaped(name)}</a>`;
+    const values: JsonValue = { type: "dict", entries: [["implantLink", link]] };
+    if (!await askDialog("ConfirmUnPlugInImplant", values, `Unplug and destroy ${name}?`, "okcancel") || !current()) return;
+    const worn = wornImplants(await bridgeAsk("skillHandler", "GetImplants", []));
+    if (!current()) return;
+    if (!worn.some(row => row.slot === slot && row.typeID === typeID && row.itemID === itemID)) {
+      throw new Error("This implant is no longer in the active clone.");
+    }
+    await changeImplants("DestroyImplant", [itemID], current);
+  }
+
   async function loadCharacterSheet(): Promise<void> {
     const reads = await characterSheetReads.read({ characterID: store.station.get().online?.characterID ?? null });
     const identity = reads.errors.publicInfo
@@ -45522,6 +45591,9 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     closeStandingDetail,
 
     loadCharacterSheet,
+    implantCandidates,
+    plugInImplants,
+    unplugImplant,
     loadCharacterAttributes,
     loadCharacterAttributeOverview,
     remapCharacterAttributes,
