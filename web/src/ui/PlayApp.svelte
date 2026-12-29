@@ -157,6 +157,8 @@
   import PointerOverlay from "./PointerOverlay.svelte";
   import SharedPointerGuide from "./SharedPointerGuide.svelte";
   import ChatInvitations from "./ChatInvitations.svelte";
+  import DuelInvitations from "./DuelInvitations.svelte";
+  import AbyssJumpHost from "./AbyssJumpHost.svelte";
   import DirectTradeWindows from "./DirectTradeWindows.svelte";
   import { stationOffersRepair } from "../bridge/repairShop.ts";
   import { structureHasCapability } from "../nav/dockableLocation.ts";
@@ -7595,6 +7597,10 @@
   <ErrorBoundary name="Client dialogs"><ClientDialogs bind:this={clientDialogs} {session} inFront={true} showRepairShop={false} windowHost={windowsEl ? infoHost : null} onOpenIndustry={() => open("industry")} /></ErrorBoundary>
   {#key session.id}
     <ErrorBoundary name="Chat invitations"><ChatInvitations {session} inFront={true} /></ErrorBoundary>
+    <ErrorBoundary name="Abyssal trace"><AbyssJumpHost {session} inFront={true} /></ErrorBoundary>
+    <ErrorBoundary name="Duel invitations">
+      <div class="duel-invitation-stack fly-invitations"><DuelInvitations {session} inFront={true} /></div>
+    </ErrorBoundary>
     <ErrorBoundary name="Direct trades">
       <div class="trade-window-layer fly-trades"><DirectTradeWindows {session} inFront={true} onOpenIndustry={() => open("industry")} /></div>
     </ErrorBoundary>

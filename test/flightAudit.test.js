@@ -5,9 +5,21 @@ const test = require("node:test");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const { rpcIndex, browserEvidence } = require("../scripts/audit-flight");
+const { rpcIndex, browserEvidence, sessionWindows } = require("../scripts/audit-flight");
 const { BASE_PILOT_CALLS, pilotCallSet } = require("../src/gamePort/callPolicy");
 const { GAME_PORT_ONLY_CALLS } = require("../src/gamePort/retailCalls");
+
+test("shared player prompts have a visible host on the flight page, beyond the menu routes", () => {
+  const real = sessionWindows();
+  assert.ok(real.shared.includes("DuelInvitations"));
+  assert.ok(real.shared.includes("AbyssJumpHost"));
+  assert.deepEqual(real.missingInFlight, []);
+  assert.deepEqual(sessionWindows(
+    "<FleetInvitation {session} inFront={active} /><DuelInvitations inFront={active}\n {session}/>",
+    "<script>const a='<DuelInvitations {session} inFront={true}/>'</script>" +
+    "<!-- <DuelInvitations {session} inFront={true}/> --><FleetInvitation {session} inFront={true}/>",
+  ).missingInFlight, ["DuelInvitations"]);
+});
 
 test("a pilot gets an independent, explicit policy, without implicit transport calls", () => {
   const calls = pilotCallSet();

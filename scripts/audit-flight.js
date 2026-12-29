@@ -55,6 +55,21 @@ function compareMenus(python) {
     webOnlyID: except(normalized, native), noRoute: except(webIDs, routes) };
 }
 
+// Shared session prompts and windows sit outside the Neocom. A handler
+// alone can receive a server event without giving the pilot a way to reply.
+function sessionWindows(app = source("ui/App.svelte"), flight = source("ui/PlayApp.svelte")) {
+  function mounts(svelte) {
+    const markup = svelte.replace(/<!--[\s\S]*?-->|<script\b[^>]*>[\s\S]*?<\/script>/g, "");
+    const names = new Set();
+    for (const [, component, attributes] of markup.matchAll(/<([A-Z]\w+)\s+([^>]+)/g)) {
+      if (/\{session\}/.test(attributes) && /\binFront\s*=/.test(attributes)) names.add(component);
+    }
+    return names;
+  }
+  const shared = mounts(app), fly = mounts(flight);
+  return { shared: [...shared].sort(), missingInFlight: except(shared, fly), flightOnly: except(fly, shared) };
+}
+
 function commandIndex(python) {
   const commands = read(path.join(python, "eve/client/script/ui/eveCommands.py"));
   const native = new Set(matches(commands, /^    def ((?:Cmd)?(?:Toggle|Open|Show)\w+)\(/gm));
@@ -176,6 +191,7 @@ function rpcIndex(types, folder) {
     methodDeclarations: types.reduce((n, t) => n + t.calls.length, 0), exportedNames: exported.size,
     basePolicy: BASE_PILOT_CALLS.length, gamePortOnly: GAME_PORT_ONLY_CALLS.length,
     policyUnion: allowed.size, inventoried: surfaces.size, compared: candidates.length,
+    withoutCallForm: except(allowed, new Set(Object.keys(RETAIL_CALLS))),
     exactNameMatches: candidates.filter(pair => exported.has(pair)).length,
     withoutAttributeMatch: unmatched, attributedViaOtherService, sourceOnly, needsReview,
     retailClassification: Object.fromEntries(Object.entries(byStatus).map(([status, list]) => [status, list.length])),
@@ -187,14 +203,17 @@ if (require.main === module) {
   const [python, reportFile, services] = process.argv.slice(2);
   const report = { menu: compareMenus(python), commands: commandIndex(python), rpc: rpcIndex(JSON.parse(read(0).replace(/^\uFEFF/, "")), services) };
   report.rpc.reviewSites = browserEvidence(report.rpc.needsReview);
+  report.sessionWindows = sessionWindows();
   fs.writeFileSync(reportFile, JSON.stringify(report, null, 2) + "\n");
   console.log("Neocom IDs (including feature variants)", report.menu);
+  console.log("Shared session windows", report.sessionWindows.shared.length, "missing mounts in flight", report.sessionWindows.missingInFlight);
   const { byCategory, shortcutCount, menuDefinitions, noLiteral } = report.commands;
   console.log("Open, Show and Toggle definitions", menuDefinitions, "without literal reference", noLiteral.length);
   console.log("Native direct mappings missing a shortcut declaration", report.commands.noShortcutDeclaration);
   console.log("Shortcut declarations", shortcutCount, "without a reference or rack handler",
     Object.values(byCategory).reduce((n, group) => n + group.unreferenced.length, 0));
   const rpc = report.rpc;
+  console.log("Permitted pilot calls without a recorded argument form", rpc.withoutCallForm.length);
   const refs = rpc.reviewSites;
   const literals = Object.values(refs).filter(r => r.literalPair.length).length;
   const words = Object.values(refs).filter(r => !r.literalPair.length && r.methodOnly.length).length;
@@ -205,4 +224,4 @@ if (require.main === module) {
   console.log("This is an index of candidates for review. It cannot verify functional parity.");
   console.log("Local report", reportFile);
 }
-module.exports = { commandIndex, compareMenus, rpcIndex, browserEvidence };
+module.exports = { commandIndex, compareMenus, rpcIndex, browserEvidence, sessionWindows };
