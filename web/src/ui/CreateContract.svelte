@@ -1,10 +1,5 @@
 <script lang="ts">
-  // The create contract window (createContractWnd.CreateContractWnd, 'createcontract', caption
-  // UI/Inventory/ItemActions/CreateContract, min 410 x 520): a four-step wizard - its caption 'pageTitle (n of 4)' by
-  // ContractsService/PageOfTotal, the step's contract icon at the top, the form, the limits line at the bottom of the first
-  // step, and the Cancel / Previous / Next buttons (84 wide). Ported so far: the first step (BuildPage0: the contract type
-  // and the availability) and its Next (FinishPage0's checks). The later steps (picking items, the options, the
-  // confirmation and CreateContract) are not ported: Next on them is disabled.
+  // CreateContractWnd presents the issuer and availability, item selection, terms and confirmation.
   import { onDestroy } from "svelte";
   import { savedContractValue, saveContractValue } from "./contractPreferences.ts";
   import { CHARACTER_DRAG_MIME, droppedCharacter } from "./characterDrag.ts";
@@ -13,6 +8,8 @@
   import type { AppFlow } from "../app/flow.ts";
   import { formatTemplate, LIST_DELIMITER, plainText, type TemplateArguments } from "../bridge/clientWords.ts";
   import { isNpcCorporation } from "../bridge/ownerInfo.ts";
+  import { canListContractDeliveries, CONTRACT_DELIVERIES, contractLimit, inContractDivision, managesContracts } from "../bridge/contractOffice.ts";
+  import { corpDivisionFlag } from "../bridge/inventoryWrites.ts";
   import { formatNumeric } from "../bridge/pyNumbers.ts";
   import type { ClientStore } from "../store/clientStore.ts";
   import { clientTexture } from "./skillGroupIcons.ts";
@@ -51,6 +48,9 @@
     itemExchange: "UI/Contracts/ContractsWindow/ItemExchange", availability: "UI/Contracts/ContractsWindow/Availability",
     public: "UI/Generic/Public", private: "UI/Generic/Private", name: "UI/Contracts/ContractsService/IndentedName", searchBy: "UI/Common/SearchBy",
     myCorp: "UI/Contracts/ContractsWindow/MyCorporation", myAlliance: "UI/Contracts/ContractsWindow/MyAlliance",
+    onBehalf: "UI/Contracts/ContractsService/OnBehalfOfCorp", none: "UI/Common/None",
+    selectDivision: "UI/Contracts/ContractsWindow/SelectDivision", deliveries: "UI/Contracts/ContractsWindow/Deliveries",
+    pickDivision: "UI/Contracts/ContractEntry/SelectStationDivision",
     unknown: "UI/Contracts/ContractsService/OutstandingContractsUnknown", display: "UI/Contracts/ContractsService/OutstandingContractsDisplay",
     cancel: "UI/Common/Cancel", previous: "UI/Common/Previous", next: "/Carbon/UI/Common/Next",
     privateAuction: "UI/Contracts/ContractsService/UserErrorCannotCreatePrivateAuction",
@@ -127,6 +127,26 @@
 
   const corpID = $derived($station.online?.corporationID ?? null);
   const allianceID = $derived($station.online?.allianceID ?? null);
+  let forCorp = $state(false);
+  let division = $state(0);
+  let divisionNames = $state.raw<readonly string[]>([]);
+  let walletName = $state("");
+  const manager = $derived(managesContracts(corpID, $station.online?.corpRole));
+  const deliveries = $derived(canListContractDeliveries($station.online?.corpRole));
+  const corporationName = $derived(corpID ? resolvedName($names.resolved, "corporation", corpID, String(corpID)) : "");
+  const account = $derived(walletName || word(WORD.none, "None"));
+  const issuerLabel = $derived(word(WORD.onBehalf, `On behalf of ${corporationName} (${account})`,
+    { corpName: corporationName, corpAccountName: account }));
+
+  $effect(() => {
+    if (!manager || !corpID) return;
+    const key = $station.online?.corpAccountKey;
+    let current = true;
+    walletName = "";
+    flow.requestNames([{ kind: "corporation", id: corpID }]);
+    if (key != null) void flow.corpAccountName().then(value => { if (current) walletName = value; }).catch(() => {});
+    return () => { current = false; };
+  });
   const title = $derived(word(WORD.pageOfTotal, `${word(TITLES[page][0], TITLES[page][1])} (${page + 1} of 4)`,
     { pageTitle: word(TITLES[page][0], TITLES[page][1]), pageNum: page + 1, numPages: 4 }));
   // GotoPage's SetMainIcon(GetContractIcon(...)) sets the window's icon, which the window header (carbonui
@@ -134,14 +154,8 @@
   $effect(() => { createContractIcon.set(`res:/ui/Texture/WindowIcons/${ICONS[page === 0 ? 0 : type]}.png`); });
   onDestroy(() => createContractIcon.set("res:/ui/Texture/WindowIcons/contracts.png"));
 
-  // GetNumContractsAndLimits: NUM_CONTRACTS_BY_SKILL[Contracting] + NUM_CONTRACTS_BY_ADVSKILL[Advanced Contracting]
-  // (Corporation Contracting's NUM_CONTRACTS_BY_SKILL_CORP for a corp contract - not offered: no corp roles on the
-  // page), MAX_NUM_CONTRACTS 500 for one assigned within the pilot's player corporation; the count from
-  // contracts.NumOutstandingContracts (nonCorpForMyChar, myCharTotal within the corporation).
-  const NUM_BY_SKILL = [1, 5, 9, 13, 17, 21];
-  const NUM_BY_ADVSKILL = [0, 4, 8, 12, 16, 20];
   const level = (typeID: number) => $pilotSkills.skills?.find((skill) => skill.typeID === typeID)?.level ?? 0;
-  let outstanding = $state.raw<{ nonCorpForMyChar: number; myCharTotal: number } | null>(null);
+  let outstanding = $state.raw<Awaited<ReturnType<AppFlow["numOutstandingContracts"]>> | null>(null);
   $effect(() => {
     if ($pilotSkills.skills === null && !$pilotSkills.error) void flow.loadSkills().catch(() => {});
     void flow.numOutstandingContracts().then((counts) => { outstanding = counts; }).catch(() => {});
@@ -176,10 +190,7 @@
     return false;
   }
   function limits(assigneeID: number | null): { n: number; max: number } | null {
-    if (!outstanding) return null;
-    const innerCorp = isInnerCorp(assigneeID);
-    const max = innerCorp ? 500 : NUM_BY_SKILL[Math.min(5, level(25235))] + NUM_BY_ADVSKILL[Math.min(5, level(73912))];
-    return { n: innerCorp ? outstanding.myCharTotal : outstanding.nonCorpForMyChar, max };
+    return outstanding && contractLimit(outstanding, forCorp, isInnerCorp(assigneeID), level);
   }
   // _OnAvailChange (createContractWnd.py 830 to 850): My Corporation (key 2) counts against session.corpid, Private
   // (key 1) against data.assigneeID, any other choice against 0.
@@ -189,15 +200,7 @@
       : word(WORD.unknown, "Outstanding contracts: unknown");
   });
 
-  /**
-   * The second step (WriteSelectItems, the pilot's own - not for the corporation): the station combo (its title
-   * SelectStationToGetItems at 0, then ListStations by lowered name, each ItemsInStation with its item count, one less
-   * at the station the pilot is docked in), the session's station chosen at first; the items there
-   * (GetItemsInDockableLocation: the active ship left out, a ship's or a container's own name as its Details), each with
-   * its checkbox (ContractItemSelect), the Type / Qty / Volume / Details columns and the select-all checkbox (SelectAll /
-   * DeselectAll); under them NumberOfWithVolume of the chosen items, in red past MAX_NUM_ITEMS 500. A station change
-   * forgets the chosen items (OnComboChange). Not here: FinishStep1 (Next stays disabled on this step).
-   */
+  // WriteSelectItems uses counts for personal stations, and a separate division picker for office stock.
   type PickItem = Awaited<ReturnType<AppFlow["contractItemsAt"]>>[number];
   let stations = $state.raw<readonly { stationID: number; itemCount: number }[] | null>(null);
   // svelte-ignore state_referenced_locally
@@ -208,29 +211,64 @@
   const here = $derived($flight.status?.stationID ?? $flight.status?.structureID ?? null);
   const shipID = $derived($flight.status?.shipID ?? null);
   const nameOf = (kind: "evelocation" | "type", id: number, own: string) => resolvedName($names.resolved, kind, id, own);
+  let stationsError = $state("");
+  function clearOfferedItems(): void {
+    chosen = new Set();
+    childItems = new Map();
+    lastPicked = null;
+    items = null;
+    itemsError = "";
+  }
+  function changeIssuer(corporate: boolean): void {
+    forCorp = corporate;
+    division = 0;
+    startStation = here ?? 0;
+    stations = null;
+    divisionNames = [];
+    clearOfferedItems();
+  }
   $effect(() => {
-    if (page !== 1 || stations !== null) return;
-    void flow.contractStations().then((rows) => {
+    if (page !== 1) return;
+    const corporate = forCorp;
+    let current = true;
+    stationsError = "";
+    void (async () => {
+      const sources = corporate ? await flow.contractOfficeSources() : null;
+      const rows = sources ? sources.stations.map(stationID => ({ stationID, itemCount: 0 })) : await flow.contractStations();
+      if (!current) return;
       stations = rows;
+      divisionNames = sources?.divisionNames ?? [];
+      if (corporate && !rows.some(row => row.stationID === startStation)) {
+        startStation = 0;
+        clearOfferedItems();
+      }
       flow.requestNames(rows.map((row) => ({ kind: "evelocation" as const, id: row.stationID })));
-    }).catch(() => { stations = []; });
+    })().catch((cause) => {
+      if (!current) return;
+      stations = [];
+      stationsError = cause instanceof Error ? cause.message : String(cause);
+    });
+    return () => { current = false; };
   });
   $effect(() => {
     if (page !== 1) return;
     void itemsReload;
-    const station = startStation;
+    const station = startStation, corporate = forCorp, flag = division;
     items = null;
     itemsError = "";
-    if (!station) return;
-    void flow.contractItemsAt(station).then((rows) => {
-      if (station !== startStation) return;
+    if (!station || (corporate && !flag)) return;
+    let current = true;
+    void flow.contractItemsAt(station, corporate).then((stock) => {
+      if (!current) return;
+      const rows = corporate ? stock.filter(row => inContractDivision(row.flagID, flag)) : stock;
       items = rows;
       flow.requestNames([...new Set(rows.map((row) => row.typeID))].map((id) => ({ kind: "type" as const, id })));
       flow.requestNames(rows.filter((row) => row.singleton && (row.categoryID === 6 || [12, 340, 448, 649].includes(row.groupID))).map((row) => ({ kind: "evelocation" as const, id: row.itemID })));
-    }).catch((cause) => { if (station === startStation) itemsError = cause instanceof Error ? cause.message : String(cause); });
+    }).catch((cause) => { if (current) itemsError = cause instanceof Error ? cause.message : String(cause); });
+    return () => { current = false; };
   });
   const stationOptions = $derived(([...(stations ?? [])]
-    .map((row) => ({ id: row.stationID, name: nameOf("evelocation", row.stationID, String(row.stationID)), count: row.stationID === here ? row.itemCount - 1 : row.itemCount }))
+    .map((row) => ({ id: row.stationID, name: nameOf("evelocation", row.stationID, String(row.stationID)), count: !forCorp && row.stationID === here ? row.itemCount - 1 : row.itemCount }))
     // SortListOfTuples (sortUtil: sorted by the key, stable): stationName.lower() compared by code point, not by locale.
     .sort((a, b) => { const x = a.name.toLowerCase(), y = b.name.toLowerCase(); return x < y ? -1 : x > y ? 1 : 0; })));
   /**
@@ -371,7 +409,7 @@
   async function splitItem(item: PickItem): Promise<void> {
     const qty = await flow.askSplitQuantity(item.stacksize);
     if (!qty) return;
-    if (await flow.splitContractStack(startStation, item.itemID, qty, false, item.flagID).catch(() => false)) {
+    if (await flow.splitContractStack(startStation, item.itemID, qty, forCorp, item.flagID).catch(() => false)) {
       if (qty >= item.stacksize) { const next = new Set(chosen); next.delete(item.itemID); chosen = next; }
       itemsReload += 1;
     }
@@ -462,7 +500,7 @@
     if (ownerID && isCharacterOwner(ownerID)) await assigneeCorporation(ownerID);
     const l = limits(ownerID);
     if (l && l.n >= l.max && l.max >= 0) {
-      const skillInfo = word(WORD.increaseSkill, "", { skillType: 25235 });
+      const skillInfo = word(WORD.increaseSkill, "", { skillType: forCorp ? 25233 : 25235 });
       info(word(WORD.maxReached, `You have reached the maximum of ${l.max} contracts.`, { numContracts: l.max, skillInfo }));
       return false;
     }
@@ -470,8 +508,8 @@
   }
 
   /**
-   * FinishStep1 (the pilot's own items, no fitted-ship contract): a capsule refuses (ConIllegalType); the active ship
-   * refuses (ConCannotTradeCurrentShip); a ship or container with things in it (contracts.GetItemsInContainer, flagHangar)
+   * FinishStep1: a capsule refuses (ConIllegalType); the active ship
+   * refuses (ConCannotTradeCurrentShip); a ship or container with things in it (contracts.GetItemsInContainer)
    * asks ConNonEmptyShip or ConNonEmptyContainer2 (container its type, items their names joined by ', ', volume theirs) -
    * YESNO, Yes suppressible, stopping on No; a courier over const_conCourierMaxVolume 1200000 m³ refuses
    * (ConExceedsMaxVolume max, vol) and over const_conCourierWarningVolume 20000 m³ asks ConNeedFreighter (vol); no start
@@ -479,6 +517,8 @@
    * UserErrorSelectItemsForContract; an insured ship ConInsuredShip / ConInsuredShipCorp. Not here: LockItems.
    */
   async function finishStep1(): Promise<boolean> {
+    if (stationsError || itemsError) { info(stationsError || itemsError); return false; }
+    if (forCorp && type !== 1 && startStation && !division) { info(word(WORD.pickDivision, "Select a station division")); return false; }
     const picked = chosenItems;
     // FinishStep1 starts data.childItems afresh and keeps each container's things [itemID, typeID, stacksize] as it reads them.
     const children = new Map<number, readonly { readonly typeID: number; readonly stacksize: number }[]>();
@@ -488,7 +528,9 @@
       if (item.itemID === shipID) { flow.sayDialog("ConCannotTradeCurrentShip", null, "You cannot trade the ship you are flying."); return false; }
       const isContainer = item.categoryID === 6 || [12, 340, 448, 649].includes(item.groupID);
       if (isContainer) {
-        const inside = await flow.contractItemsInContainer(startStation, item.itemID).catch(() => []);
+        let inside;
+        try { inside = await flow.contractItemsInContainer(startStation, item.itemID, forCorp ? division : undefined); }
+        catch (cause) { info(cause instanceof Error ? cause.message : String(cause)); return false; }
         if (inside.length) {
           children.set(item.itemID, inside.map((row) => ({ typeID: row.typeID, stacksize: row.stacksize })));
           const itemsText = inside.map((row) => nameOf("type", row.typeID, String(row.typeID))).join(", ");
@@ -516,7 +558,7 @@
         if (item.categoryID !== 6 || !item.singleton) continue;
         const owner = await flow.shipInsuranceOwner(item.itemID).catch(() => null);
         if (owner === null) continue;
-        const dialog = owner === corpID && avail !== 0 ? "ConInsuredShipCorp" : "ConInsuredShip";
+        const dialog = (owner === corpID || forCorp) && avail !== 0 ? "ConInsuredShipCorp" : "ConInsuredShip";
         if (!(await flow.askClientDialogWith(dialog, { example: item.typeID }, "This ship is insured; the insurance ends with the contract. Go on?").catch(() => false))) return false;
       }
     }
@@ -1012,14 +1054,7 @@
     return rows;
   });
 
-  /**
-   * OnStepChange past the last step: ConConfirmCreateContract YESNO with Yes suppressible, then CreateContract - the
-   * ContractStruct (assignedToID the assignee for a private one, minutesExpire, numDays, startStationID, price, reward,
-   * collateral, title the description, description '', itemList [itemID, quantity] each, startStationDivision flagHangar 4,
-   * requestItemTypeList, forCorp False, multiContract False) - then ShowCreatedContracts: the first new contract opened in
-   * the contracts window and this window closed (flow.createContract puts up the CreatingContract progress window and
-   * asks ConAskRemoveToHangar on NotEnoughCargoSpace).
-   */
+  // ShowCreatedContracts opens the first new contract after the server accepts the confirmed terms.
   async function finish(): Promise<void> {
     if (!(await flow.askClientDialogWith("ConConfirmCreateContract", {}, "Create this contract?", true).catch(() => false))) return;
     const ids = await flow.createContract({
@@ -1027,6 +1062,7 @@
       numDays: type === 3 ? Math.min(365, Math.max(1, Math.trunc(Number(duration)) || 1)) : 0,
       startStationID: startStation, destinationID: type === 3 ? endStation?.id ?? 0 : 0, price: Math.trunc(amount(price)), reward: Math.trunc(amount(reward)),
       collateral: Math.trunc(amount(collateral)), title: description, description: "",
+      corporateDivision: forCorp ? division : undefined,
       itemList: chosenItems.map((item) => [item.itemID, item.stacksize] as const), requestItemTypeList: type === 1 ? [...reqItems].map(([typeID, qty]) => [typeID, qty] as const) : [],
     });
     if (ids.length) {
@@ -1048,6 +1084,7 @@
     childItems = new Map();
     requestItems = false;
     startStation = here ?? 0;
+    division = 0;
     endStation = null;
     shipToText = "";
     shipToChoices = null;
@@ -1065,6 +1102,7 @@
   }
   async function next(): Promise<void> {
     if (busy) return;
+    if (forCorp && !manager) { info("The Contract Manager role is required."); return; }
     if (page === 0) {
       if (lastPassType !== null && type !== lastPassType) resetWizard();
       lastPassType = type;
@@ -1108,26 +1146,39 @@
    * are looked for in the start station's hangar (copyContracts.CopyContractObject, flagHangar, not the ship): a stack
    * of the same type and quantity for an item; blueprints by copy or original, smallest stacks first up to the
    * quantity; any not found said as ConCopyContractMissingItems (types: '  •' NameXQuantity lines joined by <br>),
-   * any blueprint as ConCopyContractBlueprint. Not here: a corporation's contract (the division to look in).
+   * any blueprint as ConCopyContractBlueprint.
    */
   let copiedExpire: number | null = null;
   let copiedAssignee: number | null = null;
   const contractCopy = takeContractCopy();
-  if (contractCopy) void applyCopy(contractCopy);
+  if (contractCopy) {
+    busy = true;
+    void applyCopy(contractCopy).catch(cause => info(cause instanceof Error ? cause.message : String(cause)))
+      .finally(() => { busy = false; });
+  }
   // CreateContractWnd ApplyAttributes contractItems / _SetStartVariablesInData (140 to 160): the first item's station the
   // start (where items may be contracted from), the items picked; the window still opens on its first step.
   const startItems = takeContractItems();
   markCreateWindowOpen(true);
   onDestroy(() => markCreateWindowOpen(false));
-  if (startItems?.length) { startStation = startItems[0]!.stationID; chosen = new Set(startItems.map((item) => item.itemID)); }
+  if (startItems?.length) {
+    const source = startItems[0]!;
+    startStation = source.stationID;
+    forCorp = source.corporateDivision !== undefined;
+    division = source.corporateDivision ?? 0;
+    chosen = new Set(startItems.filter(item => item.stationID === source.stationID &&
+      item.corporateDivision === source.corporateDivision).map(item => item.itemID));
+  }
   $effect(() => {
     if (copiedAssignee === null || name !== "") return;
     const resolved = resolvedName($names.resolved, "owner", copiedAssignee, "");
     if (resolved) { name = resolved; assignee = { id: copiedAssignee, name: resolved }; }
   });
-  async function applyCopy({ contract: c, items: rows }: ContractCopy): Promise<void> {
+  async function applyCopy({ contract: c, items: rows, corporateDivision }: ContractCopy): Promise<void> {
     type = c.type;
     startStation = c.startStationID;
+    forCorp = c.forCorp;
+    division = forCorp ? corporateDivision ?? 115 : 0;
     const DAY = 864_000_000_000n;
     copiedExpire = 1440 * Number(((c.dateExpired ?? 0n) - (c.dateIssued ?? 0n)) / DAY);
     expireTime = copiedExpire;
@@ -1167,7 +1218,8 @@
       const into = isBlueprint(row.typeID) ? (row.copy ? sellCopies : sellOriginals) : sellItems;
       into.set(row.typeID, (into.get(row.typeID) ?? 0) + row.quantity);
     }
-    const inHangar = (await flow.contractItemsAt(c.startStationID).catch(() => [])).filter((item) => item.flagID === 4 && item.itemID !== shipID);
+    const inHangar = (await flow.contractItemsAt(c.startStationID, forCorp)).filter(item =>
+      item.itemID !== shipID && (forCorp ? inContractDivision(item.flagID, division) : item.flagID === 4));
     const found: number[] = [];
     const missing: [number, number][] = [];
     for (const [typeID, qty] of sellItems) {
@@ -1235,16 +1287,35 @@
       {#if allianceID}
         <label><input type="radio" name="cc-avail" data-create-contract-avail="3" checked={avail === 3} onchange={() => { avail = 3; }} />{word(WORD.myAlliance, "My Alliance")}</label>
       {/if}
+      {#if manager}
+        <hr />
+        <label><input type="checkbox" data-create-contract-corporation checked={forCorp} disabled={busy}
+          onchange={(event) => changeIssuer(event.currentTarget.checked)} />{issuerLabel}</label>
+      {/if}
       <p class="cc-limits" data-create-contract-limits>{limitText}</p>
     </form>
   {:else if page === 1}
     <div class="cc-form" data-create-contract-pick>
-      <select data-create-contract-station value={startStation} onchange={(event) => { startStation = Number(event.currentTarget.value); chosen = new Set(); }}>
-        <option value={0}>{word(WORD.selectStation, "Select station to get items from")}</option>
-        {#each stationOptions as option (option.id)}
-          <option value={option.id}>{word(WORD.itemsInStation, `${option.name} (${option.count})`, { station: option.id, numItems: option.count })}</option>
-        {/each}
-      </select>
+      <div class="cc-source">
+        <select data-create-contract-station aria-label={word(WORD.selectStation, "Select station to get items from")}
+          title={stationOptions.find(option => option.id === startStation)?.name}
+          value={startStation} disabled={busy} onchange={(event) => { startStation = Number(event.currentTarget.value); clearOfferedItems(); }}>
+          <option value={0}>{word(WORD.selectStation, "Select station to get items from")}</option>
+          {#each stationOptions as option (option.id)}
+            <option value={option.id}>{forCorp ? option.name : word(WORD.itemsInStation, `${option.name} (${option.count})`, { station: option.id, numItems: option.count })}</option>
+          {/each}
+        </select>
+        {#if forCorp}
+          <select data-create-contract-division aria-label={word(WORD.selectDivision, "Select division")}
+            value={division} disabled={busy} onchange={(event) => { division = Number(event.currentTarget.value); clearOfferedItems(); }}>
+            <option value={0}>{word(WORD.selectDivision, "Select division")}</option>
+            {#each divisionNames as divisionName, index}
+              <option value={corpDivisionFlag(index + 1)}>{divisionName || `Division ${index + 1}`}</option>
+            {/each}
+            {#if deliveries}<option value={CONTRACT_DELIVERIES}>{word(WORD.deliveries, "Deliveries")}</option>{/if}
+          </select>
+        {/if}
+      </div>
       <table class="cc-items" data-create-contract-items>
         <thead><tr>
           <th>{#if shownItems.length}<input type="checkbox" data-create-contract-select-all checked={shownItems.length > 0 && chosenItems.length === shownItems.length}
@@ -1269,8 +1340,12 @@
           {/each}
         </tbody>
       </table>
-      {#if !startStation}
+      {#if stationsError}
+        <p class="cc-hint">{stationsError}</p>
+      {:else if !startStation}
         <p class="cc-hint">{word(WORD.pickStation, "Select a station")}</p>
+      {:else if forCorp && !division}
+        <p class="cc-hint">{word(WORD.pickDivision, "Select a station division")}</p>
       {:else if itemsError}
         <p class="cc-hint">{itemsError}</p>
       {:else if items === null}
@@ -1376,9 +1451,9 @@ ${plainText(word("UI/Market/MarketQuote/ImportShoppingListOptionHint", "One type
   <footer class="cc-buttons">
     <button type="button" data-create-contract-button="cancel" onclick={() => void cancel()}>{word(WORD.cancel, "Cancel")}</button>
     {#if page > 0}
-      <button type="button" data-create-contract-button="previous" onclick={previous}>{word(WORD.previous, "Previous")}</button>
+      <button type="button" data-create-contract-button="previous" disabled={busy} onclick={previous}>{word(WORD.previous, "Previous")}</button>
     {/if}
-    <button type="button" data-create-contract-button="next" disabled={busy}
+    <button type="button" data-create-contract-button="next" disabled={busy || (page === 1 && (stations === null || (!!startStation && (!forCorp || !!division) && items === null && !itemsError)))}
       onclick={() => void next()}>{page === 3 ? word(WORD.finish, "Finish") : word(WORD.next, "Next")}</button>
   </footer>
 </div>
@@ -1389,14 +1464,27 @@ ${plainText(word("UI/Market/MarketQuote/ImportShoppingListOptionHint", "One type
   .cc-top h2 { font-size: 16px; margin: 0; }
   .cc-form { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: 2px; }
   .cc-form h3 { font-size: 12px; margin: 6px 0 2px; }
-  .cc-form label { display: flex; align-items: center; gap: 6px; }
+  .cc-form label { display: flex; align-items: center; gap: 6px; margin: 0; min-height: 20px; }
+  form.cc-form label input { margin: 0; }
+  .cc-form input:is([type="checkbox"], [type="radio"]) {
+    flex: none;
+    width: 15px;
+    height: 15px;
+    min-height: 0;
+    padding: 0;
+    margin: 0;
+    vertical-align: middle;
+  }
   .cc-indent { padding-left: 16px; justify-content: space-between; max-width: 260px; }
   .cc-form hr { border: 0; border-top: 1px solid rgba(255, 255, 255, 0.15); width: 100%; }
   .cc-limits { margin-top: auto; padding: 0 6px 8px; font-size: 10px; color: #999999; }
+  .cc-source { display: flex; gap: 4px; }
+  .cc-source select { flex: 2; min-width: 0; }
+  .cc-source select + select { flex: 1; }
   .cc-buttons { display: flex; justify-content: center; gap: 6px; padding: 6px 0; }
   .cc-items { width: 100%; border-collapse: collapse; font-size: 12px; }
   .cc-items th { text-align: left; font-weight: normal; opacity: 0.7; }
-  .cc-items td img { vertical-align: middle; margin-right: 4px; }
+  .cc-items td img { display: inline-block; vertical-align: middle; margin-right: 4px; }
   .cc-items .num { text-align: right; }
   .cc-items .cc-details { position: relative; padding-right: 20px; }
   .cc-items tr.selected td { background: rgba(255, 255, 255, 0.12); }

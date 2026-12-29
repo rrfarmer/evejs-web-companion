@@ -256,6 +256,7 @@ import {
   decodeContractSummary,
   type ContractSearchEntry,
 } from "../bridge/contracts.ts";
+import { canListContractDeliveries, managesContracts, readContractOfficeStations } from "../bridge/contractOffice.ts";
 import { decodeAssetItems, decodeAssetSearchItems } from "../bridge/personalAssets.ts";
 import { ACADEMY_TYPE_LIST_ID, canRepackageAssetType, insuredAssetShips, repackagePersonalHangar, warnsAboutContainerContents } from "../bridge/assetRepackage.ts";
 import {
@@ -4067,18 +4068,17 @@ export interface AppFlow {
   searchCharacters(text: string, matchBy: number): Promise<readonly api.CharacterMatch[]>;
   /** searchOld.Search(text, groupCharacter, categoryOwner, hideNPC=1): pilots and corporations (QuickQuery [2, 3], partial terms), each named. */
   searchPlayerOwners(text: string, matchBy?: number): Promise<readonly { readonly id: number; readonly name: string }[]>;
-  /** contracts.NumOutstandingContracts: contractProxy.NumOutstandingContracts()'s KeyVal (the pilot's outstanding contracts, outside and within its corporation). */
   /** The create contract window's station combo: charMgr.ListStations (invCache ListStations), each station with its item count. */
   contractStations(): Promise<readonly { readonly stationID: number; readonly itemCount: number }[]>;
-  /**
-   * contracts.GetItemsInDockableLocation(locationID, forCorp): contractProxy's set of the pilot's items there (each packed
-   * row's fields), with each type's volume and packaged volume.
-   */
-  contractItemsAt(locationID: number): Promise<readonly { readonly itemID: number; readonly typeID: number; readonly flagID: number; readonly groupID: number; readonly categoryID: number; readonly stacksize: number; readonly singleton: number; readonly volume: number | null }[]>;
-  /** contracts.GetItemsInContainer(stationID, containerID, False, flagHangar): the items in one of the pilot's ships or containers there, by type name. */
+  /** The corporation picker lists eligible asset locations and all seven named hangar divisions. */
+  contractOfficeSources(): Promise<{ readonly stations: readonly number[]; readonly divisionNames: readonly string[] }>;
+  contractDivisionNames(): Promise<readonly string[]>;
+  /** GetItemsInDockableLocation returns the accessible stock, with type volumes added locally. */
+  contractItemsAt(locationID: number, forCorp?: boolean): Promise<readonly { readonly itemID: number; readonly typeID: number; readonly flagID: number; readonly groupID: number; readonly categoryID: number; readonly stacksize: number; readonly singleton: number; readonly volume: number | null }[]>;
   /** insurance.GetContractForShip(itemID) (insuranceSvc.GetContractForShip): the insured ship's contract owner, null for none. */
   shipInsuranceOwner(itemID: number): Promise<number | null>;
-  contractItemsInContainer(stationID: number, containerID: number): Promise<readonly { readonly itemID: number; readonly typeID: number; readonly flagID: number; readonly groupID: number; readonly categoryID: number; readonly stacksize: number; readonly singleton: number; readonly volume: number | null }[]>;
+  /** Containers keep the selected division, including corporation deliveries. */
+  contractItemsInContainer(stationID: number, containerID: number, corporateDivision?: number): Promise<readonly { readonly itemID: number; readonly typeID: number; readonly flagID: number; readonly groupID: number; readonly categoryID: number; readonly stacksize: number; readonly singleton: number; readonly volume: number | null }[]>;
   /**
    * createContractWnd.CalcEstPrice: each chosen item's GetTypePrice (the average price, else the type's base price) over
    * its portion size times the quantity, summed and RoundISK'd; 0 where nothing is priced (the client says ConNoEstPrice).
@@ -4122,6 +4122,8 @@ export interface AppFlow {
     readonly startStationID: number; readonly destinationID: number; readonly price: number; readonly reward: number;
     readonly collateral: number; readonly title: string; readonly description: string;
     readonly itemList: readonly (readonly [number, number])[]; readonly requestItemTypeList: readonly (readonly [number, number])[];
+    /** Omit for personal contracts. For the corporation this is the inventory flag, not a division index. */
+    readonly corporateDivision?: number;
   }): Promise<readonly number[]>;
   numOutstandingContracts(): Promise<{ readonly nonCorpForMyChar: number; readonly myCharTotal: number; readonly nonCorpForMyCorp: number; readonly myCorpTotal: number }>;
   /**
@@ -29090,15 +29092,30 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     return read.stations.map((station) => ({ stationID: station.stationID, itemCount: station.itemCount }));
   }
 
-  // GetItemsInDockableLocation answers a __builtin__.set (objectex1) whose first argument is the list of packed rows.
+  async function contractOfficeSources(): ReturnType<AppFlow["contractOfficeSources"]> {
+    const scope = captureMemberOperation();
+    const { corporationID, corpRole } = scope.online;
+    if (!corporationID || !managesContracts(corporationID, corpRole)) throw new Error("The Contract Manager role is required.");
+    const stations = await readContractOfficeStations(scope.ask, corporationID, canListContractDeliveries(corpRole));
+    return { stations, divisionNames: await contractDivisionNames(scope) };
+  }
+
+  async function contractDivisionNames(scope: MemberOperation = captureMemberOperation()): Promise<readonly string[]> {
+    const corporation = await scope.ask("corpRegistry", "GetCorporation", []);
+    await wordsNow(ROLE_DIVISION_LABELS);
+    scope.current();
+    const name = roleDivisionNamer(corporation, store.words.get().templates);
+    return Array.from({ length: 7 }, (_, i) => name(i + 1));
+  }
+
   // GetItemVolume: an assembled (singleton) item its type's volume, a stack its packaged volume times the stack.
-  async function contractItemsAt(locationID: number): Promise<readonly { readonly itemID: number; readonly typeID: number; readonly flagID: number; readonly groupID: number; readonly categoryID: number; readonly stacksize: number; readonly singleton: number; readonly volume: number | null }[]> {
-    const answer = await bridgeAsk("contractProxy", "GetItemsInDockableLocation", [locationID, false]);
+  async function contractItemsAt(locationID: number, forCorp = false): Promise<readonly { readonly itemID: number; readonly typeID: number; readonly flagID: number; readonly groupID: number; readonly categoryID: number; readonly stacksize: number; readonly singleton: number; readonly volume: number | null }[]> {
+    const answer = await bridgeAsk("contractProxy", "GetItemsInDockableLocation", [locationID, forCorp]);
     return contractItemRows(answer);
   }
 
-  async function contractItemsInContainer(stationID: number, containerID: number): Promise<readonly { readonly itemID: number; readonly typeID: number; readonly flagID: number; readonly groupID: number; readonly categoryID: number; readonly stacksize: number; readonly singleton: number; readonly volume: number | null }[]> {
-    const rows = await contractItemRows(await bridgeAsk("contractProxy", "GetItemsInContainer", [stationID, containerID, false, 4]));
+  async function contractItemsInContainer(stationID: number, containerID: number, corporateDivision?: number): Promise<readonly { readonly itemID: number; readonly typeID: number; readonly flagID: number; readonly groupID: number; readonly categoryID: number; readonly stacksize: number; readonly singleton: number; readonly volume: number | null }[]> {
+    const rows = await contractItemRows(await bridgeAsk("contractProxy", "GetItemsInContainer", [stationID, containerID, corporateDivision !== undefined, corporateDivision ?? 4]));
     await resolveNamesNow([...new Set(rows.map((row) => row.typeID))].map((id) => ({ kind: "type" as const, id })));
     const resolved = store.names.get().resolved;
     const named = (typeID: number) => String(resolved[nameKey("type", typeID)] ?? "");
@@ -29162,9 +29179,9 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       collateral: { type: "real", value: info.collateral }, title: { type: "wstring", value: info.title },
       description: info.description ? { type: "wstring", value: info.description } : "",
       itemList: { type: "list", items: info.itemList.map(([itemID, quantity]) => ({ type: "list", items: [itemID, quantity] })) },
-      startStationDivision: 4,
+      startStationDivision: info.corporateDivision ?? 4,
       requestItemTypeList: { type: "list", items: info.requestItemTypeList.map(([typeID, quantity]) => ({ type: "list", items: [typeID, quantity] })) },
-      forCorp: false, multiContract: false,
+      forCorp: info.corporateDivision !== undefined, multiContract: false,
     };
     // ContractStruct is a new-style Python class. ObjectEx2 puts its state
     // in the second header member, with the class token in a one-element tuple.
@@ -45078,6 +45095,8 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     searchPlayerOwners,
     numOutstandingContracts,
     contractStations,
+    contractOfficeSources,
+    contractDivisionNames,
     contractItemsAt,
     contractItemsInContainer,
     async shipInsuranceOwner(itemID) {

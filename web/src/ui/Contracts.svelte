@@ -30,7 +30,9 @@
   import { playUiEvent } from "../play/uiAudio.ts";
   import { celestialRouteEntries, isPlayerItemID, isWaypointPlace } from "../nav/waypoints.ts";
   import { showInfo } from "./showInfo.ts";
-  import { askContractCopy } from "./contractCopy.ts";
+  import { askContractCopy, copiedDivision } from "./contractCopy.ts";
+  import { canListContractDeliveries, CONTRACT_DELIVERIES, managesContracts } from "../bridge/contractOffice.ts";
+  import { corpDivisionFlag } from "../bridge/inventoryWrites.ts";
   import { contractLinkUrl, startItemLinksDrag } from "./linkFollowers.ts";
   import { showMarketDetails } from "./marketDetails.ts";
   import { ROLE_GML, sessionHasRole } from "../bridge/gmWrites.ts";
@@ -2637,6 +2639,15 @@
     }, 600);
     return () => clearTimeout(timer);
   });
+  let copyDivisions = $state.raw<readonly string[]>([]);
+  $effect(() => {
+    const c = $contracts.detail?.contract, online = $station.online;
+    copyDivisions = [];
+    if (!c?.forCorp || c.issuerID !== online?.characterID || !managesContracts(online.corporationID, online.corpRole)) return;
+    let current = true;
+    void flow.contractDivisionNames().then(names => { if (current) copyDivisions = names; }).catch(() => {});
+    return () => { current = false; };
+  });
   const historyMenu = new ContextMenu();
   function openHistoryMenu(event: MouseEvent): void {
     const box = (event.currentTarget as HTMLElement).getBoundingClientRect();
@@ -2644,12 +2655,34 @@
     const viewed: ContextEntry[] = [...history].reverse().map((h) => ({ label: h.title, run: () => void selectHistory(h.contractID) }));
     const detail = $contracts.detail;
     const related = detail ? relatedEntries(detail) : [];
-    // GetHistoryMenu 405 to 418: the issuer's Copy Contract (OpenCreateContract(None, contract)); for a corporation's
-    // contract the division entries (CopyContractDivisionName, CopyContractFromDivision) are not here.
-    const me = $station.online?.characterID ?? -1;
-    const copy: ContextEntry[] = detail && detail.contract.issuerID === me && !detail.contract.forCorp && openCreateContract
-      ? [{ label: listWord("UI/Contracts/ContractsWindow/CopyContract", "Copy Contract"), run: () => { askContractCopy({ contract: detail.contract, items: detail.items }); openCreateContract?.(); } }]
-      : [];
+    const online = $station.online;
+    const copy: ContextEntry[] = [];
+    if (detail && online && detail.contract.issuerID === online.characterID && openCreateContract) {
+      const openCopy = (corporateDivision?: number) => {
+        askContractCopy({ contract: detail.contract, items: detail.items, corporateDivision });
+        openCreateContract?.();
+      };
+      if (!detail.contract.forCorp) {
+        copy.push({ label: listWord("UI/Contracts/ContractsWindow/CopyContract", "Copy Contract"), run: () => openCopy() });
+      } else if (managesContracts(online.corporationID, online.corpRole)) {
+        const key = `companion.char.${online.characterID}.contracts_lastCopiedDiv`;
+        const last = copiedDivision(savedContractValue(key), online.corpRole);
+        const name = (flag: number) => flag === CONTRACT_DELIVERIES ? listWord("UI/Contracts/ContractsWindow/Deliveries", "Deliveries")
+          : copyDivisions[flag - 115] || `Division ${flag - 114}`;
+        const flags = Array.from({ length: 7 }, (_, index) => corpDivisionFlag(index + 1));
+        if (canListContractDeliveries(online.corpRole)) flags.push(CONTRACT_DELIVERIES);
+        copy.push({
+          label: listWord("UI/Contracts/ContractsWindow/CopyContractDivisionName", `Copy Contract (${name(last)})`, { divisionName: name(last) }),
+          run: () => openCopy(last),
+        }, {
+          label: listWord("UI/Contracts/ContractsWindow/CopyContractFromDivision", "Copy Contract from Division"),
+          sub: flags.map(flag => ({ label: name(flag), run: () => {
+            saveContractValue(key, String(flag));
+            openCopy(flag);
+          } })),
+        });
+      }
+    }
     historyMenu.open(box.left, box.bottom, [
       ...copy,
       ...(related.length ? [{ label: listWord("UI/Contracts/ContractEntry/FindRelated", "Find Related"), sub: related }, null] : []),
@@ -2665,7 +2698,8 @@
   const RELATED_WORDS = ["UI/Contracts/ContractEntry/FindRelated", "UI/Contracts/ContractsWindow/SameType", "UI/Contracts/ContractsWindow/SameGroup",
     "UI/Contracts/ContractsWindow/SameCategory", "UI/Contracts/ContractsWindow/FromSameIssuer", "UI/Contracts/ContractsWindow/FromSameSolarSystem",
     "UI/Contracts/ContractsWindow/FromSameConstellation", "UI/Contracts/ContractsWindow/FromSameRegion", "UI/Contracts/ContractsWindow/ToSameSolarSystem",
-    "UI/Contracts/ContractsWindow/ToSameConstellation", "UI/Contracts/ContractsWindow/ToSameRegion", "UI/Contracts/ContractsSearch/columnIssuer", "UI/Contracts/ContractsWindow/CopyContract"];
+    "UI/Contracts/ContractsWindow/ToSameConstellation", "UI/Contracts/ContractsWindow/ToSameRegion", "UI/Contracts/ContractsSearch/columnIssuer", "UI/Contracts/ContractsWindow/CopyContract",
+    "UI/Contracts/ContractsWindow/CopyContractDivisionName", "UI/Contracts/ContractsWindow/CopyContractFromDivision", "UI/Contracts/ContractsWindow/Deliveries"];
   $effect(() => { flow.requestWords(RELATED_WORDS); });
   let relatedPlaces = $state.raw<Record<number, { constellation: { id: number; name: string } | null; region: { id: number; name: string } | null }>>({});
   let relatedFacts = $state.raw<ReadonlyMap<number, { groupID: number | null; categoryID: number | null }>>(new Map());

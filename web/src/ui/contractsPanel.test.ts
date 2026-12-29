@@ -187,6 +187,36 @@ test("⚠ a contract offered to this character has a tab of its OWN, and is on i
   assert.match(text, /2,500,000\.00 ISK/);
 });
 
+test("office shortcuts require take access here and preserve the inventory flag on one opening", async () => {
+  const { contractStockFlag, askContractItems, markCreateWindowOpen, takeContractItems } = await import("./contractCopy.ts");
+  const division = (division: number, canTake: boolean) => ({ division, canTake, name: null, rows: [], error: null });
+  const office = { available: true, dockedLocationID: START_STATION, divisions: [
+    division(1, false), division(2, true), division(15, true),
+  ] };
+  assert.equal(contractStockFlag("corp:2", START_STATION, office), 116);
+  assert.equal(contractStockFlag("corp:2", END_STATION, office), null);
+  assert.equal(contractStockFlag("corp:1", START_STATION, office), null);
+  assert.equal(contractStockFlag("corp:15", START_STATION, office), null);
+  assert.equal(contractStockFlag("corpDeliveries", START_STATION, office, "256"), 62);
+  assert.equal(contractStockFlag("corpDeliveries", START_STATION, office, "0"), null);
+  const items = [{ itemID: 123, stationID: START_STATION, corporateDivision: 116 }];
+  markCreateWindowOpen(false);
+  askContractItems(items);
+  assert.deepEqual(takeContractItems(), items);
+  assert.equal(takeContractItems(), null);
+  markCreateWindowOpen(true);
+  askContractItems(items);
+  markCreateWindowOpen(false);
+  assert.equal(takeContractItems(), null);
+});
+
+test("copy defaults to the first division when a saved selection is unavailable", async () => {
+  const { copiedDivision } = await import("./contractCopy.ts");
+  for (const saved of [null, "0", "4", "184", "62", "unknown", "117.5"]) assert.equal(copiedDivision(saved, "0"), 115);
+  assert.equal(copiedDivision("116", "0"), 116);
+  assert.equal(copiedDivision("62", "256"), 62);
+});
+
 test("with nothing offered the panel opens on the board and claims nothing", () => {
   const { text } = scene({ assigned: [] });
   // No count with nothing behind it, and no tab jumping the player somewhere
@@ -254,6 +284,21 @@ test("the contract creation wizard opens when browser storage is unavailable", (
   assert.match(body, /data-create-contract-type="1"/);
   assert.match(body, /data-create-contract-avail="1"/);
   assert.match(body, /data-create-contract-name/);
+  assert.doesNotMatch(body, /data-create-contract-corporation/);
+});
+
+test("only a player corporation contract manager gets the separate issuer checkbox", () => {
+  function wizard(corporationID: number, corpRole: string) {
+    const store = createClientStore();
+    store.apply({ type: "character/online", character: { characterID: CHARACTER_ID, corporationID, corpRole }, station: null } as never);
+    return render(CreateContract as never, { props: { store, flow: fakeFlow() } } as never).body;
+  }
+  const manager = "72057594037927936";
+  const ordinary = wizard(98000001, "256");
+  assert.match(ordinary, /data-create-contract-avail="2"/);
+  assert.doesNotMatch(ordinary, /data-create-contract-corporation/);
+  assert.doesNotMatch(wizard(1000086, manager), /data-create-contract-corporation/);
+  assert.match(wizard(98000001, manager), /data-create-contract-corporation/);
 });
 
 test("the flight details window offers Accept and Reject for a personal offer", () => {

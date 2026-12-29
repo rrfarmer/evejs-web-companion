@@ -80,7 +80,8 @@
   import { IMPLANT_CATEGORY, PLUG_IN_LABEL } from "../bridge/implants.ts";
   import { offersResculpt, RESCULPT_CERTIFICATE_LABEL } from "../bridge/resculpt.ts";
   import { industryBlueprintTarget } from "./industryBlueprintTarget.ts";
-  import { askContractItems } from "./contractCopy.ts";
+  import { askContractItems, contractStockFlag } from "./contractCopy.ts";
+  import { managesContracts } from "../bridge/contractOffice.ts";
   import { canRepackageAssetType } from "../bridge/assetRepackage.ts";
   import { isRepairableItem, stationOffersRepair } from "../bridge/repairShop.ts";
   import { structureHasCapability } from "../nav/dockableLocation.ts";
@@ -1165,6 +1166,29 @@
       entries.push({ label: word(MENU.contracts, "Find in Contracts"), run: () => findInContracts(first.typeID) }, 10, 4);
       entries.push({ label: word(MENU.assets, "Find Personal Assets"), run: () => findInPersonalAssets(typeName(first.typeID)) }, 10, 5);
       entries.push({ label: word(MENU.quickbar, "Add to Market Quickbar"), run: () => { changeQuickbar((q) => addType(q, first.typeID)); } }, 10, 6);
+    }
+    if (docked && (fromBay === "corpDeliveries" || fromBay.startsWith("corp:"))) {
+      const here = $inventoryState.structureID ?? $inventoryState.stationID;
+      const online = $stationState.online;
+      const division = contractStockFlag(fromBay, here, $inventoryState.corp, online?.corpRole);
+      if (here && division && online?.corporationID && items.length && items.every(item =>
+        item.ownerID === online.corporationID && item.itemID !== $inventoryState.activeShipID && item.quantity > 0)) {
+        const allowed = await flow.contractableTypes(types).catch(() => new Set<number>());
+        if (current !== fromBay || selected.length !== ids.length || !ids.every(itemID => selected.includes(itemID))) return;
+        if (types.every(typeID => allowed.has(typeID))) entries.push({
+          label: word("UI/Inventory/ItemActions/CreateContract", "Create Contract"),
+          run: () => {
+            const member = $stationState.online;
+            if (member?.corporationID !== online.corporationID || here !== ($inventoryState.structureID ?? $inventoryState.stationID)) return;
+            if (!managesContracts(member.corporationID, member.corpRole)) {
+              flow.sayDialog("ConNotContractManager", null, "The Contract Manager role is required.");
+              return;
+            }
+            askContractItems(ids.map(itemID => ({ itemID, stationID: here, corporateDivision: division })));
+            dispatchEvent(new CustomEvent("companion:open-create-contract"));
+          },
+        }, 10, 3);
+      }
     }
     if (docked && (fromBay === "itemHangar" || fromBay === "shipHangar")) {
       const here = $inventoryState.structureID ?? $inventoryState.stationID;

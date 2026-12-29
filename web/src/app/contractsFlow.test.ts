@@ -68,6 +68,50 @@ test("Finish transmits one native ContractStruct with the private terms, two ite
     forCorp: false, multiContract: false,
   });
 });
+test("a manager selects office stock and keeps the issuer, container flag and assignment independent", async () => {
+  const { store, flow, requests } = makeFlow(respondOk((path, _, body) => {
+    if (path !== "/api/bridge/call") return null;
+    const args = body.args as unknown[];
+    const locations = (ids: number[]) => ({
+      type: "objectex2", header: [[{ type: "token", value: "carbon.common.script.sys.crowset.CRowset" }]],
+      list: ids.map(id => ({ type: "packedrow", fields: { locationID: long(String(id)) } })), dict: [],
+    });
+    const result = body.method === "GetAssetInventory" ? locations(args[1] === "offices" ? [START_STATION] : [START_STATION, END_STATION])
+      : body.method === "GetCorporation" ? keyVal({ division2: { type: "wstring", value: "Components" } })
+      : body.method === "CreateContract" ? list([long("8101")]) : list([]);
+    return { status: 200, body: { ok: true, service: body.service, method: body.method, result } };
+  }));
+  const login = (role: bigint) => store.apply({ type: "character/online", station: null,
+    character: { characterID: CHARACTER_ID, corporationID: ISSUER_CORP_ID, corpRole: String(role) } } as never);
+  const manager = 72057594037927936n;
+  const argumentsOf = (method: string) => requests.filter(r => r.body.method === method).map(r => r.body.args);
+  login(256n);
+  await assert.rejects(flow.contractOfficeSources(), /Manager/);
+  assert.deepEqual(argumentsOf("GetAssetInventory"), []);
+  login(manager);
+  assert.deepEqual((await flow.contractOfficeSources()).stations, [START_STATION]);
+  login(manager | 256n);
+  const office = await flow.contractOfficeSources();
+  assert.deepEqual(office.stations, [START_STATION, END_STATION]);
+  assert.equal(office.divisionNames.length, 7);
+  assert.equal(office.divisionNames[1], "Components");
+  assert.deepEqual(argumentsOf("GetAssetInventory"), [
+    [ISSUER_CORP_ID, "offices"], [ISSUER_CORP_ID, "offices"], [ISSUER_CORP_ID, "deliveries"],
+  ]);
+  await flow.contractItemsAt(START_STATION, true);
+  await flow.contractItemsInContainer(START_STATION, 1990000001, 116);
+  await flow.contractItemsInContainer(START_STATION, 1990000002);
+  assert.deepEqual(argumentsOf("GetItemsInDockableLocation"), [[START_STATION, true]]);
+  assert.deepEqual(argumentsOf("GetItemsInContainer"), [[START_STATION, 1990000001, true, 116], [START_STATION, 1990000002, false, 4]]);
+  await flow.createContract({
+    contractType: 1, assignedToID: ASSIGNEE_ID, minutesExpire: 1440, numDays: 0, corporateDivision: 116,
+    startStationID: START_STATION, destinationID: 0, price: 12500, reward: 0, collateral: 0,
+    title: "Components", description: "", itemList: [[1990000001, 1]], requestItemTypeList: [],
+  });
+  const args = argumentsOf("CreateContract")[0] as { header: [unknown, { entries: [string, unknown][] }] }[];
+  const fields = Object.fromEntries(args[0]!.header[1].entries);
+  assert.deepEqual([fields.forCorp, fields.startStationDivision, fields.assignedToID, fields.multiContract], [true, 116, ASSIGNEE_ID, false]);
+});
 
 test("assignment links override saved public filters for both pilots and corporations across pages", async () => {
   for (const assignedTo of ["personal", "corporation"] as const) {
