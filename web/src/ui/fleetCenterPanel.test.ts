@@ -9,6 +9,7 @@ const { render } = await import("svelte/server");
 const { createClientStore } = await import("../store/clientStore.ts");
 const { decodeFleetCenter } = await import("../bridge/fleetCenter.ts");
 const { default: FleetCenter } = await import("./FleetCenter.svelte");
+const { default: FleetRespawn } = await import("./FleetRespawn.svelte");
 const { default: PanelHost } = await import("./PanelHost.svelte");
 
 function fakeFlow(): unknown {
@@ -125,6 +126,22 @@ test("Fleet Center has honest loading, fleetless and unavailable states", () => 
   assert.doesNotMatch(failed, /Form fleet/);
 });
 
+test("fleet respawn lists the pilot, system and jumps from the current character's location", () => {
+  const store = createClientStore();
+  const display = () => render(FleetRespawn as never, { props: { store, flow: fakeFlow() } } as never).body;
+  assert.match(display(), /No respawn points available/);
+  store.apply({ type: "character/online", station: null, character: {
+    characterID: 140000005, characterName: "Fleet Boss", stationID: 60003760, structureID: null,
+    solarSystemID: 30000142, corporationID: 98000001,
+  } });
+  store.apply({ type: "names/resolved", entries: { "character:140000002": "Logi Pilot", "system:30000144": "Perimeter" } });
+  store.apply({ type: "names/autopilot-jumps", jumps: { "30000142:30000144": 1 } });
+  store.apply({ type: "fleet/respawn-points", points: [{ characterID: 140000002, solarSystemID: 30000144 }] });
+  const body = display();
+  assert.match(body, /Logi Pilot[\s\S]*Perimeter[\s\S]*>1<\/td>/);
+  assert.doesNotMatch(body, /140000002|30000144|No respawn points/);
+});
+
 test("Fleet Center renders resolved roster hierarchy and never primary raw IDs", () => {
   const store = createClientStore();
   store.apply({
@@ -194,40 +211,31 @@ test("Fleet Center names an observed invitation and PanelHost routes the Fleet t
   assert.equal(body.includes("140000002"), false);
 });
 
-test("every consequential Fleet Center call is behind an explicit UI confirmation", () => {
+test("only the explicit Fleet Center controls may submit one action for the current membership and invitation", () => {
+  // fleetSvc.CreateFleet, Invite and LeaveFleet have no browser confirmation.
+  // The accept and decline controls themselves answer OnFleetInvite.
   const source = readFileSync(new URL("./FleetCenter.svelte", import.meta.url), "utf8");
-  assert.match(source, /window\.confirm/);
-
   const guardedCalls = [
-    { handler: "formFleet", mutation: "formFleet", args: "" },
-    { handler: "acceptInvite", mutation: "acceptFleetInvite", args: "" },
-    { handler: "declineInvite", mutation: "declineFleetInvite", args: "" },
-    { handler: "inviteMember", mutation: "inviteFleetMember", args: "inviteeID" },
-    { handler: "leaveFleet", mutation: "leaveFleet", args: "" },
+    ["formFleet", "formFleet", "activeSetup?.name ?? null", '$fleet.availability !== "not-in-fleet"'],
+    ["acceptInvite", "acceptFleetInvite", "invite.fleetID", "inFleet || !invite"],
+    ["declineInvite", "declineFleetInvite", "invite.fleetID", "inFleet || !invite"],
+    ["inviteMember", "inviteFleetMember", "inviteeID", "!inFleet || inviteeID === null"],
+    ["leaveFleet", "leaveFleet", "", "!inFleet"],
   ] as const;
-
-  // Each of the invitation's two buttons asks its own thing.
   assert.match(source, /onclick=\{\(\) => void acceptInvite\(\)\}>\s*Accept invitation\s*<\/button>/);
   assert.match(source, /onclick=\{\(\) => void declineInvite\(\)\}>\s*Decline\s*<\/button>/);
-
-  for (const { handler, mutation, args } of guardedCalls) {
-    const functionBody = source.match(
-      new RegExp(`async function ${handler}\\([^]*?\\n  \\}`),
-    )?.[0];
-    assert.ok(functionBody, `expected ${handler} action function in FleetCenter source`);
-    const invocation = `flow\\.${mutation}\\(${args}\\)`;
-    assert.match(
-      functionBody,
-      new RegExp(
-        `if\\s*\\(confirmAction\\([\\s\\S]*?\\)\\)\\s*(?:\\{\\s*)?await\\s+${invocation};`,
-      ),
-      `${mutation} must be the mutation guarded by ${handler}'s own confirmation`,
-    );
-    assert.equal(
-      [...functionBody.matchAll(new RegExp(`flow\\.${mutation}\\(`, "g"))].length,
-      1,
-      `${handler} must not have an additional unconfirmed ${mutation} call`,
-    );
+  for (const [handler, mutation, args, guard] of guardedCalls) {
+    const body = source.split("async function " + handler + "(): Promise<void> {")[1]?.split("\n  }")[0];
+    assert.ok(body, handler);
+    const action = "await flow." + mutation + "(" + args + ");";
+    const check = "if (busy || " + guard + ") return;";
+    assert.ok(body.includes(check) && body.indexOf(action) > body.indexOf(check), mutation);
+    assert.equal(source.split("flow." + mutation + "(").length - 1, 1, mutation);
+    const callers = source.split("\n").filter(line => line.includes(handler + "()") && !line.includes("async function") && !line.includes("flow."));
+    assert.ok(callers.length, handler);
+    for (const line of callers) {
+      assert.match(line, handler === "inviteMember" ? /<form onsubmit=/ : /<button .*disabled=\{busy\} onclick=/);
+    }
   }
 });
 

@@ -4,6 +4,7 @@
   import type { ClientStore } from "../store/clientStore.ts";
   import type { AppFlow } from "../app/flow.ts";
   import { fleetWarpOffers } from "../bridge/fleetWarpMenu.ts";
+  import { FLEET_FORMATIONS, formationInfo } from "../bridge/fleetFormations.ts";
   import { formatTemplate, plainText } from "../bridge/clientWords.ts";
   import { fmtDist } from "../space/overview.ts";
   import { DISTANCE_WORD_LABELS, distanceSay } from "../space/distanceWords.ts";
@@ -25,13 +26,15 @@
   const words = store.words;
   // svelte-ignore state_referenced_locally
   const warpDistance = flow.warpDistance;
+  const fleetFormation = $derived(flow.fleetFormation);
+  const selected = $derived(formationInfo($fleetFormation));
   const me = $derived($station.online?.characterID ?? null);
   const mine = $derived($fleet.fleet?.initState.value.members.find(member => Number(member.charID) === me));
   const offers = $derived(fleetWarpOffers(me, ownerID, mine?.role ?? null, $flight.status, $space.snapshot));
   let part = $state<"warp" | "group" | "default" | "groupDefault" | null>(null);
   const LABELS = {
     warp: "UI/Fleet/WarpToMember", warpWithin: "UI/Fleet/WarpToMemberSubmenuOption",
-    within: "UI/Inflight/WarpToWithin", default: "UI/Inflight/Submenus/SetDefaultWarpRange", point: "UI/Fleet/FleetFormations/Point",
+    within: "UI/Inflight/WarpToWithin", default: "UI/Inflight/Submenus/SetDefaultWarpRange",
     fleet: "UI/Fleet/WarpFleetToMember", fleetWithin: "UI/Fleet/FleetSubmenus/WarpFleetToMember",
     wing: "UI/Fleet/WarpWingToMember", wingWithin: "UI/Fleet/FleetSubmenus/WarpWingToMember",
     squad: "UI/Fleet/WarpSquadToMember", squadWithin: "UI/Fleet/FleetSubmenus/WarpSquadToMember",
@@ -40,10 +43,10 @@
   const word = (label: string, fallback: string): string => plainText($words.templates[label] ?? fallback);
   const filled = (label: string, fallback: string, values: Record<string, string>): string => plainText(formatTemplate($words.templates[label] ?? fallback, values, { nameOf: () => "" }));
   const groupWord = (group: "fleet" | "wing" | "squad", within: boolean): string => filled(
-    LABELS[within ? `${group}Within` as const : group], `Warp ${group} to member ({fleetFormation})`, { fleetFormation: word(LABELS.point, "Point") });
+    LABELS[within ? `${group}Within` as const : group], `Warp ${group} to member ({fleetFormation})`, { fleetFormation: word(selected.short, selected.name) });
   function keep(metres: number): void { flow.keepWarpDistance(metres); onDone(); }
   onMount(() => {
-    flow.requestWords([...Object.values(LABELS), ...DISTANCE_WORD_LABELS]);
+    flow.requestWords([...Object.values(LABELS), ...FLEET_FORMATIONS.map(f => f.short), ...DISTANCE_WORD_LABELS]);
     if ($flight.status?.inSpace) void flow.loadSpaceSnapshot().catch(() => {});
   });
 </script>

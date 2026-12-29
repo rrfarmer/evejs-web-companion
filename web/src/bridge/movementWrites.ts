@@ -238,6 +238,7 @@
 // other agent, and the three settings of a pilot who has chosen none.
 
 import type { Ask } from "./ask.ts";
+import { DEFAULT_FLEET_FORMATION, type FleetFormation } from "./fleetFormations.ts";
 import type { JsonValue } from "./wire.ts";
 import type { MissionSpot } from "../store/types.ts";
 
@@ -602,18 +603,19 @@ export async function warpToFleetMember(act: Ask, flightNow: () => Promise<Fligh
  * Warps the pilot's fleet, wing or squad to a member of it, as the fleet's menu does for a commander
  * (menusvc.WarpFleetToMember, 2753 to 2760: michelle.CmdWarpToStuff('char', charID, minRange=warpRange, fleet=True),
  * to which michelle adds the pilot's formation, SetFleetFormationSettings 755 to 760): the member's number, the range
- * chosen, fleet=True, and the formation a pilot has who has chosen none. Warp Fleet, Warp Wing and Warp Squad to
+ * chosen, fleet=True, and the pilot's skill-limited formation. Warp Fleet, Warp Wing and Warp Squad to
  * Member are the one call: which of the fleet goes with the pilot is the server's, by the pilot's command. Fails as
  * Warp to Member fails.
  *
  * ⚠ THE CALL COMING BACK IS AN ORDER TAKEN, NEVER AN ARRIVAL.
  */
-export async function warpFleetToMember(act: Ask, flightNow: () => Promise<FlightNow>, characterID: number, range = 0): Promise<void> {
+export async function warpFleetToMember(act: Ask, flightNow: () => Promise<FlightNow>, characterID: number, range = 0,
+  formation: FleetFormation = DEFAULT_FLEET_FORMATION): Promise<void> {
   if (!WARP_RANGES_M.includes(range)) {
     throw new Error("The warp range must be one of the offered distances.");
   }
   await aPlaceToWarpTo(flightNow, characterID, "A fleet member is required.");
-  await act("beyonce", "CmdWarpToStuff", ["char", characterID], { minRange: range, fleet: true, fleetFormationSettings: { ...FORMATION_OF_NO_CHOICE } });
+  await act("beyonce", "CmdWarpToStuff", ["char", characterID], { minRange: range, fleet: true, fleetFormationSettings: { ...formation } });
 }
 
 /** A fleet member's cyno as fleetSvc keeps it (OnFleetJumpBeaconModuleChange): its system, the beacon and its type. */
@@ -642,14 +644,11 @@ export async function toMemberBeacon(act: Ask, flightNow: () => Promise<FlightNo
   await act("beyonce", method, [characterID, beacon.beaconID, beacon.solarSystemID]);
 }
 
-/** The fleet formation a pilot has who has chosen none: a point, the first spacing and the first size (evefleet: POINT, FLEET_FORMATION_SPACING[0], FLEET_FORMATION_SIZE[0]). */
-const FORMATION_OF_NO_CHOICE = Object.freeze({ formationType: 0, formationSpacing: 1000, formationSize: 10000 });
-
 /**
  * Warps the pilot's ship to a mission's marked spot, as the client's menu does: by asking the spot's agent, on
  * that agent's own object, with the spot's type and number as the journal has them, the range chosen (nought where
- * none is), no fleet's word, the other agent the bookmark names or none, and a fleet's formation settings as a pilot
- * has them who has chosen none. The range goes as a float where the warp is the bookmark's menu's (menusvc 1481 to
+ * none is), no fleet's word, the other agent the bookmark names or none, and the pilot's formation settings.
+ * The range goes as a float where the warp is the bookmark's menu's (menusvc 1481 to
  * 1483: float(defaultWarpDist), and WarpToMenu's float(ranges[i])), and as a whole number else, as the surroundings'
  * and bookmarkUtil's entries send their nought (listSurroundingsBtn 336, bookmarkUtil 38); Tranquility's recordings
  * have both. Fails as the call fails, and before it for what is no spot of a mission's and for a pilot that is not in
@@ -657,7 +656,9 @@ const FORMATION_OF_NO_CHOICE = Object.freeze({ formationType: 0, formationSpacin
  *
  * ⚠ THE CALL COMING BACK IS AN ORDER TAKEN OR NOT, AND NEVER AN ARRIVAL. The server answers nothing either way.
  */
-export async function warpToMissionLocation(act: Ask, flightNow: () => Promise<FlightNow>, spot: Pick<MissionSpot, "agentID" | "locationType" | "locationNumber" | "referringAgentID">, range = 0, fromBookmarkMenu = false): Promise<void> {
+export async function warpToMissionLocation(act: Ask, flightNow: () => Promise<FlightNow>,
+  spot: Pick<MissionSpot, "agentID" | "locationType" | "locationNumber" | "referringAgentID">, range = 0, fromBookmarkMenu = false,
+  formation: FleetFormation = DEFAULT_FLEET_FORMATION): Promise<void> {
   if (!isAnID(spot.agentID) || spot.locationType === "" || !Number.isSafeInteger(spot.locationNumber)) {
     throw new Error("That is no spot of a mission's.");
   }
@@ -669,7 +670,7 @@ export async function warpToMissionLocation(act: Ask, flightNow: () => Promise<F
     throw new Error("The ship is not in space; undock first.");
   }
   const warpRange: JsonValue = fromBookmarkMenu ? { type: "real", value: range } : range;
-  await act("agentMgr", "WarpToLocation", [spot.locationType, spot.locationNumber, warpRange, false, spot.referringAgentID ?? null, { ...FORMATION_OF_NO_CHOICE }], undefined, spot.agentID);
+  await act("agentMgr", "WarpToLocation", [spot.locationType, spot.locationNumber, warpRange, false, spot.referringAgentID ?? null, { ...formation }], undefined, spot.agentID);
 }
 
 /**

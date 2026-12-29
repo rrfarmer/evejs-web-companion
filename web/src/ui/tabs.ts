@@ -115,6 +115,7 @@ const FLIGHT_TOOLS = {
   systemLocations: "System locations",
   fpsMonitor: "FPS Monitor",
   engineTools: "Engine Tools",
+  fleetFormations: "Fleet Formations",
   capitalNavigation: "Capital Navigation",
   shipConfig: "Ship Configuration",
 } as const;

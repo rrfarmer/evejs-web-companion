@@ -31,6 +31,8 @@
   import { addGameLogLine, beginGameLog } from "./gameLog.ts";
   import GameLogActions from "./GameLogActions.svelte";
   import FleetWindowActions from "./FleetWindowActions.svelte";
+  import FleetFormations from "./FleetFormations.svelte";
+  import { formationInfo } from "../bridge/fleetFormations.ts";
   import { FLEET_JOB_CREATOR } from "../bridge/fleetCommand.ts";
   import DronesWindowActions from "./DronesWindowActions.svelte";
   import InventoryWindowActions from "./InventoryWindowActions.svelte";
@@ -1521,6 +1523,7 @@
         void session?.flow.industryWindowClosed();
       }
       if (id === "repairShop") closeRepairShop();
+      if (id === "fleetFormations") session?.flow.detachFleetFormations(false);
       wins = closeWindow(wins, id);
       if (id === "pvpFilamentEvents") provingGroundsFilament = null;
     };
@@ -1623,6 +1626,22 @@
   const shipEmblemsChanged = $derived(session?.flow.shipEmblemsChanged);
   const inventory = $derived(session?.store.inventory);
   const fleet = $derived(session?.store.fleet);
+  const formationsDetached = $derived(wins.some(w => w.id === "fleetFormations"));
+  setContext("fleetFormationWindow", {
+    detached: () => formationsDetached,
+    detach: () => {
+      session?.flow.detachFleetFormations(true);
+      open("fleetFormations");
+    },
+  });
+  $effect(() => {
+    if (stage !== "game" || !session) return;
+    if ($fleet?.availability === "not-in-fleet" && formationsDetached) {
+      // Leaving closes the standalone panel without undoing the pilot's preference.
+      wins = closeWindow(wins, "fleetFormations");
+    } else if ($fleet?.availability === "ready" && !formationsDetached && wins.some(w => w.id === "fleet")
+        && session.flow.fleetFormationsDetached()) untrack(() => open("fleetFormations"));
+  });
   const memberDetails = $derived(session?.flow.memberDetailsShown);
   // gameui's safe logoff timer (OnSafeLogoffTimerStarted ... OnSafeLogoffActivated), and the choice its radios make
   const safeLogoff = $derived(session?.flow.safeLogoff);
@@ -3570,6 +3589,8 @@
     shipConfig: { w: 300, h: 400 },
     systemLocations: { w: 382, h: 270 }, fpsMonitor: { w: 360, h: 180 },
     engineTools: { w: 740, h: 250 },
+    fleetFormations: { w: 350, h: 250 },
+    watchlist: { w: 360, h: 160 },
     newEdenStore: { w: 960, h: 620 },
     projectDiscovery: { w: 1268, h: 726 },
     pvpFilamentEvents: { w: 912, h: 544 },
@@ -3610,6 +3631,8 @@
     shipConfig: { w: 300, h: 230 },
     systemLocations: { w: 220, h: 120 }, fpsMonitor: { w: 248, h: 140 },
     engineTools: { w: 480, h: 230 },
+    fleetFormations: { w: 260, h: 156 },
+    watchlist: { w: 256, h: 50 },
     repairShop: { w: 350, h: 270 },
     // ListWindow.ShowList's minw 340 / minh 400 (both search windows natively 340 x 400, docked-search-windows-place.py)
     locationSearch: { w: 340, h: 400 }, searchResults: { w: 340, h: 400 },
@@ -3822,6 +3845,15 @@
       const W = windowsEl?.clientWidth || innerWidth, H = windowsEl?.clientHeight || innerHeight;
       const w = Math.min(W - neocomSide() - 16, size.w), h = Math.min(H - 16, size.h);
       if (tab === "calculator") return { x: 0, y: 0, w, h };
+      // The watch list opens automatically on joining a fleet. Keep its tabs and the roster accessible.
+      if (tab === "watchlist") {
+        const roster = wins.find(row => row.id === "fleet" && !row.minimized);
+        if (roster) {
+          const right = roster.x + roster.w + 8, below = roster.y + roster.h + 8;
+          if (right + w <= W - neocomSideOffset().right) return { x: right, y: Math.min(roster.y, H - h), w, h };
+          if (below + h <= H) return { x: Math.min(roster.x, W - w), y: below, w, h };
+        }
+      }
       return { x: Math.max(0, Math.min(Math.floor((W - size.w) / 2), W - w)), y: Math.max(0, Math.min(Math.floor((H - size.h) / 2), H - h)), w, h };
     }
     // Leave room for complete target IDs, site groups and the warp action on a new scanner.
@@ -4018,6 +4050,7 @@
    */
   const CAPTION_LABELS: Partial<Record<TabID, string>> = {
     capitalNavigation: "UI/CapitalNavigation/CapitalNavigationWindow/CapitalNavigationLabel",
+    fleetFormations: "UI/Fleet/FleetFormations/FleetFormationMenu",
     shipConfig: "UI/Ship/ShipConfig/ShipConfig",
     journal: "UI/Journal/JournalWindow/Caption",
     auraGuidance: "UI/Accessories/AuraGuidance/WindowTitle",
@@ -5618,14 +5651,15 @@
       const warpMenu = (group: boolean): (ContextEntry | null)[] => [...RANGES.map((r) => ({ label: within(r), run: fleetAct({ kind: "warp", characterID, range: r, group }) })), null,
         { label: w("UI/Inflight/Submenus/SetDefaultWarpRange", "Set Default"), sub: RANGES.map((r) => ({ label: fmtDist(r), checked: r === keepAt, run: () => s.flow.keepWarpDistance(r) })) }];
       if (offers.warp) {
-        s.flow.requestWords(["UI/Fleet/WarpToMember", "UI/Fleet/WarpToMemberSubmenuOption", "UI/Inflight/WarpToWithin", "UI/Inflight/Submenus/SetDefaultWarpRange", "UI/Fleet/FleetFormations/Point",
+        const selected = formationInfo(s.flow.fleetFormation.get());
+        s.flow.requestWords(["UI/Fleet/WarpToMember", "UI/Fleet/WarpToMemberSubmenuOption", "UI/Inflight/WarpToWithin", "UI/Inflight/Submenus/SetDefaultWarpRange", selected.short,
           "UI/Fleet/WarpFleetToMember", "UI/Fleet/FleetSubmenus/WarpFleetToMember", "UI/Fleet/WarpWingToMember", "UI/Fleet/FleetSubmenus/WarpWingToMember", "UI/Fleet/WarpSquadToMember", "UI/Fleet/FleetSubmenus/WarpSquadToMember"]);
         out.push({ label: w("UI/Fleet/WarpToMember", "Warp to Member"), run: fleetAct({ kind: "warp", characterID, range: keepAt, group: false }) },
           { label: w("UI/Fleet/WarpToMemberSubmenuOption", "Warp to Member Within"), sub: warpMenu(false) });
         if (offers.group) {
           const g = offers.group;
           const name = { fleet: "Fleet", wing: "Wing", squad: "Squad" }[g];
-          const formation = { fleetFormation: w("UI/Fleet/FleetFormations/Point", "Point") };
+          const formation = { fleetFormation: w(selected.short, selected.name) };
           out.push({ label: w(`UI/Fleet/Warp${name}ToMember`, `Warp ${g} to Member`, formation), run: fleetAct({ kind: "warp", characterID, range: keepAt, group: true }) },
             { label: w(`UI/Fleet/FleetSubmenus/Warp${name}ToMember`, `Warp ${g} to Member Within`, formation), sub: warpMenu(true) });
         }
@@ -7641,6 +7675,8 @@
           {:else if win.id === "engineTools"}
             <EngineTools showFps={() => open("fpsMonitor")} showLog={() => open("log")}
               capture={saveScene} capturing={capturing !== null} reset={resetDisplay} />
+          {:else if win.id === "fleetFormations"}
+            <FleetFormations store={session.store} flow={session.flow} />
           {:else if win.id === "capitalNavigation"}
             <CapitalNavigation store={session.store} flow={session.flow} onMap={showSystemOnMap} />
           {:else if win.id === "shipConfig"}
@@ -8446,14 +8482,14 @@
   .fly-windows :global(.ind-fac-client .ind-scroll tbody tr) { cursor: pointer; }
   /* FleetWindow: the header's tabs; one panel at a time; PanelFormFleet - its caption and text, Form Fleet and the
      setup combo at the bottom */
-  .fly-windows :global(.fl-tabs) { display: flex; border-bottom: 1px solid rgba(255, 255, 255, 0.1); margin-bottom: 8px; }
-  .fly-windows :global(.fl-tabs button) { background: none; border: none; border-bottom: 2px solid transparent; padding: 6px 12px; font-size: 13px;
+  .fly-windows :global(.fl-tabs) { display: flex; gap: 1px; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: thin; border-bottom: 1px solid rgba(255, 255, 255, 0.1); margin-bottom: 8px; }
+  .fly-windows :global(.fl-tabs button) { flex: none; white-space: nowrap; letter-spacing: .02em; background: none; border: none; border-bottom: 2px solid transparent; padding: 5px 6px; font-size: 13px;
     color: rgba(255, 255, 255, 0.6); cursor: pointer; }
   .fly-windows :global(.fl-tabs button.active) { color: #fff; border-bottom-color: rgba(255, 255, 255, 0.85); }
   .fly-windows :global(.fl-retail .panel-head .panel-title) { display: none; }
-  .fly-windows :global(.fl-retail[data-fleet-tab="broadcasts"] > section:not(.fl-keep)),
-  .fly-windows :global(.fl-retail[data-fleet-tab="fleet"] > .fl-broadcasts),
-  .fly-windows :global(.fl-retail:is([data-fleet-tab="respawn"], [data-fleet-tab="formations"], [data-fleet-tab="advert"], [data-fleet-tab="find"]) > :is(section, .fl-broadcasts)) { display: none; }
+  .fly-windows :global(.fl-retail[data-fleet-tab="broadcasts"] > .fl-contents > section:not(.fl-keep)),
+  .fly-windows :global(.fl-retail[data-fleet-tab="fleet"] > .fl-contents > .fl-broadcasts),
+  .fly-windows :global(.fl-retail:is([data-fleet-tab="respawn"], [data-fleet-tab="formations"], [data-fleet-tab="advert"], [data-fleet-tab="find"]) > .fl-contents > :is(section, .fl-broadcasts)) { display: none; }
   /* PanelFleetFinder: the filter row (three combos, Find Fleets at the right), the check, the scroll, the info under it */
   .fly-windows :global(.fl-finder) { display: flex; flex-direction: column; gap: 4px; }
   .fly-windows :global(.fl-finder-filters) { display: flex; gap: 2px; height: 22px; margin-top: 4px; }

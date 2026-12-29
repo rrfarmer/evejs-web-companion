@@ -1137,6 +1137,11 @@ export type FleetAction = "form" | "invite" | "accept" | "decline" | "leave" | "
  * sites updated by hand, and would silently drift the first time one of them
  * was missed.
  */
+export interface FleetRespawnPoint {
+  readonly characterID: number;
+  readonly solarSystemID: number;
+}
+
 /** A member's cyno, as the fleet told it: its system, the beacon and its type. */
 export interface FleetJumpBeacon {
   readonly solarSystemID: number;
@@ -1172,6 +1177,8 @@ export interface FleetCenterState {
    * the page as the client keeps it, and gone with the fleet.
    */
   readonly jumpBeacons?: Readonly<Record<string, FleetJumpBeacon>>;
+  /** OnFleetRespawnPointsUpdate replaces the whole list, independent of GetInitState. */
+  readonly respawnPoints?: readonly FleetRespawnPoint[];
   /**
    * The broadcasts the pilot has heard, newest first, five hundred at most (fleetSvc.AddBroadcast: broadcastHistory),
    * kept across fleets as the client keeps them until cleared.

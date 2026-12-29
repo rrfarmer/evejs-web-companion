@@ -14,6 +14,8 @@
   import FleetBroadcastBar from "./FleetBroadcastBar.svelte";
   import FleetHistory from "./FleetHistory.svelte";
   import FleetAdvertPanel from "./FleetAdvertPanel.svelte";
+  import FleetFormations from "./FleetFormations.svelte";
+  import FleetRespawn from "./FleetRespawn.svelte";
   import FleetAdvertDetails from "./FleetAdvertDetails.svelte";
   import { startLinkDrag } from "./linkFollowers.ts";
   import PlaceRouteMenu from "./PlaceRouteMenu.svelte";
@@ -91,6 +93,7 @@
    * FormFleetDescription, then Form Fleet and the setup combo, Default Setup, at the bottom) and Fleet Finder.
    */
   const retail = getContext("retailChrome") === true;
+  const formationWindow = getContext<{ detached(): boolean; detach(): void } | undefined>("fleetFormationWindow");
   type FleetTab = "fleet" | "broadcasts" | "respawn" | "formations" | "advert" | "find" | "form" | "finder";
   const fleetTabPointers: Partial<Record<FleetTab, string>> = {
     fleet: FLEET_POINTERS.roster,
@@ -103,7 +106,8 @@
   const inFleet = $derived($fleet.loaded && $fleet.availability !== "not-in-fleet" && $fleet.availability !== "unavailable" && $fleet.fleet !== null);
   const fleetTabs = $derived<readonly { id: FleetTab; label: string; own: string }[]>(inFleet
     ? [{ id: "fleet", label: "UI/Fleet/Fleet", own: "Fleet" }, { id: "broadcasts", label: "UI/Fleet/FleetWindow/Broadcasts", own: "Broadcasts" },
-       { id: "respawn", label: "UI/Fleet/Respawn/Respawn", own: "Respawn" }, { id: "formations", label: "UI/Fleet/FleetFormations/Formations", own: "Formations" },
+       { id: "respawn", label: "UI/Fleet/Respawn/Respawn", own: "Respawn" },
+       ...(!formationWindow?.detached() ? [{ id: "formations" as const, label: "UI/Fleet/FleetFormations/Formations", own: "Formations" }] : []),
        { id: "advert", label: "UI/Fleet/FleetRegistry/Advert", own: "Advert" }, { id: "find", label: "UI/Fleet/FleetRegistry/FindFleets", own: "Find Fleets" }]
     : [{ id: "form", label: "Tooltips/Neocom/Fleet", own: "Fleet" }, { id: "finder", label: "UI/Fleet/FleetWindow/FleetFinder", own: "Fleet Finder" }]);
   const fleetTab = $derived<FleetTab>(chosenFleetTab !== null && fleetTabs.some((t) => t.id === chosenFleetTab) ? chosenFleetTab : fleetTabs[0]?.id ?? "form");
@@ -122,7 +126,13 @@
   const INVITE_CORP = 1, INVITE_ALLIANCE = 2, INVITE_MILITIA = 4, INVITE_PUBLIC_OPEN = 16;
   // svelte-ignore state_referenced_locally
   const groupFilterKey = `companion.character.${store.station.get().online?.characterID ?? 0}.fleetfinder_showGroupAndHighStandingsFleets`;
-  let groupFilter = $state(localStorage.getItem(groupFilterKey) === "true");
+  function finderPreference(key: string) {
+    try { return localStorage.getItem(key); } catch { return null; }
+  }
+  function saveFinderPreference(key: string, value: string) {
+    try { localStorage.setItem(key, value); } catch { /* Retain the selection for this window. */ }
+  }
+  let groupFilter = $state(finderPreference(groupFilterKey) === "true");
   let appliedGroupFilter = $state(false);
   const finderRanges = [
     { value: null, label: "UI/Agency/ContentOfAnyDistance", fallback: "Any Distance" },
@@ -133,7 +143,7 @@
   type FinderRange = (typeof finderRanges)[number]["value"];
   // svelte-ignore state_referenced_locally
   const rangeKey = `companion.user.${store.session.get().accountID ?? 0}.fleetfinder_rangeFilter`;
-  const savedRange = Number(localStorage.getItem(rangeKey));
+  const savedRange = Number(finderPreference(rangeKey));
   let finderRange = $state<FinderRange>(finderRanges.find(option => option.value === savedRange)?.value ?? null);
   let appliedRange = $state<FinderRange>(null);
   let rangeFacts = $state.raw<Awaited<ReturnType<AppFlow["systemRangeFacts"]>>>(new Map());
@@ -145,7 +155,7 @@
   type FinderStanding = (typeof finderStandings)[number]["value"];
   // svelte-ignore state_referenced_locally
   const standingKey = `companion.user.${store.session.get().accountID ?? 0}.fleetfinder_standingFilter`;
-  const savedStanding = Number(localStorage.getItem(standingKey));
+  const savedStanding = Number(finderPreference(standingKey));
   let finderStanding = $state<FinderStanding>(finderStandings.find(option => option.value === savedStanding)?.value ?? null);
   let appliedStanding = $state<FinderStanding>(null);
   let bossStandings = $state.raw<ReadonlyMap<number, number>>(new Map());
@@ -155,15 +165,15 @@
   }
   function selectRange(value: string) {
     finderRange = finderRanges.find(option => (option.value === null ? "" : String(option.value)) === value)?.value ?? null;
-    localStorage.setItem(rangeKey, finderRange === null ? "" : String(finderRange));
+    saveFinderPreference(rangeKey, finderRange === null ? "" : String(finderRange));
   }
   function selectStanding(value: string) {
     finderStanding = finderStandings.find(option => (option.value === null ? "" : String(option.value)) === value)?.value ?? null;
-    localStorage.setItem(standingKey, finderStanding === null ? "" : String(finderStanding));
+    saveFinderPreference(standingKey, finderStanding === null ? "" : String(finderStanding));
   }
   function selectGroupFilter(checked: boolean) {
     groupFilter = checked;
-    localStorage.setItem(groupFilterKey, String(checked));
+    saveFinderPreference(groupFilterKey, String(checked));
     void findFleets();
   }
   async function findFleets(): Promise<void> {
@@ -391,23 +401,29 @@
   // 365 to 371); an invitation is answered in its own dialog, of which the Accept and Decline here are the two
   // answers (OnFleetInvite, 1193). So the page asks nothing either.
   async function formFleet(): Promise<void> {
+    if (busy || $fleet.availability !== "not-in-fleet") return;
     await flow.formFleet(activeSetup?.name ?? null);
   }
 
   async function acceptInvite(): Promise<void> {
-    await flow.acceptFleetInvite();
+    const invite = $fleet.pendingInvite;
+    if (busy || inFleet || !invite) return;
+    await flow.acceptFleetInvite(invite.fleetID);
   }
 
   async function declineInvite(): Promise<void> {
-    await flow.declineFleetInvite();
+    const invite = $fleet.pendingInvite;
+    if (busy || inFleet || !invite) return;
+    await flow.declineFleetInvite(invite.fleetID);
   }
 
   async function inviteMember(): Promise<void> {
-    if (inviteeID === null) return;
+    if (busy || !inFleet || inviteeID === null) return;
     await flow.inviteFleetMember(inviteeID);
   }
 
   async function leaveFleet(): Promise<void> {
+    if (busy || !inFleet) return;
     await flow.leaveFleet();
   }
 
@@ -476,6 +492,9 @@
           onclick={() => (chosenFleetTab = t.id)}>{fleetWord(t.label) || t.own}</button>
       {/each}
     </nav>
+  {/if}
+  <div class="fl-contents">
+  {#if retail && $fleet.loaded}
     {#if fleetTab === "finder" || fleetTab === "find"}
       <div class="fl-finder">
         <div class="fl-finder-filters" data-ui-pointer={FLEET_POINTERS.finderSettings}>
@@ -533,9 +552,13 @@
           </div>
         {/if}
       </div>
+    {:else if fleetTab === "respawn"}
+      <FleetRespawn {store} {flow} />
+    {:else if fleetTab === "formations"}
+      <FleetFormations {store} {flow} detach={formationWindow?.detach} />
     {:else if fleetTab === "advert" && openAdvert}
       <FleetAdvertPanel {store} {flow} onEdit={openAdvert} />
-    {:else if !["fleet", "broadcasts", "form"].includes(fleetTab)}<p class="note fl-unbuilt">This panel is not on the play page yet.</p>{/if}
+    {/if}
   {/if}
   {#if refreshError}<p class="error">{refreshError}</p>{/if}
   {#if $fleet.readError}<p class="error">{$fleet.readError}</p>{/if}
@@ -629,6 +652,7 @@
       </section>
     {/if}
 
+    {#if !retail}
     <section class="state-card invite-card">
       <h3>Invite a pilot</h3>
       <form onsubmit={(event) => { event.preventDefault(); void inviteMember(); }}>
@@ -654,6 +678,7 @@
       </form>
     </section>
 
+    {/if}
     <div class="fl-broadcasts"><FleetHistory {store} {flow} /></div>
 
     <section class="hierarchy" aria-label={fleetRosterFlat ? "Fleet members" : "Fleet hierarchy"}
@@ -717,6 +742,7 @@
       </section>
     {/if}
   {/if}
+  </div>
   {#if retail && inFleet && fleetTab !== "advert" && fleetTab !== "find" && onFleetBroadcast}
     <FleetBroadcastBar {store} {flow} onBroadcast={onFleetBroadcast} />
   {/if}
@@ -738,6 +764,11 @@
 {/snippet}
 
 <style>
+  .fl-contents { display: contents; }
+  .fl-retail { display: flex; flex-direction: column; height: 100%; min-height: 0; }
+  .fl-retail > :is(header, nav) { flex: none; }
+  .fl-retail:is([data-fleet-tab="formations"], [data-fleet-tab="respawn"]) > .panel-head { display: none; }
+  .fl-retail > .fl-contents { display: block; min-height: 0; flex: 1; overflow: auto; }
   .hierarchy-heading { padding: 0; border: 0; background: none; font: inherit; color: inherit; min-height: 0; }
   .hierarchy-rename { display: flex; align-items: center; gap: .2rem; }
   .hierarchy-rename input { width: 8rem; }

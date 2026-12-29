@@ -70,7 +70,7 @@
   const lastText = $derived(lastLabel ? plainText(formatTemplate(
     word(lastLabel.label, last ? BROADCAST_NAME_LABELS[last.name].split("/").at(-1) ?? "" : ""),
     lastLabel.args, { nameOf: (kind, id) => resolvedName($names.resolved, kind, id, "") },
-  )) : word(labels.empty, "No broadcasts"));
+  )) : plainText(word(labels.empty, "No broadcasts")));
 
   $effect(() => {
     flow.requestWords([...Object.values(labels), ...Object.values(FLEET_SCOPE_LABELS).map(([label]) => label),
@@ -144,7 +144,7 @@
         </button>
         <button type="button" class="broadcast-settings" aria-label={word(labels.settings, "Settings")}
           title={word(labels.settings, "Settings")} onclick={openSettings}>
-          <img src={clientTexture("res:/UI/Texture/eveicon/system_icons/settings_wheel_16px.png")} alt="" />
+          <img src={clientTexture("res:/UI/Texture/eveicon/control_icons/settings_wheel_16px.png")} alt="" />
         </button>
       </div>
     </div>
@@ -152,7 +152,7 @@
 </div>
 
 <style>
-  .broadcast-bar { position: sticky; bottom: 0; margin-top: 8px; padding: 3px 6px; border-top: 1px solid var(--color-row-line); background: #111b20; }
+  .broadcast-bar { flex: none; margin-top: 8px; padding: 3px 6px; border-top: 1px solid var(--color-row-line); background: #111b20; }
   .banner, .action-row, .options { display: flex; align-items: center; gap: 4px; }
   .banner { min-height: 18px; }
   .banner > span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

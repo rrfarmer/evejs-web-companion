@@ -10,6 +10,8 @@ import { ShipStances } from "../bridge/shipStance.ts";
 import { FighterControls } from "../bridge/fighterControls.ts";
 import { ShipClones } from "../bridge/shipClones.ts";
 import { APPROACH_RANGE_M, KEEP_AT_RANGE_DEFAULT_M, ORBIT_DEFAULT_M } from "../bridge/movementWrites.ts";
+import type { FleetFormation } from "../bridge/fleetFormations.ts";
+import { fleetFormationSettings } from "./fleetFormationSettings.ts";
 import { readCynoBeacons, travelToBeacon } from "../bridge/capitalNavigation.ts";
 import type { CynoBeaconStructure } from "../bridge/structures.ts";
 import { getCharacterSelectionData } from "../bridge/characterSelection.ts";
@@ -3229,6 +3231,10 @@ export interface AppFlow {
   /** defaultRangeUtils.FetchRangeSetting('WarpTo'): settings.char.ui.defaultTypeWarpToDist[0], default 0. */
   readonly warpDistance: ReadableSignal<number>;
   keepWarpDistance(metres: number): void;
+  readonly fleetFormation: ReadableSignal<FleetFormation>;
+  keepFleetFormation(change: Partial<FleetFormation>): void;
+  fleetFormationsDetached(): boolean;
+  detachFleetFormations(detach: boolean): void;
   /**
    * The fleet menu's Jump To, Conduit Jump To and Bridge To a member's cyno (menusvc.JumpToMember, GroupJumpToMember,
    * BridgeToMember): by the member's cyno the fleet told of, nothing where it told of none.
@@ -7354,6 +7360,14 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
   // defaultRangeUtils28-68/SetDefaultWarpToDist: WarpTo applies to every hull of this character.
   // The old browser-wide distance cannot identify which character chose it, so it is not inherited.
   const warpDistanceSignal = createSignal(0);
+  const { fleetFormation, keepFleetFormation, needsFormationSkills } =
+    fleetFormationSettings(store, charUiSetting, setCharUiSetting);
+  async function warpFormation(check: () => void) {
+    check();
+    if (needsFormationSkills()) await loadSkills();
+    check();
+    return fleetFormation.get();
+  }
   let warpDistanceFor: number | null | undefined;
   function readWarpDistance(): number {
     const characterID = onlineCharacterID();
@@ -9458,6 +9472,19 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       }
       return;
     }
+    if (method === "OnFleetRespawnPointsUpdate") {
+      const rows = isListValue(args[0]) ? args[0].items : Array.isArray(args[0]) ? args[0] : null;
+      if (rows === null || onlineCharacterID() === null) return;
+      const points = rows.flatMap(row => {
+        const state = readKeyVal(row, "extraClientState");
+        const characterID = wholeNumberOf(readKeyVal(state, "characterID"));
+        const solarSystemID = wholeNumberOf(readKeyVal(row, "solarsystemID"));
+        return characterID !== null && characterID > 0 && solarSystemID !== null && solarSystemID > 0
+          ? [{ characterID, solarSystemID }] : [];
+      });
+      store.apply({ type: "fleet/respawn-points", points });
+      return;
+    }
     if (method === "OnFleetJumpBeaconModuleChange") {
       // fleetSvc.OnFleetJumpBeaconModuleChange (209 to 216): a member's cyno lit, kept by the member, or put out.
       const [charID, solarSystemID, beaconID, typeID, active] = args;
@@ -9518,11 +9545,14 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       return;
     }
     if (method === "OnFleetJoinRejected") {
-      const characterID = fleetNameID(Number(unwrapLong(args[0]) ?? args[0]));
-      if (characterID !== null) {
+      // The application reply is a one-tuple. OnFleetJoinReject is the
+      // separate two-argument reply to an invitation sent by this pilot.
+      const characterID = args.length === 1 ? fleetNameID(Number(unwrapLong(args[0]) ?? args[0])) : null;
+      if (characterID !== null && onlineCharacterID() !== null) {
         sayDialog("FleetJoinRequestRejected", { type: "dict", entries: [["name", [2, characterID]]] },
           "Your application to join the fleet was declined.", "notify");
       }
+      scheduleFleetRefresh();
       return;
     }
     if (method !== null && scannerSnapshotNotifications.has(method)) {
@@ -20846,7 +20876,8 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
   async function warpFleetToMember(characterID: number, range: number): Promise<void> {
     const current = callOptions.captureRequestGuard!();
     cancelSystemNavigation();
-    await runFlightStep("Warp", () => orderedStep((flightNow) => warpFleetToMemberCall(fencedDo(current), flightNow, characterID, range)));
+    await runFlightStep("Warp", () => orderedStep(async (flightNow) =>
+      warpFleetToMemberCall(fencedDo(current), flightNow, characterID, range, await warpFormation(current))));
   }
 
   // menusvc.JumpToMember, GroupJumpToMember and BridgeToMember (2614 to 2681): the member's cyno as fleetSvc keeps it
@@ -44424,6 +44455,10 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     warpFleetToMember,
     warpDistance,
     keepWarpDistance,
+    fleetFormation,
+    keepFleetFormation,
+    fleetFormationsDetached: () => charUiSetting("fleetFormationStandalone") === "true",
+    detachFleetFormations: detach => setCharUiSetting("fleetFormationStandalone", String(detach)),
     toFleetMemberBeacon,
     readCynoBeacons: () => readCynoBeacons(bridgeAsk),
     async travelToBeacon(shipID, source, beacon, bridge) {
@@ -45510,7 +45545,9 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     },
 
     async warpToMissionBookmark(spot, range) {
-      await runFlightStep("Warp", () => orderedStep((flightNow) => warpToMissionLocationCall(bridgeDo, flightNow, spot, range, true)));
+      const current = callOptions.captureRequestGuard!();
+      await runFlightStep("Warp", () => orderedStep(async (flightNow) =>
+        warpToMissionLocationCall(fencedDo(current), flightNow, spot, range, true, await warpFormation(current))));
     },
 
     async approachMissionBookmark(spot) {

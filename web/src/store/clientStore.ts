@@ -1721,6 +1721,9 @@ export function createClientStore(): ClientStore {
           lastBroadcast: switchedFleet ? null : current.lastBroadcast,
           lootHistory: switchedFleet && current.authoritativeFleetID !== null ? [] : current.lootHistory,
           memberHistory: switchedFleet && current.authoritativeFleetID !== null ? [] : current.memberHistory,
+          // EveSharper sends the initial list before the joining pilot's first roster.
+          respawnPoints: event.availability === "not-in-fleet" || (switchedFleet && current.authoritativeFleetID !== null)
+            ? [] : current.respawnPoints,
           targetTags: switchedFleet ? null : current.targetTags,
           watchlist: switchedFleet || event.availability === "not-in-fleet" ? [] : current.watchlist,
           // Only an authoritative read moves the basis; a blip leaves it alone.
@@ -1788,6 +1791,10 @@ export function createClientStore(): ClientStore {
       case "fleet/watchlist":
         fleet.set({ ...fleet.get(), watchlist: event.members });
         break;
+      case "fleet/respawn-points": {
+        fleet.set({ ...fleet.get(), respawnPoints: event.points });
+        break;
+      }
       case "fleet/jump-beacon": {
         const beacons = { ...(fleet.get().jumpBeacons ?? {}) };
         if (event.beacon === null) delete beacons[String(event.characterID)];

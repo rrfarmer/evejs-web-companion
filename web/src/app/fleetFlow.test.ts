@@ -394,6 +394,45 @@ test("every Fleet snapshot invalidation notification triggers an authoritative r
   );
 });
 
+test("a fleet respawn notification replaces the points and survives the first roster but never a fleet or pilot change", async () => {
+  const { source, state, store } = await onlineFleetFlow();
+  const point = keyVal([
+    ["extraClientState", keyVal([["characterID", { type: "long", value: "140000002" }]])],
+    ["solarsystemID", 30000144],
+  ]);
+  const expected = [{ characterID: 140000002, solarSystemID: 30000144 }];
+  const send = (seq: number, value: unknown) => source.emit(notificationFrame("OnFleetRespawnPointsUpdate", seq, [value]));
+  send(1, { type: "list", items: [null, point, keyVal([["solarsystemID", 30000144]])] });
+  await settled();
+  assert.deepEqual(store.fleet.get().respawnPoints, expected);
+  assert.equal(state.fleetReads, 0);
+  source.emit(notificationFrame("OnFleetJoin", 2));
+  await waitFor(() => store.fleet.get().availability === "ready", "waiting for initial roster");
+  assert.deepEqual(store.fleet.get().respawnPoints, expected);
+  const fleet = store.fleet.get().fleet!;
+  const loaded = { type: "fleet/loaded" as const, readError: null, refreshedAtMs: 100, fleet };
+  store.apply({ ...loaded, availability: "unavailable" });
+  assert.deepEqual(store.fleet.get().respawnPoints, expected);
+  store.apply({ ...loaded, availability: "ready", fleet: { ...fleet, fleetID: 654500010001 } });
+  assert.deepEqual(store.fleet.get().respawnPoints, []);
+  send(3, [point]);
+  await settled();
+  assert.deepEqual(store.fleet.get().respawnPoints, expected);
+  send(4, { type: "list", items: [] });
+  await settled();
+  assert.deepEqual(store.fleet.get().respawnPoints, []);
+  send(5, [point]);
+  await settled();
+  store.apply({ ...loaded, availability: "not-in-fleet", fleet: { ...fleet, fleetID: null } });
+  assert.deepEqual(store.fleet.get().respawnPoints, []);
+  send(6, [point]);
+  await settled();
+  store.apply({ type: "character/offline" });
+  send(7, [point]);
+  await settled();
+  assert.deepEqual(store.fleet.get().respawnPoints ?? [], []);
+});
+
 test("a same-turn burst of Fleet invalidations coalesces into one reread", async () => {
   const { store, source, state } = await onlineFleetFlow();
 
@@ -1021,10 +1060,13 @@ test("the inviter is told of a pilot whose name cannot be had as the pilot it in
 
   const none = await invitedFlow(() => populatedFleet());
   none.source.emit(notificationFrame("OnFleetJoinReject", 1, [0, 1]));
-  // (The applicant's own notice, which is another: the fleet is read again for it, and nothing is said.)
+  // An applicant's notice takes just the character ID. Reject a misrouted invitation tuple.
   none.source.emit(notificationFrame("OnFleetJoinRejected", 2, [140000003, 1]));
   await settled();
   assert.deepEqual(none.flow.dialogsSaid.get(), []);
+  none.source.emit(notificationFrame("OnFleetJoinRejected", 3, [140000003]));
+  await settled();
+  assert.equal(none.flow.dialogsSaid.get()[0]?.dialog, "FleetJoinRequestRejected");
 
   // The name comes after the pilot has gone: what was to be said to that pilot is said to nobody.
   const answer = deferred<Record<string, string>>();
