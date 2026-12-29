@@ -24,7 +24,7 @@
 // Here it is plain text: no icon, no colour by certainty, no bar of the change, no tooltip; a perfect result in warp
 // range has no Warp To button yet, and shows its 100%.
 
-import { readKeyVal, type JsonValue } from "./wire.ts";
+import { readDictPairs, readKeyVal, type JsonValue } from "./wire.ts";
 
 /** probescanning/const.py. */
 export const PROBE_RESULT_PERFECT = 1.0;
@@ -231,7 +231,8 @@ export function decodeProbeResult(value: JsonValue): ProbeResultEntry | null {
 
 /** OnSystemScanStopped's three arguments. */
 export function decodeScanStopped(args: readonly JsonValue[]): ScanStopped {
-  const probeIDs = (itemsOf(args[0]) ?? []).map((id) => numberOf(id)).filter((id): id is number => id !== null);
+  const participants = itemsOf(args[0]) ?? readDictPairs(args[0]).map(([id]) => id);
+  const probeIDs = participants.map((id) => numberOf(id)).filter((id): id is number => id !== null);
   const results = (itemsOf(args[1]) ?? []).map((entry) => decodeProbeResult(entry)).filter((entry): entry is ProbeResultEntry => entry !== null);
   const absentTargets = (itemsOf(args[2]) ?? []).map((id) => (typeof id === "string" ? id : typeof id === "number" ? String(id) : null)).filter((id): id is string => id !== null);
   return { probeIDs, results, absentTargets };

@@ -224,6 +224,19 @@ test("a scan stopping makes its probes idle; the scanner's information removed l
   assert.deepEqual(scanner.probes(), []);
 });
 
+test("a completed EveSharper scan releases only the probe IDs in its dictionary", () => {
+  const scanner = createPilotScanner({ typeAttribute });
+  for (const id of [11, 12, 13]) scanner.feed(told("OnNewProbe", probe(id)));
+  scanner.scanningBegun([11, 12]);
+  scanner.moving([11, 12, 13]);
+  const active = { type: "dict", entries: [[11n, probe(11)], [12n, probe(12)]] };
+  scanner.feed(told("OnSystemScanStarted", 1n, 3000, active));
+  assert.deepEqual(states(scanner), [[11, 4], [12, 4], [13, 2]]);
+  scanner.feed(told("OnSystemScanStopped", active, { type: "list", items: [] }, { type: "list", items: [] }));
+  assert.equal(scanner.isScanning(), false);
+  assert.deepEqual(states(scanner), [[11, 1], [12, 1], [13, 2]]);
+});
+
 test("what the client does itself: moving after a scan or a recall is asked for, gone when destroyed, none after a flush", () => {
   const scanner = createPilotScanner({ typeAttribute });
   for (const probeID of [11, 12, 13]) scanner.feed(told("OnNewProbe", probe(probeID)));

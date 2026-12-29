@@ -1541,7 +1541,7 @@ export class SpaceView {
     const located = this.actions.locationName?.(e.itemID) ?? null;
     // The location service has no proper name for a deployed squadron or
     // drone. Keep an actual player name, otherwise show the visible type.
-    if ((e.kind === "fighter" || e.kind === "drone") && (located === "Unnamed item" || located === "Unknown location")) {
+    if ((e.kind === "fighter" || e.kind === "drone" || e.groupID === 479) && (located === "Unnamed item" || located === "Unknown location")) {
       return typeName ?? e.name ?? e.kind;
     }
     // eveCfg._GetCelestialNameDataFromLocalRow: a stargate is named by UI/Locations/LocationStargateFormatter,

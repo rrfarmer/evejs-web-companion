@@ -187,11 +187,17 @@ function createPilotScanner({ typeAttribute = () => null } = {}) {
         }
         return true;
       }
-      case "OnSystemScanStopped":
-        for (const probeID of items(args[0])) setState(number(probeID), PROBE_STATE.IDLE);
+      case "OnSystemScanStopped": {
+        // scanHandler iterates the IDs. A PyDict yields its keys, while an
+        // older list or tuple already contains the IDs themselves.
+        const finished = args[0];
+        const ids = finished?.type === "dict" && Array.isArray(finished.entries)
+          ? finished.entries.map(entry => entry[0]) : items(finished);
+        for (const probeID of ids) setState(number(probeID), PROBE_STATE.IDLE);
         // scanHandler.OnSystemScanStopped: StopScanning.
         scanning = null;
         return true;
+      }
       case "OnScannerInfoRemoved":
         // FlushScannerState(clearResults=True): the system's scan handler goes, and what it held to be scanning.
         probes.clear();

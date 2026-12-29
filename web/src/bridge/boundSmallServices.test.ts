@@ -7,6 +7,7 @@ import assert from "node:assert/strict";
 
 import type { JsonValue } from "./wire.ts";
 import { decodeFullState, decodeScanSites } from "./boundSmallServices.ts";
+import { decodeScanStopped, sitesAsProbeResults } from "./probeResults.ts";
 
 // --- helpers ----------------------------------------------------------------
 
@@ -36,6 +37,36 @@ function real(value: number): JsonValue {
 
 // VERBATIM from the live capture: [anomalies{}, signatures{}, staticSites{},
 // structures{ 1030000000001 -> {typeID,groupID,categoryID,position,targetID} }].
+test("EveSharper scanner site objects retain each slot's native fields and populate the unsolved results", () => {
+  const named = (type: string, fields: [string, JsonValue][]): JsonValue => ({
+    type: "objectex2", header: [[{ type: "token", value: "explorationscanner.common." + type }], dict(fields)],
+    dict: [], list: [],
+  });
+  const origin = [1, -2, 3];
+  const state = decodeFullState([
+    dict([[31, named("cosmicAnomalyInfo.CosmicAnomalyInfo", [["position", origin], ["targetID", "AST-005"], ["dungeonID", 4]])]]),
+    dict([[32, named("signatureInfo.SignatureInfo", [["position", origin], ["targetID", "GAS-009"], ["difficulty", 5], ["deviation", 777], ["dungeonID", null]])]]),
+    dict([[33, named("staticSiteInfo.StaticSiteInfo", [["position", origin], ["dungeonNameID", 1]])]]),
+    dict([[34, named("structureInfo.StructureInfo", [["position", origin], ["targetID", "ABC-123"], ["typeID", 35832]])]]),
+  ]);
+  assert.equal(state.structures[0]?.fields.typeID, 35832);
+  assert.equal(state.staticSites[0]?.fields.dungeonNameID, 1);
+  assert.equal(state.signatures[0]?.fields.difficulty, 5);
+  assert.equal(state.signatures[0]?.fields.dungeonID, null);
+  assert.deepEqual(sitesAsProbeResults(state.anomalies, state.signatures).map(row => [row.id, row.certainty, row.data, row.pos]),
+    [["AST-005", 1, origin, null], ["GAS-009", 0, 777, origin]]);
+  assert.equal(decodeScanSites(dict([[42, named("otherInfo.Other", [["targetID", "BAD-002"]])]]))[0]?.targetID, null);
+});
+
+test("scan completion accepts a dictionary keyed by probe ID and a list of native results", () => {
+  const report = decodeScanStopped([dict([[91, keyVal([])], [94, keyVal([])]]), list([
+    { type: "object", name: "utillib.KeyVal", args: dict([["id", "GAS-009"], ["certainty", real(0.5)], ["scanGroupID", 3]]) },
+  ]), list([])]);
+  assert.deepEqual(report.probeIDs, [91, 94]);
+  assert.equal(report.results[0]?.id, "GAS-009");
+  assert.equal(report.results[0]?.certainty, 0.5);
+});
+
 const LIVE_FULL_STATE: JsonValue = [
   dict([]),
   dict([]),

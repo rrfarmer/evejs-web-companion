@@ -116,20 +116,36 @@ export interface ScanSite {
   readonly targetID: string | null;
   /** The 3-vector position [x,y,z] in metres, or null when absent. */
   readonly position: readonly number[] | null;
-  /** EVERY KeyVal field of the row, decoded losslessly (slot-specific extras included). */
+  /** All fields of the site, including slot-specific extras. */
   readonly fields: Readonly<Record<string, ScanFieldValue>>;
 }
 
-/** Decode a bare site dict {type:"dict", entries:[[siteID, KeyVal], …]} to sites. */
+const SITE_CLASSES = new Set([
+  "explorationscanner.common.signatureInfo.SignatureInfo",
+  "explorationscanner.common.cosmicAnomalyInfo.CosmicAnomalyInfo",
+  "explorationscanner.common.structureInfo.StructureInfo",
+  "explorationscanner.common.staticSiteInfo.StaticSiteInfo",
+]);
+
+/** EveSharper sends a named ObjectEx2 with the site fields in its keyword dictionary. */
+function siteFields(value: JsonValue) {
+  if (isKeyValValue(value)) return value.args.entries;
+  const record = value as { type?: unknown; header?: unknown };
+  if (record?.type !== "objectex2" || !Array.isArray(record.header)) return [];
+  const [constructor, state] = record.header;
+  const cls = Array.isArray(constructor) ? constructor[0] : null;
+  const name = typeof cls === "string" ? cls : cls?.type === "token" ? cls.value : null;
+  return SITE_CLASSES.has(name) ? readDictPairs(state) : [];
+}
+
+/** Decode each site by its server-assigned ID. */
 export function decodeScanSites(dict: JsonValue | undefined): readonly ScanSite[] {
   const pairs = readDictPairs(dict);
   const sites: ScanSite[] = [];
   for (const [key, keyval] of pairs) {
     const fields: Record<string, ScanFieldValue> = {};
-    if (isKeyValValue(keyval)) {
-      for (const [field, raw] of keyval.args.entries) {
-        fields[field] = decodeScanValue(raw as JsonValue);
-      }
+    for (const [field, raw] of siteFields(keyval)) {
+      if (typeof field === "string") fields[field] = decodeScanValue(raw as JsonValue);
     }
     const positionRaw = fields.position;
     const position =
