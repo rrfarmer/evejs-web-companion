@@ -3815,12 +3815,12 @@
       if (tab === "calculator") return { x: 0, y: 0, w, h };
       return { x: Math.max(0, Math.min(Math.floor((W - size.w) / 2), W - w)), y: Math.max(0, Math.min(Math.floor((H - size.h) / 2), H - h)), w, h };
     }
-    // the probe scanner (probeScannerWindow.ProbeScannerWindow: 400 x 400), within the desktop
+    // Leave room for complete target IDs, site groups and the warp action on a new scanner.
     if (tab === "scanner") {
       const W = windowsEl?.clientWidth || innerWidth, H = windowsEl?.clientHeight || innerHeight;
-      const w = Math.min(W - neocomSide() - 16, 400), h = Math.min(H - 16, 400);
+      const w = Math.min(W - neocomSide() - 16, 512), h = Math.min(H - 16, 400);
       // centred by its default 400 x 400 (natively 1080, 520 on 2560 x 1440; docked-window-first-place.py, 14543)
-      return { x: Math.max(0, Math.min(Math.floor((W - 400) / 2), W - w)), y: Math.max(0, Math.min(Math.floor((H - 400) / 2), H - h)), w, h };
+      return { x: Math.max(0, Math.min(Math.floor((W - w) / 2), W - w)), y: Math.max(0, Math.min(Math.floor((H - h) / 2), H - h)), w, h };
     }
     // the corporation window (corporationWindow.CorporationWindow: 800 x 832, at least 700 x 832), within the desktop
     if (tab === "corporation") {
@@ -8408,20 +8408,13 @@
   .fly-windows :global(.ps-none) { text-align: center; color: rgba(255, 255, 255, 0.5); font-size: 12px; margin-top: 24px; }
   /* ScanResultNew: 24 high; the icon 16 in the certainty's colour (GetResultColor); the status bar 2 high at the bottom
      - the base and the change; the warp button 22 in the signal column; the filter row: Scan Results at the left */
-  /* The columns as GetColumnsDefaultSize has them (Distance 70, ID 60, Name 100), Group stretched, the signal column 50
-     at the right; long text cut; the row's menu on a right-click, its button not drawn, the menu under the row */
+  /* Fixed distance, ID, name and signal columns leave the remaining space for the site group. */
   /* measured in the client through gridcheck: the rows EveLabelMedium 14, the column headers EveLabelSmall 12 */
   .fly-windows :global(.ps-retail table) { width: 100%; border-collapse: collapse; font-size: 14px; table-layout: fixed; }
-  .fly-windows :global(.ps-retail :is(th, td):nth-child(2)) { width: 70px; }
-  .fly-windows :global(.ps-retail :is(th, td):nth-child(3)) { width: 60px; }
-  .fly-windows :global(.ps-retail :is(th, td):nth-child(4)) { width: 100px; }
-  .fly-windows :global(.ps-retail :is(th, td):nth-child(6)) { width: 60px; text-align: right; }
-  .fly-windows :global(.ps-retail th) { position: relative; font-family: var(--font-small); }
+  .fly-windows :global(.ps-retail :is(th, td)) { box-sizing: border-box; }
+  .fly-windows :global(.ps-retail :is(th, td):nth-child(6)) { width: 64px; text-align: right; }
+  .fly-windows :global(.ps-retail th) { position: relative; font-family: var(--font-small); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .fly-windows :global(.ps-retail th .ps-scaler) { position: absolute; top: 0; right: 0; width: 4px; height: calc(100% - 1px); cursor: ew-resize; }
-  .fly-windows :global(.ps-retail :is(th, td):nth-child(7)) { width: 0; padding: 0; position: relative; }
-  .fly-windows :global(.ps-retail td:nth-child(7) > button) { display: none; }
-  .fly-windows :global(.ps-retail td:nth-child(7) > .result-menu) { position: absolute; right: 0; top: 22px; z-index: 3; flex-direction: column;
-    background: rgba(18, 20, 23, 0.97); border: 1px solid rgba(255, 255, 255, 0.15); padding: 4px; white-space: nowrap; }
   .fly-windows :global(.ps-retail td) { overflow: hidden; text-overflow: ellipsis; }
   .fly-windows :global(.ps-retail th) { font-size: 12px; text-align: left; font-weight: 400; color: rgba(255, 255, 255, 0.6); padding: 2px 4px; }
   /* ScanResultNew rows 20 high in the client (gridcheck: 348 x 20 under a 16 px header) */
@@ -8431,7 +8424,7 @@
   .fly-windows :global(.ps-row td) { padding: 0 4px; white-space: nowrap; height: 20px; line-height: 20px; }
   .fly-windows :global(.ps-row) { cursor: default; }
   .fly-windows :global(.ps-row.ps-selected) { background-color: rgba(255, 255, 255, 0.14); }
-  .fly-windows :global(.ps-ic) { width: 16px; padding: 0 2px !important; }
+  .fly-windows :global(.ps-ic) { width: 20px; padding: 0 2px !important; }
   .fly-windows :global(.ps-result-icon) { display: block; width: 16px; height: 16px; background: var(--cert, #fff);
     -webkit-mask: var(--icon) center / 16px 16px no-repeat; mask: var(--icon) center / 16px 16px no-repeat; }
   .fly-windows :global(.ps-warp) { display: block; margin-left: auto; background: none; border: 0; padding: 0; width: 22px; height: 20px; min-height: 0; cursor: pointer; }
@@ -8439,7 +8432,6 @@
   .fly-windows :global(.ps-retail) { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
   .fly-windows :global(.ps-retail > :is(table, p, .error, .filter-panel)) { flex: 0 0 100%; }
   .fly-windows :global(.ps-retail > .ps-caption) { font-size: 14px; margin-right: auto; padding-left: 2px; }
-  .fly-windows :global(.ps-results) { overflow-x: hidden !important; }
   .fly-windows :global(.ps-bottom) { height: 64px; margin-top: 4px; padding: 4px; background: rgba(255, 255, 255, 0.04); border-top: 1px solid rgba(255, 255, 255, 0.08); }
   .fly-windows :global(.ps-state) { display: flex; align-items: center; height: 24px; margin-bottom: 4px; gap: 4px; padding-left: 4px; }
   .fly-windows :global(.ps-probe) { width: 28px; height: 28px; display: inline-flex; }

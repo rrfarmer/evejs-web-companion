@@ -1,5 +1,7 @@
 <script lang="ts">
   import { getContext } from "svelte";
+  import { ContextMenu } from "../play/contextMenu.ts";
+  import { probeResultMenu } from "./probeResultMenu.ts";
   import { playUiEvent } from "../play/uiAudio.ts";
   import { resultColor } from "../bridge/probeResults.ts";
   import { selectedSites, selectSite, setSelectedSites } from "../app/probeSiteSelection.ts";
@@ -55,6 +57,7 @@
   const held = $derived($scanner.probeResults);
   /** On the play page the rows as scannerListEntries.ScanResultNew draws them (the icon, the bar, the warp button). */
   const retail = getContext("retailChrome") === true;
+  const siteMenu = new ContextMenu();
 
   // The distances are from the ship, as the space read has it (michelle.GetMyPosition). This window shows live space
   // data, so it claims the space feed as every such window does (HudBar, SpaceOverview): on a screen with no HUD (the
@@ -62,7 +65,7 @@
   onMount(() => {
     void flow.loadSpaceSnapshot().catch(() => {});
     flow.startSpacePolling();
-    return () => flow.stopSpacePolling();
+    return () => { siteMenu.close(); flow.stopSpacePolling(); };
   });
 
   $effect(() => {
@@ -221,18 +224,44 @@
       actionError = panelErrorWords(cause);
     }
   }
+  // The scanner's scroll area clips inline popups. Use the same floating menu as the overview.
+  function openSiteMenu(event: MouseEvent | KeyboardEvent, row: (typeof rows)[number]): void {
+    event.preventDefault();
+    event.stopPropagation();
+    if (!$selectedSites.has(row.id)) selectSite(row.id, false);
+    const bounds = (event.currentTarget as HTMLElement).getBoundingClientRect();
+    const x = event instanceof MouseEvent && event.clientX ? event.clientX : bounds.left + 16;
+    const y = event instanceof MouseEvent && event.clientY ? event.clientY : bounds.bottom;
+    const system = held?.solarSystemID;
+    const live = () => held?.solarSystemID === system && rows.some(item => item.id === row.id);
+    siteMenu.open(x, y, probeResultMenu(row, rows, $selectedSites, accurateIDs.has(row.id), defaultWarp, {
+      word, distance: fmtDist,
+      warp: (id, metres) => { if (live() && accurateIDs.has(id)) void warpTo(id, metres); },
+      align: id => { if (live() && accurateIDs.has(id)) void alignTo(id); },
+      bookmark: (id, name) => { if (live() && accurateIDs.has(id)) bookmarking = { resultID: id, name }; },
+      ignore: ids => { if (live()) flow.ignoreProbeResults(ids); },
+      ignoreOthers: ids => { if (live()) flow.ignoreOtherProbeResults(ids); },
+    }));
+  }
+
   // ScanResults' ScrollColumnHeader (settingsID probescannerwindow_resultScrollList, ScanResultNew's columns): Distance, ID
   // and Name scalable - a 4 px scaler at each header's top right dragged to a width no narrower than the column's own
   // (GetColumnsMinSize 50 / 30 / 70), kept (RegisterCurrentSizes); a double-click puts the column back to its
   // GetColumnsDefaultSize (70 / 60 / 100: OnColumnSizeReset). Group stretches; the icon (16) and Signal Strength (60) are fixed.
   const SCALABLE = [
-    { key: "distance", own: "Distance", min: 50, def: 70 },
-    { key: "id", own: "ID", min: 30, def: 60 },
-    { key: "name", own: "Name", min: 70, def: 100 },
+    { key: "distance", own: "Distance", min: 58, def: 74 },
+    { key: "id", own: "ID", min: 56, def: 70 },
+    { key: "name", own: "Name", min: 70, def: 124 },
   ] as const;
   type Scalable = (typeof SCALABLE)[number];
   const WIDTHS_KEY = "companion.ui.columnWidths.probescannerwindow_resultScrollList";
   let colWidths = $state<Record<string, number>>((() => { try { const v = JSON.parse(globalThis.localStorage?.getItem(WIDTHS_KEY) ?? "null"); return v && typeof v === "object" ? v : {}; } catch { return {}; } })());
+  const columnWidth = (col: Scalable) => {
+    const width = colWidths[col.key];
+    return typeof width === "number" && Number.isFinite(width) ? Math.max(col.min, Math.min(1600, width)) : col.def;
+  };
+  // Icon, group and signal always have space, even with a narrow saved window or a custom column size.
+  const tableMinimum = $derived(SCALABLE.reduce((sum, col) => sum + columnWidth(col), 20 + 86 + 64));
   function keepWidths(next: Record<string, number>): void {
     colWidths = next;
     try { globalThis.localStorage?.setItem(WIDTHS_KEY, JSON.stringify(next)); } catch { /* lasts the page */ }
@@ -331,17 +360,17 @@
     {#if rows.length === 0}
       <p class="note">{word(PROBE_RESULT_LABELS.noResults) ?? "No signatures or anomalies in current system"}</p>
     {:else}
-      <table class="guests">
+      <table class="guests" style:min-width={retail ? `${tableMinimum}px` : null}>
         <thead>
           <tr>
             {#if retail}<th class="ps-ic"></th>{/if}
             {#each SCALABLE as col (col.key)}
-              <th style:width={retail && colWidths[col.key] ? `${colWidths[col.key]}px` : null}>{word(PROBE_RESULT_LABELS[col.key]) ?? col.own}{#if retail}<span class="ps-scaler" role="separator" aria-orientation="vertical"
+              <th style:width={retail ? `${columnWidth(col)}px` : null}>{word(PROBE_RESULT_LABELS[col.key]) ?? col.own}{#if retail}<span class="ps-scaler" role="separator" aria-orientation="vertical"
                 onpointerdown={(e) => startScale(col, e)} onclick={(e) => e.stopPropagation()} ondblclick={(e) => { e.stopPropagation(); resetWidth(col); }}></span>{/if}</th>
             {/each}
             <th>{word(PROBE_RESULT_LABELS.group) ?? "Group"}</th>
             <th class="num">{word(PROBE_RESULT_LABELS.signalStrength) ?? "Signal"}</th>
-            <th></th>
+            {#if !retail}<th></th>{/if}
           </tr>
         </thead>
         <tbody>
@@ -350,56 +379,58 @@
               onclick={retail ? (event) => { if ((event.target as HTMLElement).closest("button")) return; selectSite(row.id, event.shiftKey || event.ctrlKey); browseAnchor = row.id; (event.currentTarget as HTMLElement).focus({ preventScroll: true }); } : undefined}
               style={retail ? `--cert: ${resultColor(row.certainty)}; --base: ${Math.min(row.certainty, row.prevCertainty) * 100}%; --change: ${Math.abs(row.certainty - row.prevCertainty) * 100}%` : undefined}
               tabindex={retail ? -1 : undefined}
-              onkeydown={retail ? (event) => { if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "c") { event.preventDefault(); event.stopPropagation(); void copyResults(); } else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "a") { event.preventDefault(); event.stopPropagation(); setSelectedSites(rows.map((x) => x.id)); } else if (event.key === "Home" || event.key === "End") { event.preventDefault(); event.stopPropagation(); scrollListHomeEnd(event.currentTarget as HTMLElement, event.key === "End"); } else if (event.key === "ArrowUp" || event.key === "ArrowDown") { event.preventDefault(); event.stopPropagation(); browse(event.key === "ArrowUp", event.shiftKey, event.currentTarget as HTMLElement); } } : undefined}
-              oncontextmenu={retail ? (event) => { event.preventDefault(); if (!$selectedSites.has(row.id)) selectSite(row.id, false); menuFor = menuFor === row.id ? null : row.id; } : undefined}>
+              onkeydown={retail ? (event) => { if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) openSiteMenu(event, row); else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "c") { event.preventDefault(); event.stopPropagation(); void copyResults(); } else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "a") { event.preventDefault(); event.stopPropagation(); setSelectedSites(rows.map((x) => x.id)); } else if (event.key === "Home" || event.key === "End") { event.preventDefault(); event.stopPropagation(); scrollListHomeEnd(event.currentTarget as HTMLElement, event.key === "End"); } else if (event.key === "ArrowUp" || event.key === "ArrowDown") { event.preventDefault(); event.stopPropagation(); browse(event.key === "ArrowUp", event.shiftKey, event.currentTarget as HTMLElement); } } : undefined}
+              oncontextmenu={retail ? (event) => openSiteMenu(event, row) : undefined}>
               {#if retail}<td class="ps-ic"><span class="ps-result-icon" style={`--icon: url(/client-res/${row.icon})`}></span></td>{/if}
               <td class="num">{row.distance === null ? "" : fmtDist(row.distance)}</td>
-              <td>{row.id}</td>
-              <td>{row.name}</td>
-              <td>{row.group}</td>
+              <td title={row.id}>{row.id}</td>
+              <td title={row.name}>{row.name}</td>
+              <td title={row.group}>{row.group}</td>
               <td class="num">
                 {#if retail && row.isPerfect && accurateIDs.has(row.id) && row.distance !== null && row.distance > MIN_WARP_DISTANCE}
                   <button type="button" class="ps-warp" title={word(PROBE_RESULT_LABELS.warpTo) ?? "Warp To"} onclick={() => warpTo(row.id, defaultWarp)}><img alt="" src="/client-res/ui/texture/icons/44_32_18.png" /></button>
                 {:else}{row.signal}{/if}
               </td>
-              <td>
-                <button type="button" class="minor" aria-label="Result menu" aria-expanded={menuFor === row.id}
-                  onclick={() => (menuFor = menuFor === row.id ? null : row.id)}>⋯</button>
-                {#if menuFor === row.id}
-                  <span class="result-menu">
-                    {#if accurateIDs.has(row.id) && row.distance !== null && row.distance > MIN_WARP_DISTANCE}
-                      <button type="button" class="minor" onclick={() => warpTo(row.id, defaultWarp)}>
-                        {word(PROBE_RESULT_LABELS.warpToWithinDistance, { distance: fmtDist(defaultWarp) }) ?? `Warp to Within ${fmtDist(defaultWarp)}`}
-                      </button>
-                      <button type="button" class="minor" aria-expanded={warpListFor === row.id}
-                        onclick={() => (warpListFor = warpListFor === row.id ? null : row.id)}>
-                        {word(PROBE_RESULT_LABELS.warpToWithinMenu, { distance: 0 }) ?? "Warp to Within"} {warpListFor === row.id ? "▾" : "▸"}
-                      </button>
-                      {#if warpListFor === row.id}
-                        {#each WARP_RANGES as choice (choice.metres)}
-                          <button type="button" class="minor" onclick={() => warpTo(row.id, choice.metres)}>
-                            {word(PROBE_RESULT_LABELS.warpToWithin, { distance: fmtDist(choice.metres) }) ?? `Within ${fmtDist(choice.metres)}`}
-                          </button>
-                        {/each}
+              {#if !retail}
+                <td>
+                  <button type="button" class="minor" aria-label="Result menu" aria-expanded={menuFor === row.id}
+                    onclick={() => (menuFor = menuFor === row.id ? null : row.id)}>⋯</button>
+                  {#if menuFor === row.id}
+                    <span class="result-menu">
+                      {#if accurateIDs.has(row.id) && row.distance !== null && row.distance > MIN_WARP_DISTANCE}
+                        <button type="button" class="minor" onclick={() => warpTo(row.id, defaultWarp)}>
+                          {word(PROBE_RESULT_LABELS.warpToWithinDistance, { distance: fmtDist(defaultWarp) }) ?? `Warp to Within ${fmtDist(defaultWarp)}`}
+                        </button>
+                        <button type="button" class="minor" aria-expanded={warpListFor === row.id}
+                          onclick={() => (warpListFor = warpListFor === row.id ? null : row.id)}>
+                          {word(PROBE_RESULT_LABELS.warpToWithinMenu, { distance: 0 }) ?? "Warp to Within"} {warpListFor === row.id ? "▾" : "▸"}
+                        </button>
+                        {#if warpListFor === row.id}
+                          {#each WARP_RANGES as choice (choice.metres)}
+                            <button type="button" class="minor" onclick={() => warpTo(row.id, choice.metres)}>
+                              {word(PROBE_RESULT_LABELS.warpToWithin, { distance: fmtDist(choice.metres) }) ?? `Within ${fmtDist(choice.metres)}`}
+                            </button>
+                          {/each}
+                        {/if}
                       {/if}
-                    {/if}
-                    {#if accurateIDs.has(row.id)}
-                      <button type="button" class="minor" onclick={() => alignTo(row.id)}>
-                        {word(PROBE_RESULT_LABELS.alignTo) ?? "Align To"}
+                      {#if accurateIDs.has(row.id)}
+                        <button type="button" class="minor" onclick={() => alignTo(row.id)}>
+                          {word(PROBE_RESULT_LABELS.alignTo) ?? "Align To"}
+                        </button>
+                        <button type="button" class="minor" onclick={() => { menuFor = null; bookmarking = { resultID: row.id, name: `${row.id} ${row.name}` }; }}>
+                          {word(PROBE_RESULT_LABELS.bookmarkLocation) ?? "Save Location"}
+                        </button>
+                      {/if}
+                      <button type="button" class="minor" onclick={() => { flow.ignoreProbeResults([row.id]); menuFor = null; }}>
+                        {word(PROBE_RESULT_LABELS.ignoreResult) ?? "Ignore Result"}
                       </button>
-                      <button type="button" class="minor" onclick={() => { menuFor = null; bookmarking = { resultID: row.id, name: `${row.id} ${row.name}` }; }}>
-                        {word(PROBE_RESULT_LABELS.bookmarkLocation) ?? "Save Location"}
+                      <button type="button" class="minor" onclick={() => { flow.ignoreOtherProbeResults([row.id]); menuFor = null; }}>
+                        {word(PROBE_RESULT_LABELS.ignoreOtherResults) ?? "Ignore Other Results"}
                       </button>
-                    {/if}
-                    <button type="button" class="minor" onclick={() => { flow.ignoreProbeResults([row.id]); menuFor = null; }}>
-                      {word(PROBE_RESULT_LABELS.ignoreResult) ?? "Ignore Result"}
-                    </button>
-                    <button type="button" class="minor" onclick={() => { flow.ignoreOtherProbeResults([row.id]); menuFor = null; }}>
-                      {word(PROBE_RESULT_LABELS.ignoreOtherResults) ?? "Ignore Other Results"}
-                    </button>
-                  </span>
-                {/if}
-              </td>
+                    </span>
+                  {/if}
+                </td>
+              {/if}
             </tr>
           {/each}
         </tbody>

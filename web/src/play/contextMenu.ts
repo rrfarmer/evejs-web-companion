@@ -140,7 +140,10 @@ export class ContextMenu {
   };
   private readonly onKey = (e: KeyboardEvent) => {
     if (e.key === "Escape") {
-      if (this.anchor) { e.preventDefault(); e.stopPropagation(); }
+      // A mouse-opened menu has no button anchor. It still owns Escape,
+      // otherwise the same key also opens Settings or closes the map.
+      e.preventDefault();
+      e.stopPropagation();
       this.close(true);
       return;
     }
