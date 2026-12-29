@@ -153,7 +153,8 @@
   import type { InventoryFilter } from "../bridge/inventoryFilters.ts";
   import { resolvedName } from "../store/names.ts";
   import { showInfo } from "./showInfo.ts";
-  import { focusMail } from "./mailFocus.ts";
+  import { focusMail, type ReaderAddress } from "./mailFocus.ts";
+  import FlightMailReader from "./FlightMailReader.svelte";
   import { portraitUrl, portraitDefaultPath } from "./ownerImages.ts";
   import BuffBar from "./BuffBar.svelte";
   import { INDICATION_WORD_LABELS } from "../space/actionIndication.ts";
@@ -375,6 +376,39 @@
   type JobDetailsWindow = WindowRect & { id: string; z: number; minimized: boolean };
   type JournalPopupWindow = JobDetailsWindow & { agentID: number; fleetOwnerID?: number; serial: number };
   let journalPopups = $state<JournalPopupWindow[]>([]);
+  type MailPopup = JobDetailsWindow & { address: ReaderAddress };
+  let mailReaders = $state<MailPopup[]>([]);
+  function showReader(reader: MailPopup) {
+    if (!mailReaders.includes(reader)) return;
+    reader.minimized = false;
+    focusJournal(reader);
+  }
+  function dismissReader(popup: MailPopup) {
+    mailReaders = mailReaders.filter(other => other.id !== popup.id);
+    if (activeWinKey === popup.id) activeWinKey = null;
+  }
+
+  setContext("openMailReader", (flow: AppFlow, address: ReaderAddress) => {
+    if (session?.flow !== flow) return;
+    const id = `mail_readingWnd_${address.header.messageID}`;
+    const existing = mailReaders.find(reader => reader.id === id);
+    if (existing) {
+      existing.address = address;
+      showReader(existing);
+      return;
+    }
+    const area = flightDesktopSize();
+    const offset = (mailReaders.length % 6) * 22;
+    const rect = keptPlace("mailReadingWnd") ?? { x: Math.max(0, (area.w - 528) / 2), y: 80, w: 528, h: 394 };
+    const w = Math.min(area.w, Math.max(250, rect.w));
+    const h = Math.min(area.h, Math.max(250, rect.h));
+    mailReaders = [...mailReaders, {
+      id, address, w, h, z: topZ() + 1, minimized: false,
+      x: Math.max(0, Math.min(area.w - w, rect.x + offset)),
+      y: Math.max(0, Math.min(area.h - h, rect.y + offset)),
+    }];
+    activeWinKey = id;
+  });
   let journalConversations = $state<JournalPopupWindow[]>([]);
   type MissionDetailsPopup = JournalPopupWindow & {
     details: SeparateMissionDetails;
@@ -500,6 +534,7 @@
     if (owner === journalOwner) return;
     journalOwner = owner;
     journalPopups = [];
+    mailReaders = [];
     journalConversations = [];
     for (const popup of missionDetailsPopups) closeMissionDetailsPopup(popup);
     for (const popup of epicArcPopups) closeEpicArcPopup(popup);
@@ -2782,6 +2817,18 @@
     neocom.ask = (dialog, fallback) => session.flow.askDialog(dialog, null, fallback, "yesno");
     neocom.word = (label, own) => plainText(session.store.words.get().templates[label] ?? "") || own;
     neocom.temporaryWindowGroup = (id) => {
+      if (id === "mailReadingWnd") {
+        const windows = mailReaders.map(reader => ({
+          ...neocomWindow({
+            id: reader.id, minimized: reader.minimized,
+            restore: () => showReader(reader),
+            minimize: () => { if (!reader.minimized) toggleJournalMinimize(reader); },
+            close: () => dismissReader(reader),
+          }),
+          label: reader.address.header.title,
+        }));
+        return { label: neocom.word("UI/Mail/Message", "Message"), icon: windowIcon("mail"), windows };
+      }
       if (id === "killReport") {
         const windows = session.flow.combatReportWindows.get().map(report => {
           const restore = () => session.flow.raiseCombatReportWindow(report.id);
@@ -3517,13 +3564,15 @@
     const neocom = neocomInst, cockpit = view;
     const reports = $combatReportWindows ?? [];
     const previews = previewWindows;
+    const readers = mailReaders.map(({ id, minimized, z }) => ({ id, minimized, z }));
     const sync = () => {
+      if (readers.length) states.set("mailReadingWnd", readers.some(r => !r.minimized && windowInFront(r.id)) ? "active" : "open");
       if (reports.length) states.set("killReport", reports.some(report => !report.minimized && windowInFront(report.id)) ? "active" : "open");
       for (const preview of previews) states.set(preview.id, !preview.minimized && windowInFront(preview.id) ? "active" : "open");
       neocom?.setWindowStates(states);
       cockpit?.setNeocomStates(states);
     };
-    if (!reports.length && !previews.length) { sync(); return; }
+    if (!reports.length && !previews.length && !readers.length) { sync(); return; }
     let current = true;
     void tick().then(() => { if (current) sync(); });
     return () => { current = false; };
@@ -4675,6 +4724,9 @@
       return;
     }
     const list = wins.map(({ id, z }) => ({ label: tabLabel(id), z, select: () => showPlayWindow(id) }));
+    for (const reader of mailReaders) list.push({
+      label: reader.address.header.title || "Message", z: reader.z, select: () => showReader(reader),
+    });
     const floating = spaceWindows().filter(w => w.style.display !== "none");
     for (const el of floating) {
       const label = el.querySelector(".pw-caption")?.textContent?.trim();
@@ -4687,7 +4739,7 @@
     }
     list.sort((a, b) => b.z - a.z);
     if (!list.length) return;
-    const open = wins.some(w => !w.minimized) || floating.some(w => !w.classList.contains("minimized"));
+    const open = wins.some(w => !w.minimized) || mailReaders.some(w => !w.minimized) || floating.some(w => !w.classList.contains("minimized"));
     list.push({ label: open ? "Minimize all windows" : "Restore all windows", z: 0,
       select: () => { playWindowCommand("CmdToggleMinimizeMaximizeAllWindows"); } });
     switchList = list;
@@ -4804,22 +4856,27 @@
       if (collapseToggleState.length) {
         const keep = new Set(collapseToggleState);
         wins = wins.map((w) => (keep.has(w.id) && w.minimized ? { ...w, minimized: false } : w));
+        for (const reader of mailReaders) if (keep.has(reader.id)) reader.minimized = false;
         for (const w of spaceWins) if (keep.has(w) && w.classList.contains("minimized")) w.querySelector<HTMLElement>(".pw-min")?.click();
         collapseToggleState = [];
         return true;
       }
       const state: (string | HTMLElement)[] = [];
       wins = wins.map((w) => { if (w.minimized) return w; state.push(w.id); return { ...w, minimized: true }; });
+      for (const reader of mailReaders) if (!reader.minimized) { state.push(reader.id); reader.minimized = true; }
       for (const w of spaceWins) if (!w.classList.contains("minimized")) { state.push(w); w.querySelector<HTMLElement>(".pw-min")?.click(); }
       if (!state.length) {
         wins = wins.map((w) => (w.minimized ? { ...w, minimized: false } : w));
+        for (const reader of mailReaders) reader.minimized = false;
         for (const w of spaceWins) if (w.classList.contains("minimized")) w.querySelector<HTMLElement>(".pw-min")?.click();
       }
       collapseToggleState = state;
       return true;
     }
     if (cmd === "CmdToggleMinimizeMaximizeAllWindows") {
-      const anyOpen = wins.some((w) => !w.minimized) || spaceWindows().some((w) => !w.classList.contains("minimized"));
+      const anyOpen = wins.some(w => !w.minimized) || mailReaders.some(w => !w.minimized) ||
+        spaceWindows().some(w => !w.classList.contains("minimized"));
+      for (const reader of mailReaders) reader.minimized = anyOpen;
       wins = wins.map((w) => ({ ...w, minimized: anyOpen }));
       for (const w of spaceWindows()) if (w.classList.contains("minimized") !== anyOpen) w.querySelector<HTMLElement>(".pw-min")?.click();
       return true;
@@ -4862,6 +4919,12 @@
       if (securityStatusDetails && activeWinKey === securityStatusDetails.id && !securityStatusDetails.minimized) {
         if (close) { void playUiEvent("ui_object_close_play"); closeSecurityStatusDetails(); }
         else toggleJournalMinimize(securityStatusDetails);
+        return true;
+      }
+      const reader = mailReaders.find(w => w.id === activeWinKey && !w.minimized);
+      if (reader) {
+        if (close) { void playUiEvent("ui_object_close_play"); dismissReader(reader); }
+        else toggleJournalMinimize(reader);
         return true;
       }
       const journal = journalPopups.find(w => w.id === activeWinKey && !w.minimized);
@@ -4939,13 +5002,14 @@
     // (the space view's own windows too: one that can be closed (IsKillable) closed, one that cannot minimized)
     if (cmd === "CmdCloseAllWindows") {
       const guarded = wins.filter(win => closeGuards.has(win.id));
-      const othersOpen = guarded.length !== wins.length || journalPopups.length > 0 || fittedRestrictions !== null || securityStatusDetails !== null || marketActionAsked.get() !== null || journalConversations.length > 0 ||
+      const othersOpen = guarded.length !== wins.length || journalPopups.length > 0 || mailReaders.length > 0 || fittedRestrictions !== null || securityStatusDetails !== null || marketActionAsked.get() !== null || journalConversations.length > 0 ||
         missionDetailsPopups.length > 0 || epicArcPopups.length > 0 || dailyGoalPopups.length > 0 ||
         corporationGoalPopups.length > 0 || freelanceJobPopups.length > 0 || dungeonPopups.length > 0 || operationPopups.length > 0;
       if (othersOpen) void playUiEvent("ui_object_close_play");
       closeRepairShop();
       wins = guarded;
       journalPopups = [];
+      mailReaders = [];
       journalConversations = [];
       for (const popup of missionDetailsPopups) closeMissionDetailsPopup(popup);
       for (const popup of epicArcPopups) closeEpicArcPopup(popup);
@@ -7423,6 +7487,25 @@
         </div>
       </DesktopWindow>
     {/if}
+    {#each mailReaders as reader (reader.id)}
+      <DesktopWindow win={reader} title={reader.address.header.title || "Message"} focused={activeWinKey === reader.id}
+        onFocus={() => focusJournal(reader)} onClose={() => dismissReader(reader)}
+        onToggleMinimize={() => toggleJournalMinimize(reader)}
+        onMove={(x, y) => Object.assign(reader, { x, y })} onResizeRect={rect => Object.assign(reader, rect)}
+        onGeometryCommit={() => keepPlace({ ...reader, id: "mailReadingWnd" })} minWidth={250} minHeight={250}>
+        <FlightMailReader store={session.store} flow={session.flow} address={reader.address}
+          dismiss={() => dismissReader(reader)}
+          openSkills={url => { session?.flow.openSkillPlanLink(url); open("skills"); }}
+          openInventory={async url => {
+            const pilot = session;
+            if (pilot && await pilot.flow.followInventoryFilterLink(url) && pilot === session) open("inventory");
+          }}
+          respond={action => {
+            focusMail({ kind: "respond", messageID: reader.address.header.messageID, action });
+            open("mail", true);
+          }} />
+      </DesktopWindow>
+    {/each}
     {#each journalPopups as popup (popup.id)}
       <DesktopWindow win={popup} title={journalCaption(popup.agentID)} titleHint={journalAgentHint(popup.agentID)} focused={activeWinKey === popup.id}
         onFocus={() => focusJournal(popup)} onClose={() => closeJournal(popup)}

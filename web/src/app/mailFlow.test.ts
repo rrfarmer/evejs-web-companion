@@ -252,6 +252,43 @@ test("an empty mailbox loads as an empty inbox, not an error", async () => {
 
 // --- opening a message ------------------------------------------------------
 
+test("an independent reader shares a pending body read without taking over the inbox", async () => {
+  const { store, flow, requests } = makeFlow(respondOk());
+  await flow.loadMail();
+  const first = flow.openMail(MESSAGE_ID, true);
+  const window = flow.readMailMessage(MESSAGE_ID, true);
+  flow.closeMail();
+  await first;
+  const copy = await window;
+  assert.equal(copy?.body, "The convoy leaves at 19:00.");
+  assert.equal(copy?.markedRead, true);
+  assert.equal(store.mail.get().open, null);
+  assert.equal(requests.filter(entry => isBodyRead(entry.path, entry.body)).length, 1);
+  const cached = await flow.readMailMessage(MESSAGE_ID, false);
+  assert.deepEqual(cached, copy);
+  assert.equal(requests.filter(entry => isBodyRead(entry.path, entry.body)).length, 1);
+});
+
+test("a later click owns the reading pane when two messages open together", async () => {
+  const store = createClientStore();
+  const { fetch: normal } = makeFakeFetch(respondOk());
+  let release!: () => void;
+  const delayed = new Promise<void>(resolve => { release = resolve; });
+  const flow = createAppFlow(store, {
+    fetch: async (input, init) => {
+      const request = typeof init?.body === "string" ? JSON.parse(init.body) : {};
+      if (isBodyRead(String(input), request) && request.args[0] === MESSAGE_ID) await delayed;
+      return normal(input, init);
+    },
+  });
+  await flow.loadMail();
+  const slow = flow.openMail(MESSAGE_ID, false);
+  await flow.openMail(MESSAGE_ID + 1, false);
+  release();
+  await slow;
+  assert.equal(store.mail.get().open?.messageID, MESSAGE_ID + 1);
+});
+
 test("openMail inflates the body GetBody answers", async () => {
   const { store, flow, requests } = makeFlow(respondOk());
   await flow.loadMail();

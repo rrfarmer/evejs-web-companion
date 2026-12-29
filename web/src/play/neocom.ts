@@ -101,6 +101,7 @@ function neocomTipOff(): void {
 export interface NeocomButton { id: string; label: string; icon: string }
 interface NeocomWindow {
   id: string;
+  label?: string;
   minimized: boolean;
   click(): void;
   toggle(): void;
@@ -1551,7 +1552,7 @@ export class Neocom {
       groupOpen = id;
       groupPanel.replaceChildren();
       for (const window of group.windows) {
-        const row = entry(group.label, group.icon, false);
+        const row = entry(window.label || group.label, group.icon, false);
         row.dataset.ncWindow = window.id;
         row.addEventListener("click", () => { groupPanel.hidden = true; window.click(); });
         groupPanel.appendChild(row);

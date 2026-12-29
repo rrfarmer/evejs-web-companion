@@ -12,8 +12,18 @@
 // same thing.
 
 import { createSignal, readonlySignal, type ReadableSignal } from "../store/signals.ts";
+import type { MailHeaderRow } from "../store/types.ts";
+
+export type MailResponse = "reply" | "replyAll" | "forward";
+export interface ReaderAddress {
+  readonly header: MailHeaderRow;
+  readonly sender: string;
+  readonly audience: string;
+  readonly date: string;
+}
 
 export type MailFocus =
+  | { readonly kind: "respond"; readonly messageID: number; readonly action: MailResponse; readonly n: number }
   | { readonly kind: "newMessage"; readonly n: number }
   | { readonly kind: "mail"; readonly messageID: number; readonly n: number }
   | { readonly kind: "compose"; readonly characterID: number; readonly name: string; readonly n: number }
@@ -27,6 +37,7 @@ export const mailFocus: ReadableSignal<MailFocus | null> = readonlySignal(focus)
 /** Ask the mail window to show a mail, or a notification. */
 export function focusMail(
   next:
+    | { readonly kind: "respond"; readonly messageID: number; readonly action: MailResponse }
     | { readonly kind: "newMessage" }
     | { readonly kind: "mail"; readonly messageID: number }
     | { readonly kind: "compose"; readonly characterID: number; readonly name: string }

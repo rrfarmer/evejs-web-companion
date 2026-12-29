@@ -14,8 +14,12 @@
   //
   // ⚠ THE INBOX IS THE WHOLE MAILBOX. The flow keeps it as the client's mail
   // service does, so there is no paging to build and no "load more".
-  import { getContext, onDestroy, onMount } from "svelte";
-  import { mailFocus, mailFocusServed } from "./mailFocus.ts";
+  import { getContext, onDestroy, onMount, untrack } from "svelte";
+  import { mailFocus, mailFocusServed, type MailResponse, type ReaderAddress } from "./mailFocus.ts";
+  import { mailLayout } from "../play/mailSelection.ts";
+  import type { ContextEntry } from "../play/contextMenu.ts";
+  import FlightMailList from "./FlightMailList.svelte";
+  import MailMessage from "./MailMessage.svelte";
   import {
     MAIL_MAX_BODY,
     MAIL_MAX_TITLE,
@@ -49,6 +53,7 @@
     type OwnerMatch,
     MAIL_MAX_TAGGED_BODY,
     MAILS_PER_PAGE,
+    MAIL_STATUS_AUTOMATED,
     isSystemMailLabel,
     mailLabelColor,
     mailLabelParts,
@@ -67,10 +72,8 @@
   import { ASSET_ITEM_DRAG_MIME, decodeAssetItemDrag } from "./dragDrop.ts";
   import { LINK_DRAG_TYPE } from "../bridge/skillPlanLink.ts";
   import { FLEET_BROADCAST_SETTINGS_DRAG, fleetBroadcastDragOf } from "../bridge/fleetBroadcastSettingsLink.ts";
-  import { LINK_WORDS, linkFollowerOf, startLinkDrag } from "./linkFollowers.ts";
-  import { FLEET_MISSION_LINK_HINT, parseFleetMissionLink } from "../bridge/fleetMissionLink.ts";
-  import { openAgentMissionJob } from "./jobBoardRequests.ts";
-  import { dragCharacter } from "./characterDrag.ts";
+  import { LINK_WORDS } from "./linkFollowers.ts";
+  import { FLEET_MISSION_LINK_HINT } from "../bridge/fleetMissionLink.ts";
   import { ASKED_KEEPING_YES, DO_NOT_ASK_AGAIN_LABEL, suppressableKey } from "../bridge/dialogSuppression.ts";
   import { pyIntDictOrder } from "../bridge/pyDict.ts";
   import { isSearchMatch } from "../bridge/searchMatch.ts";
@@ -100,9 +103,6 @@
   const words = store.words;
   // svelte-ignore state_referenced_locally
   const station = store.station;
-  const health = $derived(store.health);
-  const openJournalMission = getContext<((flow: AppFlow, agentID: number, fleetOwnerID?: number) => void) | undefined>("openJournalMission");
-  const openSeparateMission = getContext<((flow: AppFlow, agentID: number, fleetOwnerID: number) => void) | undefined>("openSeparateMissionDetails");
 
   /** FmtDate's 'ls' (format.py 93 to 94): this label with the date in it. */
   const DATE_LABEL = "/Carbon/UI/Common/DateTime/DateLongShort";
@@ -113,27 +113,6 @@
     return typeof template === "string" ? template : own;
   }
 
-  /**
-   * How a link in the open mail's body is followed (ui/linkFollowers.ts: the client's link registry, as the reading
-   * pane's label follows its links), or null where it is not.
-   */
-  function followerOf(url: string, text: string) {
-    const mission = parseFleetMissionLink(url);
-    const own = mission?.characterID === $station.online?.characterID;
-    if (mission && (own || openSeparateMission)) {
-      return {
-        kind: "showInfo",
-        hint: plainText(word(FLEET_MISSION_LINK_HINT, "Open Opportunity")),
-        follow: () => {
-          if ($health.jobBoardMode !== "full" && openJournalMission) {
-            openJournalMission(flow, mission.agentID, own ? undefined : mission.characterID);
-          } else if (own) openAgentMissionJob(mission.agentID);
-          else openSeparateMission?.(flow, mission.agentID, mission.characterID);
-        },
-      };
-    }
-    return linkFollowerOf(url, flow, openSkillPlanLink, (label) => word(label, LINK_WORDS[label] ?? ""), text, openInventoryFilterLink);
-  }
 
   let busy = $state(false);
   let error = $state("");
@@ -145,6 +124,72 @@
    * pane under it). A message is written from the toolbar's Compose (the client's own compose window).
    */
   const retail = getContext("retailChrome") === true;
+  const popout = getContext<((flow: AppFlow, address: ReaderAddress) => void) | undefined>("openMailReader");
+  const layoutKey = $derived(retail && $station.online?.characterID ? `companion.mail.layout.${$station.online.characterID}` : null);
+  let layout = $state(mailLayout(null));
+  let split: HTMLDivElement | undefined = $state();
+  let rightPane: HTMLDivElement | undefined = $state();
+  let deleteIDs = $state.raw<readonly number[]>([]);
+  $effect(() => {
+    if (!layoutKey) return;
+    try { layout = mailLayout(JSON.parse(localStorage.getItem(layoutKey) ?? "null")); }
+    catch { layout = mailLayout(null); }
+  });
+
+  function keepLayout() {
+    if (layoutKey) {
+      try { localStorage.setItem(layoutKey, JSON.stringify(layout)); } catch { /* Keep the change for this session. */ }
+    }
+  }
+
+  function updateLayout(width: number, height: number) {
+    layout = mailLayout({
+      expanded: layout.expanded,
+      width: Math.min(width, (split?.clientWidth ?? 820) - 340),
+      height: Math.min(height, (rightPane?.clientHeight ?? 530) - 144),
+    });
+  }
+
+  function resizeSplit(event: PointerEvent, vertical: boolean) {
+    if (event.button !== 0) return;
+    event.stopPropagation();
+    event.preventDefault();
+    const grab = event.currentTarget as HTMLElement;
+    const pointer = event.pointerId;
+    const width = grab.previousElementSibling?.getBoundingClientRect().width ?? layout.width;
+    const height = grab.nextElementSibling?.getBoundingClientRect().height ?? layout.height;
+    grab.setPointerCapture(pointer);
+    const drag = (next: PointerEvent) => {
+      if (next.pointerId !== pointer) return;
+      if (vertical) updateLayout(width + next.clientX - event.clientX, layout.height);
+      else updateLayout(layout.width, height + event.clientY - next.clientY);
+    };
+    const finish = (next: PointerEvent) => {
+      if (next.pointerId !== pointer) return;
+      grab.removeEventListener("pointermove", drag);
+      grab.removeEventListener("lostpointercapture", finish);
+      keepLayout();
+    };
+    grab.addEventListener("pointermove", drag);
+    grab.addEventListener("lostpointercapture", finish);
+  }
+
+  function moveSplit(event: KeyboardEvent, vertical: boolean) {
+    const step = event.key === "Home" ? -1400 : event.key === "End" ? 1400
+      : event.key === "ArrowUp" || event.key === "ArrowRight" ? 10
+      : event.key === "ArrowLeft" || event.key === "ArrowDown" ? -10 : 0;
+    if (!step) return;
+    event.preventDefault();
+    event.stopPropagation();
+    updateLayout(layout.width + (vertical ? step : 0), layout.height + (vertical ? 0 : step));
+    keepLayout();
+  }
+
+  function togglePreview() {
+    layout.expanded = !layout.expanded;
+    if (layout.expanded && selectedForPane !== null && stillDisplayed([selectedForPane])) preview(selectedForPane);
+    keepLayout();
+  }
   /** The window's second tab, by its label (evemail.py 103). */
   const NOTIFICATIONS_TAB = "UI/Mail/Notifications/Notifications";
 
@@ -289,7 +334,7 @@
   /** The page of the folder shown (the window's startPos), the first as a folder is shown; newest first, thirty to a page. */
   let mailPage = $state(0);
   /** The list's sort as last left (the window's sortBy and sortOrder): Received, reversed, where none was. */
-  const keptSort = flow.mailSort();
+  const keptSort = untrack(() => flow.mailSort());
   let sortBy = $state<MailSortKey>(keptSort.by);
   let sortReversed = $state(keptSort.reversed);
   const sortedMessages = $derived(mailsSorted(shownMessages, sortBy, sortReversed, nameCell, (header) => mailRowState(statusByID.get(header.messageID))));
@@ -480,12 +525,16 @@
 
   /** A message given a label, or one taken off it, and the client's note of it. */
   function labelMessage(messageID: number, labelID: number, give: boolean): void {
+    labelMessages([messageID], labelID, give);
+  }
+
+  function labelMessages(ids: readonly number[], labelID: number, give: boolean) {
     const label = assignableLabels.find((each) => each.labelID === labelID);
     if (label === undefined) {
       return;
     }
     void run(async () => {
-      const count = give ? await flow.assignMailLabel([messageID], labelID) : await flow.removeMailLabel([messageID], labelID);
+      const count = give ? await flow.assignMailLabel(ids, labelID) : await flow.removeMailLabel(ids, labelID);
       if (count > 0) {
         labelNote = filledWord(give ? LABEL_WORDS.assigned : LABEL_WORDS.removed, give ? "The label \"{labelName}\" has been assigned to {numMails} mails" : "The label \"{labelName}\" has been removed from {numMails} mails", { labelName: label.name, numMails: String(count) });
       }
@@ -1292,7 +1341,7 @@
 
   // A popup's click (mailFocus.ts): a new mail's opens the mail (mailSvc.OnOpenPopupMail), once the mailbox holds it;
   // a notification's shows the notifications tab, which takes it from there.
-  let focusedMail = $state<{ readonly messageID: number; readonly n: number } | null>(null);
+  let focusedMail = $state<{ readonly messageID: number; readonly n: number; readonly action?: MailResponse } | null>(null);
   const stopFocus = mailFocus.subscribe((focus) => {
     if (focus === null) return;
     if (focus.kind === "notification") {
@@ -1311,7 +1360,7 @@
       return;
     }
     tab = "inbox";
-    focusedMail = { messageID: focus.messageID, n: focus.n };
+    focusedMail = { messageID: focus.messageID, n: focus.n, action: focus.kind === "respond" ? focus.action : undefined };
   });
   onDestroy(stopFocus);
   $effect(() => {
@@ -1319,7 +1368,13 @@
     if (focus === null || !$mail.loaded || !$mail.messages.some((header) => header.messageID === focus.messageID)) return;
     focusedMail = null;
     mailFocusServed(focus.n);
-    open(focus.messageID);
+    const header = $mail.messages.find(row => row.messageID === focus.messageID)!;
+    untrack(() => {
+      if (focus.action === "forward") forward(header);
+      else if (focus.action) reply(header, focus.action === "replyAll");
+      else if (retail) popup(header.messageID);
+      else open(header.messageID);
+    });
   });
 
   /**
@@ -2025,6 +2080,7 @@
 
   /** A folder shown, from its first page (the window's startPos 0). */
   function showFolder(id: number | null): void {
+    clearSelection();
     folder = id;
     viewingList = null;
     mailPage = 0;
@@ -2033,12 +2089,14 @@
 
   /** A mailing list's mails shown, from their first page (LoadMailinglistMails, evemail.py 529 to 534). */
   function showList(listID: number): void {
+    clearSelection();
     viewingList = listID;
     mailPage = 0;
   }
 
   /** BrowseMail: the page before or after. */
   function turnMailPage(change: number): void {
+    clearSelection();
     mailPage = pageShown + change;
     nameSentLists();
   }
@@ -2049,6 +2107,7 @@
    * Labels sorts nothing.
    */
   function sortMail(by: MailSortKey): void {
+    clearSelection();
     const reversed = by === sortBy ? !sortReversed : false;
     sortBy = by;
     sortReversed = reversed;
@@ -2120,24 +2179,137 @@
       await flow.loadMailingLists();
     });
   });
+  const mailRows = $derived(retail ? pageMessages.map(header => ({
+    id: header.messageID,
+    state: mailRowState(statusByID.get(header.messageID)),
+    status: stateWord(header.messageID),
+    sender: nameCell(header),
+    subject: header.title,
+    date: dateText(header.sentDate),
+    labels: labelParts(header),
+  })) : []);
+  const mailColumns = $derived({
+    status: headerText("status"), sender: headerText("sender"), subject: headerText("subject"),
+    received: headerText("received"), labels: word(LIST_WORDS.labels, "Labels"),
+  });
+
+  function address(header: MailHeaderRow): ReaderAddress {
+    return { header, sender: senderName(header), audience: audienceText(header), date: dateText(header.sentDate) };
+  }
+
+  function popup(id: number) {
+    const header = $mail.messages.find(row => row.messageID === id);
+    if (!header) return;
+    if (popout) popout(flow, address(header));
+    else open(id);
+  }
+
+  let selectedForPane = $state<number | null>(null);
+  function preview(id: number) {
+    selectedForPane = id;
+    if (layout.expanded && ($mail.open?.messageID !== id || isUnread(id))) open(id);
+  }
+  function clearSelection() {
+    if (!retail) return;
+    selectedForPane = null;
+    deleteIDs = [];
+    flow.closeMail();
+  }
+
+  function stillDisplayed(ids: readonly number[]) {
+    return ids.length > 0 && ids.every(id => pageMessages.some(header => header.messageID === id));
+  }
+
+  function moveSelected(ids: readonly number[]) {
+    if (!stillDisplayed(ids) || busy) return;
+    if (ids.every(inTrash)) deleteIDs = ids;
+    else if (ids.every(id => !inTrash(id))) void run(() => flow.trashMail(ids));
+  }
+
+  function deleteSelected() {
+    const ids = deleteIDs;
+    deleteIDs = [];
+    if (stillDisplayed(ids) && ids.every(inTrash)) void run(() => flow.deleteMail(ids));
+  }
+
+  function messageActions(ids: readonly number[]): (ContextEntry | null)[] {
+    const entries: (ContextEntry | null)[] = [];
+    const add = (label: string, act: () => void): ContextEntry => ({
+      label,
+      run: () => { if (!busy && stillDisplayed(ids)) act(); },
+    });
+    const head = ids.length === 1 ? pageMessages.find(row => row.messageID === ids[0]) : null;
+    if (head) {
+      entries.push(add("Open in separate window", () => popup(head.messageID)));
+      if (!((statusByID.get(head.messageID)?.statusMask ?? 0) & MAIL_STATUS_AUTOMATED)) {
+        entries.push(add("Reply", () => reply(head)), add("Reply to all", () => reply(head, true)));
+      }
+      entries.push(add("Forward", () => forward(head)), null);
+    }
+    const mark = (read: boolean) => {
+      const targets = ids.filter(id => isUnread(id) === read);
+      if (targets.length) void run(() => flow.markMail(targets, read));
+    };
+    if (ids.some(id => !isUnread(id))) entries.push(add(word(WRITE_WORDS.unread, "Mark as Unread"), () => mark(false)));
+    if (ids.some(isUnread)) entries.push(add(word(WRITE_WORDS.read, "Mark as Read"), () => mark(true)));
+    if (ids.every(inTrash)) {
+      entries.push(add(word(WRITE_WORDS.restore, "Restore"), () => void run(() => flow.restoreMail(ids))),
+        null, add(word(WRITE_WORDS.delete, "Delete"), () => moveSelected(ids)));
+    } else {
+      for (const giving of [true, false]) {
+        const changes = assignableLabels.flatMap(label => {
+          const targets = ids.filter(id => labelsFor(id, !giving).some(item => item.labelID === label.labelID));
+          return targets.length ? [add(label.name, () => labelMessages(targets, label.labelID, giving))] : [];
+        });
+        if (changes.length) entries.push({
+          label: giving ? word(LABEL_WORDS.assign, "Assign Label") : word(LABEL_WORDS.remove, "Remove Label"), sub: changes,
+        });
+      }
+      entries.push(null, add(word(WRITE_WORDS.trash, "Trash"), () => moveSelected(ids)));
+    }
+    return entries;
+  }
 </script>
 
-<section class="panel">
-  <header class="panel-head">
-    <h2 class="panel-title">Mail</h2>
-    <!-- ⚠ THE COUNT LEAVES THE TITLE RATHER THAN GOING WITH IT. A host that
-         already says MAIL clips the title, and the unread badge was INSIDE it —
-         so the one fact on this strip that changes would have been hidden by
-         the rule that hides the word it sat next to. -->
-    {#if $mail.unreadCount > 0}
-      <p class="stat-line"><span class="badge accent">{$mail.unreadCount} unread</span></p>
-    {/if}
-    <p class="controls">
-      <button type="button" class="primary" disabled={busy} onclick={() => void run(() => flow.refreshMail())}>
-        Check for new mail
-      </button>
-    </p>
-  </header>
+{#snippet readingPane()}
+  {#if $mail.open}
+    <section class="bulk" class:reading-preview={retail} aria-label="Reading pane">
+      <MailMessage {store} {flow} message={$mail.open} header={openHeader}
+        sender={openHeader ? senderName(openHeader) : ""} audience={openHeader ? audienceText(openHeader) : ""}
+        date={openHeader ? dateText(openHeader.sentDate) : ""} {openSkillPlanLink} {openInventoryFilterLink} />
+      <p class="controls">
+        {#if openHeader}
+          {#if !retail || !((statusByID.get(openHeader.messageID)?.statusMask ?? 0) & MAIL_STATUS_AUTOMATED)}
+            <button type="button" disabled={busy} onclick={() => reply(openHeader)}>Reply</button>
+            <button type="button" class="minor" disabled={busy} onclick={() => reply(openHeader, true)}>Reply to all</button>
+          {/if}
+          <button type="button" class="minor" disabled={busy} onclick={() => forward(openHeader)}>Forward</button>
+          {#if retail}
+            <button type="button" class="minor" onclick={() => popup(openHeader.messageID)}>Pop out</button>
+          {/if}
+        {/if}
+        <button type="button" class="minor" onclick={() => { selectedForPane = null; flow.closeMail(); }}>Close</button>
+      </p>
+    </section>
+  {:else if retail}
+    <p class="no-selection">Select a message to read it here.</p>
+  {/if}
+{/snippet}
+
+<section class="panel" class:flight-inbox={retail && tab === "inbox"}>
+  {#if !retail}
+    <header class="panel-head">
+      <h2 class="panel-title">Mail</h2>
+      {#if $mail.unreadCount > 0}
+        <p class="stat-line"><span class="badge accent">{$mail.unreadCount} unread</span></p>
+      {/if}
+      <p class="controls">
+        <button type="button" class="primary" disabled={busy} onclick={() => void run(() => flow.refreshMail())}>
+          Check for new mail
+        </button>
+      </p>
+    </header>
+  {/if}
 
   {#if error}
     <p class="error">{error}</p>
@@ -2191,10 +2363,19 @@
 
   {#if tab === "inbox"}
     <!-- The labels window (evemail.py ManageLabelsBase): a new label by name, and each of the pilot's own renamed or deleted. -->
-    <p class="controls">
+    <p class="controls" class:mail-toolbar={retail}>
       <button type="button" class="minor" onclick={() => (managingLabels = !managingLabels)}>{word(LABEL_WORDS.manage, "Manage Labels")}</button>
       <!-- The mail window's Add Mailing List (evemail.py 237): MailinglistWnd, a name, Join or Create. -->
       <button type="button" class="minor" onclick={() => (addingList = !addingList)}>{word(FOLDER_WORDS.addList, "Add a list")}</button>
+      {#if retail}
+        {#if $mail.unreadCount}<span class="unread-count">{$mail.unreadCount} unread</span>{/if}
+        <button type="button" class="minor preview-toggle" aria-pressed={layout.expanded} onclick={togglePreview}>
+          {layout.expanded ? "Hide reading pane" : "Show reading pane"}
+        </button>
+        <button type="button" class="minor" disabled={busy} onclick={() => void run(() => flow.refreshMail())}>
+          Check for new mail
+        </button>
+      {/if}
     </p>
     {#if addingList}
       <section class="bulk mail-add-list">
@@ -2449,7 +2630,7 @@
       <p class="note">Fetching your mail…</p>
     {:else}
       <!-- The window's folders, then the pilot's labels by name (evemail.py LoadLeftSide), whatever the mailbox holds. -->
-      <div class="mail-split" class:on={retail}>
+      <div class="mail-split" class:on={retail} bind:this={split} style:--mail-width={layout.width + "px"}>
       <nav class="mail-folders">
         {#each SYSTEM_FOLDERS as [id, label, own] (label)}
           <button type="button" class:active={viewingList === null && folder === id} class:mail-bold={folderUnread(id) > 0} onclick={() => showFolder(id)}>
@@ -2476,7 +2657,12 @@
           {/each}
         {/if}
       </nav>
-      <div class="mail-right">
+      {#if retail}
+        <div class="mail-divider" role="slider" aria-label="Folder width" aria-orientation="horizontal"
+          tabindex="0" aria-valuemin="110" aria-valuemax="370" aria-valuenow={layout.width}
+          onpointerdown={event => resizeSplit(event, true)} onkeydown={event => moveSplit(event, true)}></div>
+      {/if}
+      <div class="mail-right" bind:this={rightPane}>
       <!-- The folder's own writes (evemail.py StaticMenu), each asked to be sure of in the client's words. -->
       <p class="controls mail-folder-actions">
         {#if viewingList !== null}
@@ -2545,8 +2731,22 @@
       {#if colorFor !== null && colorFor.where === "folders"}
         {@render colorWindow()}
       {/if}
+      {#if retail && deleteIDs.length}
+        <div class="mail-confirm" role="alertdialog" aria-label="Delete messages">
+          Permanently delete {deleteIDs.length === 1 ? "this message" : deleteIDs.length + " messages"}?
+          <button type="button" disabled={busy} onclick={deleteSelected}>Delete</button>
+          <button type="button" onclick={() => deleteIDs = []}>Cancel</button>
+        </div>
+      {/if}
       {#if shownMessages.length === 0}
         <p class="empty">{word(LIST_WORDS.noMails, "No mail here.")}</p>
+      {:else}
+      {#if retail}
+        {#key [folder, viewingList, pageShown, sortBy, sortReversed].join(":")}
+          <FlightMailList rows={mailRows} columns={mailColumns}
+            sortedBy={sortBy} reversed={sortReversed} {busy} currentID={layout.expanded ? $mail.open?.messageID ?? null : null}
+            {preview} {popup} actions={messageActions} changeSort={sortMail} remove={moveSelected} />
+        {/key}
       {:else}
       <div class="table-wrap overflow-x-auto">
         <table class="guests reflow">
@@ -2633,6 +2833,7 @@
           </tbody>
         </table>
       </div>
+      {/if}
       <!-- ShowHideBrowse (716 to 736): Previous where there is a page before, Next where there is one after, and the
            page of the pages where either is. -->
       {#if pageShown > 0 || (pageShown + 1) * MAILS_PER_PAGE < sortedMessages.length}
@@ -2647,72 +2848,19 @@
         </p>
       {/if}
       {/if}
+      {#if retail && layout.expanded}
+        <div class="mail-divider horizontal" role="slider" aria-label="Reading pane height" aria-orientation="vertical"
+          tabindex="0" aria-valuemin="95" aria-valuemax="1400" aria-valuenow={layout.height}
+          onpointerdown={event => resizeSplit(event, false)} onkeydown={event => moveSplit(event, false)}></div>
+        <div class="pane" style:--mail-height={layout.height + "px"}>
+          {@render readingPane()}
+        </div>
+      {/if}
       </div>
       </div>
     {/if}
 
-    {#if $mail.open !== null}
-      <section class="bulk">
-        <h2>{openHeader ? openHeader.title || "(no subject)" : "Message"}</h2>
-        {#if openHeader}
-          <p class="note">
-            <!-- The date as the reading pane writes it, FmtDate(sentDate, 'ls') (mailSvc.py 1092), as the list does. -->
-            From
-            {#if openHeader.senderID > 0 && openHeader.senderID !== openHeader.toListID
-                && !isCorporationOwner(openHeader.senderID) && !isAllianceOwner(openHeader.senderID)}
-              <span role="group" draggable="true" ondragstart={event => {
-                if (openHeader) dragCharacter(event, openHeader.senderID, senderName(openHeader));
-              }}>{senderName(openHeader)}</span>,
-            {:else}{senderName(openHeader)},{/if} to {audienceText(openHeader)},
-            {dateText(openHeader.sentDate) || "—"}.
-          </p>
-        {/if}
-        {#if $mail.open.unreadable}
-          <!-- The body arrived but would not inflate. Say so; show no garbage. -->
-          <p class="error">This message arrived damaged and cannot be read.</p>
-        {:else}
-          <!-- The body's markup as the client's reading pane shows it: its lines, and in them runs as marked. -->
-          <div class="mail-body">
-            {#each mailBodyLines($mail.open.body) as line, place (place)}
-              <p class="mail-line">{#each line as run, at (at)}{@const follower = run.link === null ? null : followerOf(run.link, run.text)}{#if follower !== null}<button
-                    type="button"
-                    class="evelink {follower.kind}"
-                    class:mail-italic={run.italic}
-                    title={follower.hint}
-                    draggable="true"
-                    ondragstart={(event) => startLinkDrag(event, run.link ?? "", run.text)}
-                    onclick={follower.follow}>{run.text}</button>{:else}<span
-                    class:mail-bold={run.bold}
-                    class:mail-italic={run.italic}
-                    class:mail-underline={run.underline || run.link !== null}
-                    title={run.link ?? undefined}>{run.text}</span>{/if}{/each}</p>
-            {/each}
-          </div>
-        {/if}
-        {#if $mail.open.markedRead === null}
-          <p class="note">
-            This message could not be marked as read just now, so it may still
-            show as unread.
-          </p>
-        {/if}
-        <p class="controls">
-          {#if openHeader}
-            <button type="button" disabled={busy} onclick={() => reply(openHeader)}>
-              Reply
-            </button>
-            <button type="button" class="minor" disabled={busy} onclick={() => reply(openHeader, true)}>
-              Reply to all
-            </button>
-            <button type="button" class="minor" disabled={busy} onclick={() => forward(openHeader)}>
-              Forward
-            </button>
-          {/if}
-          <button type="button" class="minor" disabled={busy} onclick={() => flow.closeMail()}>
-            Close
-          </button>
-        </p>
-      </section>
-    {/if}
+    {#if !retail}{@render readingPane()}{/if}
   {:else}
     <section class="bulk">
       <h2>Write a message</h2>
@@ -2928,6 +3076,61 @@
 {/snippet}
 
 <style>
+  .panel.flight-inbox {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    min-height: 0;
+    margin: 0;
+    gap: 5px;
+  }
+  .flight-inbox > :global(*) { flex-shrink: 0; }
+  .flight-inbox > .mail-split.on {
+    display: flex; gap: 0; flex: 1 1 auto; min-height: 220px; min-width: 0;
+  }
+  .flight-inbox .mail-split.on > .mail-folders {
+    min-width: 0; width: min(var(--mail-width), 39%); flex: 0 0 min(var(--mail-width), 39%);
+    overflow: auto; scrollbar-width: thin; gap: 1px; border-right: none; padding-right: 0;
+  }
+  .flight-inbox .mail-folders button {
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap; border: 0;
+    height: 27px; min-height: 27px; padding: 0 9px; text-align: left; background: transparent;
+  }
+  .flight-inbox .mail-folders button.active {
+    color: #def6ff; background: #68bfe02b; box-shadow: inset 2px 0 #8bdaf0; text-decoration: none;
+  }
+  .flight-inbox .mail-right {
+    min-width: 0; display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0;
+  }
+  .flight-inbox .mail-right > p { margin: 0 0 4px; }
+  .flight-inbox .mail-right > .empty {
+    flex: 1 1 auto; min-height: 65px; display: grid; place-items: center;
+    border: 1px solid #ffffff15; color: #a7b1b8;
+  }
+  .flight-inbox .mail-divider {
+    display: block; touch-action: none;
+    background: linear-gradient(#ffffff26, #ffffff26) center / 1px 100% no-repeat;
+    cursor: col-resize; flex: 0 0 7px;
+  }
+  .flight-inbox .mail-divider.horizontal { cursor: row-resize; background-size: 100% 1px; }
+  .flight-inbox .mail-divider:hover, .flight-inbox .mail-divider:focus-visible { background-color: #87c7dd52; }
+  .flight-inbox .pane {
+    flex: 0 1 min(var(--mail-height), 65%); min-height: 70px; overflow: auto;
+    background: #060c1150; scrollbar-width: thin; padding: 7px 10px;
+  }
+  .flight-inbox .no-selection { opacity: .7; text-align: center; padding: 14px 0; }
+  .flight-inbox .pane .reading-preview {
+    margin: 0; padding: 0; border: none; background: transparent; text-align: left;
+  }
+  .reading-preview :global(.mail-message h2) { color: #d0edfa; font-size: 14px; text-transform: none; }
+  .flight-inbox .reading-preview .controls { display: flex; flex-wrap: wrap; gap: 4px; margin: 7px 0 0; }
+  .flight-inbox .mail-folder-actions { display: flex; flex-wrap: wrap; max-height: 70px; overflow: auto; }
+  .flight-inbox .mail-folder-actions button { min-width: auto; }
+  .flight-inbox .mail-toolbar { margin: 0; gap: 4px; display: flex; flex-wrap: wrap; align-items: center; }
+  .mail-toolbar .unread-count { color: #96e0f4; padding: 0 6px; }
+  .mail-toolbar .preview-toggle { margin-left: auto; }
+  .mail-toolbar .preview-toggle[aria-pressed="true"] { color: #a1e3f0; border-bottom: 1px solid currentColor; }
+
   /* A label's colour tag beside its folder (MailLabelEntry: eight pixels square, at 0.75 opacity). */
   .mail-label-tag {
     display: inline-block;

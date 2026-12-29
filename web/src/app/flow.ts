@@ -1050,6 +1050,7 @@ import type {
   InventoryPlace,
   MiningHold,
   ShipBay,
+  MailOpenMessage,
   SlotFamily,
   SpaceSnapshot,
   SurveyResult,
@@ -3371,6 +3372,8 @@ export interface AppFlow {
    * mark it read, as the client asks for a message not yet read.
    */
   openMail(messageID: number, markRead: boolean): Promise<void>;
+  /** Load the message for a separate reader without changing the inbox preview. */
+  readMailMessage(messageID: number, markRead: boolean): Promise<MailOpenMessage | null>;
   /**
    * A message's body for a reply's or a forward's quote, as the client's GetReplyMessage reads it (the mail
    * service's GetBody, which marks a message not read read): its markup, or null where it was not read (why is the
@@ -22424,7 +22427,9 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
   const mailBodies = new Map<string, MailBody>();
   /** The body, kept or asked, the message marked read where `markRead`; null where it failed (the action error). */
   async function mailBodyRead(messageID: number, markRead: boolean): Promise<MailBody | null> {
-    const bodyKey = `${store.station.get().online?.characterID ?? 0}:${messageID}`;
+    const pilot = onlineCharacterID();
+    const current = callOptions.captureRequestGuard!();
+    const bodyKey = `${pilot ?? 0}:${messageID}`;
     let body: MailBody;
     try {
       const kept = mailBodies.get(bodyKey);
@@ -22435,6 +22440,8 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
         body = kept;
       } else {
         body = await inflateMailBody(await bridgeAsk("mailMgr", "GetBody", [messageID, markRead]));
+        current();
+        if (pilot !== onlineCharacterID()) return null;
         if (mailBodies.size >= MAIL_BODIES_KEPT) {
           mailBodies.delete(mailBodies.keys().next().value as string);
         }
@@ -22452,6 +22459,8 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     }
     if (markRead) {
       // MarkMessagesAsRead (509 to 519): marked read in what is kept, and nothing more is asked. mail/loaded
+    current();
+    if (pilot !== onlineCharacterID()) return null;
       // clears the action error.
       mailboxLoaded(mailboxMarkedRead(store.mail.get(), [messageID]));
     }
@@ -29265,26 +29274,37 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     return body === null ? null : body.unreadable ? "" : (body.text ?? "");
   }
 
-  async function openMail(messageID: number, markRead: boolean): Promise<void> {
-    const body = await mailBodyRead(messageID, markRead);
-    if (body === null) {
-      return;
-    }
-    store.apply({
-      type: "mail/opened",
-      open: {
+  // A single click and the double-click that opens a separate reader can share one GetBody.
+  const pendingMailReads = new Map<string, Promise<MailOpenMessage | null>>();
+  let paneRead = 0;
+  function readMailMessage(messageID: number, markRead: boolean): Promise<MailOpenMessage | null> {
+    const key = `${requestGeneration}:${onlineCharacterID()}:${messageID}:${markRead}`;
+    const pending = pendingMailReads.get(key);
+    if (pending) return pending;
+    const current = callOptions.captureRequestGuard!();
+    const pilot = onlineCharacterID();
+    const read = mailBodyRead(messageID, markRead).then(async body => {
+      current();
+      if (body === null || pilot !== onlineCharacterID()) return null;
+      const toListID = store.mail.get().messages.find(header => header.messageID === messageID)?.toListID;
+      if (toListID) await mailingListName(toListID);
+      current();
+      if (pilot !== onlineCharacterID()) return null;
+      return {
         messageID,
         body: body.text,
         unreadable: body.unreadable,
-        // Read as the mailbox kept now holds it: marked just now, or read before.
-        markedRead: store.mail.get().statuses.find((status) => status.messageID === messageID)?.read ?? null,
-      },
-    });
-    // GetMailText (1062 to 1076): the receivers written after the body is had, a list among them named.
-    const toListID = store.mail.get().messages.find((header) => header.messageID === messageID)?.toListID ?? null;
-    if (toListID !== null) {
-      await mailingListName(toListID);
-    }
+        markedRead: store.mail.get().statuses.find(status => status.messageID === messageID)?.read ?? null,
+      };
+    }).finally(() => pendingMailReads.delete(key));
+    pendingMailReads.set(key, read);
+    return read;
+  }
+
+  async function openMail(messageID: number, markRead: boolean): Promise<void> {
+    const serial = ++paneRead;
+    const open = await readMailMessage(messageID, markRead);
+    if (open && serial === paneRead) store.apply({ type: "mail/opened", open });
   }
 
   // The mail window's writes of a message (evemail.py GetMsgMenu, 925 to 970; mailSvc.py 292 to 348, 478 to 491):
@@ -29457,6 +29477,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
   }
 
   function closeMail(): void {
+    ++paneRead;
     store.apply({ type: "mail/opened", open: null });
   }
 
@@ -44910,6 +44931,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     loadMail,
     refreshMail,
     openMail,
+    readMailMessage,
     quotedMailBody,
     loadMailLabels,
     loadMailingLists,
