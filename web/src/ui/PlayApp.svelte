@@ -186,7 +186,7 @@
   import { journalRequests } from "./journalRequests.ts";
   import { openTheatersOfWar, theatersOfWarRequests } from "./theatersOfWarRequests.ts";
   import { militiaStationFactions, relevantMilitiaPage } from "../bridge/militiaEnlistment.ts";
-  import { agencyRequests, openAgencyGroup } from "./agencyRequests.ts";
+  import { agencyRequests, openAgencyGroup, SEASONS_GROUP_ID } from "./agencyRequests.ts";
   import { deliveryAccess, dockedInventoryCommand, type DockedInventoryTarget } from "../play/dockedInventory.ts";
   import { activeHoldCommand, holdAccess, type HoldTarget } from "../play/activeHolds.ts";
   import { isModularShip } from "../bridge/fittingLoad.ts";
@@ -4140,6 +4140,7 @@
     OpenCapitalNavigation: "capitalNavigation",
     OpenShipConfig: "shipConfig",
     ToggleCurrentSystemLocationWnd: "systemLocations", OpenFpsMonitor: "fpsMonitor", OpenLog: "log",
+    OpenPaintToolWindow: "paintTool",
     OpenFleet: "fleet", OpenManageRoute: "routeWindow", OpenMoonMining: "moonMining",
     ToggleProbeScanner: "scanner", OpenInventory: "inventory", OpenFitting: "fitting", OpenMail: "mail", OpenMarket: "market", OpenMarketOrders: "marketOrders",
     OpenWallet: "wallet", OpenCharactersheet: "characterSheet", OpenSkillsWindow: "skills", OpenPeopleAndPlaces: "contacts",
@@ -4608,7 +4609,21 @@
 
   function playWindowCommand(cmd: string): boolean {
     const s = session;
+    if (cmd === "CmdForceFadeFromBlack") {
+      if (fadeEl && Number(getComputedStyle(fadeEl).opacity) > 0) fadeTo(0, 100);
+      return true;
+    }
     if (!s || planetInMode) return false;
+    if (cmd === "OpenSeason") {
+      if (windowsEl?.querySelector(`[data-win="finder"] [data-agency-group="${SEASONS_GROUP_ID}"]`)) {
+        closePlayWindow("finder");
+      } else {
+        void s.flow.agencySeasons().then(({ active, choices }) => {
+          if (session === s && !planetInMode && (active || choices.length)) openAgencyGroup(SEASONS_GROUP_ID);
+        }).catch(() => {});
+      }
+      return true;
+    }
     if (cmd === "CmdPrevStackedWindow" || cmd === "CmdNextStackedWindow") {
       const view = stackable(activeWinKey) ? stackById.get(activeWinKey) : undefined;
       if (!view || view.active !== activeWinKey) return false;
@@ -4617,8 +4632,17 @@
       return true;
     }
     if (cmd === "CmdBack" || cmd === "CmdForward") {
-      if (activeWinKey !== "inventory" || stackHidden("inventory")) return false;
-      dispatchEvent(new CustomEvent(cmd === "CmdBack" ? "companion:cmd-back" : "companion:cmd-forward"));
+      const active = wins.find(w => w.id === activeWinKey && !w.minimized);
+      if (!active || stackHidden(active.id)) return false;
+      const direction = cmd === "CmdBack" ? "back" : "forward";
+      if (active.id === "inventory") {
+        dispatchEvent(new CustomEvent("companion:cmd-" + direction));
+        return true;
+      }
+      const control = windowsEl?.querySelector<HTMLButtonElement>(
+        `.win.focused[data-win="${active.id}"] button[data-window-history="${direction}"]`);
+      if (!control) return false;
+      if (!control.disabled && !control.closest("[inert]") && control.getClientRects().length) control.click();
       return true;
     }
     // CmdToggleCollapseAllWindows: registry.ToggleCollapseAllWindows - with none remembered, every floating window not
@@ -5171,7 +5195,7 @@
       void quitGame();
       return;
     }
-    if (e.repeat && (dockedInventoryCommand(cmd) || activeHoldCommand(cmd) || WINDOW_COMMANDS[cmd] || cmd === "CmdOpenNewMessage" ||
+    if (e.repeat && (dockedInventoryCommand(cmd) || activeHoldCommand(cmd) || WINDOW_COMMANDS[cmd] || cmd === "CmdOpenNewMessage" || cmd === "OpenSeason" ||
       stanceCommands.some(mode => mode.command === cmd))) { e.preventDefault(); return; }
     if (playWindowCommand(cmd) || spaceCommand(cmd)) { e.preventDefault(); return; }
     if (cmd === "OnEsc") {
@@ -6555,7 +6579,8 @@
         } else if (cmd === "EnterMessageMovingMode") {
           // logger.MoveNotifications(True): the combat messages' box to be dragged
           combatMovingMode.set(true);
-        } else if (WINDOW_COMMANDS[cmd]) open(WINDOW_COMMANDS[cmd]);
+        } else if (playWindowCommand(cmd)) return;
+        else if (WINDOW_COMMANDS[cmd]) open(WINDOW_COMMANDS[cmd]);
         // the rest as their shortcuts run them (the drone commands: Reconnect To Lost Drones on the ship menu)
         else spaceCommand(cmd);
       },

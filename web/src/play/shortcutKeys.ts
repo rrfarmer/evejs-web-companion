@@ -27,6 +27,7 @@ const CODE_BY_NAME: Record<string, string> = {
   ".": "Period", ",": "Comma", "-": "Minus", "=": "Equal", ";": "Semicolon", "/": "Slash", "`": "Backquote", "[": "BracketLeft",
   "\\": "Backslash", "]": "BracketRight", "'": "Quote",
   // the middle and side mouse buttons (command.py's VK names MBUTTON / XBUTTON1 / XBUTTON2 shown as MOUSE3 / 4 / 5)
+  "Mouse 3": "Mouse3", "Mouse 4": "Mouse4", "Mouse 5": "Mouse5",
   MOUSE3: "Mouse3", MOUSE4: "Mouse4", MOUSE5: "Mouse5",
 };
 /** A mouse button (MouseEvent.button) as the key it is to the command service, for the middle and side buttons. */
@@ -51,7 +52,7 @@ export function parseShortcut(keys: string): ParsedShortcut | null {
     else if (/^F\d{1,2}$/.test(part)) code = part;
     else if (/^Num \d$/.test(part)) code = `Numpad${part.slice(4)}`;
     else if (part in CODE_BY_NAME) code = CODE_BY_NAME[part]!;
-    else return null; // Prnt Scrn, Win: not a key the page is given
+    else return null;
   }
   return code === null ? null : { ctrl, alt, shift, code };
 }
@@ -138,6 +139,12 @@ export function commandForKey(e: Pick<KeyboardEvent, "code" | "ctrlKey" | "altKe
 /** CommandMap.GetCommandByShortcut: the command this shortcut ("Ctrl-K") is mapped to now, or null. */
 export function commandWithShortcut(keys: string): string | null {
   if (!keys) return null;
+  // Stored mouse bindings use MOUSE4, while the stock labels use Mouse 4.
+  // Compare the actual chord so the remapping dialog flags either spelling.
+  const parsed = parseShortcut(keys);
+  if (parsed) {
+    return commandForKey({ code: parsed.code, ctrlKey: parsed.ctrl, altKey: parsed.alt, shiftKey: parsed.shift, metaKey: false });
+  }
   return CLIENT_SHORTCUTS.find((c) => shortcutOf(c.cmd) === keys)?.cmd ?? null;
 }
 

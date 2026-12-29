@@ -376,8 +376,8 @@
   const keepTickerFolder = (folderID: number | null): void => keep("quickbar_marketTickerFolderID", folderID);
 </script>
 
-{#snippet iconButton(name: string, label: string, disabled: boolean, run: () => void)}
-  <button type="button" class="icon" {disabled} title={label} aria-label={label} onclick={run}><img src={`/client-res/ui/texture/eveicon/system_icons/${name}_16px.png`} alt="" /></button>
+{#snippet iconButton(name: string, label: string, disabled: boolean, run: () => void, direction: "back" | "forward")}
+  <button type="button" class="icon" data-window-history={direction} {disabled} title={label} aria-label={label} onclick={run}><img src={`/client-res/ui/texture/eveicon/system_icons/${name}_16px.png`} alt="" /></button>
 {/snippet}
 
 <div class="regional-market">
@@ -421,8 +421,8 @@
           {:else}<h2 class="none">{word("UI/Market/Marketbase/NoTypeSelected")}</h2>{/if}
           <div class="actions">
             {#if reload}<button type="button" class="client-btn compact ghost" onclick={() => void read(typeID)}>{word("UI/Market/Marketbase/Reload")}</button>{/if}
-            {@render iconButton("navigate_back", word("UI/Control/EveWindow/Previous"), visitedAt <= 0, () => step(-1))}
-            {@render iconButton("navigate_forward", word("UI/Control/EveWindow/Next"), visitedAt >= visited.length - 1, () => step(1))}
+            {@render iconButton("navigate_back", word("UI/Control/EveWindow/Previous"), visitedAt <= 0, () => step(-1), "back")}
+            {@render iconButton("navigate_forward", word("UI/Control/EveWindow/Next"), visitedAt >= visited.length - 1, () => step(1), "forward")}
             <button type="button" class="icon" bind:this={settingsButton} aria-haspopup="dialog" aria-expanded={settingsOpen} title={word("UI/Market/Marketbase/DetailFilters")} aria-label={word("UI/Market/Marketbase/DetailFilters")}
               onclick={() => (settingsOpen = !settingsOpen)}><img src="/client-res/ui/texture/eveicon/system_icons/tune_16px.png" alt="" /></button>
             {#if settingsOpen && settingsButton}<MarketDetailSettings {accountID} {word} anchor={settingsButton} onClose={() => (settingsOpen = false)} />{/if}

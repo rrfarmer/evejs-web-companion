@@ -229,8 +229,8 @@
 <div class="ship-tree">
   <aside>
     <div class="history">
-      <button type="button" aria-label="Back" disabled={historyAt <= 0} onclick={() => moveHistory(-1)}>‹</button>
-      <button type="button" aria-label="Forward" disabled={historyAt >= history.length - 1} onclick={() => moveHistory(1)}>›</button>
+      <button type="button" aria-label="Back" data-window-history="back" disabled={historyAt <= 0} onclick={() => moveHistory(-1)}>‹</button>
+      <button type="button" aria-label="Forward" data-window-history="forward" disabled={historyAt >= history.length - 1} onclick={() => moveHistory(1)}>›</button>
     </div>
     <nav aria-label="Ship Tree factions">
       {#each SHIP_TREE_FACTIONS as tree (tree.id)}
