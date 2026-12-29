@@ -6,10 +6,10 @@
 //   MAX_CAMERA_DISTANCE_SOLARSYSTEMVIEW 9000; FrameSolarSystem: 1.3 times the distance that fits the system's radius
 //   (its farthest celestial) in the view.
 // - LoadSolarSystemMap: each planet and moon a sprite (CreatePlanet: zsprite with spotSprite, its scale by distance -
-//   here a constant size on screen); an OrbitCircle for a planet round the sun, for a moon round its nearest planet -
+//   here a constant size on screen); an OrbitCircle for a planet round the sun, for a moon round its parent planet -
 //   the circle drawn in the parent's plane and turned so that its -x axis meets the object (QuaternionRotationArc
 //   (-1, 0, 0) -> the direction), white at 0.1; the sun its own sprite (CreateSun - its flare not drawn here).
-// - ShowMyLocation: the ego marker at the ship.
+// - ShowMyLocation: the ego marker at the ship or its dock.
 // Opened by CmdToggleSolarSystemMap (F9) and the directional scanner's map button.
 // - LoadMarkers: a MarkerSpaceObject for each celestial of the markers setting's groups (VIEWMODE_MARKERS_OPTIONS_DEFAULT:
 //   planet, moon, station, asteroid belt, beacon, cynosural beacon, stargate, sun, citadel, industrial array, drilling
@@ -111,6 +111,7 @@ const GROUP_STARGATE = 10;
 export const MARKER_GROUPS: ReadonlySet<number> = new Set([7, 8, 15, 9, 310, 2020, 10, 6, 1657, 1404, 1406]);
 
 export interface MapCelestial {
+  readonly orbitID?: number | null;
   readonly itemID: number; readonly typeID: number | null; readonly groupID: number | null; readonly categoryID: number | null;
   readonly position: { x: number; y: number; z: number };
 }
@@ -521,8 +522,9 @@ export class SolarSystemMapWindow {
         orbit(at, sunAt);
         this.counts.planets += 1;
       } else if (c.groupID === GROUP_MOON && planets.length) {
-        // childrenToParentByID: a moon's parent its nearest planet
-        const parent = planets.reduce((best, p) => (p.at.distanceTo(at) < best.at.distanceTo(at) ? p : best));
+        // The local map has orbitID. With only ballpark coordinates use the nearest planet.
+        const parent = planets.find(p => p.id === c.orbitID)
+          ?? planets.reduce((best, p) => (p.at.distanceTo(at) < best.at.distanceTo(at) ? p : best));
         sprite(at, 0.006, 0xbbbbbb);
         orbit(at, parent.at);
         this.counts.moons += 1;

@@ -95,6 +95,7 @@
   import CharacterCreate from "./CharacterCreate.svelte";
   import PlayCharacterSelect from "./PlayCharacterSelect.svelte";
   import { StarMap } from "../play/starMap.ts";
+  import { dockedMapWindow } from "./dockedMapWindow.ts";
   import { mountStarMapFilterControls } from "../play/starMapFilterControls.ts";
   import type { StarMapColorMode } from "../bridge/starMapFilters.ts";
   import { sessionPlace } from "../bridge/sessionPlace.ts";
@@ -4207,6 +4208,15 @@
   let siteBookmark = $state<{ readonly resultID: string; readonly name: string } | null>(null);
   const hudNames = $derived(session?.store.names);
   const locationSystem = $derived(sessionPlace($flight?.status ?? null, $station?.online ?? null).solarSystemID);
+  const dockLocation = $derived(docked ? sessionPlace($flight?.status ?? null, $station?.online ?? null).locationID : null);
+  let dockMap: ReturnType<typeof dockedMapWindow> | null = null;
+  $effect(() => {
+    if (!session || stage !== "game" || !windowsEl || planetInMode || dockLocation === null || locationSystem === null) return;
+    const map = dockedMapWindow(session, locationSystem, dockLocation, windowsEl, windowLayer.raise,
+      detail => notify({ kind: "danger", title: "Solar System Map", detail }));
+    dockMap = map;
+    return () => { map.dispose(); dockMap = null; };
+  });
   function cannotProbeScan() {
     session?.flow.sayDialog("CannotProbeScanInSystem", null, "Probe scanning is disabled in this system.");
   }
@@ -5152,6 +5162,14 @@
     }
     // CmdToggleMap (F10): the map; OnEsc: the map closed first, else the system menu (EscapeCommand)
     if (cmd === "CmdToggleMap") { e.preventDefault(); toggleStarMap(); return; }
+    if (cmd === "CmdToggleSolarSystemMap" && dockMap) {
+      if (e.defaultPrevented || systemMenu || document.querySelector('.client-dialog, [aria-modal="true"]')) return;
+      e.preventDefault();
+      if (e.repeat) return;
+      if (probeScannerSuppressed(locationSystem)) cannotProbeScan();
+      else void dockMap.toggle();
+      return;
+    }
     if (cmd === "OpenMapBrowser") {
       if (!session || systemMenu || e.defaultPrevented) return;
       const { solarSystemID } = sessionPlace(session.store.flight.get().status, session.store.station.get().online);
@@ -5194,6 +5212,10 @@
       return;
     }
     // CmdZoomIn / CmdZoomOut with the star map open (the starmap view the active one): eveCommands._Zoom - the starmap view's ZoomBy
+    if ((cmd === "CmdZoomIn" || cmd === "CmdZoomOut") && !systemMenu && !e.defaultPrevented && dockMap?.zoom(cmd === "CmdZoomIn" ? -1 : 1)) {
+      e.preventDefault();
+      return;
+    }
     if ((cmd === "CmdZoomIn" || cmd === "CmdZoomOut") && starMap) { e.preventDefault(); starMap.zoomStep(cmd === "CmdZoomIn" ? -1 : 1); return; }
     if (cmd === "OpenBountyOffice") {
       e.preventDefault();
