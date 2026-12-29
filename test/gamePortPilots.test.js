@@ -6021,6 +6021,37 @@ test("with no skill handler answered there is nothing to ask, and the next read 
   assert.deepEqual([session.binds, session.carried, ledgerOf(pilots, "skillHandler.GetImplants")[0]], [[{ service: "skillHandler", params: PILOT }], ["GetImplants"], { same: 1 }]);
 });
 
+test("jump clones use the station binding through the quote and install, and rebind for a new ship", async () => {
+  const service = "jumpCloneSvc";
+  const methods = ["GetCloneState", "GetPriceForClone", "InstallCloneInStation", "SetJumpCloneName", "GetShipCloneState"];
+  const { pilots, session, handle } = await selected({ answers: { "bound:GetPriceForClone": 900000 } },
+    { allowed: new Set(methods.map(name => service + "." + name)) });
+  const call = (method, args = []) => pilots.callMethod(service, method, args, null, FIELDS, handle);
+  await call("GetCloneState");
+  await call("GetPriceForClone");
+  await call("InstallCloneInStation");
+  await call("SetJumpCloneName", [84, "Home"]);
+  session.attributes.shipid = SHIP + 1;
+  session.change({ shipid: [SHIP, SHIP + 1] });
+  await call("GetShipCloneState");
+  assert.deepEqual(session.binds, [{ service, params: [STATION, 15] }, { service, params: [STATION, 15] }]);
+  assert.deepEqual(session.carried, ["GetCloneState", "GetShipCloneState"]);
+  assert.deepEqual(session.boundCalls.map(call => call.method), methods);
+  const [state, price, install, name, ship] = session.boundCalls;
+  assert.equal(state.objectID, price.objectID);
+  assert.equal(price.objectID, install.objectID);
+  assert.deepEqual(name.args, [84, { type: "wstring", value: "Home" }]);
+  assert.notEqual(ship.objectID, state.objectID);
+  assert.ok(!session.calls.some(call => call.service === service));
+});
+
+test("jump clones in space use a solar system binding and a floating point price", async () => {
+  const { pilots, session, handle } = await selectedInSpace({ allowed: new Set(["jumpCloneSvc.CloneJump"]) });
+  await pilots.callMethod("jumpCloneSvc", "CloneJump", [STATION, 84, 900000, false], null, FIELDS, handle);
+  assert.deepEqual(session.binds.at(-1), { service: "jumpCloneSvc", params: [SYSTEM, 5] });
+  assert.deepEqual(session.boundCalls.at(-1).args, [STATION, 84, { type: "real", value: 900000 }, false]);
+});
+
 test("a docked ship change retires the old dogma binding without discarding the pilot's skill handler", async () => {
   const { pilots, session, handle } = await selected({ answers: handlerAnswers({ "bound:ItemGetInfo": { type: "list", items: [] } }) }, SKILL_PAIRS);
   const read = () => pilots.callMethod("dogmaIM", "ItemGetInfo", [session.attributes.shipid], null, FIELDS, handle);

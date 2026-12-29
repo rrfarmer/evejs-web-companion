@@ -601,6 +601,7 @@ const needing = (entry, needs) => Object.freeze({ ...entry, needs });
 
 /** The services the client asks on a moniker, and the few methods of each it asks by the service's name all the same. */
 const MONIKER_SERVICES = Object.freeze({
+  jumpCloneSvc: new Set(),
   ship: new Set(["GetShipFittingInfo"]),
   dogmaIM: new Set(["CreateNewbieShip", "GetRequiredSkillLevels"]),
   corpRegistry: new Set(),
@@ -1273,6 +1274,7 @@ function fittingUpdated(args, kwargs) {
 const CLIENT_PLANET = "eve/client/script/environment/planet/clientPlanet.py";
 const IMPORT_EXPORT = "eve/client/script/ui/shared/planet/importExportUI.py";
 const CC_SVC = "eve/client/script/ui/services/ccSvc.py";
+const CLONE_SVC = "eve/client/script/ui/services/clonejumpsvc.py";
 const CC_STEPS = "eve/client/script/ui/login/charcreation/steps";
 const ACCOUNT_SVC = "eve/client/script/ui/services/accountsvc.py";
 const WALLET_SVC = "eve/client/script/ui/shared/neocom/wallet/walletSvc.py";
@@ -2805,6 +2807,22 @@ const RETAIL_CALLS = Object.freeze({
   "charMgr.GetHomeStationRow": same("eve/client/script/ui/shared/neocom/charactersheet.py:59", "RemoteSvc('charMgr').GetHomeStationRow(), no arguments, asked once and kept until the session is reset"),
   "charMgr.GetHomeStation": webOnly("eve/client/script/ui/shared/neocom/charactersheet.py:59", "The client never asks this of charMgr: its character sheet's service asks GetHomeStationRow()."),
   "charMgr.GetCloneInfo": webOnly("eve/client/script/ui/services/clonejumpsvc.py:76", "The client never asks this. Its jump clones, their implants and the time of the last jump come from GetCloneState() on the jumpCloneSvc moniker for where the pilot is; the implants in the pilot's head are what its skill handler answers GetImplants() with (skillsvc.py 967), which godma's 'implants' of the character hands on."),
+  "jumpCloneSvc.GetCloneState": same(`${CLONE_SVC}:76`, "The pilot's jump clones, implants and last jump time on the current location moniker."),
+  "jumpCloneSvc.GetShipCloneState": same(`${CLONE_SVC}:87`, "The clones installed in the active ship, with no ship ID supplied by the caller."),
+  "jumpCloneSvc.GetStationCloneState": same(`${CLONE_SVC}:93`, "The clones at the current station, on the location moniker."),
+  "jumpCloneSvc.GetNumClonesInPilotsStructure": same(`${CLONE_SVC}:99`, "The number of clones in the structure under the pilot's control."),
+  "jumpCloneSvc.GetPriceForClone": same(`${CLONE_SVC}:156`, "The service quotes a fee for the pilot at this location on the same object used to install."),
+  "jumpCloneSvc.ValidateInstallJumpClone": same(`${CLONE_SVC}:385`, "Read the eligibility messages before offering installation."),
+  "jumpCloneSvc.InstallCloneInStation": same(`${CLONE_SVC}:162`, "The confirmed station installation has no arguments."),
+  "jumpCloneSvc.InstallCloneInStructure": same(`${CLONE_SVC}:164`, "The confirmed structure installation has no arguments."),
+  "jumpCloneSvc.SetJumpCloneName": typing(same(`${CLONE_SVC}:62`, "The selected clone ID and edited name go to the location moniker."), [1]),
+  "jumpCloneSvc.DestroyInstalledClone": same(`${CLONE_SVC}:149`, "The confirmed removal names only the selected installed clone."),
+  "jumpCloneSvc.OfferShipCloneInstallation": same(`${CLONE_SVC}:105`, "Only the invited pilot's character ID is supplied to the bound object."),
+  "jumpCloneSvc.CancelShipCloneInstallation": same(`${CLONE_SVC}:170`, "Cancel the outstanding ship clone invitation with no arguments."),
+  "jumpCloneSvc.AcceptShipCloneInstallation": same(`${CLONE_SVC}:326`, "Accept the quoted ship clone invitation with no arguments."),
+  "jumpCloneSvc.CloneJump": reshaped(`${CLONE_SVC}:217`,
+    (args, kwargs) => ({ args: args.map((value, i) => i === 2 ? asFloat(value) : value), kwargs }),
+    "The price is a float even for a whole ISK quote. The fourth argument confirms a destination warning."),
   "charMgr.ListStationItems": judged(`${INV_CACHE}:849`, oneStationAlone,
     "invCache's global container: self.moniker.ListStationItems(stationID), with the one station. No recording has one. The client keeps each station's answer five minutes; the page asks each time a station is opened in its assets window, and the transport keeps nothing of it."),
   "charMgr.ListIncludingContainers": judged(`${INV_CACHE}:880`, sentWithNothing,

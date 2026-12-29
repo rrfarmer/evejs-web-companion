@@ -153,7 +153,8 @@ const MIN_PLAYER_OWNER = 90000000;
  * moniker for one carries a session check, and is bound afresh when the pilot
  * moves; here the handle is dropped, and the BFF binds again.
  */
-const LOCATION_SERVICES = new Set(["invbroker", "ship", "dogmaIM", "crimewatch", "reprocessingSvc", "entity", "beyonce", "scanMgr"]);
+const SHIP_SERVICES = new Set(["ship", "dogmaIM", "jumpCloneSvc"]);
+const LOCATION_SERVICES = new Set(["invbroker", ...SHIP_SERVICES, "crimewatch", "reprocessingSvc", "entity", "beyonce", "scanMgr"]);
 const LOCATION_ATTRIBUTES = ["stationid", "structureid", "solarsystemid", "locationid"];
 /**
  * Services whose moniker is for the pilot's corporation, not for where the
@@ -2354,10 +2355,9 @@ function createGamePortPilots({
         // A docked board changes ShipLocationBinding without changing the
         // station. A previous ship's dogma object rejects the next GetAllInfo.
         entry.shipBindingVersion++;
-        entry.monikers.delete("ship");
-        entry.monikers.delete("dogmaIM");
+        for (const service of SHIP_SERVICES) entry.monikers.delete(service);
         for (const [handle, object] of entry.bound) {
-          if (object.service === "ship" || object.service === "dogmaIM") entry.bound.delete(handle);
+          if (SHIP_SERVICES.has(object.service)) entry.bound.delete(handle);
         }
         entry.dogmaLoaded = null;
         entry.godmaPrimeVersion += 1;
@@ -5715,14 +5715,12 @@ function createGamePortPilots({
     bookmarksRead(entry, shape(BOOKMARK_MGR, ACTIVE_BOOKMARKS, [], null, contextFor(entry)))
       .then((lists) => {
         if (!isTheThreeLists(lists) || entry.warpBookmark !== wanted) return;
-        const row = itemsOf(lists[1])
-          .map((each) => (each && each.type === "object" && each.args ? each.args : null))
-          .find((args) => args !== null && positive(dictValue(args, "bookmarkID")) === wanted.bookmarkID);
+        const row = bookmarkRows(lists[1]).find(item => positive(bookmarkField(item, "bookmarkID")) === wanted.bookmarkID);
         if (!row) return;
-        const [x, y, z] = ["x", "y", "z"].map((name) => finite(dictValue(row, name)));
+        const [x, y, z] = ["x", "y", "z"].map(name => finite(bookmarkField(row, name)));
         wanted.row = {
-          memo: textOf(dictValue(row, "memo")) ?? "",
-          itemID: positive(dictValue(row, "itemID")),
+          memo: textOf(bookmarkField(row, "memo")) ?? "",
+          itemID: positive(bookmarkField(row, "itemID")),
           point: x === null || y === null || z === null ? null : { x, y, z },
         };
       })
@@ -5870,6 +5868,14 @@ function createGamePortPilots({
    */
   function monikerParams(entry, service, given) {
     switch (service) {
+      case "jumpCloneSvc": { // clonejumpsvc.GetLM, including docked structures
+        const station = attribute(entry, "stationid");
+        if (station !== null) return [station, GROUP_STATION];
+        const system = attribute(entry, "solarsystemid") ??
+          (attribute(entry, "structureid") !== null ? attribute(entry, "solarsystemid2") : null);
+        if (system === null) throw fail("CALL_FAILED", "No location for jump clones.");
+        return [system, GROUP_SOLAR_SYSTEM];
+      }
       case "ship": // GetShipAccess
       case "invbroker": // GetInventoryMgr
       case "dogmaIM": // CharGetDogmaLocation
@@ -5928,7 +5934,7 @@ function createGamePortPilots({
   /** A moniker's bind, with the call it carries or none: known as binding while it is, and its object kept when it answers. */
   async function binds(entry, kept, key, name, service, params, call, dispatchCurrent) {
     const corporationVersion = CORPORATION_SERVICES.has(service) ? entry.corporationVersion : null;
-    const shipVersion = service === "ship" || service === "dogmaIM" ? entry.shipBindingVersion : null;
+    const shipVersion = SHIP_SERVICES.has(service) ? entry.shipBindingVersion : null;
     const binding = entry.session.bind(service, params, call);
     entry.binding.set(name, binding);
     try {

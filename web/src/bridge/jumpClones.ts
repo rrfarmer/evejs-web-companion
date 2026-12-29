@@ -1,4 +1,4 @@
-import { readKeyVal, readPlainJsonField, readRowsetRows, unwrapLong, type JsonValue } from "./wire.ts";
+import { readCRowset, readKeyVal, readPackedRow, readPlainJsonField, readRowsetRows, unwrapLong, type JsonValue } from "./wire.ts";
 import { filetimeToUnixMs } from "./activity.ts";
 
 export interface JumpClone {
@@ -41,12 +41,39 @@ export function jumpCloneLocationKind(id: number): "station" | "structure" {
   return id >= 60_000_000 && id < 64_000_000 ? "station" : "structure";
 }
 
+function cloneRows(value: JsonValue | undefined): readonly Readonly<Record<string, JsonValue | undefined>>[] {
+  const packed = readCRowset(value);
+  if (packed !== null) return packed.map(row => ({
+    jumpCloneID: readPackedRow(row, "jumpCloneID"), ownerID: readPackedRow(row, "ownerID"),
+    locationID: readPackedRow(row, "locationID"), typeID: readPackedRow(row, "typeID"), cloneName: readPackedRow(row, "cloneName"),
+  }));
+  if (readPlainJsonField(value, "type") === "object" && String(readPlainJsonField(value, "name")).endsWith(".Rowset")) {
+    return readRowsetRows(value);
+  }
+  throw new Error("The jump clone roster could not be read.");
+}
+
+export interface ShipClone {
+  readonly id: number;
+  readonly ownerID: number;
+}
+
+export function decodeShipClones(rows: JsonValue, shipID: number): ShipClone[] {
+  return cloneRows(rows).map(row => {
+    const id = Number(unwrapLong(row.jumpCloneID)), ownerID = Number(unwrapLong(row.ownerID));
+    if (!Number.isSafeInteger(id) || id <= 0 || !Number.isSafeInteger(ownerID) || ownerID <= 0 ||
+        Number(unwrapLong(row.locationID)) !== shipID) throw Error("The installed clones do not match the active ship.");
+    return { id, ownerID };
+  });
+}
+
 export function decodeJumpClones(state: JsonValue): JumpCloneState {
   const rows = readKeyVal(state, "clones");
   const implantRows = readKeyVal(state, "implants");
-  if (!rows || !implantRows) throw new Error("The jump clone roster could not be read.");
+  if (!rows || implantRows === undefined) throw new Error("The jump clone roster could not be read.");
   const implants = new Map<number, number[]>();
-  for (const row of readRowsetRows(implantRows)) {
+  // EveSharper represents an empty implant collection with Python None.
+  for (const row of implantRows === null ? [] : cloneRows(implantRows)) {
     const id = Number(unwrapLong(row.jumpCloneID));
     const typeID = Number(unwrapLong(row.typeID));
     if (id <= 0 || typeID <= 0) continue;
@@ -54,7 +81,7 @@ export function decodeJumpClones(state: JsonValue): JumpCloneState {
     if (installed) installed.push(typeID);
     else implants.set(id, [typeID]);
   }
-  const clones = readRowsetRows(rows).flatMap(row => {
+  const clones = cloneRows(rows).flatMap(row => {
     const id = Number(unwrapLong(row.jumpCloneID));
     const locationID = Number(unwrapLong(row.locationID));
     if (!Number.isSafeInteger(id) || id <= 0 || !Number.isSafeInteger(locationID) || locationID <= 0) return [];
