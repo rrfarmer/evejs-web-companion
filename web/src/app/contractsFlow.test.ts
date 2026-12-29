@@ -68,6 +68,44 @@ test("Finish transmits one native ContractStruct with the private terms, two ite
     forCorp: false, multiContract: false,
   });
 });
+test("assembled ships share one request but return independently readable contracts for the issuing pilot", async () => {
+  const { store, flow, requests } = makeFlow(respondOk((path, _, body) => {
+    if (path.startsWith("/api/bridge/global-config?") && path.includes("bulkContract_maxShips")) {
+      return { status: 200, body: { ok: true, available: true, values: { bulkContract_maxShips: "2" } } };
+    }
+    if (path !== "/api/bridge/call") return null;
+    const result = body.method === "GetNumItemsInContainers"
+      ? { type: "dict", entries: [[long("11"), 1], [long("12"), 2]] }
+      : body.method === "CreateContract" ? list([long("8100"), long("8101")]) : null;
+    return { status: 200, body: { ok: true, service: body.service, method: body.method, result } };
+  }));
+  store.apply({ type: "character/online", station: null, character: { characterID: CHARACTER_ID } } as never);
+  assert.equal(await flow.contractShipLimit(), 2);
+  assert.deepEqual(await flow.contractShipCounts(START_STATION, [11, 12]), new Map([[11, 1], [12, 2]]));
+  const calls = (method: string) => requests.filter(r => r.body.method === method).map(r => r.body);
+  assert.deepEqual(calls("GetNumItemsInContainers").map(c => c.args), [[START_STATION, list([11, 12]), false, 4]]);
+  const ids = await flow.createContract({
+    contractType: 1, assignedToID: ASSIGNEE_ID, minutesExpire: 1440, numDays: 0,
+    startStationID: START_STATION, destinationID: 0, price: 85000, reward: 0, collateral: 0,
+    title: "Pair", description: "", itemList: [[11, 1], [12, 1]], requestItemTypeList: [], multiContract: true,
+  });
+  assert.deepEqual(ids, [8100, 8101]);
+  assert.deepEqual(flow.createdContracts.get(), { pilot: CHARACTER_ID, ids });
+  const create = calls("CreateContract");
+  assert.equal(create.length, 1);
+  const [struct] = create[0]!.args as { type: string; header: [unknown, { entries: [string, unknown][] }] }[];
+  assert.equal(struct!.type, "objectex2");
+  const fields = Object.fromEntries(struct!.header[1].entries);
+  assert.equal(fields.multiContract, true);
+  assert.equal(fields.forCorp, false);
+  assert.deepEqual(fields.itemList, list([list([11, 1]), list([12, 1])]));
+  assert.deepEqual(fields.price, { type: "real", value: 85000 });
+  const before = store.contracts.get().detail;
+  assert.equal((await flow.createdContractDetail(8100))?.contract.contractID, 8100);
+  assert.equal(await flow.createdContractDetail(8101), null, "discard a different contract returned for a tab");
+  assert.equal(store.contracts.get().detail, before);
+});
+
 test("a manager selects office stock and keeps the issuer, container flag and assignment independent", async () => {
   const { store, flow, requests } = makeFlow(respondOk((path, _, body) => {
     if (path !== "/api/bridge/call") return null;

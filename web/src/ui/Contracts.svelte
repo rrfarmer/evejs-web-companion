@@ -40,7 +40,7 @@
   import { findInContracts } from "./contractsSearch.ts";
   import { assetSearchTextForType } from "../bridge/assetSearch.ts";
   import { clientTexture } from "./skillGroupIcons.ts";
-  import { containerFlagLabel } from "../bridge/containerContents.ts";
+  import { contractDamageText, contractItemDetails, ITEM_LIST_WORDS, orderedContractItems, shortDateTime } from "./contractPresentation.ts";
   import { securityStatusColor, shownSecurity } from "../bridge/systemSecurity.ts";
   import { blueprintIconStyle } from "./blueprintIconStyle.ts";
   import type { JsonValue } from "../bridge/wire.ts";
@@ -1331,11 +1331,6 @@
    * UI/VirtualGoodsStore/BlueprintCopy (runs, ME, TE) or OriginalBlueprint (ME, TE), or ContractsService/BlueprintCopy /
    * BlueprintOriginal once the contract is finished (conStatusFinished 4, conStatusFinishedContractor 3).
    */
-  const ITEM_LIST_WORDS = ["UI/Contracts/ContractsWindow/YouWillGet", "UI/Contracts/ContractsWindow/BuyerWillGet",
-    "UI/Contracts/ContractsWindow/YouWillPay", "UI/Contracts/ContractsWindow/BuyerWillPay", "UI/Contracts/ContractsWindow/BorrowedItems",
-    "UI/Contracts/ContractsWindow/Name", "UI/Inventory/ItemQuantityShort", "UI/Common/Type", "UI/Common/Category", "UI/Common/Details",
-    "UI/VirtualGoodsStore/BlueprintCopy", "UI/VirtualGoodsStore/OriginalBlueprint", "UI/Contracts/ContractsService/BlueprintCopy",
-    "UI/Contracts/ContractsService/BlueprintOriginal", "UI/Contracts/ContractsService/NameXQuantity", "UI/Contracts/ContractEntry/CategoryAndGroup"];
   $effect(() => { flow.requestWords(ITEM_LIST_WORDS); });
   function listWord(label: string, own: string, args: Record<string, string | number> = {}): string {
     const template = $words.templates[label];
@@ -1356,19 +1351,7 @@
   });
   function itemDetails(item: ContractItemRow, finished: boolean): string {
     void contractIconRev;
-    if (contractIconFacts.get(item.typeID)?.categoryID !== 9) {
-      // elif item.flagID: eveCfg.GetShipFlagLocationName - where a fitted item sits.
-      const flag = item.flagID ? containerFlagLabel(item.flagID) : undefined;
-      return flag ? listWord(flag[0], flag[1]) : "";
-    }
-    const me = item.materialLevel ?? 0, te = item.productivityLevel ?? 0;
-    if (item.copy) {
-      return finished ? listWord("UI/Contracts/ContractsService/BlueprintCopy", "Blueprint Copy")
-        : listWord("UI/VirtualGoodsStore/BlueprintCopy", `Blueprint Copy (${item.licensedProductionRunsRemaining ?? 0} runs, ME ${me}, TE ${te})`,
-          { runs: item.licensedProductionRunsRemaining ?? 0, materialLevel: me, productivityLevel: te });
-    }
-    return finished ? listWord("UI/Contracts/ContractsService/BlueprintOriginal", "Original")
-      : listWord("UI/VirtualGoodsStore/OriginalBlueprint", `Original (ME ${me}, TE ${te})`, { materialLevel: me, productivityLevel: te });
+    return contractItemDetails(item, finished, contractIconFacts.get(item.typeID)?.categoryID === 9, listWord);
   }
   const itemLists = $derived.by(() => {
     const detail = $contracts.detail;
@@ -1386,20 +1369,8 @@
         // An exchange asking for items draws its get list in a 100 px scroll (fixedSize, 235 to 240).
         : [{ title: listWord(get.label, get.own), color: get.color, inCrate: true, forceList: false, fixedSize: detail.items.some((item) => !item.inCrate) },
           { title: listWord(pay.label, pay.own), color: pay.color, inCrate: false, forceList: true, fixedSize: false }];
-    // InsertItemList's order: each item with no parent, then the items whose parentID is its itemID; then any child
-    // whose parent is not in the list. A child row is at sublevel 1 (Item entry: 16 px in, its label after a space).
-    const ordered = (items: readonly ContractItemRow[]): { item: ContractItemRow; sublevel: number }[] => {
-      const parents = items.filter((item) => !item.parentID), children = items.filter((item) => item.parentID);
-      const out: { item: ContractItemRow; sublevel: number }[] = [];
-      for (const parent of parents) {
-        out.push({ item: parent, sublevel: 0 });
-        for (const child of children) if (parent.itemID !== undefined && child.parentID === parent.itemID) out.push({ item: child, sublevel: 1 });
-      }
-      for (const child of children) if (!out.some((row) => row.item === child)) out.push({ item: child, sublevel: 1 });
-      return out;
-    };
     return lists.map((list) => ({ ...list, items: detail.items.filter((item) => item.inCrate === list.inCrate) }))
-      .map((list) => ({ ...list, rows: ordered(list.items) }))
+      .map((list) => ({ ...list, rows: orderedContractItems(list.items) }))
       .filter((list) => list.items.length > 0);
   });
   /**
@@ -1951,9 +1922,7 @@
     }).catch(() => {});
   });
   function damageText(item: ContractItemRow): string {
-    const hp = item.damage ? damageHp.get(item.typeID) ?? null : null;
-    const percent = hp ? Math.trunc((item.damage! / hp) * 100) : 0;
-    return percent > 0 ? listWord("UI/Contracts/ContractsService/PercentDamaged", `${percent}% damaged`, { percent }) : "";
+    return contractDamageText(item, damageHp.get(item.typeID) ?? null, listWord);
   }
   /**
    * contractutils.GetCorpseName: a groupBiomass (14) item's name is its item's cfg.evelocations name; the single item
@@ -2012,13 +1981,6 @@
     const region = $contracts.detail?.contract.startRegionID;
     if (region) flow.requestNames([{ kind: "evelocation", id: region }]);
   });
-  function shortDateTime(filetime: bigint | null): string {
-    if (filetime === null) return "";
-    const ms = Number(filetime / 10000n - 11644473600000n);
-    if (!Number.isFinite(ms) || ms <= 0) return "";
-    const d = new Date(ms), p = (n: number) => String(n).padStart(2, "0");
-    return `${d.getUTCFullYear()}.${p(d.getUTCMonth() + 1)}.${p(d.getUTCDate())} ${p(d.getUTCHours())}:${p(d.getUTCMinutes())}`;
-  }
   function spanText(ms: number): string {
     const m = Math.max(0, Math.floor(ms / 60000)), d = Math.floor(m / 1440), h = Math.floor((m % 1440) / 60), mm = m % 60;
     return [d ? `${d}d` : "", h ? `${h}h` : "", `${mm}m`].filter(Boolean).join(" ");

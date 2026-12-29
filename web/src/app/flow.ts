@@ -257,6 +257,7 @@ import {
   type ContractSearchEntry,
 } from "../bridge/contracts.ts";
 import { canListContractDeliveries, managesContracts, readContractOfficeStations } from "../bridge/contractOffice.ts";
+import { CONTRACT_SHIP_LIMIT, maxContractShips, readContractShipCounts } from "../bridge/contractShips.ts";
 import { decodeAssetItems, decodeAssetSearchItems } from "../bridge/personalAssets.ts";
 import { ACADEMY_TYPE_LIST_ID, canRepackageAssetType, insuredAssetShips, repackagePersonalHangar, warnsAboutContainerContents } from "../bridge/assetRepackage.ts";
 import {
@@ -4079,6 +4080,11 @@ export interface AppFlow {
   shipInsuranceOwner(itemID: number): Promise<number | null>;
   /** Containers keep the selected division, including corporation deliveries. */
   contractItemsInContainer(stationID: number, containerID: number, corporateDivision?: number): Promise<readonly { readonly itemID: number; readonly typeID: number; readonly flagID: number; readonly groupID: number; readonly categoryID: number; readonly stacksize: number; readonly singleton: number; readonly volume: number | null }[]>;
+  contractShipLimit(): Promise<number>;
+  contractShipCounts(stationID: number, ids: readonly number[], corporateDivision?: number): Promise<ReadonlyMap<number, number>>;
+  /** The result tabs are scoped to this pilot and independent of the single-contract details window. */
+  readonly createdContracts: ReadableSignal<{ pilot: number; ids: readonly number[] } | null>;
+  createdContractDetail(contractID: number): Promise<ContractDetail | null>;
   /**
    * createContractWnd.CalcEstPrice: each chosen item's GetTypePrice (the average price, else the type's base price) over
    * its portion size times the quantity, summed and RoundISK'd; 0 where nothing is priced (the client says ConNoEstPrice).
@@ -4124,6 +4130,7 @@ export interface AppFlow {
     readonly itemList: readonly (readonly [number, number])[]; readonly requestItemTypeList: readonly (readonly [number, number])[];
     /** Omit for personal contracts. For the corporation this is the inventory flag, not a division index. */
     readonly corporateDivision?: number;
+    readonly multiContract?: boolean;
   }): Promise<readonly number[]>;
   numOutstandingContracts(): Promise<{ readonly nonCorpForMyChar: number; readonly myCharTotal: number; readonly nonCorpForMyCorp: number; readonly myCorpTotal: number }>;
   /**
@@ -8591,6 +8598,10 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
    */
   function oneItemChanged(args: readonly unknown[]): void {
     inventoryMoves.itemChanged(args[0], args[1]);
+    if (contractShipChanged) {
+      const id = unwrapLong(readRowField(args[0], "itemID"));
+      if (id !== null) contractShipChanged(Number(id));
+    }
     const carrier = fighters.state.get().shipID;
     if (carrier && itemChangeLocations(args)?.includes(carrier) &&
         (Number(readRowField(args[0] as JsonValue, "flagID")) === 158 ||
@@ -29171,7 +29182,24 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     return (await structureInfo(locationID).catch(() => null))?.solarSystemID ?? null;
   }
 
+  const createdContractsSignal = createSignal<{ pilot: number; ids: readonly number[] } | null>(null);
+  let contractShipChanged: ((itemID: number) => void) | null = null;
+
+  async function contractShipLimit(): Promise<number> {
+    const config = await api.getGlobalConfig([CONTRACT_SHIP_LIMIT], callOptions).catch(() => null);
+    return maxContractShips(config?.values[CONTRACT_SHIP_LIMIT]);
+  }
+
+  async function createdContractDetail(contractID: number): Promise<ContractDetail | null> {
+    const detail = decodeContractDetail(await api.loadContractDetail(contractID, callOptions));
+    if (!detail || detail.contract.contractID !== contractID) return null;
+    primeContractDetail(detail);
+    return detail;
+  }
+
   async function createContract(info: Parameters<AppFlow["createContract"]>[0]): Promise<readonly number[]> {
+    const current = callOptions.captureRequestGuard!();
+    const pilot = store.station.get().online?.characterID;
     const fields: Record<string, JsonValue> = {
       contractType: info.contractType, isPrivate: info.assignedToID > 0, assignedToID: info.assignedToID, minutesExpire: info.minutesExpire,
       numDays: info.numDays, startStationID: info.startStationID, destinationID: info.destinationID || null,
@@ -29181,7 +29209,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       itemList: { type: "list", items: info.itemList.map(([itemID, quantity]) => ({ type: "list", items: [itemID, quantity] })) },
       startStationDivision: info.corporateDivision ?? 4,
       requestItemTypeList: { type: "list", items: info.requestItemTypeList.map(([typeID, quantity]) => ({ type: "list", items: [typeID, quantity] })) },
-      forCorp: info.corporateDivision !== undefined, multiContract: false,
+      forCorp: info.corporateDivision !== undefined, multiContract: info.multiContract ?? false,
     };
     // ContractStruct is a new-style Python class. ObjectEx2 puts its state
     // in the second header member, with the class token in a one-element tuple.
@@ -29193,35 +29221,49 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       ],
       list: [], dict: [],
     };
-    // CreateContractWnd.CreateContract (createContractWnd.py 856 to 920): loading.ProgressWnd CreatingContract 2 of 10
-    // while it is made and 10 of 10 after, whatever happened; NotEnoughCargoSpace asks ConAskRemoveToHangar (YESNO) and
-    // on Yes makes it again with confirm=CREATECONTRACT_CONFIRM_CHARGESTOHANGAR (1) - its answer kept in `contractID`,
-    // not `contractIDs`, so no new contract is shown and the window stays open - and on No the error stands.
+    // Each changed hull advances the batch once, regardless of module notifications.
     const progressLabel = "UI/Contracts/ContractsWindow/CreatingContract";
     await wordsNow([progressLabel]).catch(() => {});
     const progressTitle = templateWords(progressLabel, {}, "Creating Contract");
-    progressWnd(progressTitle, "", 2, 10);
+    const remaining = new Set(info.multiContract ? info.itemList.map(([id]) => id) : []);
+    const expected = remaining.size, steps = expected ? expected + 2 : 10;
+    const progress = (end = false) => {
+      const processed = expected - remaining.size;
+      progressWnd(progressTitle, expected ? `${processed} / ${expected}` : "", end ? steps : 2 + processed, steps);
+    };
+    const advance = (id: number) => { if (remaining.delete(id)) progress(); };
+    current();
+    if (expected) contractShipChanged = advance;
+    progress();
     try {
       let answer: JsonValue;
       try {
         answer = await bridgeDo("contractProxy", "CreateContract", [struct], { confirm: null });
       } catch (error) {
-        // Any other UserError the server raises (ConTooManyItems, ConDurationTooLong, ConBidTooLow, ...) the client shows
-        // as its own dialog, the window left open (OnStepChange: Maximize, raise); no contract is made.
-        if (refusalDialogOf(error)?.dialog !== "NotEnoughCargoSpace") {
+        const refusal = refusalDialogOf(error);
+        if (refusal?.dialog === "NotEnoughCargoSpace") {
+          await wordsNow(["dialog:ConAskRemoveToHangar/title", "dialog:ConAskRemoveToHangar/body"]).catch(() => {});
+          if (!(await askDialog("ConAskRemoveToHangar", null, "Not enough cargo space. Move the charges to the hangar?", "yesno"))) return [];
+          answer = await bridgeDo("contractProxy", "CreateContract", [struct], { confirm: 1 });
+        } else if (info.multiContract && refusal?.dialog === "ConMultiContractAbortedDueToTidi") {
+          answer = readDictEntry(refusal.values, "createdContractIDs") ?? null;
+          sayRefusalDialog(error, "Creation stopped before all the ships were contracted.");
+        } else {
           if (sayRefusalDialog(error, "The contract could not be created.")) return [];
           throw error;
         }
-        await wordsNow(["dialog:ConAskRemoveToHangar/title", "dialog:ConAskRemoveToHangar/body"]).catch(() => {});
-        if (!(await askDialog("ConAskRemoveToHangar", null, "Not enough cargo space: move the charges to the hangar?", "yesno"))) throw error;
-        answer = await bridgeDo("contractProxy", "CreateContract", [struct], { confirm: 1 });
       }
       const items = isListValue(answer) ? answer.items : Array.isArray(answer) ? answer : [];
       const ids = items.map((item) => Number(unwrapLong(item as JsonValue) ?? item)).filter((id) => Number.isSafeInteger(id) && id > 0);
+      current();
+      if (info.multiContract && pilot && ids.length > 1) createdContractsSignal.set({ pilot, ids });
+      if (expected && ids.length === expected) remaining.clear();
       await loadContracts(store.contracts.get().page).catch(() => {});
+      current();
       return ids;
     } finally {
-      progressWnd(progressTitle, "", 10, 10);
+      if (contractShipChanged === advance) contractShipChanged = null;
+      progress(true);
     }
   }
 
@@ -29671,20 +29713,22 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     }
     const detail = decodeContractDetail(raw);
     store.apply({ type: "contracts/detail", detail });
-    if (detail) {
-      // The item types and the route endpoints all render as NAMES.
-      const refs: NameRef[] = [
-        { kind: "station", id: detail.contract.startStationID },
-        { kind: "station", id: detail.contract.endStationID },
-        { kind: "system", id: detail.startSolarSystemID },
-        { kind: "system", id: detail.endSolarSystemID },
-        { kind: "character", id: detail.contract.issuerID },
-      ];
-      for (const item of detail.items) {
-        refs.push({ kind: "type", id: item.typeID });
-      }
-      requestNames(refs);
+    if (detail) primeContractDetail(detail);
+  }
+
+  function primeContractDetail(detail: ContractDetail): void {
+    // The item types and the route endpoints all render as NAMES.
+    const refs: NameRef[] = [
+      { kind: "station", id: detail.contract.startStationID },
+      { kind: "station", id: detail.contract.endStationID },
+      { kind: "system", id: detail.startSolarSystemID },
+      { kind: "system", id: detail.endSolarSystemID },
+      { kind: "character", id: detail.contract.issuerID },
+    ];
+    for (const item of detail.items) {
+      refs.push({ kind: "type", id: item.typeID });
     }
+    requestNames(refs);
   }
 
   function closeContract(): void {
@@ -45099,6 +45143,10 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     contractDivisionNames,
     contractItemsAt,
     contractItemsInContainer,
+    contractShipLimit,
+    contractShipCounts: (stationID, ids, corporateDivision) => readContractShipCounts(bridgeAsk, stationID, ids, corporateDivision),
+    createdContracts: readonlySignal(createdContractsSignal),
+    createdContractDetail,
     async shipInsuranceOwner(itemID) {
       const answer = await bridgeAsk("insuranceSvc", "GetContractForShip", [itemID]).catch(() => null);
       if (!answer || typeof answer !== "object") return null;

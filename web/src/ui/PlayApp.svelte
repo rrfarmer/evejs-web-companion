@@ -3755,6 +3755,7 @@
     fleetComposition: { w: 680, h: 420 }, fleetBroadcastSettings: { w: 480, h: 380 }, fleetAdvertEditor: { w: 600, h: 460 }, fleetJoinRequests: { w: 310, h: 145 }, fleetSetupSave: { w: 396, h: 276 }, miningScan: { w: 520, h: 400 }, miningLedger: { w: 850, h: 650 }, moonMining: { w: 570, h: 550 },
     fleetSetupList: { w: 360, h: 300 },
     structureBrowser: { w: 800, h: 600 }, accessGroups: { w: 800, h: 600 }, autoMoonMiner: { w: 700, h: 515 }, createContract: { w: 410, h: 520 },
+    multiContractsWnd: { w: 520, h: 480 },
     metenoxTransfer: { w: 400, h: 340 }, metenoxFuel: { w: 435, h: 285 },
     moonMaterialBay: { w: 490, h: 355 },
     memberDetails: { w: 420, h: 480 },
@@ -3783,6 +3784,7 @@
     channels: { w: 400, h: 250 },
     fleetSetupList: { w: 360, h: 300 },
     structureBrowser: { w: 600, h: 450 }, accessGroups: { w: 600, h: 400 }, createContract: { w: 410, h: 520 },
+    multiContractsWnd: { w: 520, h: 440 },
     drones: { w: 240, h: 120 }, scanner: { w: 300, h: 150 }, inventory: { w: 170, h: 140 },
     market: { w: 650, h: 435 }, marketOrders: { w: 300, h: 300 }, contracts: { w: 700, h: 560 }, corporation: { w: 700, h: 832 },
     fleet: { w: 270, h: 120 }, fleetBroadcastSettings: { w: 300, h: 200 }, fleetJoinRequests: { w: 310, h: 145 }, industry: { w: 1004, h: 650 }, reprocessing: { w: 600, h: 400 }, insurance: { w: 400, h: 400 }, lpStore: { w: 837, h: 430 },
@@ -4218,6 +4220,7 @@
     structureBrowser: "UI/Structures/Browser/StructureBrowser",
     accessGroups: "UI/Structures/AccessGroups/GroupWndName",
     createContract: "UI/Inventory/ItemActions/CreateContract",
+    multiContractsWnd: "UI/Contracts/ContractsWindow/CreatedContracts",
     theatersOfWar: "UI/TheatersOfWar/TheatersOfWarCaption",
     repairShop: "UI/Station/Repair/RepairShopHeader",
     securityOffice: "UI/SecurityOffice/StationServiceName",
@@ -7742,7 +7745,7 @@
           frame={windowFrame(win.id)}
           showTitle={win.id !== "fitting" && win.id !== "chat" && win.id !== "marketOrders"}
           titleActions={win.id === "marketOrders" ? marketOrderTabs : undefined}
-          icon={win.id === "inventory" && !docked ? clientTexture("res:/UI/Texture/WindowIcons/cargo.png") : win.id === "createContract" ? clientTexture($createContractIcon) : windowFrame(win.id) === "small" ? null : windowIcon(win.id)}
+          icon={win.id === "inventory" && !docked ? clientTexture("res:/UI/Texture/WindowIcons/cargo.png") : win.id === "multiContractsWnd" ? clientTexture("res:/ui/Texture/WindowIcons/contractItemExchange.png") : win.id === "createContract" ? clientTexture($createContractIcon) : windowFrame(win.id) === "small" ? null : windowIcon(win.id)}
           killable={win.id !== "drones" && win.id !== "chat"}
           resizable={win.id !== "fitting" && win.id !== "loginRewards" && win.id !== "medalDesigner" && win.id !== "securityOffice" && win.id !== "calculator" && win.id !== "help" && !(win.id === "industry" && industryBrowserCollapsed)}
           resizeWidth={!sheetCollapsed}

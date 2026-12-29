@@ -2195,6 +2195,12 @@ test("contract creation uses an ObjectEx2 instance and an explicit confirmation 
   ]) assert.equal(create(args, kwargs).status, "differs");
 });
 
+test("the ship count preview keeps one list of containers and the original hangar flag", () => {
+  const args = [60008494, { type: "list", items: [1990010080, 1990010082] }, false, 4];
+  const call = form("contractProxy.GetNumItemsInContainers", args);
+  assert.deepEqual([call.status, call.proxy, call.args], ["same", true, args]);
+});
+
 test("courier contract lookups and notice dismissal use the package ID and contract ID respectively", () => {
   for (const [method, args] of [["GetCourierContractFromItemID", [1990001010]], ["DeleteContractNotification", [9, false]], ["DeleteNotification", [12, true]]]) {
     const call = retailForm("contractProxy", method, args, null);

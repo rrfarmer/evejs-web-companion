@@ -35,6 +35,7 @@
   import MiningScanResults from "./MiningScanResults.svelte";
   import MiningLedger from "./MiningLedger.svelte";
   import CreateContract from "./CreateContract.svelte";
+  import CreatedContracts from "./CreatedContracts.svelte";
   import MoonMining from "./MoonMining.svelte";
   import AutoMoonMinerPanel from "./AutoMoonMinerPanel.svelte";
   import MoonMaterialBayPanel from "./MoonMaterialBay.svelte";
@@ -364,7 +365,9 @@
 {:else if tab === "contracts"}
   <Contracts {store} {flow} openCreateContract={onOpen ? () => onOpen?.("createContract") : undefined} />
 {:else if tab === "createContract"}
-  <CreateContract {store} {flow} {onClose} openIndustry={onOpen ? () => onOpen?.("industry") : undefined} />
+  <CreateContract {store} {flow} {onClose} showCreated={onOpen ? () => onOpen?.("multiContractsWnd") : undefined} openIndustry={onOpen ? () => onOpen?.("industry") : undefined} />
+{:else if tab === "multiContractsWnd"}
+  <CreatedContracts {store} {flow} />
 {:else if tab === "assets"}
   <PersonalAssets {store} {flow} />
 {:else if tab === "agents"}

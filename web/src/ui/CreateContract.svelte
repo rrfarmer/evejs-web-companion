@@ -28,8 +28,9 @@
   import { SHIP_TRAIT_FALLBACKS, SHIP_TRAIT_LABELS, shipTraitLines } from "../bridge/shipTraitLines.ts";
   import { COMPARE_CATEGORIES } from "../bridge/dogmaAttributeGroups.ts";
   import { createContractIcon, markCreateWindowOpen, takeContractCopy, takeContractItems, type ContractCopy } from "./contractCopy.ts";
+  import { availableShipContracts, shipContractRefusal } from "../bridge/contractShips.ts";
 
-  let { store, flow, onClose, openIndustry }: { store: ClientStore; flow: AppFlow; onClose?: () => void; openIndustry?: () => void } = $props();
+  let { store, flow, onClose, openIndustry, showCreated }: { store: ClientStore; flow: AppFlow; onClose?: () => void; openIndustry?: () => void; showCreated?: () => void } = $props();
   // svelte-ignore state_referenced_locally
   const words = store.words;
   // svelte-ignore state_referenced_locally
@@ -51,6 +52,10 @@
     onBehalf: "UI/Contracts/ContractsService/OnBehalfOfCorp", none: "UI/Common/None",
     selectDivision: "UI/Contracts/ContractsWindow/SelectDivision", deliveries: "UI/Contracts/ContractsWindow/Deliveries",
     pickDivision: "UI/Contracts/ContractEntry/SelectStationDivision",
+    assembled: "UI/Contracts/ContractsWindow/AssembledShips", assembledHint: "UI/Contracts/FittedShipsHint",
+    selectShips: "UI/Contracts/ContractsWindow/ItemExchangeSelectShips", noShips: "UI/Contracts/ContractsWindow/NoShipFound",
+    shipOptions: "UI/Contracts/ContractsWindow/AssembledShipOptionText", perContract: "UI/Contracts/ContractsWindow/PerContract",
+    numContracts: "UI/Contracts/ContractsWindow/NumberOfContracts", contentCount: "UI/Contracts/ContractsWindow/ContainsItemsPostText",
     unknown: "UI/Contracts/ContractsService/OutstandingContractsUnknown", display: "UI/Contracts/ContractsService/OutstandingContractsDisplay",
     cancel: "UI/Common/Cancel", previous: "UI/Common/Previous", next: "/Carbon/UI/Common/Next",
     privateAuction: "UI/Contracts/ContractsService/UserErrorCannotCreatePrivateAuction",
@@ -116,6 +121,13 @@
   let page = $state(0);
   let type = $state(1);
   let avail = $state(0);
+  let shipLimit = $state<number | null>(null);
+  let assembledShips = $state(false);
+  const batch = $derived(type === 1 && assembledShips && (shipLimit ?? 0) > 0);
+  let contentCounts = $state.raw<ReadonlyMap<number, number>>(new Map());
+  $effect(() => {
+    void flow.contractShipLimit().then(value => { shipLimit = value; });
+  });
   let name = $state("");
   // settings.char.ui contracts_searchNameBy (MatchBy.partial_terms by default).
   // svelte-ignore state_referenced_locally
@@ -194,8 +206,10 @@
   }
   // _OnAvailChange (createContractWnd.py 830 to 850): My Corporation (key 2) counts against session.corpid, Private
   // (key 1) against data.assigneeID, any other choice against 0.
+  const allowance = $derived(limits(avail === 2 ? corpID : avail === 1 ? assignee?.id ?? null : null));
+  const maxItems = $derived(batch ? availableShipContracts(shipLimit ?? 0, allowance) : 500);
   const limitText = $derived.by(() => {
-    const l = limits(avail === 2 ? corpID : avail === 1 ? assignee?.id ?? null : null);
+    const l = allowance;
     return l ? word(WORD.display, `Outstanding contracts: ${l.n} / ${l.max}`, { numContracts: l.n, maxContracts: l.max })
       : word(WORD.unknown, "Outstanding contracts: unknown");
   });
@@ -215,6 +229,7 @@
   function clearOfferedItems(): void {
     chosen = new Set();
     childItems = new Map();
+    contentCounts = new Map();
     lastPicked = null;
     items = null;
     itemsError = "";
@@ -294,7 +309,7 @@
     if (column === WORD.details) return itemDetails(item).toLowerCase();
     return nameOf("type", item.typeID, String(item.typeID)).toLowerCase();
   }
-  const unsortedItems = $derived((items ?? []).filter((item) => item.itemID !== shipID));
+  const unsortedItems = $derived((items ?? []).filter((item) => item.itemID !== shipID && (!batch || item.categoryID === 6)));
   const shownItems = $derived.by(() => {
     const sort = itemSort;
     if (!sort || !ITEM_COLUMNS.includes(sort.by as (typeof ITEM_COLUMNS)[number])) return unsortedItems;
@@ -516,14 +531,34 @@
    * station says UserErrorSelectStartingPointForContract, a courier or auction with no items
    * UserErrorSelectItemsForContract; an insured ship ConInsuredShip / ConInsuredShipCorp. Not here: LockItems.
    */
+  async function checkBatch(picked: readonly PickItem[]): Promise<boolean> {
+    const refusal = shipContractRefusal(picked, maxItems, shipID);
+    if (refusal) {
+      flow.sayDialog(refusal, null, "Select assembled ships within the available contract limit.");
+      return false;
+    }
+    try {
+      const counts = await flow.contractShipCounts(startStation, picked.map(row => row.itemID), forCorp ? division : undefined);
+      const total = [...counts.values()].reduce((sum, count) => sum + count, 0);
+      if (total && !(await flow.askClientDialogWith("ConMultiContractConfirmShipNumAndContent",
+        { numShips: counts.size, numItems: total }, `These ${counts.size} ships contain ${total} items. Include them in the contracts?`, true))) return false;
+      contentCounts = counts;
+      return true;
+    } catch (cause) {
+      info(cause instanceof Error ? cause.message : String(cause));
+      return false;
+    }
+  }
+
   async function finishStep1(): Promise<boolean> {
     if (stationsError || itemsError) { info(stationsError || itemsError); return false; }
-    if (forCorp && type !== 1 && startStation && !division) { info(word(WORD.pickDivision, "Select a station division")); return false; }
+    if (forCorp && (type !== 1 || batch) && startStation && !division) { info(word(WORD.pickDivision, "Select a station division")); return false; }
     const picked = chosenItems;
     // FinishStep1 starts data.childItems afresh and keeps each container's things [itemID, typeID, stacksize] as it reads them.
     const children = new Map<number, readonly { readonly typeID: number; readonly stacksize: number }[]>();
     childItems = children;
-    for (const item of picked) {
+    if (batch && !(await checkBatch(picked))) return false;
+    if (!batch) for (const item of picked) {
       if (item.groupID === 29) { flow.sayDialog("ConIllegalType", null, "That item cannot be put in a contract."); return false; }
       if (item.itemID === shipID) { flow.sayDialog("ConCannotTradeCurrentShip", null, "You cannot trade the ship you are flying."); return false; }
       const isContainer = item.categoryID === 6 || [12, 340, 448, 649].includes(item.groupID);
@@ -918,6 +953,11 @@
     if (type === 2) {
       if (p < 1_000_000 && avail === 0) { info(word(WORD.minimumBid, "The starting bid is too low.", { minimumBid: 1_000_000 })); return false; }
       if (p > c && c > 0) { info(word(WORD.bidOverBuyout, "The starting bid cannot be over the buyout price.")); return false; }
+    } else if (batch) {
+      if (r) { flow.sayDialog("ConMultiContracCannotOfferIsk", null, "You cannot offer ISK on an assembled ship contract."); return false; }
+      if (reqItems.size) { flow.sayDialog("ConMultiContractCannotAskForItems", null, "You cannot request items on an assembled ship contract."); return false; }
+      if (!assigneeID && p < 1000) { info(word(WORD.requestNotMet, "Ask for at least 1,000 ISK.", { minimum: 1000 })); return false; }
+      if (!chosenItems.length) { flow.sayDialog("ConMultiContractSelectShip", null, "Select at least one ship."); return false; }
     } else if (type === 1) {
       if (p !== 0 && r !== 0) { info(word(WORD.giveAndReceive, "You cannot both give and receive ISK.")); return false; }
       if (!assigneeID && reqItems.size === 0 && p < 1000) { info(word(WORD.requestNotMet, "Ask for at least 1,000 ISK.", { minimum: 1000 })); return false; }
@@ -995,7 +1035,14 @@
   const confirmRows = $derived.by((): (ConfirmRow | null)[] => {
     if (page !== 3) return [];
     const p = Math.trunc(amount(price)), r = Math.trunc(amount(reward)), c = Math.trunc(amount(collateral));
-    const typeText = type === 1 ? word(WORD.typeExchange, "Item Exchange") : type === 2 ? word(WORD.typeAuction, "Auction") : word(WORD.typeCourier, "Courier");
+    let typeText = type === 1 ? word(WORD.typeExchange, "Item Exchange") : type === 2 ? word(WORD.typeAuction, "Auction") : word(WORD.typeCourier, "Courier");
+    if (batch) typeText += " / " + word(WORD.assembled, "Assembled Ships");
+    const count = batch ? chosenItems.length : 1;
+    const perContract = (amountText: string, value: number, totalColor = "red"): string => {
+      if (count <= 1) return amountText;
+      const totalText = fmtIsk(count * value);
+      return word(WORD.perContract, `${amountText} per contract (${totalText} total)`, { amountText, totalText, totalColor });
+    };
     const availText = avail > 0 ? `${word(WORD.private, "Private")} (${assignee?.name || resolvedName($names.resolved, "owner", assignee?.id ?? 0, "")})`
       : word(WORD.public, "Public") + (startRegion ? word(WORD.regionName, ` (${startRegion.name})`, { region: startRegion.id }) : "");
     const expireAt = new Date(confirmTime + expireTime * 60000), pad = (n: number) => String(n).padStart(2, "0");
@@ -1014,7 +1061,9 @@
     ];
     const fees = contractFees(p, r, expireTime / 1440);
     if (avail > 0) {
-      rows.push([word(WORD.salesTax, "Sales Tax"), word(WORD.noneParen, "(None)")], [word(WORD.brokersFee, "Broker's Fee"), fmtIsk(10000)], [word(WORD.deposit, "Deposit"), fmtIsk(0)]);
+      rows.push([word(WORD.salesTax, "Sales Tax"), perContract(word(WORD.noneParen, "(None)"), 0)],
+        [word(WORD.brokersFee, "Broker's Fee"), perContract(fmtIsk(10000), 10000)],
+        [word(WORD.deposit, "Deposit"), perContract(fmtIsk(0), 0)]);
     } else {
       let taxText = word(WORD.iskPercent, `${fmtIsk(fees.taxAmt)} (${percent(fees.tax)}%)`, { numISK: fmtIsk(fees.taxAmt), percentage: asFloat(fees.tax * 100) });
       // GetFeeTextAndAmounts: a courier pays no sales tax (NoneParen).
@@ -1027,7 +1076,20 @@
         : word(WORD.iskPercent, `${fmtIsk(fees.feeAmt)} (${percent(fees.fee)}%)`, { numISK: fmtIsk(fees.feeAmt), percentage: asFloat(fees.fee * 100) });
       const depositText = fees.depositAmt === fees.minDeposit ? word(WORD.iskMinimum, `${fmtIsk(fees.depositAmt)} (minimum)`, { numISK: fmtIsk(fees.depositAmt) })
         : word(WORD.iskPercent, `${fmtIsk(fees.depositAmt)} (${percent(fees.depositPct)}%)`, { numISK: fmtIsk(fees.depositAmt), percentage: asFloat(fees.depositPct * 100) });
-      rows.push([word(WORD.salesTax, "Sales Tax"), taxText], [word(WORD.brokersFee, "Broker's Fee"), feeText], [word(WORD.deposit, "Deposit"), depositText]);
+      rows.push([word(WORD.salesTax, "Sales Tax"), perContract(taxText, fees.taxAmt)],
+        [word(WORD.brokersFee, "Broker's Fee"), perContract(feeText, fees.feeAmt)],
+        [word(WORD.deposit, "Deposit"), perContract(depositText, fees.depositAmt)]);
+    }
+    if (batch) {
+      const ships = chosenItems.map((ship, index) => {
+        const name = itemDetails(ship), numItems = contentCounts.get(ship.itemID) ?? 0;
+        const label = nameOf("type", ship.typeID, String(ship.typeID)) + (name ? ` (${name})` : "");
+        const contents = numItems ? "\n    " + word(WORD.contentCount, `Contains ${numItems} items`, { numItems }) : "";
+        return `${index + 1}. ${label}${contents}`;
+      });
+      rows.push([word(WORD.iWillReceive, "I will receive"), perContract(iskWithDescription(p), p, "green")], null,
+        [word(WORD.numContracts, "Number of contracts"), String(count)], [word(WORD.itemsForSale, "Items for sale"), ships.join("\n")]);
+      return rows;
     }
     rows.push(null);
     // BuildPage3's item lists: each item NameXQuantity, then the things in it (data.childItems) NameXQuantityChild, quantity as read.
@@ -1062,13 +1124,17 @@
       numDays: type === 3 ? Math.min(365, Math.max(1, Math.trunc(Number(duration)) || 1)) : 0,
       startStationID: startStation, destinationID: type === 3 ? endStation?.id ?? 0 : 0, price: Math.trunc(amount(price)), reward: Math.trunc(amount(reward)),
       collateral: Math.trunc(amount(collateral)), title: description, description: "",
-      corporateDivision: forCorp ? division : undefined,
-      itemList: chosenItems.map((item) => [item.itemID, item.stacksize] as const), requestItemTypeList: type === 1 ? [...reqItems].map(([typeID, qty]) => [typeID, qty] as const) : [],
+      corporateDivision: forCorp ? division : undefined, multiContract: batch,
+      itemList: chosenItems.map((item) => [item.itemID, item.stacksize] as const), requestItemTypeList: type === 1 && !batch ? [...reqItems].map(([typeID, qty]) => [typeID, qty] as const) : [],
     });
-    if (ids.length) {
-      await flow.openContract(ids[0]!).catch(() => {});
-      onClose?.();
-    }
+    if (ids.length > 1 && batch && showCreated) showCreated();
+    else if (ids.length) await flow.openContract(ids[0]!).catch(() => {});
+    if (batch && ids.length < chosenItems.length) {
+      // Refresh from inventory after a refusal or partial result. Never resubmit an escrowed hull.
+      page = 1;
+      contentCounts = new Map();
+      outstanding = await flow.numOutstandingContracts().catch(() => null);
+    } else if (ids.length) onClose?.();
   }
 
   /**
@@ -1078,10 +1144,12 @@
    * (type, availability, name) are set again from the form.
    */
   let lastPassType: number | null = null;
+  let lastBatch = false;
   function resetWizard(): void {
     chosen = new Set();
     reqItems = new Map();
     childItems = new Map();
+    contentCounts = new Map();
     requestItems = false;
     startStation = here ?? 0;
     division = 0;
@@ -1104,8 +1172,14 @@
     if (busy) return;
     if (forCorp && !manager) { info("The Contract Manager role is required."); return; }
     if (page === 0) {
-      if (lastPassType !== null && type !== lastPassType) resetWizard();
+      if (lastPassType !== null && (type !== lastPassType || batch !== lastBatch)) resetWizard();
       lastPassType = type;
+      if (batch) {
+        reward = "0";
+        reqItems = new Map();
+        requestItems = false;
+      }
+      lastBatch = batch;
     }
     if (page === 3) {
       busy = true;
@@ -1259,6 +1333,12 @@
       {#each TYPES as [value, label, own] (value)}
         <label><input type="radio" name="cc-type" data-create-contract-type={value} checked={type === value} onchange={() => { type = value; }} />{word(label, own)}</label>
       {/each}
+      {#if shipLimit}
+        <label class="cc-assembled" title={word(WORD.assembledHint, "Create a separate item exchange for each assembled ship.")}>
+          <input type="checkbox" data-create-contract-batch disabled={busy || type !== 1} bind:checked={assembledShips} />
+          {word(WORD.assembled, "Assembled Ships")}
+        </label>
+      {/if}
       <hr />
       <h3>{word(WORD.availability, "Availability")}</h3>
       <label><input type="radio" name="cc-avail" data-create-contract-avail="0" checked={avail === 0} onchange={() => { avail = 0; }} />{word(WORD.public, "Public")}</label>
@@ -1296,6 +1376,9 @@
     </form>
   {:else if page === 1}
     <div class="cc-form" data-create-contract-pick>
+      {#if batch}
+        <p data-create-contract-capacity>{word(WORD.selectShips, `Select up to ${maxItems} assembled ships.`, { numShips: maxItems })}</p>
+      {/if}
       <div class="cc-source">
         <select data-create-contract-station aria-label={word(WORD.selectStation, "Select station to get items from")}
           title={stationOptions.find(option => option.id === startStation)?.name}
@@ -1351,9 +1434,9 @@
       {:else if items === null}
         <p class="cc-hint">{word(WORD.gettingItems, "Getting items...")}</p>
       {:else if !shownItems.length}
-        <p class="cc-hint">{word(WORD.noItems, "No items found")}</p>
+        <p class="cc-hint">{batch ? word(WORD.noShips, "No ships found") : word(WORD.noItems, "No items found")}</p>
       {/if}
-      <p class="cc-volume" data-create-contract-volume style={chosenItems.length > 500 ? "color: red" : undefined}>
+      <p class="cc-volume" data-create-contract-volume style={chosenItems.length > maxItems ? "color: red" : undefined}>
         {word(WORD.numberOfWithVolume, `${chosenItems.length} items, ${chosenVolume} m³`, { number: chosenItems.length, volume: chosenVolume.toLocaleString("en-US", { maximumFractionDigits: 2 }) })}</p>
     </div>
   {:else if page === 3}
@@ -1395,13 +1478,18 @@
   {:else if page === 2 && (type === 1 || type === 2)}
     <div class="cc-form cc-options" data-create-contract-options>
       {#if type === 1}
-        <label><span>{word(WORD.iWillPay, "I will pay")}</span><input type="text" data-create-contract-field="reward" style="width: 120px" bind:value={reward} onblur={() => { reward = String(amount(reward)); }} /></label>
+        {#if batch}
+          <p data-create-contract-ship-options>{word(WORD.shipOptions, `The price applies to each of the ${chosenItems.length} contracts.`, { numShips: chosenItems.length })}</p>
+        {:else}
+          <label><span>{word(WORD.iWillPay, "I will pay")}</span><input type="text" data-create-contract-field="reward" style="width: 120px" bind:value={reward} onblur={() => { reward = String(amount(reward)); }} /></label>
+        {/if}
         <label><span>{word(WORD.iWillReceive, "I will receive")}</span><input type="text" data-create-contract-field="price" style="width: 120px" bind:value={price} onblur={() => { price = String(amount(price)); }} />
-          <button type="button" data-create-contract-est="price" onclick={() => void estPrice((value) => { price = value; })}>{word(WORD.estPrice, "Est. Price")}</button></label>
+          {#if !batch}<button type="button" data-create-contract-est="price" onclick={() => void estPrice((value) => { price = value; })}>{word(WORD.estPrice, "Est. Price")}</button>{/if}
+        </label>
         <label><span>{word(WORD.expiration, "Expiration")}</span><select data-create-contract-field="expiretime" style="width: 120px" bind:value={expireTime}>{#each expireOptions as option (option.value)}<option value={option.value}>{option.text}</option>{/each}</select></label>
         <label><span>{word(WORD.description, "Description (Optional)")}</span><input type="text" data-create-contract-field="description" maxlength="50" style="width: 220px" bind:value={description} /></label>
-        <label class="cc-check"><input type="checkbox" data-create-contract-field="requestitems" bind:checked={requestItems} />{word(WORD.alsoRequest, "Also request items from buyer")}</label>
-        {#if requestItems}
+        {#if !batch}<label class="cc-check"><input type="checkbox" data-create-contract-field="requestitems" bind:checked={requestItems} />{word(WORD.alsoRequest, "Also request items from buyer")}</label>{/if}
+        {#if !batch && requestItems}
           <div class="cc-req" data-create-contract-request>
             <div class="cc-req-top">
               <button type="button" data-create-contract-req-import style="width: 32px; height: 32px; padding: 0; border: 0; background: none; cursor: pointer"
@@ -1449,7 +1537,7 @@ ${plainText(word("UI/Market/MarketQuote/ImportShoppingListOptionHint", "One type
     </div>
   {/if}
   <footer class="cc-buttons">
-    <button type="button" data-create-contract-button="cancel" onclick={() => void cancel()}>{word(WORD.cancel, "Cancel")}</button>
+    <button type="button" data-create-contract-button="cancel" disabled={busy} onclick={() => void cancel()}>{word(WORD.cancel, "Cancel")}</button>
     {#if page > 0}
       <button type="button" data-create-contract-button="previous" disabled={busy} onclick={previous}>{word(WORD.previous, "Previous")}</button>
     {/if}
@@ -1475,6 +1563,7 @@ ${plainText(word("UI/Market/MarketQuote/ImportShoppingListOptionHint", "One type
     margin: 0;
     vertical-align: middle;
   }
+  .cc-assembled { padding-left: 16px; }
   .cc-indent { padding-left: 16px; justify-content: space-between; max-width: 260px; }
   .cc-form hr { border: 0; border-top: 1px solid rgba(255, 255, 255, 0.15); width: 100%; }
   .cc-limits { margin-top: auto; padding: 0 6px 8px; font-size: 10px; color: #999999; }

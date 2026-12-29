@@ -74,6 +74,7 @@ export type CoreTabID =
   | "structureBrowser"
   | "accessGroups"
   | "createContract"
+  | "multiContractsWnd"
   | "mail"
   | "contacts"
   | "locations"
@@ -256,6 +257,7 @@ export const TABS: readonly CoreTabDef[] = [
   { id: "structureBrowser", label: "Structure Browser", where: "both" },
   { id: "accessGroups", label: "Access Lists", where: "both" },
   { id: "createContract", label: "Create Contract", where: "both", launchable: false },
+  { id: "multiContractsWnd", label: "Created Contracts", where: "both", launchable: false },
   { id: "help", label: "EVE Help", where: "both", launchable: false },
   { id: "auraGuidance", label: "Aura Guidance", where: "both", launchable: false },
   { id: "newEdenStore", label: "New Eden Store", where: "both", launchable: false },
