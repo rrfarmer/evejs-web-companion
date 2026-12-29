@@ -1,27 +1,6 @@
-// Market reads decoded to named order books, and the CLIENT-LOCAL half of the
-// market that retail calls `marketQuote` (goal R16).
-//
-// ⚠ THREE THINGS THIS MODULE EXISTS TO GET RIGHT, each of which fails silently
-// if you get it wrong:
-//
-// 1. THE SERVICE IS `marketProxy`, NOT `market`. EveJS registers two market
-//    services. `market` is a DEAD STUB — every method answers an empty rowset.
-//    `marketProxy` is the real one. Nothing in the browser names a service
-//    (the BFF does), but the trap is recorded here because a "silently empty
-//    market page" is the symptom and this is the file you would come to first.
-//
-// 2. `marketQuote` IS CLIENT-LOCAL AND HAS NO SERVER HANDLER. In retail,
-//    sorting an order book, filtering it by jump distance, deciding which bid
-//    is the best one, and knowing how many orders a character may keep open all
-//    live in the CLIENT. There is nothing to call. Everything under
-//    "marketQuote, client-side" below is that logic, reimplemented here.
-//
-// 3. THE ORDER BOOK ARRIVES INSIDE A CACHED ENVELOPE. GetOrders / GetCharOrders
-//    / GetMarketOrderHistory answer a retail `CachedMethodCallResult`; the real
-//    payload rides `args[1]` as `{type:"substream", value:…}`. Reading the
-//    envelope as a rowset finds nothing. (Unlike map.GetStationInfo in R2,
-//    whose payload is a cached-OBJECT reference that genuinely cannot be
-//    decoded — this one can, once unwrapped.)
+// marketProxy supplies the rows. The client resolves route distances, filters and ranks orders.
+// EveSharper sends packed RowList sides for the order book and CRowsets for history and own
+// orders. Accept both unpacked results and cached envelopes, including column/line rowsets.
 //
 // THE ID BOUNDARY (R7d). Every identifier the market speaks in — the typeID of
 // the item, the stationID an order sits at, the solarSystemID, the orderID
@@ -29,11 +8,10 @@
 // module. An orderID is never rendered: an order is identified to the player by
 // what it is for, where it is, and at what price.
 //
-// MONEY (R7d). Prices are decimal strings end to end. ISK amounts in EveJS
-// routinely exceed 2^53, so a balance is never a JS number in rendered text;
-// the panel formats the decimal string itself.
+// Preserve prices and balances as decimal strings so large values retain all digits.
 
-import { isListValue, readKeyVal, unwrapLong, type JsonValue } from "./wire.ts";
+import { isListValue, readCRowset, readKeyVal, readPackedRow, readRowField, readRowList, readRowSequence,
+  unwrapLong, type JsonValue, type PackedRowValue } from "./wire.ts";
 import type { NameKind, NameRef } from "../store/names.ts";
 
 export type MarketGroupScope = "station" | "system" | "region";
@@ -66,7 +44,7 @@ function tokenText(value: JsonValue | undefined): string {
 /**
  * Unwrap the retail cached envelope, if that is what arrived.
  *
- * ⚠ TRAP 3. `args[1]` is the payload. A caller that treats the envelope itself
+ * `args[1]` is the payload. A caller that treats the envelope itself
  * as a rowset reads zero rows and shows an empty market.
  */
 export function unwrapCachedResult(result: JsonValue): JsonValue {
@@ -106,7 +84,20 @@ function rowsetEntries(rowset: JsonValue): Map<string, JsonValue> {
   return map;
 }
 
+function packedColumns(row: PackedRowValue): readonly string[] {
+  if (!row.columns?.length) return Object.keys(row.fields ?? {});
+  return row.columns.map(column => tokenText(Array.isArray(column) ? column[0] : column)).filter(Boolean);
+}
+
+function bookSides(result: JsonValue) {
+  const value = unwrapCachedResult(result);
+  const sides: readonly JsonValue[] = isListValue(value) ? value.items : Array.isArray(value) ? value : [];
+  return sides.length === 2 ? sides : [];
+}
+
 function rowsetColumns(rowset: JsonValue): readonly string[] {
+  const first = (readRowList(rowset) ?? readCRowset(rowset))?.[0];
+  if (first) return packedColumns(first);
   const columns = rowsetEntries(rowset).get("columns");
   if (!isListValue(columns)) {
     return [];
@@ -135,6 +126,9 @@ function lineCells(line: JsonValue): readonly JsonValue[] {
 }
 
 function rowRecords(rowset: JsonValue): readonly Readonly<Record<string, JsonValue>>[] {
+  const packed = readRowList(rowset) ?? readCRowset(rowset);
+  if (packed) return packed.map(row => row.fields ??
+    Object.fromEntries(packedColumns(row).map(key => [key, readPackedRow(row, key) ?? null])));
   const columns = rowsetColumns(rowset);
   if (columns.length === 0) {
     return [];
@@ -206,17 +200,15 @@ function orderExportLine(cells: readonly string[]): string {
 }
 
 /** DumpOrdersForType writes the entire regional response, sells before buys. */
-export function formatMarketBookExport(result: JsonValue): { text: string; regionID: number } | null {
-  const payload = unwrapCachedResult(result);
-  if (!Array.isArray(payload)) return null;
-  const [sellRowset = null, buyRowset = null] = payload;
+export function formatMarketBookExport(result: JsonValue, jumps?: ReadonlyMap<number, number>): { text: string; regionID: number } | null {
+  const [sellRowset = null, buyRowset = null] = bookSides(result);
   const sells = rowRecords(sellRowset);
   const buys = rowRecords(buyRowset);
   const rows = [...sells, ...buys];
   if (!rows.length) return null;
   const columns = rowsetColumns(sells.length ? sellRowset : buyRowset);
   const text = orderExportLine(columns) + rows.map(row => orderExportLine(
-    columns.map(column => exportOrderValue(column, row[column] ?? null)),
+    columns.map(column => exportOrderValue(column, column === "jumps" ? orderJumps(row, jumps) : row[column] ?? null)),
   )).join("");
   return { text, regionID: toNumber(rows[0]?.regionID) };
 }
@@ -236,7 +228,7 @@ function toNumber(value: JsonValue | undefined): number {
 }
 
 /**
- * An amount as a bigint-safe DECIMAL STRING. ISK in EveJS exceeds 2^53 in
+ * An amount as a bigint-safe DECIMAL STRING. ISK can exceed 2^53 in
  * ordinary play, so a balance never becomes a JS number on its way to the
  * screen (R7d: "ISK as decimal strings, never raw longs").
  */
@@ -346,9 +338,8 @@ export function bestAskInStation(
 /**
  * marketQuote.GetBestAskInRange (marketsvc.py 585 to 601): the first sell order, in the order the server answered
  * them, within the range of the station with at least `amount` left; null where none is. An order at the station
- * itself is nearer than its system (-1), one elsewhere in the system none (0), one further off as many jumps away
- * as the server counted from the pilot's system (the order's `jumps`; the client counts them from the station's own
- * system, which is the pilot's where it is docked there).
+ * itself is nearer than its system (-1). Another order in the system is zero jumps away. The client calculates
+ * distances to remote systems from the station's system.
  */
 export function bestAskInRange(
   sells: readonly MarketOrderRow[],
@@ -364,19 +355,26 @@ export function bestAskInRange(
   return null;
 }
 
-export function decodeOrderBook(result: JsonValue): {
+export function decodeOrderBook(result: JsonValue, jumps?: ReadonlyMap<number, number>): {
   readonly sells: readonly MarketOrderRow[];
   readonly buys: readonly MarketOrderRow[];
 } {
-  const payload = unwrapCachedResult(result);
-  const tuple = Array.isArray(payload) ? (payload as readonly JsonValue[]) : [];
+  const tuple = bookSides(result);
   return {
-    sells: decodeOrderRows(tuple[0] ?? null, "sell"),
-    buys: decodeOrderRows(tuple[1] ?? null, "buy"),
+    sells: decodeOrderRows(tuple[0] ?? null, "sell", jumps),
+    buys: decodeOrderRows(tuple[1] ?? null, "buy", jumps),
   };
 }
 
-function decodeOrderRows(rowset: JsonValue, expected: MarketSide): readonly MarketOrderRow[] {
+function orderFlag(raw: JsonValue | undefined) { return raw === true || toNumber(raw) === 1; }
+
+/** MarketQuote.RefreshJumps counts from the pilot's system even when the book supplies zero for every row. */
+function orderJumps(record: Readonly<Record<string, JsonValue>>, jumps?: ReadonlyMap<number, number>) {
+  const system = toNumber(record.solarSystemID);
+  return jumps && system ? jumps.get(system) ?? UNREACHABLE_JUMPS : toNumber(record.jumps);
+}
+
+function decodeOrderRows(rowset: JsonValue, expected: MarketSide, jumps?: ReadonlyMap<number, number>): readonly MarketOrderRow[] {
   const rows: MarketOrderRow[] = [];
   for (const record of rowRecords(rowset)) {
     const orderID = toAmountString(record.orderID);
@@ -386,7 +384,7 @@ function decodeOrderRows(rowset: JsonValue, expected: MarketSide): readonly Mark
     // The row's own `bid` flag is authoritative; the tuple position is only a
     // hint. A row that disagrees with its half is dropped rather than rendered
     // on the wrong side of the book.
-    const side: MarketSide = toNumber(record.bid) === 1 ? "buy" : "sell";
+    const side: MarketSide = orderFlag(record.bid) ? "buy" : "sell";
     if (side !== expected) {
       continue;
     }
@@ -408,7 +406,7 @@ function decodeOrderRows(rowset: JsonValue, expected: MarketSide): readonly Mark
       // How far AWAY the order is from where the player is standing. The
       // SERVER computed this from the session's own position; the browser
       // never works out a distance itself.
-      jumps: toNumber(record.jumps),
+      jumps: orderJumps(record, jumps),
       durationDays: toNumber(record.duration),
       issuedAt: toFiletime(record.issueDate),
     });
@@ -450,7 +448,7 @@ export function decodeOwnOrders(result: JsonValue): readonly MarketOwnOrderRow[]
     const changedAt = toFiletime(record.lastStateChange);
     rows.push({
       orderID,
-      side: toNumber(record.bid) === 1 ? "buy" : "sell",
+      side: orderFlag(record.bid) ? "buy" : "sell",
       typeID: toNumber(record.typeID),
       stationID: toNumber(record.stationID),
       solarSystemID: toNumber(record.solarSystemID),
@@ -467,8 +465,8 @@ export function decodeOwnOrders(result: JsonValue): readonly MarketOwnOrderRow[]
       state: FILL_STATE_BY_CODE[stateCode] ?? "open",
       issuedAt: toFiletime(record.issueDate),
       ...(changedAt === null ? {} : { changedAt }),
-      isCorp: toNumber(record.isCorp) === 1,
-      ...(toNumber(record.isCorp) === 1 ? { issuerID: toNumber(record.charID), walletDivision: toNumber(record.keyID) } : {}),
+      isCorp: orderFlag(record.isCorp),
+      ...(orderFlag(record.isCorp) ? { issuerID: toNumber(record.charID), walletDivision: toNumber(record.keyID) } : {}),
     });
   }
   return rows;
@@ -490,28 +488,25 @@ export function decodeTransactions(
   result: JsonValue,
   characterID: number,
 ): readonly MarketTransactionRow[] {
-  if (!isListValue(result)) {
-    return [];
-  }
   const rows: MarketTransactionRow[] = [];
-  for (const entry of result.items) {
-    const typeID = toNumber(readKeyVal(entry, "typeID"));
+  for (const entry of readRowSequence(result) ?? []) {
+    const typeID = toNumber(readRowField(entry, "typeID"));
     if (typeID <= 0) {
       continue;
     }
-    const buyerID = toNumber(readKeyVal(entry, "buyerID"));
-    const sellerID = toNumber(readKeyVal(entry, "sellerID"));
+    const buyerID = toNumber(readRowField(entry, "buyerID"));
+    const sellerID = toNumber(readRowField(entry, "sellerID"));
     rows.push({
-      transactionID: toAmountString(readKeyVal(entry, "transactionID")) ?? "0",
+      transactionID: toAmountString(readRowField(entry, "transactionID")) ?? "0",
       typeID,
-      quantity: toNumber(readKeyVal(entry, "quantity")),
-      price: toAmountString(readKeyVal(entry, "price")) ?? "0",
-      stationID: toNumber(readKeyVal(entry, "stationID")),
+      quantity: toNumber(readRowField(entry, "quantity")),
+      price: toAmountString(readRowField(entry, "price")) ?? "0",
+      stationID: toNumber(readRowField(entry, "stationID")),
       // "bought" when the character was the BUYER. A row where the character is
       // neither party should not exist, and decodes as null rather than a
       // default that would mislabel it.
       side: buyerID === characterID ? "bought" : sellerID === characterID ? "sold" : null,
-      transactedAt: toFiletime(readKeyVal(entry, "transactionDate")),
+      transactedAt: toFiletime(readRowField(entry, "transactionDate")),
     });
   }
   return rows;
@@ -642,8 +637,7 @@ const UNREACHABLE_JUMPS = 1000000;
  * How far away an order is, in words, as the client's Jumps column says it (quote.py GetJumps, 426 to 439): an order
  * in the system is in the pilot's own station or structure, or elsewhere in the system; else unreachable, or its
  * jumps. `inPilotsStation` is the client's check of the order's station against session.stationid / structureid.
- * (EveJS sends -1 for the pilot's own station, as marketsvc.GetStationDistance does; the client's rows carry the
- * system's 0 there, RefreshJumps. Either is in the system.)
+ * Both the station distance of -1 and the local system jump count of 0 refer to a local order.
  */
 export function distanceLabel(jumps: number, inPilotsStation = false): string {
   if (jumps <= 0) {

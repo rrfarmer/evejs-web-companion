@@ -322,11 +322,25 @@ export function readSkillFields(value: unknown): readonly JsonValue[] | null {
 /** A native CRowset carries packed rows in ObjectEx's list. Distinguish a
  * valid empty result from the wrong container (including indexed rowsets). */
 export function readCRowset(value: unknown): readonly PackedRowValue[] | null {
+  return readPackedList(value, "carbon.common.script.sys.crowset.CRowset");
+}
+
+/** Market order books carry a RowList for each side, including empty sides with no descriptor. */
+export function readRowList(value: unknown): readonly PackedRowValue[] | null {
+  return readPackedList(value, "eve.common.script.sys.rowset.RowList");
+}
+
+function readPackedList(value: unknown, className: string): readonly PackedRowValue[] | null {
   if (!value || typeof value !== "object") return null;
   const { type, header, list } = value as { type?: unknown; header?: unknown; list?: unknown };
   if (type !== "objectex2" || !Array.isArray(header) || !Array.isArray(header[0]) ||
-      tokenText(header[0][0]) !== "carbon.common.script.sys.crowset.CRowset") return null;
+      tokenText(header[0][0]) !== className) return null;
   return Array.isArray(list) && list.every(isPackedRowValue) ? list : null;
+}
+
+/** Services returning rows may encode a list of KeyVals or a packed collection. */
+export function readRowSequence(value: unknown): readonly unknown[] | null {
+  return isListValue(value) ? value.items : readCRowset(value);
 }
 
 /** An indexed rowset carries its DBRows in the dictionary. A wrong class,

@@ -35,6 +35,31 @@ const fresh = (corporationID = MY_CORP) => createPilotStandings({ characterID: M
 const set = (fromID, toID, standing) => ({ method: "OnStandingSet", args: [fromID, toID, standing] });
 const modified = (...modifications) => ({ method: "OnStandingsModified", args: [{ type: "list", items: modifications.map((items) => ({ type: "list", items })) }] });
 
+test("native owner standings retain the descriptor across a first notice, modification and removal", () => {
+  const columns = [[Buffer.from("fromID"), 3], [Buffer.from("standing"), 5]];
+  const descriptor = { type: "objectex1", header: [{ type: "token", value: "blue.DBRowDescriptor" }, [columns]] };
+  const answer = {
+    type: "objectex2", header: [[{ type: "token", value: "carbon.common.script.sys.crowset.CRowset" }],
+      { type: "dict", entries: [[Buffer.from("header"), descriptor]] }], list: [], dict: [],
+  };
+  const held = fresh();
+  assert.equal(held.refreshed({ char: answer }), true);
+  assert.equal(held.toCharacter(1000086), 0);
+  held.feed(set(1000086, ME, 2.5));
+  const first = held.char();
+  assert.equal(first.list[0].header, descriptor);
+  assert.deepEqual(first.list[0].fields, { fromID: 1000086, standing: 2.5 });
+  assert.equal(held.refreshed({ char: first }), true);
+  held.feed(modified([1000086, ME, 0.1, -10, 10]));
+  assert.equal(held.toCharacter(1000086), standingByRawChange(2.5, 0.1));
+  assert.equal(held.char().list[0].values[1], held.toCharacter(1000086));
+  assert.equal(held.refreshed({ char: { ...answer, list: [null] } }), false);
+  assert.equal(held.toCharacter(1000086), standingByRawChange(2.5, 0.1));
+  held.feed(set(1000086, ME, 0));
+  assert.deepEqual(held.char(), answer);
+  assert.equal(first.list.length, 1);
+});
+
 test("what the server answers when a character is chosen is kept, and read back in the form it came in", () => {
   const standings = fresh();
   assert.deepEqual([standings.loaded, standings.char(), standings.corp(), standings.npcNpc()], [false, null, null, null]);

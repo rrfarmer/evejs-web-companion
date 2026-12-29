@@ -829,7 +829,7 @@ export interface MarketOrderRow {
   readonly minimumVolume: number;
   /** How far the order REACHES, in jumps (-1 station, 32767 region). */
   readonly range: number;
-  /** How far AWAY it is from the player — computed by the SERVER. */
+  /** Jump count from the pilot's system using the active routing settings. */
   readonly jumps: number;
   readonly durationDays: number;
   /** Retail FILETIME; rendered as a date, never as a number. */

@@ -9,7 +9,7 @@
 // ISK and LP are kept as bigint-safe decimal strings; standings are small
 // floats kept as numbers.
 
-import { readKeyVal, readPlainJsonField, unwrapLong, unwrapReal, type JsonValue } from "./wire.ts";
+import { readCRowset, readKeyVal, readPackedRow, readPlainJsonField, unwrapLong, unwrapReal, type JsonValue } from "./wire.ts";
 import type { CharStanding, WalletLPBalance } from "../store/types.ts";
 
 /**
@@ -116,11 +116,15 @@ function listItems(value: JsonValue | undefined): readonly JsonValue[] {
 }
 
 /**
- * Decode standingMgr.GetCharStandings: a header/lines Rowset whose header
- * columns are ["fromID", "standing"] and each line is a {type:"list"} of those
- * values. Malformed rows are dropped.
+ * Character and corporation standings use the same fromID and standing fields.
  */
 export function decodeCharStandings(result: JsonValue): CharStanding[] {
+  const packed = readCRowset(result);
+  if (packed) return packed.flatMap(row => {
+    const fromID = Number(unwrapLong(readPackedRow(row, "fromID")));
+    const value = readPackedRow(row, "standing");
+    return Number.isSafeInteger(fromID) && fromID > 0 && value != null ? [{ fromID, standing: toFloat(value) }] : [];
+  });
   const args =
     typeof result === "object" && result !== null && !Array.isArray(result)
       ? (result as { args?: JsonValue }).args

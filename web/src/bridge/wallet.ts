@@ -17,6 +17,7 @@ import {
   readKeyVal,
   readPlainJsonField,
   readRowField,
+  readRowSequence,
   unwrapLong,
   type JsonValue,
 } from "./wire.ts";
@@ -173,7 +174,7 @@ export function decodeEntryTypeLabels(result: JsonValue): Map<number, string> {
 
 /** Decode ONE ledger row (a transactions KeyVal). */
 function decodeLedgerRow(
-  row: JsonValue,
+  row: unknown,
   labels: ReadonlyMap<number, string>,
 ): LedgerEntry {
   const entryTypeID = Number(readRowField(row, "entryTypeID") ?? NaN);
@@ -187,17 +188,13 @@ function decodeLedgerRow(
 }
 
 /**
- * Decode account.GetTransactions — a list<util.KeyVal> (each row read directly
- * by `readRowField`). [] is a real "no transactions yet".
+ * Decode account.GetTransactions from a CRowset or a list of KeyVals.
  */
 export function decodeTransactions(
   result: JsonValue,
   labels: ReadonlyMap<number, string>,
 ): LedgerEntry[] {
-  if (!isListValue(result)) {
-    return [];
-  }
-  return result.items.map((row) => decodeLedgerRow(row, labels));
+  return (readRowSequence(result) ?? []).map((row) => decodeLedgerRow(row, labels));
 }
 
 // --- R89 account financial write acks ---------------------------------------

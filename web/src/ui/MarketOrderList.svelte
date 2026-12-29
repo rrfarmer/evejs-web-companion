@@ -3,7 +3,7 @@
   // Expires in, the cheapest first) or Buyers (with Range and Min Volume, the highest first). A heading clicked sorts by it.
   // An order of the pilot's own, a buy order the pilot can sell to from here and an order on the pilot's route are marked.
   import type { MarketOrderRow } from "../store/types.ts";
-  import { formatIsk } from "../bridge/market.ts";
+  import { comparePrice, formatIsk } from "../bridge/market.ts";
   import type { JsonValue } from "../bridge/wire.ts";
   import { MARKET_POINTERS } from "../play/uiPointer.ts";
   import { clientTexture } from "./skillGroupIcons.ts";
@@ -49,7 +49,7 @@
     switch (column) {
       case "jumps": return order.jumps === 0 && order.stationID === dockedAt ? -1 : order.jumps;
       case "qty": return order.volumeRemaining;
-      case "price": return Number(order.price);
+      case "price": return order.price;
       case "location": return stationName(order.stationID).toLowerCase();
       case "range": return order.range === -1 ? 0 : order.range === 0 ? 0.5 : order.range;
       case "minvol": return Math.min(order.volumeRemaining, order.minimumVolume);
@@ -57,6 +57,14 @@
     }
   }
   const sorted = $derived([...orders].sort((a, b) => {
+    if (sort.column === "price") {
+      const price = comparePrice(a.price, b.price);
+      if (price) return sort.up ? price : -price;
+      // MarketQuote.GetOrders gives both sides a secondary, ascending distance sort.
+      const distance = Number(value(a, "jumps")) - Number(value(b, "jumps"));
+      if (distance || a.issuedAt == null || b.issuedAt == null) return distance;
+      return a.issuedAt < b.issuedAt ? -1 : a.issuedAt > b.issuedAt ? 1 : 0;
+    }
     const x = value(a, sort.column), y = value(b, sort.column);
     const difference = typeof x === "string" ? x.localeCompare(String(y)) : x - Number(y);
     return sort.up ? difference : -difference;
@@ -119,7 +127,8 @@
             title={sign ? word(sign.hint) : undefined} onclick={() => (chosen = order.orderID)} ondblclick={() => onOpen(order)}
             oncontextmenu={(event) => { event.preventDefault(); chosen = order.orderID; onMenu(order, event); }}>
             {#each columns as column, at (column)}
-              <td class:number={COLUMNS[column].number} class:price={column === "price"} class:marked={at === 0 && marked}>
+              <td class:number={COLUMNS[column].number} class:price={column === "price"} class:marked={at === 0 && marked}
+                class:place={column === "location"} title={column === "location" ? stationName(order.stationID) : undefined}>
                 {#if at === 0 && sign}<img src={`/client-res/ui/texture/eveicon/system_icons/${sign.icon}_16px.png`} alt="" />{/if}{text(order, column)}
               </td>
             {/each}
@@ -150,7 +159,7 @@
   td.price { color: #fff; font-weight: 700; }
   td.marked { padding-left: 20px; }
   td img { position: absolute; left: 2px; top: 3px; width: 16px; height: 16px; }
-  th:last-child, td:last-child { width: 100%; }
+  td.place { width: 100%; min-width: 120px; max-width: 0; overflow: hidden; text-overflow: ellipsis; }
   tbody tr:hover { background: rgba(255, 255, 255, 0.06); }
   tbody tr.own { background: rgba(33, 120, 170, 0.3); }
   tbody tr.reach { background: rgba(120, 200, 60, 0.3); }

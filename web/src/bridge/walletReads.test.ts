@@ -176,7 +176,7 @@ test("the corporation's divisions are kept five minutes, and forgotten when one 
   const before = counts(asked);
   wallet.corporationChanged();
   await wallet.read();
-  assert.deepEqual(counts(asked), [before[0], before[1], before[2]! + 1, before[3], before[4]]);
+  assert.deepEqual(counts(asked), [before[0], before[1]! + 1, before[2]! + 1, before[3], before[4]]);
 });
 
 test("an asking that fails is not kept: those that asked together are each told, and the next read asks again", async () => {

@@ -25,7 +25,7 @@
 
 import type { NameRef } from "../store/names.ts";
 import { unwrapCachedResult } from "./market.ts";
-import { isListValue, readRowField, unwrapLong, type JsonValue } from "./wire.ts";
+import { isListValue, readRowField, readRowSequence, unwrapLong, type JsonValue } from "./wire.ts";
 
 /** An entry kind as account.GetEntryTypes lists it: the message its name is (entryTypeNameID), and the server's name. */
 export interface EntryKind {
@@ -162,8 +162,7 @@ function numberOf(value: JsonValue | undefined): number | null {
 
 /** GetTransactions' rows, a DBRow or a KeyVal each. */
 export function decodeJournalEntries(result: JsonValue | null | undefined): readonly JournalEntry[] {
-  if (result === null || result === undefined || !isListValue(result)) return [];
-  return result.items.map((row): JournalEntry => {
+  return (readRowSequence(result) ?? []).map((row): JournalEntry => {
     const date = unwrapLong(readRowField(row, "transactionDate") as JsonValue);
     const description = readRowField(row, "description");
     return {

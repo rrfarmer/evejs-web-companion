@@ -1,5 +1,7 @@
 "use strict";
 
+const { dictGet } = require("./packets");
+
 // The pilot's standings as the retail client's standing service keeps them
 // (eve/client/script/ui/services/standingsvc.py).
 //
@@ -62,6 +64,23 @@ const newStanding = (rawChange) => Math.max(Math.min(10.0 * rawChange, MAX_STAND
  * or null where it is no Rowset of (fromID, standing).
  */
 function read(answer) {
+  // The native collection carries its descriptor even for a pilot with no standings.
+  // Keep the descriptor so a first rating received by notification can be returned as a DBRow.
+  if (answer?.type === "objectex2" && answer.header?.[0]?.[0]?.value === "carbon.common.script.sys.crowset.CRowset") {
+    const descriptor = dictGet(answer.header[1], "header");
+    const columns = descriptor?.header?.[1]?.[0];
+    if (!Array.isArray(columns) || !Array.isArray(answer.list)) return null;
+    const names = columns.map(col => text(col?.[0]));
+    const at = [names.indexOf("fromID"), names.indexOf("standing")];
+    if (at.includes(-1)) return null;
+    const rows = new Map();
+    for (const row of answer.list) {
+      const from = number(row?.values?.[at[0]]);
+      if (row?.type !== "packedrow" || from === null || number(row.values[at[1]]) === null) return null;
+      rows.set(from, row);
+    }
+    return { answer, at, width: columns.length, descriptor, columns, rows };
+  }
   const entries = answer && answer.type === "object" && answer.args && Array.isArray(answer.args.entries) ? answer.args.entries : null;
   if (!entries) return null;
   const part = (name) => (entries.find(([key]) => text(key) === name) ?? [])[1];
@@ -85,17 +104,23 @@ function createPilotStandings({ characterID, corporationID }) {
   }
 
   /** The standing a kept row says, or undefined with no row. */
-  const standingIn = (kept, fromID) => (kept.rows.has(fromID) ? number(items(kept.rows.get(fromID))[kept.at[1]]) : undefined);
+  const standingIn = (kept, fromID) => {
+    const row = kept.rows.get(fromID);
+    if (!row) return undefined;
+    return number((kept.descriptor ? row.values : items(row))[kept.at[1]]);
+  };
   /** blue.DBRow(self.fromStandingHeader, [fromID, standing]), in the form the answer's lines are in. */
   function put(kept, fromID, standing) {
     const line = Array(kept.width).fill(null);
     line[kept.at[0]] = fromID;
     line[kept.at[1]] = standing;
-    kept.rows.set(number(fromID), { type: "list", items: line });
+    kept.rows.set(number(fromID), kept.descriptor
+      ? { type: "packedrow", header: kept.descriptor, columns: kept.columns, values: line, fields: { fromID, standing } }
+      : { type: "list", items: line });
   }
   /** The corporation's rows, which begin as none where they were never asked for: kept in the form the character's are in. */
   const corpRows = () => {
-    corp ??= { answer: char.answer, at: char.at, width: char.width, rows: new Map() };
+    corp ??= { ...char, rows: new Map() };
     return corp;
   };
 
@@ -134,15 +159,13 @@ function createPilotStandings({ characterID, corporationID }) {
   }
 
   /** What is kept, in the form it was answered in: the answer's own lines where they stand, in order of fromID. */
-  const asAnswered = (kept) => ({
-    ...kept.answer,
-    args: {
-      ...kept.answer.args,
-      entries: kept.answer.args.entries.map(([name, value]) => (text(name) === "lines"
-        ? [name, { ...value, items: [...kept.rows].sort(([a], [b]) => a - b).map(([, line]) => line) }]
-        : [name, value])),
-    },
-  });
+  const asAnswered = (kept) => {
+    const lines = [...kept.rows].sort(([a], [b]) => a - b).map(([, line]) => line);
+    if (kept.descriptor) return { ...kept.answer, list: lines };
+    const entries = kept.answer.args.entries.map(([name, value]) =>
+      [name, text(name) === "lines" ? { ...value, items: lines } : value]);
+    return { ...kept.answer, args: { ...kept.answer.args, entries } };
+  };
 
   return {
     clear,

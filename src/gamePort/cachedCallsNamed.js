@@ -63,8 +63,14 @@ function whole(value) {
 /** Whether two IDs are one: `ownerID == session.corpid`. Nothing is the same as nothing known. */
 const sameID = (one, other) => whole(one) !== null && whole(one) === whole(other);
 
-/** A field of a util.KeyVal off the wire, whose state is a dict. Undefined where it has none of that name. */
+/** Native order changes carry DBRows. Other notices carry KeyVals with a dictionary state. */
 function fieldOf(value, name) {
+  if (value?.type === "packedrow") {
+    if (value.fields && Object.hasOwn(value.fields, name)) return value.fields[name];
+    if (!Array.isArray(value.columns) || !Array.isArray(value.values)) return undefined;
+    const index = value.columns.findIndex(column => text(Array.isArray(column) ? column[0] : column) === name);
+    return index < 0 ? undefined : value.values[index];
+  }
   const state = value && value.type === "object" ? value.args : value;
   const entries = state && state.type === "dict" && Array.isArray(state.entries) ? state.entries : [];
   const found = entries.find((entry) => Array.isArray(entry) && text(entry[0]) === name);

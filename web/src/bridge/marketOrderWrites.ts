@@ -27,7 +27,7 @@
 
 import { failsTheReading, type Ask } from "./ask.ts";
 import { decodeOwnOrders, iskDelta, RANGE_STATION, roundPrice, toAmountString } from "./market.ts";
-import { readKeyVal, type JsonValue } from "./wire.ts";
+import { readRowField, readRowSequence, type JsonValue } from "./wire.ts";
 
 /** One of the orders a list of the server's order KeyVals holds: its number, its type and what was left of it. */
 export interface ListedOrder {
@@ -42,15 +42,13 @@ export interface ListedOrder {
  * order.volRemaining, order.typeID). A row with no number is passed over.
  */
 export function ordersListed(value: unknown): readonly ListedOrder[] {
-  const items = Array.isArray(value)
-    ? value
-    : value !== null && typeof value === "object" && Array.isArray((value as { items?: unknown }).items) ? (value as { items: unknown[] }).items : [];
+  const items = Array.isArray(value) ? value : readRowSequence(value) ?? [];
   const orders: ListedOrder[] = [];
   for (const item of items) {
-    const orderID = toAmountString(readKeyVal(item, "orderID"));
+    const orderID = toAmountString(readRowField(item, "orderID"));
     if (orderID === null) continue;
-    const typeID = Number(readKeyVal(item, "typeID"));
-    const remaining = Number(toAmountString(readKeyVal(item, "volRemaining")) ?? NaN);
+    const typeID = Number(toAmountString(readRowField(item, "typeID")));
+    const remaining = Number(toAmountString(readRowField(item, "volRemaining")) ?? NaN);
     orders.push({ orderID, typeID: Number.isSafeInteger(typeID) && typeID > 0 ? typeID : null, volRemaining: Number.isFinite(remaining) ? remaining : null });
   }
   return orders;

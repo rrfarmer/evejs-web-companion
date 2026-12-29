@@ -13417,8 +13417,10 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
   async function loadMarket(typeID: number | null): Promise<void> {
     const reads = await readMarket(typeID);
     // The pilot's ISK as the wallet service keeps it (walletSvc.wealth): asked once, then what OnAccountChange says.
-    const wealth = await walletReads.wealth().catch(() => null);
-    const book = decodeOrderBook(reads.book.result);
+    const [wealth, jumps] = await Promise.all([
+      walletReads.wealth().catch(() => null), marketJumpCounts(reads.book.result, reads.solarSystemID),
+    ]);
+    const book = decodeOrderBook(reads.book.result, jumps);
     const ownOrders = decodeOwnOrders(reads.ownOrders.result);
     const orderHistory = decodeOwnOrders(reads.orderHistory.result);
     store.apply({
@@ -13457,6 +13459,13 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     }
     requestNames(refs);
     requestMarketOrderNames([...ownOrders, ...orderHistory]);
+  }
+
+  // The native book is a list of two RowLists. RefreshJumps belongs to this client. Keep the
+  // origin available if there is no route graph, so only that system is shown as local.
+  async function marketJumpCounts(result: JsonValue, origin: number | null) {
+    if (!origin || !isListValue(unwrapCachedResult(result))) return undefined;
+    return autopilotDistancesFrom(origin).catch(() => new Map([[origin, 0]]));
   }
 
   async function readMarket(typeID: number | null) {
@@ -13585,7 +13594,8 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
   }
 
   async function exportMarketBook(typeID: number): Promise<{ text: string; region: string } | null> {
-    const result = formatMarketBookExport(await bridgeAsk("marketProxy", "GetOrders", [typeID]));
+    const raw = await bridgeAsk("marketProxy", "GetOrders", [typeID]);
+    const result = formatMarketBookExport(raw, await marketJumpCounts(raw, pilotPlace().solarSystemID));
     if (result === null) return null;
     const { text, regionID } = result;
     await resolveNamesNow([{ kind: "evelocation", id: regionID }]);
@@ -13614,10 +13624,9 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     const asks = new Map<number, { price: string; quantity: number; stationID: number | null }>();
     for (const [id, row] of rows) {
       const typeID = Number(id);
-      const price = toAmountString(Array.isArray(row) ? row[0] : readKeyVal(row, "price"));
-      const quantity = Number(toAmountString(Array.isArray(row) ? row[1] : readKeyVal(row, "volRemaining")));
-      // Station and system summaries put typeID before stationID on current EveJS.
-      const locationID = Number(toAmountString(Array.isArray(row) ? row[row.length >= 4 ? 3 : 2] : readKeyVal(row, "stationID")));
+      const price = toAmountString(Array.isArray(row) ? row[0] : readRowField(row, "price"));
+      const quantity = Number(toAmountString(Array.isArray(row) ? row[1] : readRowField(row, "volRemaining")));
+      const locationID = Number(toAmountString(Array.isArray(row) ? row[row.length >= 4 ? 3 : 2] : readRowField(row, "stationID")));
       const stationID = Number.isSafeInteger(locationID) && locationID > 0 ? locationID : null;
       if (typeID > 0 && price !== null && quantity > 0) asks.set(typeID, { price, quantity, stationID });
     }
@@ -13647,7 +13656,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       if (system === here.solarSystemID) distances.set(id, 0);
       // MarketQuote.GetStationDistance uses rangeRegion for a quote outside the current region.
       else if (region !== null && destinationRegion !== null && destinationRegion !== region) distances.set(id, 32767);
-      else if (jumps) distances.set(id, Math.max(jumps.get(system) ?? 0, 0));
+      else if (jumps) distances.set(id, Math.max(jumps.get(system) ?? 1_000_000, 0));
     }
     return distances;
   }
@@ -13687,7 +13696,8 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
   }
 
   async function marketOrderBook(typeID: number) {
-    const book = decodeOrderBook(await bridgeAsk("marketProxy", typeID === PLEX_TYPE ? "GetPlexOrders" : "GetOrders", typeID === PLEX_TYPE ? [] : [typeID]));
+    const raw = await bridgeAsk("marketProxy", typeID === PLEX_TYPE ? "GetPlexOrders" : "GetOrders", typeID === PLEX_TYPE ? [] : [typeID]);
+    const book = decodeOrderBook(raw, await marketJumpCounts(raw, pilotPlace().solarSystemID));
     requestNames([...book.sells, ...book.buys].flatMap(row => [{ kind: "station" as const, id: row.stationID }, { kind: "system" as const, id: row.solarSystemID }]));
     return book;
   }
@@ -14268,12 +14278,16 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       (stationID === dockedNow() ? hereSystem ?? undefined : undefined);
     const region = solarSystemID === undefined ? null :
       await api.getSystemStations(solarSystemID, callOptions).then(data => data.regionID).catch(() => null);
+    let rangeMap: ReturnType<typeof marketJumpCounts> | undefined;
     const books = new Map(await Promise.all([...new Set(marketable.map(row => row.typeID))].map(async id => {
-      const book = await bridgeAsk("marketProxy", "GetOrders", [id]).then(decodeOrderBook).catch(() => ({ sells: [], buys: [] }));
+      const raw = await bridgeAsk("marketProxy", "GetOrders", [id]).catch(() => null);
+      if (raw !== null) rangeMap ??= marketJumpCounts(raw, solarSystemID ?? null);
+      const jumps = await rangeMap;
+      const book = decodeOrderBook(raw, jumps);
       const buys = book.buys.filter(row => row.stationID === stationID ||
         (row.range >= RANGE_SOLAR_SYSTEM && solarSystemID !== undefined && row.solarSystemID === solarSystemID) ||
         (region === row.regionID && (row.range === RANGE_REGION ||
-          (hereSystem === solarSystemID && row.jumps >= 1 && row.jumps <= row.range))));
+          (solarSystemID !== undefined && (hereSystem === solarSystemID || jumps) && row.jumps >= 1 && row.jumps <= row.range))));
       return [id, buys] as const;
     })));
     current();

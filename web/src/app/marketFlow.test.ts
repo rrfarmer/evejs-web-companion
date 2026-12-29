@@ -232,6 +232,11 @@ function respondOk(
     if (path.startsWith("/api/bridge/market")) {
       return { status: 200, body: marketPanel() };
     }
+    if (path === "/api/bridge/call" && (body.method === "GetCashBalance" || body.method === "CharGetTransactions")) {
+      const data = marketPanel();
+      const result = body.method === "GetCashBalance" ? data.cashBalance.result : data.transactions.result;
+      return { status: 200, body: { ok: true, service: body.service, method: body.method, result, notifications: [] } };
+    }
     if (path === "/api/names") {
       return { status: 200, body: { ok: true, names: {} } };
     }
@@ -272,14 +277,18 @@ test("loadMarket decodes the book, the own orders, the trades and the ISK", asyn
   assert.equal(typeof market.cashBalance, "string");
 });
 
-test("the trade decoder is handed the character's OWN id, so sides are right", () => {
-  // Guarded by the fixture: buyerID is the character, so it must read "bought".
-  // A flow that passed 0 (or nothing) would label every trade "sold".
-  return (async () => {
-    const { store, flow } = makeFlow(respondOk());
-    await flow.loadMarket(TYPE_ID);
-    assert.equal(store.get().market.transactions[0]?.side, "bought");
-  })();
+test("the trade tab reads the selected pilot's transactions once and recognizes the buyer", async () => {
+  const { store, flow, requests } = makeFlow(respondOk());
+  dockedAtJita(store);
+  await flow.loadMarket(TYPE_ID);
+  assert.equal(callOf(requests, "CharGetTransactions"), undefined);
+  await flow.loadMarketTransactions();
+  await flow.loadMarketTransactions();
+  assert.deepEqual(requests.filter(entry => entry.body.method === "CharGetTransactions").map(entry => entry.body.args), [[null]]);
+  const [trade] = flow.marketTransactions.get().transactions;
+  assert.equal(trade?.isBuyTransaction, true);
+  assert.equal(trade?.characterID, CHARACTER_ID);
+  assert.equal(trade?.totalPrice, -550);
 });
 
 test("the broker's fee rate the Market read says is kept for the order form; a read that says none, or what is no rate, keeps none", async () => {
@@ -528,13 +537,14 @@ function dockedAtJita(store: ReturnType<typeof createClientStore>): void {
 
 /**
  * The page's own calls, answered in the generic call's envelope: the wallet's balance as the server sends it (a
- * real), one answer of `balances` at each asking and the last from then on; the pilot's orders, the one order of
+ * real), first priming walletSvc.wealth, then sampling before and after each write. The pilot's orders, the one order of
  * the panel's; and every other call by `write`, which answers nothing where it gives no answer of its own.
  */
 function marketCalls(
   balances: readonly number[],
   write: (method: string) => { status: number; body: unknown } | null = () => null,
 ) {
+  const readings = [balances[0], ...balances];
   let asked = 0;
   return (path: string, _method: string, body: Record<string, unknown>) => {
     if (path !== "/api/bridge/call") return null;
@@ -542,7 +552,7 @@ function marketCalls(
     const own = write(method);
     if (own !== null) return own;
     const result = method === "GetCashBalance"
-      ? { type: "real", value: balances[Math.min(asked++, balances.length - 1)] }
+      ? { type: "real", value: readings[Math.min(asked++, readings.length - 1)] }
       : method === "GetCharOrders"
         ? cached(ownOrderRowset([ownOrder()]))
         : null;

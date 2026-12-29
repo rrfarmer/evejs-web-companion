@@ -40,6 +40,20 @@ test("OnOwnOrdersChanged names the pilot's orders, the book of each order's type
   ]);
 });
 
+test("a native order change invalidates the cached regional book for exactly the named type", () => {
+  for (const row of [
+    { type: "packedrow", fields: { orderID: 123, typeID: 3812 } },
+    { type: "packedrow", columns: [[Buffer.from("orderID"), 20], [Buffer.from("typeID"), 3]], values: [123, 3812] },
+  ]) {
+    assert.deepEqual(namedOnNotice("OnOwnOrdersChanged", ownOrdersChanged({ type: "list", items: [row] }), SESSION), [
+      ["marketProxy", "GetCharOrders", []],
+      ["marketProxy", "GetOrders", [3812]],
+      ["marketProxy", "GetPlexOrders", []],
+      ...MARKET_ALWAYS,
+    ]);
+  }
+});
+
 test("OnOwnOrdersChanged with no orders names no type's book, and an order that names no type is not made into a call", () => {
   assert.deepEqual(namedOnNotice("OnOwnOrdersChanged", ownOrdersChanged(null), SESSION), [["marketProxy", "GetCharOrders", []], ...MARKET_ALWAYS]);
   assert.deepEqual(namedOnNotice("OnOwnOrdersChanged", ownOrdersChanged({ type: "list", items: [] }), SESSION), [["marketProxy", "GetCharOrders", []], ...MARKET_ALWAYS]);
@@ -112,6 +126,7 @@ test("the notices with a row are the ones read out of the client", () => {
     "OnAssetSafetyCreated", "OnAssetSafetyDelivered", "OnBrowserLockdownChange", "OnCommunityFittingsUpdated", "OnCorporationMedalAdded",
     "OnEditCalendarEvent", "OnEnlistmentStateUpdated", "OnEventResponseByExternal", "OnFlaggedListsChange", "OnKillNotification", "OnKillRightCreated", "OnKillRightForYouSold",
     "OnKillRightUsed", "OnMedalIssued", "OnMedalStatusChanged", "OnNPCStandingChange", "OnOwnOrdersChanged", "OnStationInformationUpdated",
+    "OnVictoryPointStateUpdated", "OnWarzoneOccupationStateUpdated",
   ]);
   assert.deepEqual(Object.keys(NAMED_AFTER_CALL).sort(), [
     "bountyProxy.AddToBounty", "bountyProxy.CancelSellKillRight", "bountyProxy.SellKillRight",

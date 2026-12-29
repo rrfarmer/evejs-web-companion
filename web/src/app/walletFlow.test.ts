@@ -337,7 +337,9 @@ test("the balance on show moves by the server's word alone: OnAccountChange, wit
   // Told before the wallet has been read at all: nothing is drawn, and nothing is asked.
   pushed(1, "OnAccountChange", ["cash", 7, 900]);
   await settle();
-  assert.deepEqual([store.wallet.get().loaded, walletAsked().length], [false, 0]);
+  // Selecting a pilot primes walletSvc.wealth. The notice itself causes no second balance read.
+  assert.equal(store.wallet.get().loaded, false);
+  assert.deepEqual(walletAsked(), ["account.GetCashBalance(0)"]);
 
   await flow.loadWallet();
   // (The word that came before the wallet was read stands: the pilot's ISK is what the server said.)
@@ -367,5 +369,5 @@ test("the balance on show moves by the server's word alone: OnAccountChange, wit
   await settle();
   assert.equal(walletAsked().length, mark + 2);
   await flow.loadWallet();
-  assert.deepEqual(walletAsked().slice(mark + 2), ["corpRegistry.GetCorporation()"]);
+  assert.deepEqual(walletAsked().slice(mark + 2).sort(), ["account.GetWalletDivisionsInfo()", "corpRegistry.GetCorporation()"]);
 });

@@ -18,7 +18,7 @@
 // number), and the rows go a hundred to a page (NUM_TRANSACTIONS_PER_PAGE) with "Showing first-last of all".
 
 import type { Ask } from "./ask.ts";
-import { isListValue, readKeyVal, unwrapLong, type JsonValue } from "./wire.ts";
+import { readRowField, readRowSequence, unwrapLong, type JsonValue } from "./wire.ts";
 
 /** The pilot's trades as the flow keeps them for the window: not read yet, read, or a read that failed. */
 export interface MarketTransactionsRead {
@@ -33,7 +33,7 @@ export interface MarketTransactionsRead {
  */
 export async function readMarketTransactions(ask: Ask, sessionCharacterID: number): Promise<readonly MarketTransaction[]> {
   const answered = await ask("marketProxy", "CharGetTransactions", [null]);
-  if (answered === null || answered === undefined || !isListValue(answered)) {
+  if (!readRowSequence(answered)) {
     throw new Error("Your market transactions could not be read (the server answered with no list).");
   }
   return decodeMarketTransactions(answered, sessionCharacterID);
@@ -47,7 +47,7 @@ export function canViewCorporateMarketTransactions(role: string | null | undefin
 
 export async function readCorporateMarketTransactions(ask: Ask, corporationID: number, accountKey: number | null): Promise<readonly MarketTransaction[]> {
   const answer = await ask("marketProxy", "CorpGetTransactions", [null, accountKey]);
-  if (!isListValue(answer)) throw new Error("The corporation market transactions did not contain a list.");
+  if (!readRowSequence(answer)) throw new Error("The corporation market transactions did not contain a list.");
   return decodeMarketTransactions(answer, 0, corporationID);
 }
 
@@ -86,35 +86,34 @@ function bigOf(value: JsonValue | undefined): bigint | null {
 
 /** CharGetTransactions' list, each as _GetPersonalTransactionKeyVal keeps it for the session's pilot. */
 export function decodeMarketTransactions(result: JsonValue | null | undefined, sessionCharacterID: number, corporationID?: number): readonly MarketTransaction[] {
-  if (result === null || result === undefined || !isListValue(result)) return [];
   const rows: MarketTransaction[] = [];
-  for (const entry of result.items) {
-    const typeID = numberOf(readKeyVal(entry, "typeID"));
+  for (const entry of readRowSequence(result) ?? []) {
+    const typeID = numberOf(readRowField(entry, "typeID"));
     if (typeID <= 0) continue;
-    const buyerID = numberOf(readKeyVal(entry, "buyerID"));
-    const sellerID = numberOf(readKeyVal(entry, "sellerID"));
-    const accountID = numberOf(readKeyVal(entry, "accountID"));
-    const buyerAccount = numberOf(readKeyVal(entry, "buyerAccountID"));
-    const sellerAccount = numberOf(readKeyVal(entry, "sellerAccountID"));
+    const buyerID = numberOf(readRowField(entry, "buyerID"));
+    const sellerID = numberOf(readRowField(entry, "sellerID"));
+    const accountID = numberOf(readRowField(entry, "accountID"));
+    const buyerAccount = numberOf(readRowField(entry, "buyerAccountID"));
+    const sellerAccount = numberOf(readRowField(entry, "sellerAccountID"));
     const isBuyTransaction = corporationID === undefined ? buyerID === sessionCharacterID
       // Older emulator journal rows used the same account on both sides and stored the corporation as the wallet owner.
       : buyerAccount === sellerAccount && (buyerID === corporationID) !== (sellerID === corporationID)
         ? buyerID === corporationID : accountID === buyerAccount;
-    const quantity = numberOf(readKeyVal(entry, "quantity"));
-    const price = numberOf(readKeyVal(entry, "price"));
+    const quantity = numberOf(readRowField(entry, "quantity"));
+    const price = numberOf(readRowField(entry, "price"));
     const total = price * quantity;
-    const date = bigOf(readKeyVal(entry, "transactionDate"));
+    const date = bigOf(readRowField(entry, "transactionDate"));
     rows.push({
-      transactionID: bigOf(readKeyVal(entry, "transactionID")) ?? 0n,
+      transactionID: bigOf(readRowField(entry, "transactionID")) ?? 0n,
       transactionDate: date !== null && date > 0n ? date : null,
       typeID,
       quantity,
       price,
-      stationID: numberOf(readKeyVal(entry, "stationID")),
+      stationID: numberOf(readRowField(entry, "stationID")),
       isBuyTransaction,
       isForCorp: corporationID === undefined && accountID !== (isBuyTransaction ? buyerAccount : sellerAccount),
       characterID: isBuyTransaction ? buyerID : sellerID,
-      ...(corporationID === undefined ? {} : { accountKey: numberOf(readKeyVal(entry, "keyID")) || accountID }),
+      ...(corporationID === undefined ? {} : { accountKey: numberOf(readRowField(entry, "keyID")) || accountID }),
       clientID: isBuyTransaction ? sellerID : buyerID,
       totalPrice: isBuyTransaction ? -total : total,
     });
