@@ -164,6 +164,7 @@ function sceneStore(options: SceneOptions) {
                 startSP: entry.startSP,
                 destinationSP: entry.destinationSP,
                 startTimeMs: options.paused ? null : NOW + entry.offsetHours * HOUR,
+                lengthMs: entry.lengthHours * HOUR,
                 endTimeMs: options.paused ? null : NOW + (entry.offsetHours + entry.lengthHours) * HOUR,
                 skillPointsPerMinute: options.paused ? 0 : entry.rate,
               })),
@@ -271,6 +272,9 @@ const TWO_QUEUED = [
 const buttonNamed = (body: string, label: string): boolean =>
   [...body.matchAll(/<button[^>]*>([\s\S]*?)<\/button>/g)].some((match) => visibleText(match[1]!).trim() === label);
 
+const queueTimes = (body: string): string[] =>
+  [...body.matchAll(/<td data-label="Time"[^>]*>([\s\S]*?)<\/td>/g)].map((match) => visibleText(match[1]!).trim());
+
 test("a paused queue says it is paused, keeps its skills listed, and offers to start it again", () => {
   const { body, text } = scene({ queueEntries: TWO_QUEUED, paused: true });
   assert.match(text, /Training is paused/);
@@ -279,7 +283,7 @@ test("a paused queue says it is paused, keeps its skills listed, and offers to s
   assert.match(body, /aria-label="Move Gunnery later"/);
   assert.match(body, /aria-label="Take Industry off the queue"/);
   // Each skill on it says it is paused, where a finishing time would be: none is "not known".
-  assert.equal((body.match(/<td data-label="Finishes"[^>]*>paused<\/td>/g) ?? []).length, 2);
+  assert.deepEqual(queueTimes(body), ["paused", "paused"]);
   assert.equal(/not known/.test(text), false);
   // It is not "nothing training, add something", and it has no finishing time to give.
   assert.equal(/Nothing is training\./.test(text), false);
@@ -292,9 +296,9 @@ test("a queue that is training offers to pause it, and an empty queue offers nei
   assert.deepEqual([buttonNamed(training.body, "Pause training"), buttonNamed(training.body, "Start training")], [true, false]);
   assert.equal(/Training is paused/.test(training.text), false);
   assert.match(training.text, /Everything on the queue finishes/);
-  // Each skill on it says when it finishes, and none says it is paused.
-  const finishes = [...training.body.matchAll(/<td data-label="Finishes"[^>]*>([^<]*)<\/td>/g)].map((match) => match[1]!);
-  assert.deepEqual([finishes.length, finishes.every((words) => /from now/.test(words))], [2, true]);
+  // The second level lasts an hour even though the queue ends in two.
+  assert.deepEqual(queueTimes(training.body), ["1h 0m", "1h 0m"]);
+  assert.match(training.text, /finishes 2h 0m from now/);
   const empty = scene();
   assert.deepEqual([buttonNamed(empty.body, "Pause training"), buttonNamed(empty.body, "Start training")], [false, false]);
 });

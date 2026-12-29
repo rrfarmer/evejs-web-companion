@@ -6,7 +6,11 @@ import { createClientStore } from "../store/clientStore.ts";
 import { createAppFlow } from "./flow.ts";
 
 test("moon ore pricing uses Config averages, client base prices and unpackaged volumes", async () => {
-  const average = (value: number) => ({ args: { entries: [["averagePrice", value], ["adjustedPrice", 99]] } });
+  // ConfigService.PriceDict returns util.KeyVal objects keyed by type ID.
+  const average = (value: number) => ({
+    type: "object", name: "util.KeyVal",
+    args: { type: "dict", entries: [["averagePrice", value], ["adjustedPrice", 99]] },
+  });
   const fetcher: typeof fetch = async (input, init) => {
     const path = String(input);
     if (path.startsWith("/api/types/volumes?")) {
@@ -45,6 +49,9 @@ test("starting a pull checks live fuel and sends nothing when the pilot declines
     stationID: null, structureID, solarSystemID: systemID,
   } });
   const fetcher: typeof fetch = async (input, init) => {
+    if (String(input) === `/api/dockable-structures/${structureID}/services`) {
+      return Response.json({ ok: true, structureID, serviceIDs: [1, 2, 3] });
+    }
     if (String(input) === "/api/bridge/flight/status") {
       return Response.json({ ok: true, flight: { docked: true, inSpace: false, stationID: null,
         structureID, solarSystemID: systemID, shipID: structureID }, notifications: [] });
