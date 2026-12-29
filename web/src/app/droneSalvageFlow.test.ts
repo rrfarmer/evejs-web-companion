@@ -1,10 +1,8 @@
 // Drones sent to salvage from the page, through the real flow over a faked BFF.
 //
-// It is the client's own call (bridge/boundEntityWrites.ts): the entity
-// service's CmdSalvage with the drones and the pilot's active target, or None
-// where it has none (droneFunctions.py 156 to 161), as a pilot's write the page
-// means. What the server says of each drone that could not is shown as it came,
-// where the client raises the first of them.
+// droneFunctions.Salvage sends CmdSalvage with the selected drones and the
+// active target or None. HandleMultipleCallError announces one common
+// refusal or a count for mixed errors.
 
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -77,13 +75,12 @@ test("the drones are read again after the order, and what is out is what the ser
 
   await flow.salvageDrones([SALVAGER_A], null);
 
-  const paths = asked.map((each) => each.path);
-  const sent = paths.indexOf("/api/bridge/call");
-  assert.ok(sent >= 0 && paths.indexOf("/api/bridge/drones", sent) > sent, "the drones are read after the order, not before");
+  assert.deepEqual(asked.map(each => each.path), ["/api/bridge/call", "/api/bridge/drones"]);
+  assert.equal(store.drones.get().loaded, true);
   assert.deepEqual((store.drones.get().inSpace ?? []).map((drone) => drone.itemID), [SALVAGER_A]);
 });
 
-test("what the server says of a drone that could not is shown in its own words, by the drone's name", async () => {
+test("a shared salvage refusal is announced once with the server's own message", async () => {
   // The answer is the drones that could not, each with why: a CustomNotify with the sentence.
   const sentence = "No salvageable wreck owned by you or a fleet member is available.";
   const answer = { type: "dict", entries: [[SALVAGER_B, ["CustomNotify", { type: "dict", entries: [["notify", sentence]] }]]] };
@@ -91,11 +88,26 @@ test("what the server says of a drone that could not is shown in its own words, 
 
   await flow.salvageDrones([SALVAGER_A, SALVAGER_B], null);
 
-  const reports = store.drones.get().orderReports;
-  assert.equal(reports.length, 1);
-  assert.equal(reports[0]?.label, "Salvage Drone I");
-  assert.match(String(reports[0]?.text), /No salvageable wreck/);
+  const messages = flow.dialogsSaid.get();
+  assert.deepEqual(messages.map(m => m.dialog), ["CustomNotify"]);
+  assert.deepEqual(messages[0]?.values, { type: "dict", entries: [["notify", sentence]] });
+  assert.equal(messages[0]?.fallback, sentence);
+  assert.deepEqual(store.drones.get().orderReports, []);
   assert.equal(store.drones.get().actionError, null);
+});
+
+test("mixed salvage refusals report how many drones succeeded and how many failed", async () => {
+  const answer = { type: "dict", entries: [
+    [SALVAGER_A, ["ShipInWarp", null]],
+    [SALVAGER_B, ["TargetTooFar", null]],
+  ] };
+  const third = SALVAGER_B + 1;
+  const { store, flow } = harness({ answer, out: [SALVAGER_A, SALVAGER_B, third] });
+  await flow.salvageDrones([SALVAGER_A, SALVAGER_B, third], WRECK);
+  const messages = flow.dialogsSaid.get();
+  assert.deepEqual(messages.map(m => m.dialog), ["MultiDroneCmdResult"]);
+  assert.deepEqual(messages[0]?.values, { type: "dict", entries: [["succeeded", 1], ["failed", 2], ["total", 3]] });
+  assert.deepEqual(store.drones.get().orderReports, []);
 });
 
 test("an order the server refuses outright is said in its words, and nothing is read as done", async () => {

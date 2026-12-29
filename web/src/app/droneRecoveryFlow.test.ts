@@ -48,6 +48,9 @@ interface Recorded {
 function makeFakeBff(options: {
   inSpaceAfter: unknown[];
   firstRead?: unknown[];
+  bayAfter?: unknown[];
+  failedReads?: number;
+  expired?: boolean;
   /** The retail per-drone refusal dict, when the case is testing one. */
   result?: unknown;
 }) {
@@ -82,10 +85,14 @@ function makeFakeBff(options: {
       return respond({ ok: true, service: "ship", method: "ScoopDrone", result: options.result ?? null, notifications: [] });
     }
     if (path === "/api/bridge/drones") {
+      if (options.expired) return respond({ ok: false, error: "SESSION_NOT_FOUND", message: "The session ended." });
+      if (options.failedReads && requests.filter(r => r.path === path).length <= options.failedReads) {
+        return respond({ ok: false, error: "READ_FAILED", message: "Lost the grid reply." });
+      }
       if (options.firstRead && requests.filter((r) => r.path === path).length === 1) {
         return respond({ ok: true, bay: [], inSpace: options.firstRead, shipInfo: null, errors: {} });
       }
-      return respond({ ok: true, bay: [], inSpace: options.inSpaceAfter, shipInfo: null, errors: {} });
+      return respond({ ok: true, bay: options.bayAfter ?? [], inSpace: options.inSpaceAfter, shipInfo: null, errors: {} });
     }
     return respond({ ok: true });
   }) as unknown as typeof fetch;
@@ -103,6 +110,7 @@ test("reconnect is the page's own call of the entity service, and lands the re-r
   // write the page means.
   const write = bff.requests.find((r) => r.path === "/api/bridge/call" && r.body.method === "CmdReconnectToDrones");
   assert.deepEqual(write?.body, { service: "entity", method: "CmdReconnectToDrones", args: [[DRONE_ID]], kwargs: null, pilot: true, confirm: true });
+  assert.equal(bff.requests.filter(r => r.path === "/api/bridge/drones").length, 1);
   const state = store.drones.get();
   assert.equal(state.lastAction, "Reconnect");
   assert.equal(state.silentDecline, null, "it worked — the drone is controlled now");
@@ -122,6 +130,7 @@ test("launch distinguishes an empty reply from a refused launch and does not rep
       assert.match(store.drones.get().silentDecline ?? "", /no newly launched drones/i);
     }
     assert.equal(bff.requests.filter((r) => r.body.method === "LaunchDrones").length, 1);
+    assert.equal(bff.requests.filter(r => r.path === "/api/bridge/drones").length, 2, "one before and one after launch");
   }
 });
 
@@ -162,6 +171,7 @@ test("reconnect waits for the next grid tick without resending the order", async
   assert.equal(store.drones.get().silentDecline, null);
   assert.equal(store.drones.get().inSpace?.[0]?.controlled, true);
   assert.equal(bff.requests.filter((r) => r.body.method === "CmdReconnectToDrones").length, 1);
+  assert.equal(bff.requests.filter(r => r.path === "/api/bridge/drones").length, 2, "stop reading as soon as control is confirmed");
 });
 
 test("a drone that disappears during reconnect is never reported as controlled", async () => {
@@ -184,17 +194,37 @@ test("⚠ reconnect judges by CONTROL, not by presence — the drone was never m
 
 test("scoop judges by the drone LEAVING space", async () => {
   const store = createClientStore();
-  const bff = makeFakeBff({ inSpaceAfter: [] });
+  const bayAfter = [{ itemID: DRONE_ID, typeID: 2488, quantity: 1 }];
+  const bff = makeFakeBff({ inSpaceAfter: [], bayAfter });
   const flow = createAppFlow(store, { fetch: bff.fetch });
 
   await flow.scoopDrones([DRONE_ID]);
 
   // droneFunctions.py 195: ship.ScoopDrone(objectIDs), as a pilot's write the page means; and then the drones, read.
-  // (Read twice: once for what the scoop is judged by, in the route's place, and once by the window after any order.)
   assert.deepEqual(bff.requests.map((r) => [r.path, r.path === "/api/bridge/call" ? r.body : null]),
-    [["/api/bridge/call", { service: "ship", method: "ScoopDrone", args: [[DRONE_ID]], kwargs: null, pilot: true, confirm: true }], ["/api/bridge/drones", null], ["/api/bridge/drones", null]]);
+    [["/api/bridge/call", { service: "ship", method: "ScoopDrone", args: [[DRONE_ID]], kwargs: null, pilot: true, confirm: true }], ["/api/bridge/drones", null]]);
+  assert.deepEqual(store.drones.get().bay, bayAfter);
   assert.equal(store.drones.get().silentDecline, null);
   assert.equal(store.drones.get().lastAction, "Scoop");
+});
+
+test("a missing grid reply after a scoop is recovered by reading, without another order", async () => {
+  const store = createClientStore();
+  const bff = makeFakeBff({ inSpaceAfter: [], failedReads: 1 });
+  await createAppFlow(store, { fetch: bff.fetch }).scoopDrones([DRONE_ID]);
+  assert.equal(bff.requests.filter(r => r.body.method === "ScoopDrone").length, 1);
+  assert.equal(bff.requests.filter(r => r.path === "/api/bridge/drones").length, 2);
+  assert.deepEqual(store.drones.get().inSpace, []);
+  assert.equal(store.drones.get().actionError, null);
+  assert.equal(store.drones.get().silentDecline, null);
+});
+
+test("a lost session during the pre-launch read cancels the order", async () => {
+  const store = createClientStore();
+  const bff = makeFakeBff({ inSpaceAfter: [], expired: true });
+  const flow = createAppFlow(store, { fetch: bff.fetch });
+  await assert.rejects(flow.launchDrones([DRONE_ID]), /session/i);
+  assert.deepEqual(bff.requests.map(r => r.path), ["/api/bridge/drones"]);
 });
 
 test("a scoop that moved only some of them counts the ones left behind", async () => {

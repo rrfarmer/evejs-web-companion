@@ -546,7 +546,7 @@ import { BridgeCallError } from "../bridge/callMethod.ts";
 import { currentStop } from "../bridge/moduleShutdown.ts";
 import { argumentsOf, createBotPresses, decodeQuestion, dialogOfKey, keptQuestionAnswer, questionKeeping, iskWords } from "../bridge/questions.ts";
 import { classifyDistributionAgentConversation, selectDistributionAgent } from "../nav/distributionAgentSelection.ts";
-import { SERVER_REFUSAL_KEYS, refusalWords as sayRefusalWords } from "../bridge/refusals.ts";
+import { SERVER_REFUSAL_KEYS, isSessionChangeSettling, refusalWords as sayRefusalWords } from "../bridge/refusals.ts";
 import { decodeKillRights, type KillRight } from "../bridge/killRights.ts";
 import { decodeCombatDamage } from "../bridge/combatDamage.ts";
 import { isListValue, readDictEntry, readDictPairs, readKeyVal, readPlainJsonField, readCRowset, readRowField, readRowsetRows, unwrapBool, unwrapLong, unwrapReal, type CallKwargs, type JsonValue } from "../bridge/wire.ts";
@@ -8457,10 +8457,9 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
             if (live() && recoverySignal.get().phase === "blocked") void retryDroneRecovery();
           }, UNREADABLE_RETRY_MS);
           if (typeof timer === "object" && "unref" in timer) timer.unref();
-        } else {
-          // Any other failed check (the gateway not reachable yet after a start, a read that timed out) is made again
-          // on its own too, 2 s then doubling to 30 s, for as long as this pilot session lasts: the play page shows no
-          // Retry Recovery button, and its pilot's every move is refused (DRONE_RECOVERY_PENDING) until it is ready.
+        } else if (failureCode(error) !== "CALL_REFUSED" || isSessionChangeSettling(error)) {
+          // A refused reconnect or recall stays blocked until the existing
+          // leave-behind deadline. Retry transient reads and session changes.
           const delay = Math.min(30_000, 2_000 * 2 ** Math.min(4, recoveryRetries++));
           const timer = setTimeout(() => {
             if (generation === recoveryGeneration && recoverySignal.get().phase === "blocked") void retryDroneRecovery();
@@ -35308,13 +35307,17 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       return;
     }
     if (generation !== hullGeneration) return;
+    applyDroneRead(result);
+  }
+
+  function applyDroneRead(result: api.DronesResult, inSpace = decodeDronesInSpace(result.inSpace)): void {
     droneBayShipID = typeof result.activeShipID === "number" ? result.activeShipID : null;
     store.apply({
       type: "drones/loaded",
       // null survives all the way to the panel: a failed read is "not known",
       // never an empty bay and never "no drones in space".
       bay: decodeDroneBay(result.bay),
-      inSpace: decodeDronesInSpace(result.inSpace),
+      inSpace,
       limits: withPilotDroneCap(decodeDroneLimits(result.shipInfo)),
     });
   }
@@ -35401,7 +35404,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
   async function runDroneAction(
     label: string,
     step: () => Promise<{
-      readonly inSpace: JsonValue;
+      readonly read: api.DronesResult | null;
       readonly launched: JsonValue;
       readonly result: JsonValue;
     }>,
@@ -35419,10 +35422,13 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     /** The drones ordered and the message for mixed refusals: droneFunctions' HandleMultipleCallError(droneIDs, ret, messageName). */
     multi?: { readonly droneIDs: readonly number[]; readonly messageName: string },
   ): Promise<void> {
+    const generation = hullGeneration;
     let result;
     try {
       result = await step();
     } catch (error) {
+      if (generation !== hullGeneration) return;
+      throwIfRequestRetired(error);
       if (isSessionLost(error)) {
         stopLiveStream();
         store.apply({ type: "character/offline" });
@@ -35434,9 +35440,11 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       store.apply({ type: "drones/action-error", message, said: sayRefusalDialog(error, message) });
       return;
     }
-    const inSpace = decodeDronesInSpace(result.inSpace);
+    if (generation !== hullGeneration) return;
+    const inSpace = decodeDronesInSpace(result.read?.inSpace ?? null);
     store.apply({ type: "drones/action", action: label });
-    store.apply({ type: "drones/in-space", inSpace });
+    if (result.read) applyDroneRead(result.read, inSpace);
+    else store.apply({ type: "drones/in-space", inSpace: null });
     // R34 — what the SERVER said, per drone, before this client judges anything.
     // It is applied AFTER `drones/action` (which clears the previous order's
     // reports) and independently of the verifier below, so a refusal the server
@@ -35451,18 +35459,38 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     if (complaint !== null) {
       store.apply({ type: "drones/silent-decline", message: complaint });
     }
-    // The bay changed too (drones left it, or came back into it).
-    await loadDrones().catch(() => {});
   }
 
-  /** Re-read the park until the requested change arrives. Never replay the write. */
-  async function readDroneUpdate(pending: (rows: readonly DroneInSpace[]) => boolean, waitMs = DRONE_UPDATE_WAIT_MS): Promise<JsonValue> {
-    for (let waited = 0; ; waited += DRONE_UPDATE_STEP_MS) {
-      const { inSpace } = await api.getDrones(callOptions);
-      const rows = decodeDronesInSpace(inSpace);
-      if (rows === null || waited >= waitMs || !pending(rows)) return inSpace;
+  /** Poll for a delayed grid update and retain the complete final response. */
+  async function readDroneUpdate(
+    pending: (rows: readonly DroneInSpace[]) => boolean,
+    waitMs = DRONE_UPDATE_WAIT_MS,
+  ): Promise<api.DronesResult | null> {
+    const generation = hullGeneration;
+    const current = callOptions.captureRequestGuard!();
+    let retried = false;
+    for (let waited = 0; generation === hullGeneration; waited += DRONE_UPDATE_STEP_MS) {
+      current();
+      let read: api.DronesResult;
+      try {
+        read = await api.getDrones(callOptions);
+      } catch (error) {
+        throwIfRequestRetired(error);
+        if (isSessionLost(error)) throw error;
+        // A read may have failed after the order succeeded. Recover the
+        // observation once without issuing another command.
+        if (retried || failureCode(error) === "CALL_REFUSED") return null;
+        retried = true;
+        await new Promise(resolve => setTimeout(resolve, DRONE_UPDATE_STEP_MS));
+        continue;
+      }
+      current();
+      if (generation !== hullGeneration) return null;
+      const rows = decodeDronesInSpace(read.inSpace);
+      if (rows === null || waited >= waitMs || !pending(rows)) return read;
       await new Promise((resolve) => setTimeout(resolve, DRONE_UPDATE_STEP_MS));
     }
+    return null;
   }
 
   const itemLaunchListeners = new Set<(ids: ReadonlyMap<number, readonly number[]>) => void>();
@@ -35500,21 +35528,32 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     readonly inSpace: JsonValue;
     readonly launched: JsonValue;
     readonly result: JsonValue;
+    readonly read: api.DronesResult | null;
     readonly explained: boolean;
   }> {
+    const generation = hullGeneration;
+    const current = callOptions.captureRequestGuard!();
+    function sameShip(): void {
+      current();
+      if (generation !== hullGeneration) throw new Error("Your active ship changed during launch.");
+    }
     let before: JsonValue = null;
     try {
       before = (await api.getDrones(callOptions)).inSpace;
-    } catch {
-      before = null;
+    } catch (error) {
+      throwIfRequestRetired(error);
+      if (isSessionLost(error)) throw error;
     }
+    sameShip();
     const already = new Set((decodeDronesInSpace(before) ?? []).map((drone) => drone.itemID));
     // menusvc and droneFunctions both call SendDroneSettings before LaunchFromShip.
     const pilot = store.station.get().online?.characterID;
     if (options.droneSettingsFor && pilot != null && stacks.length) {
       await changeDroneSettings(options.droneSettingsFor(pilot));
+      sameShip();
     }
     const answer = await launchDronesCall(bridgeDo, stacks);
+    sameShip();
     const decodedLaunch = decodeLaunched(answer);
     const named = decodedLaunch?.droneIDs ?? [];
     // eveMisc.LaunchFromShip: each refusal the answer holds raised as its UserError, once a message (errorByLabel)
@@ -35528,15 +35567,11 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       sayDialog(label, (tuple[1] ?? null) as JsonValue, typeof notify === "string" ? notify : label);
     }
     if (decodedLaunch && decodedLaunch.byStack.size) for (const listener of itemLaunchListeners) { try { listener(decodedLaunch.byStack); } catch { /* a listener's fault is its own */ } }
-    let inSpace: JsonValue = null;
-    try {
-      inSpace = await readDroneUpdate((rows) => {
-        const out = new Set(rows.map((drone) => drone.itemID));
-        return named.some((droneID) => !out.has(droneID));
-      });
-    } catch {
-      inSpace = null;
-    }
+    const read = await readDroneUpdate((rows) => {
+      const out = new Set(rows.map((drone) => drone.itemID));
+      return named.some((droneID) => !out.has(droneID));
+    });
+    const inSpace = read?.inSpace ?? null;
     const rows = Array.isArray(inSpace) ? inSpace : null;
     const launched: JsonValue = before === null || rows === null
       ? null
@@ -35544,7 +35579,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
         const itemID = row !== null && typeof row === "object" && !Array.isArray(row) ? Number((row as Record<string, JsonValue>).itemID) : Number.NaN;
         return !already.has(itemID);
       });
-    return { inSpace, launched, result: null, explained: saidLabels.size > 0 };
+    return { read, inSpace, launched, result: null, explained: saidLabels.size > 0 };
   }
 
   /** The three in-space orders share one verification: did we still see them? */
@@ -35573,14 +35608,10 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
    * the drones as they are read again. What the server says of each drone that could not is the order's own answer.
    * Until 2026-10-14 the engagement, the mining and the sending home were routes of the BFF that did both.
    */
-  async function orderedThenRead(order: () => Promise<JsonValue>): Promise<{
-    readonly inSpace: JsonValue;
-    readonly launched: JsonValue;
-    readonly result: JsonValue;
-  }> {
+  async function orderedThenRead(order: () => Promise<JsonValue>) {
     const result = await order();
-    const read = await api.getDrones(callOptions);
-    return { inSpace: read.inSpace, launched: null, result };
+    const read = await readDroneUpdate(() => false);
+    return { read, launched: null, result };
   }
 
   /**
@@ -35673,13 +35704,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     if (droneIDs.length === 0) return;
     await runDroneAction(
       "Salvage",
-      // droneFunctions.Salvage (156 to 161): the order, and then the drones as they are read again. What the
-      // server says of each drone that could not is the order's own answer.
-      async () => {
-        const result = await salvageWithDrones(bridgeDo, droneIDs, targetID);
-        const read = await api.getDrones(callOptions);
-        return { inSpace: read.inSpace, launched: null, result };
-      },
+      () => orderedThenRead(() => salvageWithDrones(bridgeDo, droneIDs, targetID)),
       orderVerifier(droneIDs, "The order was accepted, but space could not be re-read."), { droneIDs, messageName: "MultiDroneCmdResult" },
     );
   }
@@ -35735,9 +35760,9 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
         const result = await reconnectToDronesCall(bridgeDo, droneIDs);
         const refused = new Set(decodeDroneOrderRefusals(result).map((refusal) => refusal.droneID));
         const awaited = droneIDs.filter((id) => !refused.has(id));
-        const inSpace = await readDroneUpdate((rows) => awaited.some((id) =>
+        const read = await readDroneUpdate((rows) => awaited.some((id) =>
           !rows.some((drone) => drone.itemID === id && drone.controlled)), options.reconnectWaitMs);
-        return { inSpace, launched: null, result };
+        return { read, launched: null, result };
       },
       (inSpace, _launched, reports) => {
         if (inSpace === null) {
@@ -35773,8 +35798,8 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
         const result = await scoopDronesCall(bridgeDo, droneIDs);
         const refused = new Set(decodeDroneOrderRefusals(result).map((refusal) => refusal.droneID));
         const awaited = new Set(droneIDs.filter((id) => !refused.has(id)));
-        const inSpace = await readDroneUpdate((rows) => rows.some((drone) => awaited.has(drone.itemID)), options.scoopLeaveWaitMs);
-        return { inSpace, launched: null, result };
+        const read = await readDroneUpdate((rows) => rows.some((drone) => awaited.has(drone.itemID)), options.scoopLeaveWaitMs);
+        return { read, launched: null, result };
       },
       (inSpace, _launched, reports) => {
         if (inSpace === null) {
