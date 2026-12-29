@@ -1,14 +1,6 @@
-// `OnChargeBeingLoadedToModule` — the server saying a reload has started.
-//
-// Wire shape (dogmaService.js `_notifyChargeBeingLoadedToModule`, the same
-// three positional args the retail client gets):
-//
-//   [ list of module itemIDs, chargeTypeID or null, reload time in ms ]
-//
-// In space the server QUEUES a load for the module's reload time instead of
-// moving the charges in the call, and this push is the only word that it did.
-// It arrives in the LoadAmmo response's own drained notifications, so it is
-// already in the store by the time the call returns.
+// EveSharper sends OnChargeBeingLoadedToModule with the module IDs, the
+// charge type (or null) and duration in milliseconds. The inventory can
+// reserve that stack before the effective charge appears on the module.
 
 import { isListValue, unwrapLong, unwrapReal } from "./wire.ts";
 import { slotFlagOf } from "./fitting.ts";

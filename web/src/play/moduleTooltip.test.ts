@@ -4,7 +4,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { formatTemplate } from "../bridge/clientWords.ts";
 import { fmtDist } from "../space/overview.ts";
-import { moduleTooltipRows, type ModuleTooltipFacts } from "./moduleTooltip.ts";
+import { moduleRangeParts, moduleTooltipRows, waitingForCharge, type ModuleTooltipFacts } from "./moduleTooltip.ts";
 import { genericTooltipDelay, moduleTooltipDelay, tooltipWait } from "./radialSettings.ts";
 
 test("the legacy and preview racks use the module delay, independent of the general tooltip slider", () => {
@@ -69,6 +69,35 @@ test("a mining laser: its name and shortcut, its optimal range, its amount per c
     ["Optimal range within 10 km", null, 24],
     ["7 m³ per 10s (0.7 m³/s)", null, 24],
   ]);
+});
+
+test("a reload can arrive before the charge type, quantity and effective range", () => {
+  const notice = { chargeTypeID: 185, startedAtMs: 5000, durationMs: 10000 };
+  const empty = facts({ typeID: 484, groupID: 55, turret: true, attrs: { 54: 1000 } });
+  const chargePending = waitingForCharge(notice, undefined, false, 5001);
+  const rows = moduleTooltipRows({ ...empty, chargePending, reload: { remainingMs: 9999, durationMs: 10000 } }, word, fmtDist);
+  assert.equal(rows.at(-1)?.text, "Reloading, 10s");
+  assert.deepEqual(moduleRangeParts({ ...empty, chargePending }), [0, 0]);
+  assert.ok(waitingForCharge(notice, 178, true, 5010));
+  assert.ok(waitingForCharge(notice, 185, false, 15002));
+  assert.equal(waitingForCharge(notice, 185, true, 15002), false);
+  assert.equal(waitingForCharge(notice, undefined, false, 15002), false);
+  assert.equal(waitingForCharge(undefined, undefined, false, 5001), false);
+});
+
+test("a reserved stack counts down without combining its damage with an empty gun's range", () => {
+  const base = facts({ typeID: 484, typeName: "125mm Gatling AutoCannon I", groupID: 55, turret: true,
+    attrs: { 51: 2160, 64: 2.96484375, 54: 1000 }, charge: { typeID: 185, groupID: 83, name: "EMP S", quantity: 17 },
+  });
+  const pending = moduleTooltipRows({ ...base, chargePending: true, reload: { remainingMs: 2400, durationMs: 10000 } }, word, fmtDist);
+  assert.equal(pending.at(-1)?.text, "Reloading, 3s");
+  assert.equal(pending.at(-1)?.progress, .76);
+  assert.ok(!pending.some(row => /Damage Per Second|range within/.test(row.text)));
+  const ready = moduleTooltipRows({ ...base, attr: id => id === 54 ? 500 : base.attr(id),
+    chargeAttr: id => ({ 114: 9, 116: 2, 117: 1 } as Record<number, number>)[id] ?? null }, word, fmtDist);
+  assert.ok(ready.some(row => row.text === "Damage Per Second 16.5"));
+  assert.ok(ready.some(row => row.text === "Optimal range within 500 m"));
+  assert.deepEqual(ready.find(row => row.values)?.values?.map(v => v.text), ["27 HP", "3 HP", "6 HP"]);
 });
 
 test("a turret: optimal and falloff, its damage per second and types, its tracking (Civilian Gatling Railgun)", () => {

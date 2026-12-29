@@ -1240,6 +1240,8 @@ import {
 } from "../nav/droneControlRange.ts";
 import { readScanFullState } from "../bridge/scanFullState.ts";
 import { ammoMenu, AMMO_MENU_ATTRIBUTES, ATTRIBUTE as AMMO_ATTRIBUTE, chargePortion, isChargeCompatibleWithLauncher, roomForReload, type AmmoMenuEntry } from "../bridge/ammoMenu.ts";
+import { cargoModule, rackChargePortion, rackChargeStacks, rackDestination, rackOrigin, type RackInventoryDrop } from "../bridge/rackCharges.ts";
+import { reloadRefreshes } from "./reloadRefreshes.ts";
 import { applyFitting, CHARGEABLE_GROUP_IDS, destroyRig as destroyRigCall, stripFitting as stripFittingCall, fitModule as fitModuleCall, GROUPABLE_GROUP_IDS, linkWeapons as linkWeaponsCall, unfitModule as unfitModuleCall, unloadChargeToCargo as unloadChargeToCargoCall, unloadChargeToContainer as unloadChargeToContainerCall, unloadModuleToCargo as unloadModuleToCargoCall, unloadModuleToContainer as unloadModuleToContainerCall, THE_HANGAR, type FittingPlace, type ModuleDestination, type WeaponBanks } from "../bridge/fitModule.ts";
 import {
   CUSTOMS_OFFICE_GROUP_ID, customsOfficeForPlanet, exportToCustomsOffice, quoteCustomsTransfer, taxRateOf, transferAtCustomsOffice,
@@ -2770,6 +2772,7 @@ export interface AppFlow {
    * DropLoadChargeToModule, the quantity asked first with `shift`. `charge` as dropChargeOnSlot has it.
    */
   dropChargeOnRackModule(charge: { readonly itemID: number; readonly typeID: number; readonly quantity: number; readonly from: AmmoPlace; readonly flagID: number }, moduleID: number, shift: boolean): Promise<void>;
+  dropInventoryOnRack(flag: number, moduleID: number | null, drop: RackInventoryDrop, shift: boolean): Promise<void>;
   /**
    * A module from the cargo dropped on a slot's place on the HUD (ShipSlot.OnDropData): the ship's inventory's Add of
    * it, from where it lies, into that slot's flag, quantity None.
@@ -2894,9 +2897,9 @@ export interface AppFlow {
   ): Promise<AmmoOutcome>;
   /** Empty modules of their charges into cargo or the station hangar. */
   unloadAmmo(moduleIDs: readonly number[], destination: AmmoPlace): Promise<AmmoOutcome>;
-  /** The item menu's Load Charges (clientDogmaLocation.LoadChargeToAllModules): a cargo stack of charges into every
+  /** The item menu's Load Charges (clientDogmaLocation.LoadChargeToAllModules): a stack from cargo or the Ammo Hold into every
    *  fitted module that takes it and has room, the fewest it fills first; NoSuitableModules where none. */
-  loadChargeToAllModules(chargeItemID: number): Promise<void>;
+  loadChargeToAllModules(chargeItemID: number, hold?: "cargo" | "ammo"): Promise<void>;
   /**
    * DESTROY a fitted rig. Rigs cannot be unfitted, so this is irreversible —
    * the panel confirms before calling it and the BFF confirms again.
@@ -7249,6 +7252,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
    * (988 to 989), the charge's skills checked first (986), then LoadAmmo.
    */
   async function loadAmmoNow(requestedModuleIDs: readonly number[], chargeItemIDs: readonly number[], source: AmmoPlace): Promise<AmmoOutcome> {
+    const current = hullSession();
     const banks = heldWeaponBanks();
     const moduleIDs = requestedModuleIDs.length === 1
       ? [[...banks].find(([, slaves]) => slaves.includes(requestedModuleIDs[0]!))?.[0] ?? requestedModuleIDs[0]!]
@@ -7256,15 +7260,24 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     // The skill check, by the charge's type as the hold lists it (the rack's menu and its reload, LoadAmmoTypeToModule;
     // a charge loaded from the window's list). A type not listed is the server's to judge.
     const inventory = store.inventory.get();
-    const typeID = [...inventory.cargo.rows, ...inventory.hangar.rows].find((row) => row.itemID === chargeItemIDs[0])?.typeID ?? null;
+    const structureID = source === "cargo" ? controlledRack() : null;
+    const stock = structureID === null ? [...inventory.cargo.rows, ...inventory.hangar.rows] : await rackCargo(structureID);
+    const typeID = stock.find(row => row.itemID === chargeItemIDs[0])?.typeID ?? null;
+    if (structureID !== null && (!current() || typeID === null ||
+        !chargeItemIDs.every(id => stock.some(row => row.itemID === id && row.typeID === typeID && row.categoryID === 8)))) return "refused";
     const refusal = typeID === null ? null : await chargeSkillsRefusal(typeID);
     if (refusal !== null) {
       store.apply({ type: "fitting/action-error", message: refusal, said: true });
       return "refused";
     }
+    if (!current()) return "refused";
+    return loadVerifiedAmmo(moduleIDs, chargeItemIDs, source);
+  }
+  function loadVerifiedAmmo(moduleIDs: readonly number[], chargeItemIDs: readonly number[], source: AmmoPlace,
+    selection: "direct" | "allCompatible" = "direct"): Promise<AmmoOutcome> {
     return runAmmoAction(
       moduleIDs,
-      () => loadAmmoFrom(moduleIDs, chargeItemIDs, source),
+      () => loadAmmoCall(bridgeDo, ammoSession(), moduleIDs, chargeItemIDs, source, selection),
       // Nothing about what the module holds changed, so nothing was loaded —
       // unless the server queued it: in space the charges land after the
       // module's reload time, and its announcement is the proof.
@@ -7350,12 +7363,14 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     if (place.kind === "container") return [module.containerItemID, containerOwnerOf(place.itemID, session.characterID), module.flag];
     return [module.containerItemID, session.characterID, module.flag];
   }
-  async function unloadChargeInSlot(flagID: number): Promise<void> {
+  async function unloadChargeInSlot(flagID: number, destination?: readonly [number, number, number | null]): Promise<void> {
     // The module in the charge's slot: the ship's listing of that flag, the item that is not the charge.
     const moduleID = store.fitting.get().slots.find((slot) => slot.module !== null && slotFlagOf(slot.family, slot.index) === flagID)?.module?.itemID ?? null;
     if (moduleID === null) throw new Error("No module holds a charge in that slot.");
     await runFittingAction(async () => {
-      const outcome = await unloadChargeToCargoCall(bridgeDo, ammoSession(), moduleID, heldWeaponBanks(), (error) => refusalDialogOf(error)?.dialog === "NotEnoughCargoSpace");
+      const session = ammoSession();
+      const outcome = await unloadChargeToContainerCall(bridgeDo, session, moduleID, heldWeaponBanks(),
+        error => refusalDialogOf(error)?.dialog === "NotEnoughCargoSpace", destination ?? [session.shipID, session.characterID, 5]);
       if (outcome.kind === "bankWithoutRoom") sayDialog("NotEnoughCargoSpaceToUnloadBank", null, "The cargo hold has too little room left for the charges of every weapon in the bank.");
     });
   }
@@ -7491,11 +7506,12 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
   /**
    * shipmodulebutton.AutoReload (727 to 738): nothing while it reloads, for a module that takes no charges, or where
    * auto-reload is off and it is not forced; the charge type it holds or last held and its room (GetChargeReloadInfo);
-   * nothing where it holds some and it is not forced, or has no room; nothing docked (the HUD is not up); else
+   * nothing where it holds some and it is not forced, or has no room; skip docked ships, allow a controlled structure; else
    * LoadAmmoTypeToModule (973 to 978): every cargo stack of the type, through LoadChargesToModule, which says
    * CannotLoadNotEnoughCharges where there is none.
    */
   async function autoReload(moduleID: number, force: boolean): Promise<void> {
+    const current = hullSession();
     const module = store.fitting.get().slots.find((slot) => slot.module?.itemID === moduleID)?.module ?? null;
     if (module === null || moduleReloading(moduleID)) return;
     if (!CHARGEABLE_GROUP_IDS.has(module.groupID ?? -1) || !(autoReloadOn(moduleID) || force)) return;
@@ -7505,9 +7521,11 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     const staticData = await dogmaStaticFor([module.typeID, chargeTypeID], AMMO_MENU_ATTRIBUTES);
     if (staticData === null) return;
     if ((quantity > 0 && !force) || roomForReload(staticData, module.typeID, chargeTypeID, quantity) <= 0) return;
-    if (dockedNow() !== null) return;
-    await loadInventory().catch(() => {});
-    const stacks = store.inventory.get().cargo.rows.filter((row) => row.typeID === chargeTypeID).map((row) => row.itemID);
+    const structureID = controlledRack();
+    if (!current() || dockedNow() !== null && structureID === null) return;
+    if (structureID === null) await loadInventory().catch(() => {});
+    const stacks = (await rackCargo(structureID)).filter(row => row.typeID === chargeTypeID).map(row => row.itemID);
+    if (!current()) return;
     if (stacks.length === 0) {
       sayDialog("CannotLoadNotEnoughCharges", null, "The cargo holds too few of those charges to load the module.");
       return;
@@ -7953,26 +7971,103 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     charge: { readonly itemID: number; readonly typeID: number; readonly locationID: number; readonly flagID: number; readonly stacksize: number },
     from: AmmoPlace,
     shift: boolean,
+    stacks: readonly Pick<InventoryItemRow, "itemID" | "quantity">[] = [{ itemID: charge.itemID, quantity: charge.stacksize }],
+    current = hullSession(),
   ): Promise<void> {
-    let chargeIDs = [charge.itemID];
+    let chargeIDs = stacks.map(row => row.itemID);
     if (shift) {
-      const most = Math.trunc(charge.stacksize);
+      const most = Math.trunc(stacks.reduce((sum, row) => sum + row.quantity, 0));
       const label = most === 0 ? "UI/Common/NoMoreUnits" : "UI/Common/SetQuantity";
       await wordsNow([label]).catch(() => {});
+      if (!current()) return;
       const qty = await askQuantity({ min: 0, max: most, value: most, hintLabel: label, hint: most === 0 ? "There are none left where they were." : "How many?" });
-      if (qty === null || qty <= 0) return;
-      // Original compiled DropLoadChargeToModule: GetInventoryFromId(source).Add, not its direct moniker.
-      // Split in the source custody through the shared broker before loading the returned numeric ID.
-      const split = await inventoryMoves.act("invbroker", "Add", [charge.itemID, charge.locationID], { qty, flag: charge.flagID }, charge.locationID);
-      const splitID = typeof split === "number" ? split : Number(unwrapLong(split));
-      if (!Number.isSafeInteger(splitID) || splitID <= 0) return;
-      chargeIDs = [splitID];
+      const portion = qty === null ? null : rackChargePortion(stacks, qty);
+      if (!portion || !current()) return;
+      chargeIDs = portion.ids;
+      if (portion.split) {
+        const { itemID, quantity } = portion.split;
+        // GetInventoryFromId(source).Add splits in the donor's own hold.
+        const split = await inventoryMoves.act("invbroker", "Add", [itemID, charge.locationID], { qty: quantity, flag: charge.flagID }, charge.locationID);
+        const splitID = typeof split === "number" ? split : Number(unwrapLong(split));
+        if (!current() || !Number.isSafeInteger(splitID) || splitID <= 0 || chargeIDs.includes(splitID)) return;
+        chargeIDs.push(splitID);
+      }
     }
-    if ((await chargeSkillsRefusal(charge.typeID)) !== null) return;
+    if ((await chargeSkillsRefusal(charge.typeID)) !== null || !current()) return;
     const banks = heldWeaponBanks();
     const masterID = [...banks].find(([, slaves]) => slaves.includes(module.itemID))?.[0] ?? module.itemID;
     await loadAmmoCall(bridgeDo, ammoSession(), [masterID], chargeIDs, from);
   }
+
+  /** Reject work that outlived the pilot, hull, docking or control session that started it. */
+  function hullSession() {
+    const pilot = onlineCharacterID(), generation = sessionCloseGeneration, hull = hullGeneration;
+    const ship = store.flight.get().status?.shipID, dock = dockedNow();
+    return () => !!pilot && onlineCharacterID() === pilot && generation === sessionCloseGeneration &&
+      !sessionClosing && hull === hullGeneration && dockedNow() === dock && store.flight.get().status?.shipID === ship;
+  }
+
+  function controlledRack(): number | null {
+    const status = store.flight.get().status;
+    return status?.docked && status.shipID != null && status.shipID === status.structureID ? status.shipID : null;
+  }
+
+  async function readRackHold(shipID: number, key: string): Promise<readonly InventoryItemRow[]> {
+    const hold = await api.getShipBays(shipID, callOptions, [key]);
+    if (hold.shipID !== shipID) return [];
+    return decodeShipBays(hold.bays).find(bay => bay.key === key && bay.present && !bay.error)?.items ?? [];
+  }
+
+  async function rackCargo(structureID: number | null): Promise<readonly InventoryItemRow[]> {
+    if (structureID === null) return store.inventory.get().cargo.rows;
+    const cargo = await loadStructureCargo(structureID);
+    return cargo.rows.filter(row => row.flagID === BAY_FLAGS.cargo);
+  }
+
+  async function fitCargoModuleToRackSlot(itemID: number, flag: number) {
+    const shipID = ammoSession().shipID;
+    await runFittingAction(async () => {
+      await bridgeDo("invbroker", "Add", [itemID, shipID], { qty: null, flag }, shipID);
+    });
+    await Promise.all([loadInventory().catch(() => {}), loadSpaceSnapshot().catch(() => {})]);
+  }
+
+  /** The HUD may be reordered. Recheck the physical slot, pilot and hull after each prompt or read. */
+  async function dropInventoryOnRack(flag: number, moduleID: number | null, drop: RackInventoryDrop, shift: boolean) {
+    const status = store.flight.get().status;
+    const structureID = controlledRack();
+    if (!status?.shipID || !(status.inSpace || structureID !== null)) return;
+    const shipID = status.shipID;
+    const origin = rackOrigin(drop.source, shipID, structureID !== null);
+    if (!origin || moduleID === null && origin.key !== "cargo") return;
+    const sameHull = hullSession();
+    const current = () => {
+      const slot = slotWithFlag(flag);
+      return sameHull() && controlledRack() === structureID && store.fitting.get().activeShipID === shipID &&
+        status.solarSystemID === store.flight.get().status?.solarSystemID && slot !== null &&
+        slot.present !== false && (slot.module?.itemID ?? null) === moduleID;
+    };
+    if (!current()) return;
+    const rows = structureID !== null
+      ? (await loadStructureCargo(structureID)).rows.filter(row => row.flagID === origin.flag)
+      : await readRackHold(shipID, origin.key);
+    if (!current()) return;
+    if (moduleID === null) {
+      const hardware = cargoModule(drop.items, rows, shipID);
+      if (hardware !== null) await fitCargoModuleToRackSlot(hardware, flag);
+      return;
+    }
+    const stacks = rackChargeStacks(drop.items, rows, shipID, origin.flag);
+    const first = stacks[0], module = slotWithFlag(flag)?.module;
+    if (!first || !module) return;
+    await runFittingAction(() => dropLoadChargeToModule(module, {
+      itemID: first.itemID, typeID: first.typeID, locationID: shipID, flagID: origin.flag, stacksize: first.quantity,
+    }, origin.key === "hangar" ? "hangar" : "cargo", shift, stacks, current));
+    if (current() && structureID === null) {
+      await Promise.all([loadInventory().catch(() => {}), loadMiningHolds().catch(() => {})]);
+    }
+  }
+
   /** ClearGroupModule (fittingSlotController.UnfitModule, clientDogmaLocation.UnloadModuleToContainer): Yes to break the bank up. */
   const askClearGroup = (): Promise<boolean> =>
     askDialog("ClearGroupModule", { type: "dict", entries: [] }, "This module is grouped with other weapons, and taking it off splits the group up. Carry on?");
@@ -10083,32 +10178,8 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       })().catch(() => {});
     }, INVENTORY_REFRESH_COALESCE_MS);
   }
-  /**
-   * Re-read the fit once a queued reload has landed, so the rack's counts show
-   * what is in the guns rather than what was there before (and, with 0, once a
-   * gun stops firing). One timer: a later request only ever pushes it later,
-   * and one read answers them all.
-   */
-  let reloadRefreshTimer: ReturnType<typeof setTimeout> | null = null;
-  let reloadRefreshAtMs = 0;
-  function scheduleReloadRefresh(durationMs: number): void {
-    // A beat past the window, so the read lands after the server's own pump.
-    const dueAtMs = Date.now() + durationMs + 750;
-    if (reloadRefreshTimer !== null) {
-      if (dueAtMs <= reloadRefreshAtMs) {
-        return;
-      }
-      clearTimeout(reloadRefreshTimer);
-    }
-    reloadRefreshAtMs = dueAtMs;
-    reloadRefreshTimer = setTimeout(() => {
-      reloadRefreshTimer = null;
-      void loadFitting().catch(() => {});
-    }, dueAtMs - Date.now());
-    if (typeof reloadRefreshTimer === "object" && "unref" in reloadRefreshTimer) {
-      (reloadRefreshTimer as { unref(): void }).unref();
-    }
-  }
+  const rackRefreshes = reloadRefreshes(loadFitting);
+  const scheduleReloadRefresh = rackRefreshes.start;
 
   function scheduleHoldRefresh(): void {
     if (holdRefreshTimer !== null) {
@@ -10209,6 +10280,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
 
   function stopLiveStream(): void {
     academyTravelConversation.set(false);
+    rackRefreshes.clear();
     inventoryMoves.clear();
     precursorSpools.clear();
     if (fittingRefreshTimer !== null) clearTimeout(fittingRefreshTimer);
@@ -31860,17 +31932,10 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
 
   // Read identity, description, home station and implants independently. A failed
   // read leaves the other sections available, and names resolve through /api/names.
-  function implantSession() {
-    const pilot = onlineCharacterID(), generation = sessionCloseGeneration, hull = hullGeneration;
-    const ship = store.flight.get().status?.shipID, dock = dockedNow();
-    return () => !!pilot && onlineCharacterID() === pilot && generation === sessionCloseGeneration &&
-      !sessionClosing && hull === hullGeneration && dockedNow() === dock && store.flight.get().status?.shipID === ship;
-  }
-
   async function implantCandidates(items: readonly ImplantItem[]): Promise<readonly ImplantItem[]> {
     const types = [...new Set(items.filter(row => row.categoryID === IMPLANT_CATEGORY).map(row => row.typeID))];
     if (!types.length) return [];
-    const current = implantSession();
+    const current = hullSession();
     const [active, attributes] = await Promise.all([
       bridgeAsk("skillHandler", "GetImplants", []),
       api.fetchTypeDogma(types, [IMPLANT_SLOT], callOptions),
@@ -31898,7 +31963,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
   }
 
   async function plugInImplants(items: readonly ImplantItem[]): Promise<void> {
-    const current = implantSession();
+    const current = hullSession();
     if (!items.length || !current()) return;
     if (!await askDialog("ConfirmPlugInImplant", null, "Plug in the selected implants? Unplugging or losing the clone destroys them.", "okcancel")) return;
     if (!current()) return;
@@ -31910,7 +31975,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
 
   async function unplugImplant(implant: CharacterImplant): Promise<void> {
     const { itemID, slot, typeID } = implant;
-    const current = implantSession();
+    const current = hullSession();
     if (!itemID || ![slot, typeID, itemID].every(id => Number.isSafeInteger(id) && id > 0) || !current()) return;
     const name = nameCache.get(nameKey("type", typeID)) ?? `implant in slot ${slot}`;
     const link = `<a href="showinfo:${typeID}//${itemID}">${labelEscaped(name)}</a>`;
@@ -32331,6 +32396,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     } : null;
     if (changedHull) {
       hullGeneration++;
+      rackRefreshes.clear();
       droneBayShipID = null;
     }
     trackerOnPlaceChange(store.flight.get().status, status);
@@ -44506,6 +44572,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       await swapRackSlots(flag1, flag2, shift);
     },
 
+    dropInventoryOnRack,
     async dropChargeOnRackModule(charge, moduleID, shift) {
       // The button's own drop goes to DropLoadChargeToModule whatever the module (the server judges it): no IsChargeable.
       const module = store.fitting.get().slots.find((slot) => slot.module?.itemID === moduleID)?.module ?? null;
@@ -44540,15 +44607,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       setCharUiSetting(`cargoHoldForShipType${shipTypeID}`, holdName);
     },
 
-    async fitCargoModuleToRackSlot(itemID, flag) {
-      // invCache.GetInventoryFromId(session.shipid).Add(item.itemID, item.locationID, qty=None, flag=flag1): a cargo
-      // item lies in the ship.
-      const shipID = ammoSession().shipID;
-      await runFittingAction(async () => {
-        await bridgeDo("invbroker", "Add", [itemID, shipID], { qty: null, flag }, shipID);
-      });
-      await Promise.all([loadInventory().catch(() => {}), loadSpaceSnapshot().catch(() => {})]);
-    },
+    fitCargoModuleToRackSlot,
 
     async clearRackGroup(moduleID) {
       // UnlinkModule (684): clientDogmaLocation.DestroyWeaponBank(session.shipid, the module), nothing asked.
@@ -44576,7 +44635,15 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       const slot = store.fitting.get().slots.find((each) => each.module?.itemID === moduleID) ?? null;
       const flagID = slot === null ? null : slotFlagOf(slot.family, slot.index);
       if (flagID === null) throw new Error("That module is not in a slot of the ship.");
-      await unloadChargeInSlot(flagID);
+      const current = hullSession(), session = ammoSession(), structureID = controlledRack();
+      const ownerID = structureID === null ? null : (await loadStructureCargo(structureID)).ownerID;
+      if (!current() || slotWithFlag(flagID)?.module?.itemID !== moduleID) return;
+      const target = rackDestination(session.shipID, session.characterID, store.flight.get().status?.shipGroupID ?? null, ownerID);
+      await unloadChargeInSlot(flagID, target.destination);
+      if (current() && structureID === null) {
+        await loadInventory().catch(() => {});
+        if (target.ammoHold) await loadMiningHolds().catch(() => {});
+      }
     },
 
     async rackAmmoMenu(moduleID, context) {
@@ -44586,7 +44653,8 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       if (module === null || flagID === null) return null;
       if (module.charge && module.charge.quantity !== 0) usedChargeTypes.set(moduleID, module.charge.typeID);
       // GetMatchingAmmo's cargo: the ship's own hold as the inventory lists it.
-      const cargo = store.inventory.get().cargo.rows
+      const current = hullSession(), structureID = controlledRack();
+      const cargo = (await rackCargo(structureID))
         .filter((row) => row.categoryID === 8)
         .map((row) => ({ itemID: row.itemID, typeID: row.typeID, groupID: row.groupID, stacksize: row.singleton || row.quantity < 0 ? 1 : row.quantity, singleton: row.singleton }));
       const chargeTypes = [...new Set(cargo.map((row) => row.typeID))];
@@ -44608,11 +44676,13 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       const chargeInfo = ships.find((item) => item.flagID === flagID && (item.sublocation || item.categoryID === 8));
       await Promise.all([
         resolveNamesNow(chargeTypes.map((id) => ({ kind: "type" as const, id }))).catch(() => {}),
-        wordsNow(["ReloadUsed", "Reload", "ReloadAll", "UnloadToCargo", "AmmoTypeAndStatus", "AmmoTypeAndQuantity"].map((name) => `UI/Inflight/ModuleRacks/${name}`)).catch(() => {}),
+        wordsNow(["ReloadUsed", "Reload", "ReloadAll", "UnloadToCargo", "UnloadToAmmoHold", "AmmoTypeAndStatus", "AmmoTypeAndQuantity"].map((name) => `UI/Inflight/ModuleRacks/${name}`)).catch(() => {}),
       ]);
+      if (!current() || slotWithFlag(flagID)?.module?.itemID !== moduleID) return null;
       const nameOf = (typeID: number): string => nameCache.get(nameKey("type", typeID)) ?? `Type ${typeID}`;
       const entries = ammoMenu(staticData, {
         moduleTypeID: module.typeID,
+        ammoHold: structureID !== null || store.flight.get().status?.shipGroupID === 1972,
         charge: module.charge && module.charge.quantity !== 0
           ? { typeID: module.charge.typeID, quantity: module.charge.quantity, rangeMultiplier: valueOf(chargeInfo, AMMO_ATTRIBUTE.WEAPON_RANGE_MULTIPLIER), falloffMultiplier: valueOf(chargeInfo, AMMO_ATTRIBUTE.FALLOFF_MULTIPLIER) }
           : null,
@@ -44630,6 +44700,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
         "UI/Inflight/ModuleRacks/Reload": (entry) => entry.kind === "load" ? `Reload ${nameOf(entry.typeID)}: ${entry.sumqty.toLocaleString("en-US")}` : "",
         "UI/Inflight/ModuleRacks/ReloadAll": () => "Reload every weapon",
         "UI/Inflight/ModuleRacks/UnloadToCargo": () => "Unload into the cargo",
+        "UI/Inflight/ModuleRacks/UnloadToAmmoHold": () => "Unload to Ammo Hold",
         "UI/Inflight/ModuleRacks/AmmoTypeAndStatus": (entry) => entry.kind === "load" ? `${nameOf(entry.typeID)}, used` : "",
         "UI/Inflight/ModuleRacks/AmmoTypeAndQuantity": (entry) => entry.kind === "load" ? `${nameOf(entry.typeID)}: ${entry.sumqty.toLocaleString("en-US")}` : "",
       };
@@ -44746,7 +44817,8 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
         byCharge.set(chargeTypeID, [...(byCharge.get(chargeTypeID) ?? []), module]);
       }
       if (byCharge.size === 0) return [];
-      const cargo = store.inventory.get().cargo.rows.filter((row) => row.categoryID === 8);
+      const current = hullSession();
+      const cargo = (await rackCargo(controlledRack())).filter(row => row.categoryID === 8);
       const chargeTypes = [...byCharge.keys()];
       const staticData = await dogmaStaticFor([...new Set([...modules.map((module) => module.typeID), ...chargeTypes])], AMMO_MENU_ATTRIBUTES);
       if (staticData === null) return [];
@@ -44764,27 +44836,34 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
           const room = roomForReload(staticData, module.typeID, chargeTypeID, module.charge && module.charge.typeID === chargeTypeID ? module.charge.quantity : 0);
           if (room <= 0) continue;
           const stacks = cargo.filter((row) => row.typeID === chargeTypeID).map((row) => row.itemID);
+          if (!current()) return outcomes;
           outcomes.push({ moduleID: module.itemID, outcome: await loadAmmoNow([module.itemID], stacks, "cargo") });
         }
       }
       return outcomes;
     },
 
-    async loadChargeToAllModules(chargeItemID) {
+    async loadChargeToAllModules(chargeItemID, hold = "cargo") {
       // LoadChargeToAllModules (1034 to 1078): each fitted module in a fitting flag that takes the charge
       // (IsChargeCompatibleWithLauncher), not a bank's slave, not reloading, with rounds still to take
       // (GetModuleCapacityForAmmoType less what it holds of the same type); sorted by (offline, holds charges, holds
       // another type, rounds needed, itemID); taken until the stack's rounds are spent; LoadAmmoToModules with them
-      const row = store.inventory.get().cargo.rows.find((r) => r.itemID === chargeItemID) ?? null;
-      if (row === null) return;
+      const current = hullSession(), { shipID } = ammoSession();
+      const inShip = () => {
+        const flight = store.flight.get().status;
+        return current() && flight?.inSpace && flight.shipID === shipID && store.fitting.get().activeShipID === shipID;
+      };
+      if (!inShip()) return;
+      const row = (await readRackHold(shipID, hold)).find(r => r.itemID === chargeItemID && r.categoryID === 8 && r.quantity > 0);
+      if (!row || !inShip() || await chargeSkillsRefusal(row.typeID) !== null || !inShip()) return;
       const banks = heldWeaponBanks();
       const isSlave = (moduleID: number): boolean => [...banks.values()].some((slaves) => slaves.includes(moduleID));
       const modules = store.fitting.get().slots.flatMap((slot) => (slot.module ? [slot.module] : [])).filter((m) => !isSlave(m.itemID));
       const staticData = await dogmaStaticFor([...new Set([...modules.map((m) => m.typeID), row.typeID])], AMMO_MENU_ATTRIBUTES);
-      if (staticData === null) return;
+      if (!inShip() || staticData === null) return;
       const suitable: { key: (number | boolean)[]; moduleID: number; needed: number }[] = [];
       for (const m of modules) {
-        if (!isChargeCompatibleWithLauncher(staticData, row.typeID, row.groupID, m.typeID)) continue;
+        if (moduleReloading(m.itemID) || !isChargeCompatibleWithLauncher(staticData, row.typeID, row.groupID, m.typeID)) continue;
         const holds = m.charge !== null && m.charge.quantity > 0;
         const same = holds && m.charge!.typeID === row.typeID;
         const needed = roomForReload(staticData, m.typeID, row.typeID, same ? m.charge!.quantity : 0);
@@ -44796,7 +44875,8 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       const loading: number[] = [];
       for (const s of suitable) { loading.push(s.moduleID); available -= s.needed; if (available <= 0) break; }
       if (loading.length === 0) { sayDialog("NoSuitableModules", null, "There are no suitable modules to load that into."); return; }
-      await loadAmmoNow(loading, [chargeItemID], "cargo");
+      await loadVerifiedAmmo(loading, [chargeItemID], "cargo", "allCompatible");
+      if (inShip()) await Promise.all([loadInventory().catch(() => {}), loadMiningHolds().catch(() => {})]);
     },
 
     async unloadAmmo(moduleIDs, destination) {

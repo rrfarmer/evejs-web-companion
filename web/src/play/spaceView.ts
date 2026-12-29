@@ -249,6 +249,7 @@ export interface SpaceViewOptions {
     capacitorFlow?(): { peak: number; maxDrain: number; drain: number } | null;
     /** The ship's slot order (slotOrder.GetSlotOrder: the 24 flags by place), and a module dropped on a place. */
     slotOrder?(): readonly number[];
+    dropInventory?(flag: number, moduleID: number | null, drop: import("../bridge/rackCharges.ts").RackInventoryDrop, shift: boolean): Promise<void>;
     dropSlot?(toFlag: number, fromFlag: number, peel: boolean): Promise<void>;
     /** The ship's slots per rack (present ones), for the new HUD's empty slots. */
     slotCounts?(): { high: number; mid: number; low: number };
@@ -1780,6 +1781,9 @@ export class SpaceView {
       this.cameraButton.addEventListener("click", () => this.showCameras());
       this.root.classList.add("new-hud-on");
     } else {
+      const accept = options.rack?.dropInventory;
+      if (accept) this.shipHud.onDropInventory = (flag, moduleID, drop, shift) =>
+        void this.act(moduleID ? "Load ammunition" : "Fit module", () => accept(flag, moduleID, drop, shift));
       this.shipHud.sensorVisible = () => this.sensorOverlayOn();
       this.cameraButton.addEventListener("contextmenu", e => {
         e.preventDefault(); e.stopPropagation();

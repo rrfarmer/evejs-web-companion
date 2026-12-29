@@ -3,8 +3,8 @@ import { placePointerPanel } from "./labelShortcutTooltip.ts";
 import type { ModuleTooltipRow } from "./moduleTooltip.ts";
 import { clientTexture } from "./window.ts";
 
-/** ModuleButtonTooltip uses the same type, charge, attribute and shortcut cells on both HUDs. */
-export function drawModuleTooltip(panel: HTMLDivElement, rows: readonly ModuleTooltipRow[]): void {
+/** Shared backing for HUD details that follow a module or a gauge. */
+export function tooltipFrame(panel: HTMLDivElement): HTMLDivElement {
   if (!panel.isConnected) {
     Object.assign(panel.style, {
       position: "fixed", pointerEvents: "none", zIndex: "100000",
@@ -20,6 +20,12 @@ export function drawModuleTooltip(panel: HTMLDivElement, rows: readonly ModuleTo
     borderImageSource: `url(${clientTexture("res:/UI/Texture/classes/FrameWithPointer/background_04.png")})`,
     borderImageSlice: "19 fill", borderImageWidth: "19px", borderImageOutset: "15px",
   });
+  return frame;
+}
+
+/** ModuleButtonTooltip uses the same type, charge, attribute and shortcut cells on both HUDs. */
+export function drawModuleTooltip(panel: HTMLDivElement, rows: readonly ModuleTooltipRow[]): void {
+  const frame = tooltipFrame(panel);
   const grid = document.createElement("div");
   Object.assign(grid.style, {
     position: "relative", display: "grid", gridTemplateColumns: "30px auto auto", alignItems: "center",
@@ -58,7 +64,7 @@ export function drawModuleTooltip(panel: HTMLDivElement, rows: readonly ModuleTo
       Object.assign(text.style, { display: "grid", gridColumn: "2 / 4", gridTemplateColumns: "minmax(80px, 1fr) auto", gap: "8px", alignItems: "center", padding: "0 4px" });
       const track = document.createElement("div");
       track.setAttribute("role", "progressbar");
-      track.setAttribute("aria-label", "Damage ramp-up");
+      track.setAttribute("aria-label", row.progressLabel ?? "Damage ramp-up");
       track.setAttribute("aria-valuenow", String(Math.round(100 * row.progress)));
       Object.assign(track.style, { height: "6px", background: "rgba(255,255,255,0.15)" });
       const fill = document.createElement("div");

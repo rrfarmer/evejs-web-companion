@@ -1,5 +1,7 @@
 import { hudSetting, hudSettingNow, setHudSetting, type HudSettingName } from "../store/hudSettings.ts";
 import { drawModuleTooltip, placeModuleTooltip } from "./moduleTooltipPanel.ts";
+import { GAUGE_LABELS, gaugeReadings } from "./gaugeReadings.ts";
+import { GaugeTooltip } from "./gaugeTooltip.ts";
 import { ContextMenu, type ContextEntry } from "./contextMenu.ts";
 import {
   fadePanelIn, foldPanelAway, hideLabelShortcutTooltip, notePanelClosed, panelDelay,
@@ -21,6 +23,7 @@ const icons = "/client-res/ui/texture/icons/";
 const pools = ["Shield", "Armor", "Structure"] as const;
 const H = "UI/Inflight/HUDOptions/";
 export const LEGACY_HUD_WORDS = [
+  ...GAUGE_LABELS,
   H + "ClickToToggle", "UI/Inflight/ResetFighterPosition",
   H + "DisplaySensorOverlay", H + "DisplayZoomButtons", H + "BlinkCargo", H + "LockOverloadState", H + "ReleaseControl",
   "Tooltips/Hud/Scanners", "Tooltips/Hud/Scanners_description", ...scannerActions.map(a => a.path),
@@ -79,6 +82,7 @@ export const LEGACY_CONTROL_STYLE = COMPASS_STYLE + SCANNER_STYLE + `
 .ship-hud-root.with-compass.fighter-ship-selected::after { width: 206px; height: 206px; }
 @keyframes fighter-select-in { from { opacity: .2; } }
 .ship-hud-root .legacy-health { pointer-events:auto; clip-path: polygon(0 0,100% 0,100% 100%,75% 100%,63% 63%,37% 63%,25% 100%,0 100%); }
+.ship-hud-root .legacy-heat { pointer-events: auto; clip-path: ellipse(50% 100% at 50% 100%); }
 .ship-hud-root .legacy-buttons { position: absolute; right: 680px; top: 49px; width: 64px; height: 132px; }
 .ship-hud-root .legacy-buttons.zoom { width: 92px; }
 .ship-hud-root .legacy-buttons:not(.zoom) .zoom { display: none; }
@@ -111,6 +115,7 @@ export class LegacyHudControls {
   private readonly cameras = new Map<CameraMode, HTMLButtonElement>();
   private readonly off: (() => void)[] = [];
   private readonly readout = document.createElement("div");
+  private readonly gaugeTip = new GaugeTooltip();
   private readonly load = document.createElement("div");
   private safety!: HTMLButtonElement;
   private release!: HTMLButtonElement;
@@ -185,7 +190,7 @@ export class LegacyHudControls {
     el.addEventListener("mouseleave", hideLabelShortcutTooltip);
   }
 
-  protected buildControls(pick: HTMLElement, hp: HTMLElement, cap: HTMLElement): void {
+  protected buildControls(pick: HTMLElement, hp: HTMLElement, cap: HTMLElement, heatPick: HTMLElement, outline: HTMLElement): void {
     this.tip(this.compass.filters, "Sensor Overlay", "CmdToggleSensorOverlay", () =>
       siteKinds.map(kind => ({ label: siteLabels[kind], value: this.compass.includes(kind) ? "Visible" : "Hidden" })));
     for (const type of ["contextmenu", "click"] as const) {
@@ -207,18 +212,10 @@ export class LegacyHudControls {
         : "Set speed to " + (v ? Math.round(v * portion(e)) + " m/s" : Math.round(portion(e) * 100) + "%");
     });
     hp.classList.add("legacy-health");
-    this.tip(hp, "Ship health", "", () => {
-      const shown = this.state && healthReadout(this.state, true);
-      return pools.map((label, i) => {
-        const facts = this.healthFacts(i);
-        const amount = facts ? Math.round(facts.hp).toLocaleString("en-US") + " / " + Math.round(facts.max).toLocaleString("en-US") : "";
-        return { label: this.word("Tooltips/Hud/" + label) ?? label, value: [amount, shown?.[i]].filter(Boolean).join(" · ") };
-      });
-    });
-    this.tip(cap, "Capacitor", "", () => {
-      const ratio = this.state?.capacitorRatio, max = this.state?.capacitorMax;
-      return ratio == null || !max ? [] : [Math.round(ratio * max) + " / " + Math.round(max) + " GJ · " + Math.round(ratio * 100) + "%"];
-    });
+    heatPick.className = "legacy-heat";
+    this.gaugeTip.bind(hp, "health", outline);
+    this.gaugeTip.bind(cap, "capacitor", outline);
+    this.gaugeTip.bind(heatPick, "heat", outline);
 
     this.buttons.className = "legacy-buttons";
     this.root.append(this.buttons);
@@ -332,6 +329,7 @@ export class LegacyHudControls {
       hudSetting("showModuleTooltips").subscribe(on => { if (!on) this.clearModuleTip(); }),
       hudSetting("shipuialigntop").subscribe(on => {
         this.clearModuleTip();
+      this.gaugeTip.clear();
         this.root.style.top = on ? "0" : "";
         this.root.style.bottom = on ? "auto" : "";
       }),
@@ -447,6 +445,7 @@ export class LegacyHudControls {
     this.state = state;
     const fixed = !!state.controllingStructure;
     if (this.release.hidden === fixed || this.lastShip !== (state.shipID ?? null)) {
+      this.gaugeTip.clear();
       this.lastShip = state.shipID ?? null;
       this.autopilot.disabled = fixed;
       this.release.hidden = !fixed;
@@ -454,6 +453,10 @@ export class LegacyHudControls {
         const b = this.root.querySelector<HTMLElement>('[data-name="' + selector + '"]');
         if (b) b.hidden = fixed;
       }
+    }
+    if (this.gaugeTip.active) {
+      this.gaugeTip.update(performance.now(), kind => gaugeReadings(kind, state,
+        (label, args) => this.wordWith?.(label, args) ?? null, this.healthFacts), hudSettingNow("shipuialigntop"));
     }
     if (this.readout.hidden) return;
     const rows = healthReadout(state, hudSettingNow("readoutType"));
@@ -516,6 +519,7 @@ export class LegacyHudControls {
 
   protected disposeControls(): void {
     this.clearModuleTip();
+    this.gaugeTip.clear();
     this.cancelSafetyTimers();
     this.scanner.close();
     this.menu.close();

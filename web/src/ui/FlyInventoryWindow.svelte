@@ -1105,10 +1105,9 @@
         // invItemFunctions.Jettison: ConfirmJettison (yes / no, a yes kept by its suppress box) before the ship's Jettison
         if (await flow.askClientDialog("ConfirmJettison", "Are you sure you want to jettison these items?", true)) await act(() => flow.jettisonItems(ids));
       })() }, fromBay === "drone" ? 1 : 17);
-    // OfferLoadCharges: in a ship in space, a charge (category 8) in the cargo hold (or an ammo hold, not on the page);
-    // a single item (menusvc's per-item entry) - LoadChargeToAllModules
-    if (!multi && fromBay === "cargo" && first.categoryID === 8 && $space.snapshot?.ship) {
-      entries.push({ label: word(MENU.loadCharges, "Load Charges"), run: () => void act(() => flow.loadChargeToAllModules(first.itemID)) }, 14);
+    // OfferLoadCharges takes one stack in either ship hold while in space.
+    if (!multi && (fromBay === "cargo" || fromBay === "ammo") && first.categoryID === 8 && $space.snapshot?.ship && !docked) {
+      entries.push({ label: word(MENU.loadCharges, "Load Charges"), run: () => void act(() => flow.loadChargeToAllModules(first.itemID, fromBay)) }, 14);
     }
     // OfferMoveToDroneBay: a drone not in the drone bay, the pilot in a ship in space, and a ship maintenance array or a
     // ship with hasShipMaintenanceBay within maxConfigureDistance (5,000 m of its surface), the pilot's own among the

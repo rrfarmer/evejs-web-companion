@@ -28,6 +28,8 @@
 import { fmtAmt } from "../bridge/pyNumbers.ts";
 import { WeaponGroupButton } from "./weaponGroupButton.ts";
 import { LegacyHudControls, LEGACY_CONTROL_STYLE } from "./legacyHudControls.ts";
+import { rackInventoryDrop, type RackInventoryDrop } from "../bridge/rackCharges.ts";
+import { INV_FROM_DRAG_TYPE, INV_ITEMS_DRAG_TYPE } from "../ui/droneGroups.ts";
 import { LEGACY_RACK_WIDTH } from "./legacyHudPosition.ts";
 import { legacySlots, type RackCounts } from "./legacyHudLayout.ts";
 import { DEFAULT_SLOT_ORDER, hudSettingNow } from "../store/hudSettings.ts";
@@ -315,7 +317,7 @@ const CSS = `
 .ship-hud-root .module-slot :not([data-name="overloadBtn"]) { pointer-events: none; }
 .ship-hud-root .module-slot.drag-only { display: none; }
 .ship-hud-root .dragging .module-slot.drag-only { display: block; }
-.ship-hud-root .dragging .module-slot:hover { filter: brightness(1.7); }
+.ship-hud-root .module-slot.inventory-over, .ship-hud-root .dragging .module-slot:hover { filter: brightness(1.7); }
 .ship-hud-root .slot-sweep.reloading { filter: drop-shadow(0 0 3px white); }
 .ship-hud-root .module-icon.lit, .ship-hud-root .legacy-hit:hover > .module-icon { filter: brightness(1.3); }
 .ship-hud-root .slot-readout { color: #fff; text-align: center; font: bold 10px/12px 'EVE Sans Neue','Segoe UI',sans-serif;
@@ -352,6 +354,7 @@ interface Morph { shown: number; from: number; to: number; start: number; }
 // ── the HUD ─────────────────────────────────────────────────────────────────────────────────────────────
 
 export class ShipHud extends LegacyHudControls {
+  onDropInventory?: (flag: number, moduleID: number | null, drop: RackInventoryDrop, shift: boolean) => void;
   readonly groupAll = new WeaponGroupButton(0, 9);
   onStop: () => void = () => {};
   onFullSpeed: () => void = () => {};
@@ -409,7 +412,7 @@ export class ShipHud extends LegacyHudControls {
     root.dataset.name = "hudContainer";
 
     // Bottom of centerParent first: the client adds the bgCircle last, so it is drawn under everything.
-    tintedSprite(root, TEX.bgCircle, [0, 0, 0, 0.3], SHAPE.left, SHAPE.top, 160, 160, "bgCircle");
+    const outline = tintedSprite(root, TEX.bgCircle, [0, 0, 0, 0.3], SHAPE.left, SHAPE.top, 160, 160, "bgCircle");
 
     // SpeedGauge
     const pick = div(root, SPEED_PICK.left, SPEED_PICK.top, 144, 144, "speedCircularPickParent");
@@ -459,6 +462,7 @@ export class ShipHud extends LegacyHudControls {
       sprite(t, TEX.needle, 0, 0, 12, 12, "needle");
       this.heat.push({ needle: t, underlay: underlays[i]!, start: h.start, rack: h.rack, morph: { shown: 0, from: 0, to: 0, start: 0 }, index: 0 });
     });
+    const heatPick = div(heat, 36, 36, 86, 44, "heatPicker");
 
     // CapacitorContainer: the cells on a canvas (redrawn only when the proportion changes), the blink as a sprite
     const cap = div(root, CAPACITOR.left, CAPACITOR.top, 60, 60, "CapacitorContainer");
@@ -497,7 +501,7 @@ export class ShipHud extends LegacyHudControls {
     max.title = "Set full speed";
     max.addEventListener("click", (e) => { e.stopPropagation(); this.onFullSpeed(); });
 
-    this.buildControls(pick, hp, cap);
+    this.buildControls(pick, hp, cap, heatPick, outline);
     if (options.slots) {
       const { hi, med, low } = options.slots;
       this.buildSlots({ high: hi, mid: med, low });
@@ -917,6 +921,7 @@ export class ShipHud extends LegacyHudControls {
   }
 
   private bindReorder(box: HTMLElement, slot: HTMLElement, flag: number, module: HudModule | null): void {
+    const inventory = (data: DataTransfer) => this.onDropInventory && data.types.includes(INV_ITEMS_DRAG_TYPE) && data.types.includes(INV_FROM_DRAG_TYPE);
     const kind = "application/x-companion-hud-slot";
     slot.draggable = !!module && !hudSettingNow("lockModules");
     slot.addEventListener("dragstart", e => {
@@ -931,15 +936,32 @@ export class ShipHud extends LegacyHudControls {
     });
     slot.addEventListener("dragend", () => box.classList.remove("dragging"));
     slot.addEventListener("dragover", e => {
+      if (e.dataTransfer && inventory(e.dataTransfer)) {
+        e.preventDefault();
+        e.dataTransfer.dropEffect = "move";
+        slot.classList.add("inventory-over");
+        return;
+      }
       if (e.dataTransfer?.types.includes(kind) && !hudSettingNow("lockModules")) e.preventDefault();
     });
+    slot.addEventListener("dragleave", () => slot.classList.remove("inventory-over"));
     slot.addEventListener("drop", e => {
       box.classList.remove("dragging");
+      slot.classList.remove("inventory-over");
+      const data = e.dataTransfer;
+      if (data && inventory(data)) {
+        e.preventDefault();
+        e.stopPropagation();
+        hideLabelShortcutTooltip();
+        const drop = rackInventoryDrop(data.getData(INV_ITEMS_DRAG_TYPE), data.getData(INV_FROM_DRAG_TYPE));
+        if (drop) this.onDropInventory?.(flag, module?.itemID ?? null, drop, e.shiftKey);
+        return;
+      }
       const from = Number(e.dataTransfer?.getData(kind));
       if (flag === from || !DEFAULT_SLOT_ORDER.includes(from) || hudSettingNow("lockModules")) return;
       e.preventDefault();
       e.stopPropagation();
-      this.onDropSlot?.(flag, from, e.ctrlKey);
+      this.onDropSlot?.(flag, from, e.shiftKey);
     });
   }
 

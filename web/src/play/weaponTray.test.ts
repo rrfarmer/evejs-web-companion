@@ -54,3 +54,28 @@ test("the ammunition menu needs at least one compatible charge for each gun in t
   assert.deepEqual(choices(weaponTray({ 1: [2] }).size(1), 1), []);
   assert.deepEqual(choices(weaponTray({ 1: [2] }).size(1), 2), ["load"]);
 });
+
+test("ammo lines align up to two leading damage types and name the current unload destination", () => {
+  const data: DogmaStatic = {
+    effects: {}, attributes: {},
+    types: {
+      484: { attributes: [[604, 83], [128, 1], [38, 1]], effects: [], groupID: 55, categoryID: 7, requiredSkills: [] },
+      185: { attributes: [[128, 1], [161, .01], [114, 8], [117, 1], [116, 3]], effects: [], groupID: 83, categoryID: 8, requiredSkills: [] },
+      178: { attributes: [[128, 1], [161, .01], [117, 4], [118, 4]], effects: [], groupID: 83, categoryID: 8, requiredSkills: [] },
+      179: { attributes: [[128, 1], [161, .01], [116, 5], [118, 0]], effects: [], groupID: 83, categoryID: 8, requiredSkills: [] },
+    },
+  };
+  const menu = (ammoHold: boolean, reloading = false) => ammoMenu(data, {
+    moduleTypeID: 484, charge: { typeID: 185, quantity: 5, rangeMultiplier: null, falloffMultiplier: null },
+    usedChargeTypeID: 185, reloading, bankCount: 1, ammoHold,
+    module: { maxRange: null, falloff: null },
+    cargo: [185, 178, 179].map(typeID => ({ itemID: typeID + 1, typeID, groupID: 83, stacksize: 10, singleton: false })),
+    usable: () => true, nameOf: String,
+  });
+  const lines = menu(true);
+  const icons = lines.flatMap(line => line.kind === "load" ? [line.damageAttributes] : []);
+  assert.deepEqual(icons, [[114, 116], [118, 117], [116, null]]);
+  assert.equal(lines.find(line => line.kind === "unload")?.label, "UI/Inflight/ModuleRacks/UnloadToAmmoHold");
+  assert.equal(menu(false).find(line => line.kind === "unload")?.label, "UI/Inflight/ModuleRacks/UnloadToCargo");
+  assert.equal(menu(true, true).some(line => line.kind === "unload"), false);
+});

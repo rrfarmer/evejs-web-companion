@@ -2248,7 +2248,7 @@ const ANOTHER_SHIP = Object.freeze({ status: "differs", note: "The client names 
 /**
  * clientDogmaLocation.LoadChargesToModule (991): LoadAmmo(shipID, moduleID, [chargeItemID, ...], chargeLocationID),
  * one module by its ID (a bank's master standing for its bank), which is every one Tranquility has recorded; and
- * LoadAmmoToModules (996), the same with the modules as a list. The charges are a list either way. The ship is the
+ * LoadAmmoToModules (996), the same with the modules as a list or the Load Charges set. The charges are a list either way. The ship is the
  * one the module sits in, which is the ship the session is flying.
  */
 function loading(args, kwargs, context) {

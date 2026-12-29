@@ -13,8 +13,7 @@
 //                         Reload, and then Reload all; Unload to Cargo where a charge is loaded and not reloading; the
 //                         other types, Used and their quantities (AddToMenuFromAmmoInfo, 105 to 121)
 //
-// Not done: the menu entries' damage-type views (_FindNumDamageTypes, AmmoMenuEntryView), Unload to Ammo Hold (a flag
-// cruiser's, or a structure's), and the menu's other entries (auto-reload, auto-repeat, online, overload).
+// The module's own controls (repeat, overheat, online) are assembled separately.
 
 import type { DogmaStatic } from "./dogma/location.ts";
 
@@ -25,8 +24,9 @@ export const ATTRIBUTE = Object.freeze({
   CHARGE_SIZE: 128, CAPACITY: 38, VOLUME: 161, MAX_RANGE: 54, FALLOFF: 158, WEAPON_RANGE_MULTIPLIER: 120,
   FALLOFF_MULTIPLIER: 517, EXPLOSION_DELAY: 281, MAX_VELOCITY: 37,
 });
+const DAMAGE_ATTRIBUTES = [114, 118, 117, 116] as const;
 /** Every static attribute the menu reads, for a type or a module. */
-export const AMMO_MENU_ATTRIBUTES: readonly number[] = [...CHARGE_GROUP_ATTRIBUTES, ...Object.values(ATTRIBUTE)];
+export const AMMO_MENU_ATTRIBUTES: readonly number[] = [...CHARGE_GROUP_ATTRIBUTES, ...Object.values(ATTRIBUTE), ...DAMAGE_ATTRIBUTES];
 
 /** baseDogmaStaticSvc.GetTypeAttribute2: the type's attribute, else the attribute's default. */
 function typeAttribute2(staticData: DogmaStatic, typeID: number, attributeID: number): number {
@@ -142,6 +142,7 @@ export type AmmoMenuEntry =
       /** The stacks given to LoadChargesToModule: the kind's singletons, or its stacks. */
       readonly itemIDs: readonly number[];
       readonly sumqty: number;
+      readonly damageAttributes?: readonly (number | null)[];
       /** ReloadUsed, Reload, AmmoTypeAndStatus or AmmoTypeAndQuantity (UI/Inflight/ModuleRacks/). */
       readonly label: string;
     }
@@ -150,6 +151,7 @@ export type AmmoMenuEntry =
 
 /** GetAmmoMenu's inputs: what the module holds and last held, and what the dogma location and the static data say. */
 export interface AmmoMenuInput {
+  readonly ammoHold?: boolean;
   readonly moduleTypeID: number;
   /** The charge loaded (existingCharge), with its accurate multipliers for the sort. */
   readonly charge: { readonly typeID: number; readonly quantity: number; readonly rangeMultiplier: number | null; readonly falloffMultiplier: number | null } | null;
@@ -183,7 +185,7 @@ function entriesOf(typeID: number, info: { singletons: CargoCharge[]; nonSinglet
   return entries;
 }
 
-/** GetAmmoMenu (123 to 157), for the ship flown, not a structure. */
+/** GetAmmoMenu for a ship or a controlled structure. */
 export function ammoMenu(staticData: DogmaStatic, input: AmmoMenuInput): readonly AmmoMenuEntry[] {
   // GetMatchingAmmo: by type in the order the cargo lists them first.
   const byType = new Map<number, { singletons: CargoCharge[]; nonSingletons: CargoCharge[] }>();
@@ -207,10 +209,23 @@ export function ammoMenu(staticData: DogmaStatic, input: AmmoMenuInput): readonl
       menu.push({ kind: "reloadAll", label: LABEL + "ReloadAll" });
     }
   }
-  if (input.charge && !input.reloading) menu.push({ kind: "unload", label: LABEL + "UnloadToCargo" });
+  if (input.charge && !input.reloading) menu.push({ kind: "unload", label: LABEL + (input.ammoHold ? "UnloadToAmmoHold" : "UnloadToCargo") });
   for (const typeID of sorted) {
     if (typeID === used) continue;
     menu.push(...entriesOf(typeID, byType.get(typeID)!, minimum, ["AmmoTypeAndStatus", "AmmoTypeAndQuantity"]));
   }
-  return menu;
+  // AmmoMenuEntryView reserves one or two columns across the whole list. Stable
+  // ties follow the dogma order (EM, thermal, kinetic, explosive).
+  const damage = new Map(sorted.map(typeID => [typeID, DAMAGE_ATTRIBUTES
+    .map(id => ({ id, value: typeAttribute(staticData, typeID, id) ?? 0 }))
+    .filter(attr => attr.value > 0)
+    .sort((a, b) => b.value - a.value)
+    .slice(0, 2).map(attr => attr.id)]));
+  const columns = Math.max(0, ...[...damage.values()].map(ids => ids.length));
+  if (!columns) return menu;
+  return menu.map(entry => {
+    if (entry.kind !== "load") return entry;
+    const ids = damage.get(entry.typeID);
+    return { ...entry, damageAttributes: Array.from({ length: columns }, (_, i) => ids?.[i] ?? null) };
+  });
 }

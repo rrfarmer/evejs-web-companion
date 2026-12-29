@@ -5,6 +5,16 @@
 
 import { formatNumeric } from "../bridge/pyNumbers.ts";
 import { fmtDist } from "../space/overview.ts";
+import type { ModuleReload } from "../store/types.ts";
+
+/** A reload can beat both the hold's quantity and the new charge's effective attributes.
+ * A completed reload stays in the fitting history after a subsequent unload. */
+export function waitingForCharge(reload: ModuleReload | undefined, loadedTypeID: number | undefined,
+  primed: boolean, now: number): boolean {
+  if (!reload) return false;
+  if (loadedTypeID && loadedTypeID === reload.chargeTypeID) return !primed;
+  return now < reload.startedAtMs + reload.durationMs;
+}
 
 /** One row: a 26 px type icon (the type and charge rows) or a 24 px attribute icon, its text (client markup), a shortcut. */
 export interface ModuleTooltipRow {
@@ -18,6 +28,7 @@ export interface ModuleTooltipRow {
   readonly value?: string | null;
   /** Fraction filled in a progress row, with its percentage in text. */
   readonly progress?: number;
+  readonly progressLabel?: string;
   /** AddAttributeRow: a row of attribute values, each its icon and its text, under a header row. */
   readonly values?: readonly { readonly icon: string | null; readonly text: string }[];
   /** AddRowAndHeaderForManyAttributes' header: 24 px high, its text at the foot. */
@@ -37,6 +48,8 @@ export interface ModuleTooltipFacts {
   readonly damagePercent: number;
   readonly repairing: boolean;
   readonly charge: { readonly typeID: number; readonly groupID: number | null; readonly quantity: number; readonly name: string } | null;
+  readonly reload?: { remainingMs: number; durationMs: number } | null;
+  readonly chargePending?: boolean;
   /** The module's effective attribute (GetAccurateAttributeValue), null where it has none. */
   attr(attributeID: number): number | null;
   /** The ship's. */
@@ -410,7 +423,8 @@ export function formatSeconds(seconds: number, word: TooltipWord): string {
 const EFFECTIVENESS_FALLOFF_GROUPS = new Set([71, 68, 67, 325, 41, 585, 208, 201, 290, 209, 1672, 379, 291, 1697]);
 
 /** tactical.FindMaxRange: the range and falloff shared by the tooltip and tactical overlay. */
-export function moduleRangeParts(f: Pick<ModuleTooltipFacts, "groupID" | "attr" | "charge" | "chargeAttr">): readonly [number, number] {
+export function moduleRangeParts(f: Pick<ModuleTooltipFacts, "groupID" | "attr" | "charge" | "chargeAttr" | "chargePending">): readonly [number, number] {
+  if (f.chargePending) return [0, 0];
   const optimal = f.attr(ATTR.maxRange) ?? 0;
   if (optimal > 0) {
     const falloffAttribute = EFFECTIVENESS_FALLOFF_GROUPS.has(f.groupID ?? 0) ? ATTR.falloffEffectiveness : ATTR.falloff;
@@ -462,6 +476,14 @@ export function moduleTooltipRows(f: ModuleTooltipFacts, word: TooltipWord, fmtD
     const text = crystal ? `<b>${f.charge.name}</b>` : word("UI/Inflight/ModuleRacks/AmmoNameWithQty", { qty: f.charge.quantity, ammoTypeID: f.charge.typeID });
     if (text !== null) out.push({ icon: f.typeIcon(f.charge.typeID), iconSize: 26, tech: f.typeTech?.(f.charge.typeID) ?? null, text });
   }
+  if (f.reload && f.reload.durationMs > 0 && f.reload.remainingMs > 0) {
+    const { durationMs, remainingMs } = f.reload;
+    out.push({ icon: null, iconSize: 24, text: `Reloading, ${seconds(1000 * Math.ceil(remainingMs / 1000))}`,
+      progress: Math.max(0, 1 - remainingMs / durationMs), progressLabel: "Reloading" });
+  }
+  // A stack is reserved before its sublocation exists. Mixing it with the previous
+  // gun attributes would display a false zero DPS and the unloaded optimal range.
+  if (f.chargePending) return out;
   const range = rangeText(f, word, fmtDist);
   if (range !== null) out.push({ icon: "/client-res/ui/texture/icons/22_32_15.png", iconSize: 24, text: range });
   // ShouldAddDps: a module that takes charges (GetChargeTypeAndQty answers a quantity, nought where none is loaded)

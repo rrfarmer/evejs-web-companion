@@ -39,8 +39,11 @@ New browser profiles start with the classic round ship HUD. A saved preview choi
 * Use the utility cluster to the left for cargo, camera modes, the tactical overlay, autopilot and scanners. Right-click cargo to change the tracked hold. Right-click the orbit camera to change automatic tracking.
 * Press the scanner and drag toward an action, or click it and choose an icon. The top action is Moon Probe and Analysis, the right is directional scan, the bottom is the system map and the left is probe scan.
 * Use the small menu at the lower right of the gauges to show hit points, zoom buttons, empty slots or the sensor compass. **Ctrl+O** toggles site brackets. Click the compass ring to filter site categories.
-* Drag a fitted module to another slot to move its shortcut. **Shift-click** an overloadable module to toggle heat. Module and overload locks are separate settings.
+* Drag a fitted module to another slot to move its shortcut. **Shift-drag** a grouped weapon to an empty slot to split it off. **Shift-click** an overloadable module to toggle heat. Module and overload locks are separate settings.
 * Hover over a module for its shortcut, ammunition and attributes. The panel opens after 700 ms by default. Move to the next slot to get a shorter delay, or turn off **Display Module Tooltips** in HUD options.
+* Hover over the outer arcs for shield, armor and structure, the inner strip for low, medium and high heat, or the center for capacitor.
+* Drag charges from cargo or the Ammo Hold onto a weapon. **Shift-drag** asks for the quantity. For more than one stack, the smallest stacks are used first. Select a single stack and choose **Load Charges** in its menu to supply compatible modules. The button's reload sweep and the tooltip use the game's reload timer.
+* Right-click a loaded weapon to unload. A flag cruiser uses its Ammo Hold, a structure uses the owning corporation’s Ammo Hold, and other ships unload to cargo. The weapon menu draws matching ammunition from cargo. To use the ship’s separate Ammo Hold, drag from it or use **Load Charges**.
 * When operating an Astrahus, the release arrow replaces the speed arc. Structure weapons use the same shortcuts as the ship rack. Ship navigation is unavailable from that seat. Selected deployed fighters keep their own orders.
 
 ### Fighter controls on the round HUD

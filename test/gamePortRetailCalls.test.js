@@ -598,6 +598,8 @@ test("targeting, onlining, scooping and boarding a ship are the client's calls a
 test("ammunition goes in and out with its modules as a list, and one module by itself when a quantity is named or a module goes into a container", () => {
   assert.deepEqual(form("dogmaIM.LoadAmmo", [5000, [7, 8], [31, 32], 60003760]).args, [5000, list([7, 8]), list([31, 32]), 60003760]);
   assert.deepEqual(form("dogmaIM.LoadAmmo", [5000, list([7]), list([31]), 5000]).args, [5000, list([7]), list([31]), 5000], "already lists: kept");
+  const selected = { type: "objectex1", header: [{ type: "token", value: "__builtin__.set" }, [list([7])]], list: [], dict: [] };
+  assert.deepEqual(form("dogmaIM.LoadAmmo", [5000, selected, [31], 5000]).args, [5000, selected, list([31]), 5000]);
   assert.equal(form("dogmaIM.LoadAmmo", [5000, [7], [31], 5000]).status, "reshaped");
   const hangar = [60003760, 140000001, 4];
   // UnloadAmmoFromModules1136 sends a list; UnloadModuleToContainer1097 below

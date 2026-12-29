@@ -269,6 +269,18 @@ test("ammunition is loaded into one module by its ID, the stacks as a list, from
   assert.deepEqual(asked, [["dogmaIM", "LoadAmmo", [9988400023309, 9988400023312, [9988400023400, 9988400023401], 9988400023309]]]);
 });
 
+test("Load Charges sends the set of compatible modules even for one match", async () => {
+  const { act, asked } = asking(null);
+  const modules = (ids: number[]) => ({ type: "objectex1", header: [{ type: "token", value: "__builtin__.set" },
+    [{ type: "list", items: ids }]], list: [], dict: [] });
+  await loadAmmo(act, FLYING, [7], [31], "cargo", "allCompatible");
+  await loadAmmo(act, FLYING, [7, 8, 7], [31], "cargo", "allCompatible");
+  assert.deepEqual(asked, [
+    ["dogmaIM", "LoadAmmo", [FLYING.shipID, modules([7]), [31], FLYING.shipID]],
+    ["dogmaIM", "LoadAmmo", [FLYING.shipID, modules([8, 7]), [31], FLYING.shipID]],
+  ]);
+});
+
 test("several modules are named as a list", async () => {
   const { act, asked } = asking(null);
   await loadAmmo(act, DOCKED, [9988400023312, 9988400023313], [9988400023400], "cargo");

@@ -31,6 +31,7 @@ import { isTransportTransient } from "./refusals.ts";
 import type { FlightNow } from "./movementWrites.ts";
 import { hasSpaceView } from "./flight.ts";
 import type { JsonValue } from "./wire.ts";
+import { hashedSetOrder, wholeHashOf } from "./py27DictOrder.ts";
 
 /** A module overloaded (`on`) or cooled, with the ID of its own overload effect. Fails as the call fails. */
 export async function setOverload(act: Ask, moduleID: number, effectID: number, on: boolean): Promise<void> {
@@ -245,8 +246,8 @@ export function createWeaponGrouping(act: Ask, now: () => number = Date.now): We
 //        LoadChargesToModule, 991: one module by its ID, a bank's master standing for its bank. The module's menu
 //        on the rack and a charge dropped on a fitting slot both come to it. Every one Tranquility has recorded is
 //        this, with the ship as the place: (shipID, moduleID, [chargeItemID], shipID), answering nothing.
-//   LoadAmmo(shipID, [moduleID, ...], [chargeItemID, ...], ammoLocationID)
-//        LoadAmmoToModules, 996: several modules at once.
+//   LoadAmmo(shipID, moduleIDs, [chargeItemID, ...], ammoLocationID)
+//        LoadChargeToAllModules supplies a set, including for one compatible module.
 //   UnloadAmmo(shipID, [moduleID, ...], (locationID, ownerID, flag))
 //        UnloadAmmoFromModules, 1140, as a fitting slot unfits its charge (fittingSlotController.py 172 to 188):
 //        to (where the pilot is docked, the pilot, the hangar flag), or to (the ship, the pilot, the cargo flag).
@@ -282,13 +283,20 @@ function placeID(session: AmmoSession, place: AmmoPlace): number {
   return session.dockedAt;
 }
 
-/** Puts the charges of these stacks into the modules. One module is named by its ID, several as a list. Fails as the call fails. */
-export async function loadAmmo(act: Ask, session: AmmoSession, moduleIDs: readonly number[], chargeItemIDs: readonly number[], from: AmmoPlace): Promise<void> {
+/** The inventory's Load Charges supplies a Python set. A direct drop names its bank master by ID. */
+export async function loadAmmo(
+  act: Ask, session: AmmoSession, moduleIDs: readonly number[], chargeItemIDs: readonly number[], from: AmmoPlace,
+  selection: "direct" | "allCompatible" = "direct",
+): Promise<void> {
   if (moduleIDs.length === 0) throw new Error("No module was named to load.");
   // LoadChargesToModule raises before it calls where there are none.
   if (chargeItemIDs.length === 0) throw new Error("There are no charges to load.");
   const fromID = placeID(session, from);
-  await act("dogmaIM", "LoadAmmo", [session.shipID, moduleIDs.length === 1 ? moduleIDs[0]! : [...moduleIDs], [...chargeItemIDs], fromID]);
+  const modules: JsonValue = selection === "allCompatible"
+    ? { type: "objectex1", header: [{ type: "token", value: "__builtin__.set" },
+        [{ type: "list", items: hashedSetOrder(moduleIDs, wholeHashOf, String) }]], list: [], dict: [] }
+    : moduleIDs.length === 1 ? moduleIDs[0]! : [...moduleIDs];
+  await act("dogmaIM", "LoadAmmo", [session.shipID, modules, [...chargeItemIDs], fromID]);
 }
 
 /** Empties the modules of their charges, into the hold or the hangar. Fails as the call fails. */

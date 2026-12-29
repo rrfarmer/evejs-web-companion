@@ -274,7 +274,7 @@
   import { POLARIZED_LABEL } from "../play/wormholePolarization.ts";
   import { IN_WARP_HINT_LABEL } from "../bridge/gateActivation.ts";
   import type { HudModule } from "../play/shipHud.ts";
-  import { CRYSTAL_GROUPS, DOT_DURATION_ATTRIBUTE, MODULE_TOOLTIP_LABELS, moduleRangeParts, moduleTooltipRows } from "../play/moduleTooltip.ts";
+  import { CRYSTAL_GROUPS, DOT_DURATION_ATTRIBUTE, MODULE_TOOLTIP_LABELS, moduleRangeParts, moduleTooltipRows, waitingForCharge } from "../play/moduleTooltip.ts";
   import { NewShipHud } from "../play/newShipHud.ts";
   import { LEGACY_HUD_WORDS } from "../play/legacyHudControls.ts";
   import { WARP_SPEED_MULTIPLIER_ATTRIBUTE } from "../play/warpTunnel.ts";
@@ -1741,7 +1741,7 @@
   });
   /** The windows that draw a More menu with entries of their own (headerActions, and the chat in its tab strip). */
   const OWN_WINDOW_MENUS: ReadonlySet<TabID> = new Set<TabID>(["log", "fleet", "drones", "inventory", "scanner", "miningScan", "chat", "market", "marketOrders"]);
-  async function openModuleMenu(s: Session, moduleID: number, typeID: number, x: number, y: number): Promise<void> {
+  async function openModuleMenu(s: Session, moduleID: number, typeID: number, x: number, y: number, damageIcon: (id: number) => string | null): Promise<void> {
     const fit = s.store.fitting.get();
     const reload = (fit.reloads as Record<number, { startedAtMs: number; durationMs: number }> | undefined)?.[moduleID];
     const reloading = reload !== undefined && Date.now() < reload.startedAtMs + reload.durationMs;
@@ -1759,7 +1759,8 @@
     const ranked: { entry: ContextEntry; rank: number }[] = [];
     const newHud = hudSettingNow("shipHudNew_preview");
     for (const a of ammo ?? []) {
-      ranked.push({ rank: a.kind === "unload" ? 14 : 1, entry: { label: a.text, run: () => {
+      const damageIcons = a.kind === "load" ? a.damageAttributes?.map(id => id == null ? null : damageIcon(id)) : undefined;
+      ranked.push({ rank: a.kind === "unload" ? 14 : 1, entry: { label: a.text, ...(damageIcons ? { damageIcons } : {}), run: () => {
         if (a.kind === "load") void s.flow.loadAmmo([moduleID], a.itemIDs, "cargo").catch(() => {});
         else if (a.kind === "reloadAll") void s.flow.reloadAll(new Set(reloading ? [moduleID] : [])).catch(() => {});
         else void s.flow.unloadRackCharge(moduleID).catch(() => {});
@@ -6239,10 +6240,13 @@
       const slot = fitted.slots.find((sl) => sl.module?.itemID === m.itemID);
       const loaded = slot?.module?.charge ?? null;
       const chargeItem = loaded ? allInfo?.ships.find((i) => i.typeID === loaded.typeID && (i.sublocation || i.categoryID === 8) && i.flagID === item?.flagID) : undefined;
+      const announced = fitted.reloads[m.itemID];
+      const chargePending = waitingForCharge(announced, loaded?.typeID, !!chargeItem, Date.now());
       return {
         allInfo, fitted, item, facts,
+        chargePending,
         groupID: slot?.module?.groupID ?? facts?.groupID ?? item?.groupID ?? null,
-        charge: loaded ? { typeID: loaded.typeID, groupID: chargeItem?.groupID ?? factsOf(loaded.typeID)?.groupID ?? null, quantity: loaded.quantity, name: typeNames[String(loaded.typeID)]?.[0] ?? "" } : null,
+        charge: loaded && (!chargePending || announced?.chargeTypeID === loaded.typeID) ? { typeID: loaded.typeID, groupID: chargeItem?.groupID ?? factsOf(loaded.typeID)?.groupID ?? null, quantity: loaded.quantity, name: typeNames[String(loaded.typeID)]?.[0] ?? "" } : null,
         attr: (id: number) => attrOf(item, id),
         chargeAttr: (id: number) => attrOf(chargeItem, id),
       };
@@ -6280,6 +6284,7 @@
         ...readings,
         numInGroup: slaves.length ? slaves.length + 1 : 0,
         shortcut,
+        reload: m.reload ? { remainingMs: m.reload.startedAtMs + m.reload.durationMs - Date.now(), durationMs: m.reload.durationMs } : null,
         damagePercent: (m.damage ?? 0) * 100,
         repairing: repair !== null,
         shipAttr: (id) => { const v = fitted.shipAttributes?.[id]; return typeof v === "number" ? v : null; },
@@ -6493,7 +6498,7 @@
       renameShip: (id) => { void s.flow.renameShip(id).catch(() => {}); },
       enterShipPassword: () => { shipPasswordAsk = true; },
       ejectFromShip: () => { view?.noteEject(); void s.flow.ejectFromShip().catch(() => {}); },
-      moduleMenu: (moduleID, typeID, x, y) => void openModuleMenu(s, moduleID, typeID, x, y),
+      moduleMenu: (moduleID, typeID, x, y) => void openModuleMenu(s, moduleID, typeID, x, y, id => attributeLook.get(id)?.icon ?? null),
       safeLogoff: () => startSafeLogoff(s),
       loggingOffSafely: () => !!s.flow.safeLogoff.get(),
       selfDestructShip: (id, capsule) => { void s.flow.selfDestructShip(id, capsule).catch(() => {}); },
@@ -7149,7 +7154,8 @@
           return { peak, maxDrain: need > 0 ? need : peak, drain };
         },
         slotOrder: () => slotOrderOf(s.store.fitting.get().activeShipID),
-        // moduleTray.OnSlotDropped: a module of one type dropped on another linked (peeled with Ctrl), else the places swapped
+        // The legacy rack uses Shift to peel a weapon. The preview passes its own Ctrl modifier.
+        dropInventory: (flag, moduleID, drop, shift) => s.flow.dropInventoryOnRack(flag, moduleID, drop, shift),
         dropSlot: (to, from, peel) => s.flow.rackChangeSlots(to, from, peel),
         slotCounts: () => {
           const counts = { high: 0, mid: 0, low: 0 };

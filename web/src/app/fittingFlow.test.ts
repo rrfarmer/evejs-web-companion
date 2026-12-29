@@ -162,6 +162,109 @@ async function dockedFlow(responder: Parameters<typeof makeFakeFetch>[0], statio
 const inventoryCalls = (requests: readonly Recorded[]) =>
   requests.filter((r) => r.path === "/api/bridge/call" && r.body.service === "invbroker").map((r) => r.body);
 
+async function rackFlow(groupID = 28) {
+  const flight = { inSpace: true, docked: false, solarSystemID: 30000142, stationID: null, structureID: null,
+    shipID: 9001, shipMode: null, shipSpeedFraction: null, shipTypeID: 651, shipGroupID: groupID, shipIsCapsule: false };
+  const ammo = [{ itemID: 111, typeID: 185, groupID: 83, categoryID: 8, quantity: 50 },
+    { itemID: 112, typeID: 185, groupID: 83, categoryID: 8, quantity: 15 },
+    { itemID: 113, typeID: 178, groupID: 83, categoryID: 8, quantity: 10 }];
+  const hardware = { itemID: 114, typeID: 484, groupID: 55, categoryID: 7, quantity: 1 };
+  const { flow, store, requests } = await dockedFlow(respondOk((path, _, body) => {
+    if (path.startsWith("/api/client-data/dogma-types")) return { status: 200, body: { ok: true, available: true, types: {
+      484: { groupID: 55, categoryID: 7, effects: [12], attributes: [[604, 83], [128, 1], [38, 1]], requiredSkills: [] },
+      185: { groupID: 83, categoryID: 8, effects: [], attributes: [[128, 1], [161, .01]], requiredSkills: [] },
+    } } };
+    if (path === "/api/bridge/fitting") return { status: 200, body: fittingPanel({
+      stationID: null, slots: { type: "list", items: [packedRow({ ...hardware, itemID: 5001, flagID: 27 })] },
+    }) };
+    if (path.startsWith("/api/bridge/ship/9001/bays?keys=")) {
+      const key = path.split("=")[1];
+      return { status: 200, body: { ok: true, shipID: 9001, bays: [{ key, present: true, items: key === "ammo" ? ammo : [hardware] }] } };
+    }
+    if (body.method === "GetSelfInvItem") return { status: 200, body: {
+      ok: true, service: body.service, method: body.method, result: packedRow({ itemID: 9001, typeID: 651 }), notifications: [],
+    } };
+    if (body.method === "Add") return { status: 200, body: { ok: true, service: body.service, method: body.method, result: 116, notifications: [] } };
+    return null;
+  }), null);
+  store.apply({ type: "flight/status", status: flight });
+  const drop = (shift = false) => flow.dropInventoryOnRack(27, 5001, { items: ammo, source: { kind: "shipBay", bay: "ammo" } }, shift);
+  const ask = async () => {
+    for (let i = 0; i < 20 && !flow.quantityAsked.get(); i++) await new Promise(resolve => setTimeout(resolve, 0));
+    const prompt = flow.quantityAsked.get();
+    assert.ok(prompt, store.fitting.get().actionError ?? "Expected a quantity prompt");
+    assert.equal(prompt.max, 65);
+    return prompt.n;
+  };
+  const writes = () => requests.filter(r => ["Add", "LoadAmmo", "UnloadAmmo"].includes(String(r.body.method))).map(r => r.body);
+  return { flow, store, flight, ammo, hardware, drop, ask, writes };
+}
+
+test("Load Charges takes one stack from the selected Ammo Hold, even when cargo lacks it", async () => {
+  const { flow, writes } = await rackFlow();
+  await flow.loadChargeToAllModules(111, "cargo");
+  assert.deepEqual(writes(), []);
+  await flow.loadChargeToAllModules(111, "ammo");
+  const set = { type: "objectex1", header: [{ type: "token", value: "__builtin__.set" },
+    [{ type: "list", items: [5001] }]], list: [], dict: [] };
+  assert.deepEqual(writes().map(r => [r.method, r.args]), [["LoadAmmo", [9001, set, [111], 9001]]]);
+});
+
+test("Load Charges skips a module while the game is reloading it", async () => {
+  const { flow, store, writes } = await rackFlow();
+  store.apply({ type: "fitting/reload-started", moduleIDs: [5001], chargeTypeID: 185, durationMs: 10000, atMs: Date.now() });
+  await flow.loadChargeToAllModules(111, "ammo");
+  assert.deepEqual(writes(), []);
+  assert.equal(flow.dialogsSaid.get()[0]?.dialog, "NoSuitableModules");
+});
+
+test("a dropped selection goes by item ID to the module at the physical flag", async () => {
+  const { flow, ammo, drop, writes } = await rackFlow();
+  await flow.dropInventoryOnRack(27, 5002, { items: ammo, source: { kind: "shipBay", bay: "ammo" } }, false);
+  await flow.dropInventoryOnRack(27, 5001, { items: ammo, source: { kind: "cargo" } }, false);
+  assert.deepEqual(writes(), []);
+  await drop();
+  assert.deepEqual(writes().map(r => [r.service, r.method, r.args]), [["dogmaIM", "LoadAmmo", [9001, 5001, [111, 112], 9001]]]);
+});
+
+test("Shift splits in the given hold and loads only the requested donors", async () => {
+  const { flow, drop, ask, writes } = await rackFlow();
+  const pending = drop(true);
+  flow.answerQuantity(await ask(), 19);
+  await pending;
+  assert.deepEqual(writes().map(r => [r.method, r.args]), [
+    ["Add", [111, 9001]], ["LoadAmmo", [9001, 5001, [112, 116], 9001]],
+  ]);
+  assert.equal(writes()[0]?.of, 9001);
+  assert.deepEqual(writes()[0]?.kwargs, { qty: 4, flag: 143 });
+});
+
+test("cancelling, entering zero or changing ships in a quantity prompt cannot split or load", async () => {
+  const { flow, store, flight, drop, ask, writes } = await rackFlow();
+  for (const qty of [null, 0, 20]) {
+    const pending = drop(true);
+    const n = await ask();
+    if (qty) store.apply({ type: "flight/status", status: { ...flight, shipID: 9002 } });
+    flow.answerQuantity(n, qty);
+    await pending;
+  }
+  assert.deepEqual(writes(), []);
+});
+
+test("a vacant physical slot fits cargo by its real flag", async () => {
+  const { flow, hardware, writes } = await rackFlow();
+  await flow.dropInventoryOnRack(28, null, { items: [hardware], source: { kind: "cargo" } }, false);
+  assert.deepEqual(writes(), [
+    { service: "invbroker", method: "Add", args: [114, 9001], kwargs: { qty: null, flag: 28 }, pilot: true, confirm: true, of: 9001 },
+  ]);
+});
+
+test("a flag cruiser uses the pilot's specialized ammunition hold when unloading", async () => {
+  const { flow, writes } = await rackFlow(1972);
+  await flow.unloadRackCharge(5001);
+  assert.deepEqual(writes().map(r => [r.method, r.args]), [["UnloadAmmo", [9001, 5001, [9001, 90000001, 143], null]]]);
+});
+
 // --- the read ---------------------------------------------------------------
 
 // StructureFittingServiceSlotController checks permission even when a guest can control the structure.

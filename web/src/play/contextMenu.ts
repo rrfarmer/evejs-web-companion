@@ -15,6 +15,7 @@ export interface ContextEntry {
   readonly icon?: string | null;
   /** Show Info's own icon (classes/Menu/Icons/info.png on circleBG in FOCUS_BLUE). */
   readonly info?: boolean;
+  readonly damageIcons?: readonly (string | null)[];
   readonly run?: (event?: MouseEvent) => void;
   readonly sub?: readonly (ContextEntry | null)[];
   /** Why it cannot run, shown greyed with this hint (menuEntries.reasonsWhyNotAvailable). */
@@ -306,7 +307,7 @@ export class ContextMenu {
     const rowH = entry.checked !== undefined ? 24 : ROW;
     Object.assign(row.style, { position: "relative", height: `${rowH}px`, lineHeight: `${rowH}px`,
       // MenuEntryView.GetRequiredWidth: the label from 28, 16 more for a submenu's arrow, and ContextMenu.UpdateSize's 8 after
-      padding: `0 ${entry.sub ? 24 : 8}px 0 ${hasIcons ? 28 : 4}px`, cursor: disabled ? "default" : "pointer" });
+      padding: `0 ${entry.sub ? 24 : 8}px 0 ${entry.damageIcons?.length ? 4 + 20 * entry.damageIcons.length : hasIcons ? 28 : 4}px`, cursor: disabled ? "default" : "pointer" });
     if (disabled) row.title = entry.disabled!;
     else if (entry.hint) row.title = entry.hint;
     const badge = entry.info ? null : groupBadge(entry.path);
@@ -321,6 +322,15 @@ export class ContextMenu {
       Object.assign(i.style, { position: "absolute", left: "0", top: "0", width: "16px", height: "16px" });
       holder.append(bg, i);
       row.append(holder);
+    } else if (entry.damageIcons?.length) {
+      entry.damageIcons.forEach((src, index) => {
+        if (!src) return;
+        const icon = document.createElement("img");
+        icon.src = src;
+        icon.alt = "";
+        Object.assign(icon.style, { position: "absolute", left: `${4 + 20 * index}px`, top: `${(rowH - 20) / 2}px`, width: "20px", height: "20px" });
+        row.append(icon);
+      });
     } else if (entry.info) {
       // SHOWINFOGROUP: info.png over circleBG (the texture, as the warning badges' backing) at full CRYO_BLUE (the 0.75
       // sprite is the glow pass, g333 / g411)
