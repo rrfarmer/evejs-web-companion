@@ -60,7 +60,7 @@ import { ENTRY_CAMERA_DURATION_MS, entryCameraFov, spaceEntryCamera, type EntryC
 import { explosionCameraFov, spaceExplosionCamera, type ExplosionCameraPath } from "./spaceExplosionCamera.ts";
 import { gfx, setGfx, spaceRendering, lodSettings } from "./gfxSettings.ts";
 import { playUiEvent, playWorldEvent, setListener, fxSoundsOf, explosionSoundsOf, pickExplosion, typeSoundsOf, playWorldLoop, effectAudioScale, stopEmitter, stopUiSound, type WorldLoop } from "./uiAudio.ts";
-import { broadcastRadialDomButton, buttonBit, commandForKey, combatForModifiers, isCombatCommand, labelOf, shortcutOf, type CombatCommand } from "./shortcutKeys.ts";
+import { broadcastRadialDomButton, buttonBit, commandForKey, combatForModifiers, isCombatCommand, labelOf, scannerSliderCommand, shortcutOf, type CombatCommand } from "./shortcutKeys.ts";
 import { radialDelay, radialDomButton } from "./radialSettings.ts";
 
 /** Command.GetIcon for the combat commands that have one (eveicon control_icons, read live), the 32 px art. */
@@ -4008,8 +4008,7 @@ export class SpaceView {
       if (t === null || t === document.body || t === document.documentElement || this.root.contains(t)) { e.preventDefault(); this.steerKeys.set(e.code, steer); }
       return;
     }
-    const scanFromSlider = cmd === "CmdRefreshDirectionalScan" && t instanceof HTMLInputElement
-      && t.type === "range" && this.dscan?.window.root.contains(t);
+    const scanFromSlider = scannerSliderCommand(cmd, t);
     if (!scanFromSlider && t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
     const camera = cameraChoices.find(choice => choice.command === cmd);
     if (camera || cmd === "CmdToggleAutoTracking") {

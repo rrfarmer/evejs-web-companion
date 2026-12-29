@@ -174,7 +174,7 @@
   import PlayLobbyTabs from "./PlayLobbyTabs.svelte";
   import CorpLogo from "./CorpLogo.svelte";
   import SystemMenu from "./SystemMenu.svelte";
-  import { commandForKey, COMBAT_WORDS, mouseButtonsAsKeys, onShortcutsChanged, setJobBoardMode } from "../play/shortcutKeys.ts";
+  import { commandForKey, COMBAT_WORDS, mouseButtonsAsKeys, onShortcutsChanged, scannerSliderCommand, setJobBoardMode } from "../play/shortcutKeys.ts";
   import { TARGET_LOCKED_LABEL } from "../play/targetLock.ts";
   import type { InfoWindowHost, PreviewInfoWindow } from "./infoWindowHost.ts";
   import { showInfoRequests } from "./showInfo.ts";
@@ -4901,29 +4901,11 @@
       document.body.classList.toggle("companion-ui-hidden");
       return true;
     }
-    // CmdRefreshProbeScan (B): the probe scanner's Analyze where its window is open (ProbeScannerWindow.Confirm);
-    // CmdIncrease/DecreaseProbeScanRange: scanSvc.ScaleFormation(2 / 0.5) - nothing unless every probe's range so scaled
-    // is one of its type's steps, else each idle probe moved about the formation's centre (_ScaleFromCenterIterator) and
-    // given the step of its new range, msg_newscan_probe_scale_play
+    // Route commands through the palette so buttons and shortcuts share readiness and error handling.
     if (cmd === "CmdRefreshProbeScan" || cmd === "CmdIncreaseProbeScanRange" || cmd === "CmdDecreaseProbeScanRange") {
       if (docked || !wins.some((w) => w.id === "scanner" && !w.minimized)) return true;
-      if (cmd === "CmdRefreshProbeScan") { window.dispatchEvent(new CustomEvent("companion:probe-scan-confirm")); return true; }
-      const ops = s.store.scanner.get().operations;
-      if (ops.status !== "ready") return true;
-      const scale = cmd === "CmdIncreaseProbeScanRange" ? 2 : 0.5;
-      const probes = ops.value.probes;
-      const near = (a: number, b: number) => Math.abs(a - b) <= Math.max(1, Math.abs(b) * 1e-6);
-      if (!probes.length || probes.some((p) => !(p.rangeSteps ?? []).some((r) => near(r, p.scanRange * scale)))) return true;
-      const idle = probes.filter((p) => p.state === 1);
-      if (!idle.length) return true;
-      const centre = [0, 1, 2].map((i) => idle.reduce((sum, p) => sum + p.destination[i]!, 0) / idle.length) as [number, number, number];
-      const moves = idle.map((p) => ({
-        probeID: p.probeID,
-        destination: [0, 1, 2].map((i) => centre[i]! + (p.destination[i]! - centre[i]!) * scale) as [number, number, number],
-        rangeStep: (p.rangeSteps ?? []).findIndex((r) => near(r, p.scanRange * scale)) + 1,
-      }));
-      void s.flow.moveScannerProbes(moves).catch(say("Probe Scanner"));
-      void playUiEvent("msg_newscan_probe_scale_play");
+      if (cmd === "CmdRefreshProbeScan") window.dispatchEvent(new CustomEvent("companion:probe-scan-confirm"));
+      else window.dispatchEvent(new CustomEvent("companion:probe-scale", { detail: cmd === "CmdIncreaseProbeScanRange" ? 1 : -1 }));
       return true;
     }
     // CmdFleetBroadcast_EnemySpotted (Z): fleetSvc.SendBroadcast_EnemySpotted with GetNearestBall - the nearest belt, moon,
@@ -5120,7 +5102,7 @@
     const t = e.target as HTMLElement | null;
     // (Escape closes the system menu from any of its settings: the menu opens with the first of them focused)
     const leavesMenu = cmd === "OnEsc" && systemMenu;
-    if (t && !leavesMenu && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
+    if (t && !leavesMenu && !scannerSliderCommand(cmd, t) && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
     if (switchList.length && (cmd === "OnEsc" || e.key === "Enter")) {
       e.preventDefault();
       if (cmd === "OnEsc") cancelWindowChoice();
@@ -8468,8 +8450,10 @@
   .fly-windows :global(.ps-footer) { display: flex; align-items: center; gap: 2px; height: 32px; }
   .fly-windows :global(.ps-form) { background: none; border: 0; padding: 0; width: 32px; height: 36px; cursor: pointer; }
   .fly-windows :global(.ps-form img) { width: 32px; height: 32px; display: block; }
-  .fly-windows :global(.ps-slider) { flex: 1; display: flex; justify-content: flex-end; padding-left: 8px; }
-  .fly-windows :global(.ps-slider input) { width: 100%; max-width: 120px; }
+  .fly-windows :global(.ps-slider) { flex: 1; min-width: 0; display: grid; justify-items: center; padding-left: 8px; font-size: 11px; }
+  .fly-windows :global(.ps-slider input) { width: 100%; max-width: 120px; min-width: 0; height: 14px; margin: 0; }
+  .fly-windows :global(.ps-error) { color: #ffb35d; padding: 4px 8px; overflow-wrap: anywhere; }
+  .fly-windows :global(.ps-analyze:disabled) { opacity: 0.5; cursor: default; }
   /* PrimaryButton (carbonui Button.get_intrinsic_width: fixedwidth is kept but unused): its label plus 16 a side at Density.NORMAL, no narrower than 32, 32 high, TextBody 14 not bold */
   .fly-windows :global(.ps-analyze) { width: auto; min-width: 32px; height: 32px; min-height: 0; margin-left: 8px; font-size: 14px; font-weight: normal; text-transform: none; letter-spacing: 0; padding: 0 16px; white-space: nowrap; }
   /* A client window says its caption once, in its header: the panels' own title (the companion's) is not drawn here */

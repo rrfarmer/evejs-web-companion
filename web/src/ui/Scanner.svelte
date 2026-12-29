@@ -4,6 +4,8 @@
   // the transport keeps it, by the client's own rules (bridge/scannerWrites.ts).
   // The flow reads the scanner again as an order is made, and makes the
   // client's call itself.
+  import { centerOnShip, probeControls, resizeFormation } from "../scanner/probeControls.ts";
+  import { playUiEvent } from "../play/uiAudio.ts";
   import { probeScannerCompact } from "./scannerWindowSettings.ts";
   import { getContext, onMount } from "svelte";
   import TypeIcon from "./TypeIcon.svelte";
@@ -80,12 +82,63 @@
     await flow.analyzeScannerSignatures();
   }
 
-  // CmdRefreshProbeScan (B) while this window is open: its Analyze (ProbeScannerWindow.Confirm)
+  const ops = $derived($scanner.operations.status === "ready" ? $scanner.operations.value : null);
+  const controls = $derived(probeControls(ops));
+  let busy = $state(false);
+  let actionError = $state("");
+  let preview = $state<number | null>(null);
+
+  async function run(action: () => Promise<void>) {
+    if (busy || abyssalQuestion !== null) return;
+    busy = true;
+    actionError = "";
+    try {
+      await action();
+    } catch (error) {
+      actionError = error instanceof Error ? error.message : String(error);
+    } finally {
+      busy = false;
+    }
+  }
+
+  function primary() {
+    if (controls.unavailable === null) void run(controls.launch ? () => flow.launchScannerProbes() : analyze);
+  }
+
+  function center() {
+    if (!ops || !controls.canCenter) return;
+    const shipID = ops.shipID;
+    const probes = ops.probes;
+    void run(async () => {
+      const ship = store.space.get().snapshot?.entities.find(entity => entity.isSelf && entity.itemID === shipID);
+      if (!ship) throw new Error("Your ship's position is still loading.");
+      const { x, y, z } = ship.position;
+      const moves = centerOnShip(probes, [x, y, z]);
+      if (moves.length) await flow.moveScannerProbes(moves);
+    });
+  }
+
+  function resize(step: number) {
+    preview = null;
+    if (busy || !ops || !controls.canResize) return;
+    const moves = resizeFormation(ops.probes, step);
+    if (!moves.length) return;
+    void run(async () => {
+      await flow.moveScannerProbes(moves);
+      void playUiEvent("msg_newscan_probe_scale_play");
+    });
+  }
+
+  // ProbeScannerWindow.Confirm clicks the same Launch/Analyze button as the mouse.
   $effect(() => {
-    // (as the button: nothing while it is blocked)
-    const confirm = () => { if (actions.analyze?.blocked === undefined) void analyze().catch(() => {}); };
-    window.addEventListener("companion:probe-scan-confirm", confirm);
-    return () => window.removeEventListener("companion:probe-scan-confirm", confirm);
+    if (!retail) return;
+    const scale = (event: Event) => resize(controls.step + (event as CustomEvent<number>).detail);
+    window.addEventListener("companion:probe-scan-confirm", primary);
+    window.addEventListener("companion:probe-scale", scale);
+    return () => {
+      window.removeEventListener("companion:probe-scan-confirm", primary);
+      window.removeEventListener("companion:probe-scale", scale);
+    };
   });
 
   function answerAbyssal(yes: boolean): void {
@@ -210,7 +263,7 @@
       suppressableKey(ABYSSAL_SCAN_QUESTION),
       ...(retail ? ["UI/Inflight/Scanner/NoLauncherFitted", "UI/Inflight/Scanner/NoProbesLaunched", "UI/Inflight/Scanner/NoProbesInLauncher",
         "UI/Inflight/Scanner/ReconnectActiveProbes", "UI/Inflight/Scanner/RecoverActiveProbes", "UI/Inflight/Scanner/LaunchPinpointFormation",
-        "UI/Inflight/Scanner/LaunchSpreadFormation", "UI/Inflight/Scanner/CenterOnSelf", "UI/Inflight/Scanner/ProbeSize", "UI/Inflight/Scanner/Analyze", "UI/Inflight/Scanner/ScanResults", "UI/Inflight/Scanner/NoScanResults"] : []),
+        "UI/Inflight/Scanner/LaunchSpreadFormation", "UI/Inflight/Scanner/CenterOnSelf", "UI/Inflight/Scanner/ProbeSize", "UI/Inflight/Scanner/Launch", "UI/Inflight/Scanner/Analyze", "UI/Inflight/Scanner/ScanResults", "UI/Inflight/Scanner/NoScanResults"] : []),
     ]);
   });
 </script>
@@ -240,11 +293,11 @@
   </div>
 {/if}
 {#if retail}
-  {@const ops = $scanner.operations.status === "ready" ? $scanner.operations.value : null}
   {@const probeTypeID = ops?.probes[0]?.typeID ?? ops?.launcher?.chargeTypeID ?? null}
   {@const numProbes = ops?.probes.length ?? 0}
   <div class="ps-window" class:compact={$psCompact}>
     <div class="ps-results">
+      {#if actionError}<div role="alert" class="ps-error">{actionError}</div>{/if}
       {#if $scanner.probeResults === null}
         <!-- Before a scan: the filter row's caption (ScanResults) and the scroll's hint (NoScanResults) -->
         <div class="ps-filter">{word("UI/Inflight/Scanner/ScanResults", "Scan Results")}</div>
@@ -261,20 +314,28 @@
           : word("UI/Inflight/Scanner/NoProbesInLauncher", "No probes in launcher")}</span>
         <span class="ps-gap"></span>
         <button type="button" class="ps-icon" title={word("UI/Inflight/Scanner/ReconnectActiveProbes", "Reconnect to lost probes")}
-          disabled={actions.reconnect?.blocked !== undefined} onclick={() => void flow.reconnectScannerProbes()}><img alt="" src="/client-res/ui/texture/classes/probescanner/16/reconnectprobesicon.png" /></button>
+          disabled={busy || !actions.reconnect || actions.reconnect.blocked !== undefined} onclick={() => void run(() => flow.reconnectScannerProbes())}><img alt="" src="/client-res/ui/texture/classes/probescanner/16/reconnectprobesicon.png" /></button>
         <button type="button" class="ps-icon" title={word("UI/Inflight/Scanner/RecoverActiveProbes", "Recover active probes")}
-          disabled={actions.recover?.blocked !== undefined || !actions.recover?.probeIDs.length} onclick={() => void flow.recoverScannerProbes()}><img alt="" src="/client-res/ui/texture/classes/probescanner/16/recoverprobesicon.png" /></button>
+          disabled={busy || actions.recover?.blocked !== undefined || !actions.recover?.probeIDs.length} onclick={() => void run(() => flow.recoverScannerProbes())}><img alt="" src="/client-res/ui/texture/classes/probescanner/16/recoverprobesicon.png" /></button>
       </div>
       <div class="ps-footer">
-        <button type="button" class="ps-form" title={word("UI/Inflight/Scanner/LaunchPinpointFormation", "Launch pinpoint formation")} disabled={ops === null || !ops.inSpace}
-          onclick={() => void flow.launchProbeFormation(PINPOINT_FORMATION)}><img alt="" src="/client-res/ui/texture/classes/probescanner/32/pinpointformation.png" /></button>
-        <button type="button" class="ps-form" title={word("UI/Inflight/Scanner/LaunchSpreadFormation", "Launch spread formation")} disabled={ops === null || !ops.inSpace}
-          onclick={() => void flow.launchProbeFormation(SPREAD_FORMATION)}><img alt="" src="/client-res/ui/texture/classes/probescanner/32/spreadformation.png" /></button>
-        <button type="button" class="ps-form" title={word("UI/Inflight/Scanner/CenterOnSelf", "Center on self")} disabled>
+        <button type="button" class="ps-form" title={word("UI/Inflight/Scanner/LaunchPinpointFormation", "Launch pinpoint formation")} disabled={busy || !controls.canForm}
+          onclick={() => void run(() => flow.launchProbeFormation(PINPOINT_FORMATION))}><img alt="" src="/client-res/ui/texture/classes/probescanner/32/pinpointformation.png" /></button>
+        <button type="button" class="ps-form" title={word("UI/Inflight/Scanner/LaunchSpreadFormation", "Launch spread formation")} disabled={busy || !controls.canForm}
+          onclick={() => void run(() => flow.launchProbeFormation(SPREAD_FORMATION))}><img alt="" src="/client-res/ui/texture/classes/probescanner/32/spreadformation.png" /></button>
+        <button type="button" class="ps-form" title={word("UI/Inflight/Scanner/CenterOnSelf", "Center on self")} disabled={busy || !controls.canCenter} onclick={center}>
           <img alt="" src="/client-res/ui/texture/classes/probescanner/32/centerprobes.png" /></button>
-        <span class="ps-slider"><input type="range" min="1" max="8" step="1" value="4" disabled title={word("UI/Inflight/Scanner/ProbeSize", "Probe size")} /></span>
-        <button type="button" class="ps-analyze" disabled={actions.analyze?.blocked !== undefined} title={actions.analyze?.blocked ?? ""}
-          onclick={() => void analyze()}>{word("UI/Inflight/Scanner/Analyze", "Analyze")}</button>
+        <label class="ps-slider" title={word("UI/Inflight/Scanner/ProbeSize", "Probe size")}>
+          <span>{preview === null ? controls.label : `Step ${preview}`}</span>
+          <input type="range" min="1" max="8" step="1" value={preview ?? (controls.step || 1)}
+            aria-label={word("UI/Inflight/Scanner/ProbeSize", "Probe size")} aria-valuetext={preview === null ? controls.label : String(preview)}
+            disabled={busy || !controls.canResize}
+            oninput={(event) => { preview = event.currentTarget.valueAsNumber; }}
+            onchange={(event) => resize(event.currentTarget.valueAsNumber)}
+            onpointercancel={() => { preview = null; }} />
+        </label>
+        <button type="button" class="ps-analyze" disabled={busy || controls.unavailable !== null} title={controls.unavailable ?? ""}
+          onclick={primary}>{controls.launch ? word("UI/Inflight/Scanner/Launch", "Launch") : word("UI/Inflight/Scanner/Analyze", "Analyze")}</button>
       </div>
     </div>
   </div>

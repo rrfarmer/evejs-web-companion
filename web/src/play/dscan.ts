@@ -4,6 +4,8 @@
 // for each thing it saw ({id, typeID, groupID}). Opened with Alt+D, scanned with V or its button
 // (eveCommands: OpenDirectionalScanner, CmdRefreshDirectionalScan).
 
+import { dscanRows, type DScanRow } from "../bridge/directionalScan.ts";
+export { dscanRows, type DScanRow };
 import { fittedColumnWidth, scrollListHomeEnd } from "../ui/scrollColumnFit.ts";
 import { ContextMenu } from "./contextMenu.ts";
 import { playUiEvent } from "./uiAudio.ts";
@@ -22,34 +24,12 @@ const MIN_RANGE_M = 10_000;
 const DEFAULT_ANGLE_INDEX = ANGLES.indexOf(90);
 const SCAN_COOLDOWN_MS = 1500;
 
-export interface DScanRow { id: number; typeID: number; groupID: number }
 export interface DScanResult {
   rows: readonly DScanRow[];
   direction: readonly [number, number, number];
   rangeMetres: number;
 }
 
-/** The scan's rows from what the bridge hands back: a list of KeyVals, each however the wire decoded it. */
-export function dscanRows(result: unknown): DScanRow[] {
-  const list = Array.isArray(result) ? result : (result as { items?: unknown[] } | null)?.items ?? [];
-  const field = (row: unknown, name: string): number => {
-    if (!row || typeof row !== "object") return 0;
-    const r = row as Record<string, unknown>;
-    if (name in r) return Number(unwrap(r[name])) || 0;
-    for (const holder of [r.args, r.fields, r.entries, r.dict, r.value]) {
-      if (Array.isArray(holder)) {
-        const hit = holder.find((e) => Array.isArray(e) && e[0] === name) as unknown[] | undefined;
-        if (hit) return Number(unwrap(hit[1])) || 0;
-      } else if (holder && typeof holder === "object") {
-        const n = field(holder, name);
-        if (n) return n;
-      }
-    }
-    return 0;
-  };
-  return list.map((row) => ({ id: field(row, "id"), typeID: field(row, "typeID"), groupID: field(row, "groupID") })).filter((r) => r.typeID > 0);
-}
-const unwrap = (v: unknown): unknown => (v && typeof v === "object" && "value" in (v as object) ? (v as { value: unknown }).value : v);
 
 export interface DScanHooks {
   scan(angleRadians: number, rangeMetres: number, direction: [number, number, number]): Promise<unknown>;

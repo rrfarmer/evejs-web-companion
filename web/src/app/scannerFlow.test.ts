@@ -111,9 +111,12 @@ test("a scan the server refuses stays unavailable while the probes' state remain
 test("a system change clears the old scan and automatically reads the new system", async () => {
   let solarSystemID = SYSTEM_A;
   let scanReads = 0;
-  const fetch: typeof globalThis.fetch = async (input) => {
+  const fetch: typeof globalThis.fetch = async (input, init) => {
     const url = String(input);
     if (url === CALL) {
+      const { service, method } = JSON.parse(String(init?.body));
+      if (service === "keeper" && method === "GetCurrentDungeonForCharacter") return json({ ok: true, result: null, notifications: [] });
+      assert.equal(`${service}.${method}`, "scanMgr.GetFullState");
       scanReads += 1;
       return json(scanAnswer());
     }

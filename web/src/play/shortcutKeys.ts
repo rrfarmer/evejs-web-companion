@@ -108,6 +108,17 @@ export function mouseButtonsAsKeys(): () => void {
 /** RestoreDefaults: settings.user.cmd.customCmds = {}. */
 export function restoreDefaultShortcuts(): void { keep({}); }
 
+// The scanners keep focus on the last adjusted slider. Their commands still
+// work there, without taking arrows or ordinary text input from other controls.
+const SCANNER_KEYS = new Set([
+  "OpenDirectionalScanner", "CmdRefreshDirectionalScan", "ToggleProbeScanner",
+  "CmdRefreshProbeScan", "CmdIncreaseProbeScanRange", "CmdDecreaseProbeScanRange",
+]);
+export function scannerSliderCommand(cmd: string | null, target: HTMLElement | null): boolean {
+  return cmd !== null && SCANNER_KEYS.has(cmd) &&
+    !!target?.matches?.(".dscan-bottom input[type=range], .ps-slider input[type=range]");
+}
+
 let table: { cmd: string; ctrl: boolean; alt: boolean; shift: boolean; code: string }[] | null = null;
 function lookup() {
   table ??= CLIENT_SHORTCUTS.flatMap((c) => {
