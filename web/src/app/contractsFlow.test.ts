@@ -413,6 +413,67 @@ test("a populated browse decodes the WRAPPED search entries", async () => {
   assert.equal(contracts.numFound, 1);
 });
 
+test("Dismiss and Forget Contract use separate acknowledgements and refresh the current lists", async () => {
+  const { store, flow, requests } = makeFlow(respondOk((path, _, body) => {
+    if (path !== "/api/bridge/call") return null;
+    return { status: 200, body: { ok: true, service: body.service, method: body.method, result: true } };
+  }));
+  await flow.dismissContractNotice(CONTRACT_ID, false);
+  await flow.forgetAuctionContract(8101, true);
+  const calls = requests.filter(r => r.path === "/api/bridge/call").map(r => r.body);
+  assert.deepEqual(calls.map(r => [r.service, r.method, r.args, r.confirm]), [
+    ["contractProxy", "DeleteNotification", [CONTRACT_ID, false], true],
+    ["contractProxy", "DeleteContractNotification", [8101, true], true],
+  ]);
+  assert.equal(requests.filter(r => r.path.startsWith("/api/bridge/contracts")).length, 2);
+  assert.equal(store.contracts.get().loaded, true);
+});
+
+test("a refused Dismiss leaves the current view alone", async () => {
+  const { flow, requests } = makeFlow(respondOk((path, _, body) => path === "/api/bridge/call" ? {
+    status: 200, body: { ok: true, service: body.service, method: body.method, result: false },
+  } : null));
+  await assert.rejects(flow.dismissContractNotice(CONTRACT_ID, true), /could not be dismissed/);
+  assert.equal(requests.length, 1);
+});
+
+test("a bid or claim completing after Close does not reopen the auction window", async () => {
+  const { store, flow, requests } = makeFlow(respondOk((path, _, body) => path === "/api/bridge/call" ? {
+    status: 200, body: { ok: true, service: body.service, method: body.method, result: true },
+  } : null));
+  await flow.openContract(CONTRACT_ID);
+  const placed = flow.placeBid(CONTRACT_ID, 1100000, false);
+  flow.closeContract();
+  assert.equal(await placed, true);
+  assert.equal(store.contracts.get().detail, null);
+  await flow.openContract(CONTRACT_ID);
+  const claimed = flow.finishAuction(CONTRACT_ID, false);
+  flow.closeContract();
+  assert.equal(await claimed, true);
+  assert.equal(store.contracts.get().detail, null);
+  assert.equal(requests.filter(r => r.path.startsWith("/api/bridge/contracts/detail")).length, 2);
+});
+
+test("My Contracts sends the selected owner, action and type on every page", async () => {
+  const { flow, requests } = makeFlow(respondOk((path, _, body) => {
+    if (path === "/api/bridge/call") return { status: 200, body: {
+      ok: true, service: body.service, method: body.method,
+      result: listBundle([contractRow({ type: 2, status: 4 })]),
+    } };
+    return null;
+  }));
+  assert.equal((await flow.contractListForOwner(CHARACTER_ID, 0))[0]?.contractID, CONTRACT_ID);
+  await flow.contractListForOwner(ISSUER_CORP_ID, 4, 700, 2, "by");
+  await flow.contractListForOwner(ISSUER_ID, 1, 900, 3, "to");
+  const lists = requests.filter(req => req.body.method === "GetContractListForOwner");
+  assert.deepEqual(lists.map(req => req.body.args), [
+    [CHARACTER_ID, 0, null, null],
+    [ISSUER_CORP_ID, 4, 2, false],
+    [ISSUER_ID, 1, 3, true],
+  ]);
+  assert.deepEqual(lists.map(req => req.body.kwargs), [null, 700, 900].map(startContractID => ({ num: 100, startContractID })));
+});
+
 test("the player's own three lists land in their own places", async () => {
   const { store, flow } = makeFlow(
     respondOk((path) =>

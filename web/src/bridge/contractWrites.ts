@@ -64,6 +64,11 @@ export async function deleteContractNotification(act: Ask, contractID: number, f
   await act("contractProxy", "DeleteContractNotification", [contractID, forCorp]);
 }
 
+/** ContractEntry.Dismiss removes a notice only when the viewer's acknowledgement succeeds. */
+export async function dismissContractNotice(act: Ask, contractID: number, forCorp: boolean): Promise<boolean> {
+  return await act("contractProxy", "DeleteNotification", [contractID, forCorp]) === true;
+}
+
 /** EveSharper replies with None after expiry. A refusal raises a user error. */
 export async function gmExpireContract(act: Ask, contractID: number): Promise<boolean> {
   const result = await act("contractProxy", "GM_ExpireContract", [contractID]);

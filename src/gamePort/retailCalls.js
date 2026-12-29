@@ -3269,6 +3269,8 @@ const RETAIL_CALLS = Object.freeze({
   "skillHandler.GetSkillQueueAndFreePoints": same("eve/client/script/ui/services/skillQueueSvc.py:117", "GetSkillHandler().GetSkillQueueAndFreePoints(), no arguments: the queue service's priming (PrimeSkillQueue), asked once; the queue is kept, and kept right by the server's notices"),
   "contractProxy.AcceptContract": judged(`${CONTRACTS_SVC}:422`, oneContractForWhom,
     "GetContractProxySvc().AcceptContract(contractID, forCorp): the contract and whether it is taken on for the corporation, from the details window's two buttons (contractsDetailsWnd.py 516, 528) once the service has asked the pilot (contracts.py 345 to 420). It answers the contract's row. Recorded on Tranquility with (contractID, False), answering a DBRow."),
+  "contractProxy.DeleteNotification": judged(`${CONTRACTS_SVC}:724`, oneContractForWhom,
+    "ContractEntry.Dismiss acknowledges a completed notice for its personal or corporate beneficiary."),
   "contractProxy.DeleteContractNotification": judged(`${CONTRACTS_SVC}:853`, oneContractForWhom,
     "ForgetAuctionContract dismisses a settled auction with its contract ID and forCorp flag."),
   "contractProxy.DeleteContract": judged(`${CONTRACTS_SVC}:446`, oneContract,

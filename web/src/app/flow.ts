@@ -464,7 +464,7 @@ import {
 } from "../bridge/skillWrites.ts";
 import { createTrainingSlots } from "../bridge/trainingSlots.ts";
 import { setSafetyLevel as setSafetyLevelCall } from "../bridge/crimewatchWrites.ts";
-import { acceptContract as acceptContractCall, deleteContractNotification as deleteContractNotificationCall, deleteContract as deleteContractCall, deleteMultipleContracts as deleteMultipleContractsCall, splitContractStack as splitContractStackCall, endContract as endContractCall, finishAuction as finishAuctionCall, placeBid as placeBidCall, gmExpireContract as gmExpireContractCall } from "../bridge/contractWrites.ts";
+import { acceptContract as acceptContractCall, deleteContractNotification as deleteContractNotificationCall, dismissContractNotice as dismissContractNoticeCall, deleteContract as deleteContractCall, deleteMultipleContracts as deleteMultipleContractsCall, splitContractStack as splitContractStackCall, endContract as endContractCall, finishAuction as finishAuctionCall, placeBid as placeBidCall, gmExpireContract as gmExpireContractCall } from "../bridge/contractWrites.ts";
 import { removeLaunch } from "../bridge/launchWrites.ts";
 import { readClientStates, readMySecurityStatus } from "../bridge/crimewatchReads.ts";
 import { decodeSecurityStatusHistory, type SecurityStatusTransaction } from "../bridge/securityStatusHistory.ts";
@@ -4106,11 +4106,9 @@ export interface AppFlow {
     readonly numOutstandingContracts: number; readonly numOutstandingContractsNonCorp: number; readonly numOutstandingContractsForCorp: number;
     readonly outstandingContracts: readonly (readonly [number, number, number, number])[] | null;
   }>;
-  /**
-   * My Contracts for an owner the Owner field names (contractPanels._GetContractsToShow): GetContractListForOwner(ownerID,
-   * status, None, None, num=100, startContractID=None) for Outstanding 0, In Progress 1 and Finished 4.
-   */
-  contractListForOwner(ownerID: number, status: number, startContractID?: number | null): Promise<readonly ContractRow[]>;
+  /** My Contracts sends its type and direction filters before the server selects the next page. */
+  contractListForOwner(ownerID: number, status: number, startContractID?: number | null,
+    contractType?: number | null, action?: "both" | "by" | "to"): Promise<readonly ContractRow[]>;
   /** contracts.GetMyExpiredContractList's myCorp (True) or mySelf (False): GetMyExpiredContractList(forCorp). */
   contractExpiredList(forCorp: boolean): Promise<readonly ContractRow[]>;
   /** securitySvc.get_modified_security_class of each system (as undock reckons it); null where the map has no level. */
@@ -4209,6 +4207,8 @@ export interface AppFlow {
   contractBidders(contractID: number): Promise<readonly number[] | null>;
   /** contracts.ForgetAuctionContract: contractProxy.DeleteContractNotification(contractID, forCorp). */
   forgetAuctionContract(contractID: number, forCorp: boolean): Promise<void>;
+  /** ContractEntry.Dismiss acknowledges one notice without deleting the contract. */
+  dismissContractNotice(contractID: number, forCorp: boolean): Promise<void>;
   /** contracts.IsStationInaccessible: a structure the pilot is not docked in where structureSettings.CharacterHasService
    * (stationID, SERVICE_DOCKING 1) is not true (or fails); a station, none or the docked structure is accessible. */
   stationInaccessible(stationID: number | null): Promise<boolean>;
@@ -29708,7 +29708,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     } finally {
       // contractsDetailsWnd GetItems / GetMoney call Init() after the call whatever it answered.
       await loadContracts(store.contracts.get().page).catch(() => {});
-      await openContract(contractID).catch(() => {});
+      if (store.contracts.get().detail?.contract.contractID === contractID) await openContract(contractID).catch(() => {});
     }
   }
 
@@ -29723,7 +29723,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     const placed = await placeBidCall(bridgeDo, contractID, bid, forCorp);
     if (placed) {
       await loadContracts(store.contracts.get().page).catch(() => {});
-      await openContract(contractID).catch(() => {});
+      if (store.contracts.get().detail?.contract.contractID === contractID) await openContract(contractID).catch(() => {});
     }
     return placed;
   }
@@ -29742,6 +29742,14 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
   }
   async function forgetAuctionContract(contractID: number, forCorp: boolean): Promise<void> {
     await deleteContractNotificationCall(bridgeDo, contractID, forCorp);
+    await loadContracts(store.contracts.get().page);
+  }
+
+  async function dismissContractNotice(contractID: number, forCorp: boolean): Promise<void> {
+    if (!await dismissContractNoticeCall(bridgeDo, contractID, forCorp)) {
+      throw new Error("The contract notice could not be dismissed.");
+    }
+    await loadContracts(store.contracts.get().page);
   }
   async function corpAccountName(): Promise<string> {
     const key = store.station.get().online?.corpAccountKey ?? null;
@@ -45101,8 +45109,11 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
         numOutstandingContracts: n("numOutstandingContracts"), numOutstandingContractsNonCorp: n("numOutstandingContractsNonCorp"),
         numOutstandingContractsForCorp: n("numOutstandingContractsForCorp"), outstandingContracts };
     },
-    async contractListForOwner(ownerID, status, startContractID = null) {
-      return decodeContractList(await bridgeAsk("contractProxy", "GetContractListForOwner", [ownerID, status, null, null], { num: 100, startContractID }));
+    async contractListForOwner(ownerID, status, startContractID = null, contractType = null, action = "both") {
+      // contractPanels.ConstructFilters gives Issued By the value False and Issued To the value True.
+      const issuedTo = action === "both" ? null : action === "to";
+      return decodeContractList(await bridgeAsk("contractProxy", "GetContractListForOwner",
+        [ownerID, status, contractType, issuedTo], { num: 100, startContractID }));
     },
     async contractExpiredList(forCorp) {
       return decodeContractList(await bridgeAsk("contractProxy", "GetMyExpiredContractList", [forCorp]));
@@ -45669,6 +45680,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     corpAccountName,
     contractBidders,
     forgetAuctionContract,
+    dismissContractNotice,
     stationInaccessible,
     deleteContract,
     askSplitQuantity: (max) => askQuantity({ min: 1, max, value: 1, hintLabel: "UI/Common/HowManyItems", hint: "How many items?" }),

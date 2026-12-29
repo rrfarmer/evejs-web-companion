@@ -204,16 +204,7 @@
     "UI/Contracts/ContractsSearch/comboWantToBuy", "UI/Contracts/ContractsSearch/combo", "UI/Contracts/ContractsSearch/comboExcluedWantToBuy",
     "UI/Contracts/ContractsSearch/columnCurrentBid", "UI/Contracts/ContractsSearch/columnBuyOut", "UI/Contracts/ContractsSearch/columnBids",
     "UI/Contracts/ContractsSearch/labelExcludeMultipleItems", "UI/Common/Details", "UI/Inventory/List", "UI/Contracts/ContractEntry/NoBuyoutPrice", "UI/Generic/Items", "UI/Contracts/ContractEntry/WantToBuy", "UI/Contracts/ContractsSearch/CourierRewardInMillions", "UI/Contracts/ContractsSearch/CourierCollateralInMillions"];
-  /**
-   * MyContractsPanel on the play page (contractPanels.py): its filter row - Contract Type (All, Auction, Item
-   * Exchange, Courier), Action (Issued To/By, Issued By, Issued To), Status (Outstanding, In Progress, Finished) -
-   * and Get Contracts; the list's columns Contract, Type, From, To, then by the status: Date Issued and Time Left,
-   * Date Accepted and Time Left, or Status and Date Completed. The page's own lists stand behind it: offered to you
-   * (issued to, outstanding), waiting (issued by, outstanding), taken on (in progress), expired (finished). The Owner
-   * field (me / my corporation) is not built.
-   */
-  // MyContractsPanel._OnClose (contractPanels.py 183 to 190) keeps the filters in settings.user.ui - mycontracts_filter_type,
-  // _tofrom and _status - and ConstructFilters selects them again (an unset one the combo's first option).
+  // MyContractsPanel._OnClose stores the filters per account, and the owner per pilot.
   const MY_FILTER_KEY = (name: string) => `companion.user.${store.session.get().accountID ?? 0}.mycontracts_filter_${name}`;
   function keptMyFilter<T>(name: string, allowed: readonly T[], fallback: T): T {
     try {
@@ -232,27 +223,10 @@
       localStorage.setItem(MY_FILTER_KEY("status"), JSON.stringify(myStatus));
     } catch { /* storage refused */ }
   });
-  // The Status combo's options (contractPanels.py 246 to 257): Outstanding, In Progress, Finished (GetContractListForOwner with
-  // conStatusFinished) and Requires Attention (conStatusRequiresAttention -1: contracts.GetMyExpiredContractList's mySelf);
-  // and Bid On By (conStatusBidOnBy 10: contracts.GetMyBids(forCorp).list, read when chosen and on Get Contracts; its columns
-  // _GetListEntry's last branch, Status and Date Completed).
   let myStatus = $state<"outstanding" | "inProgress" | "finished" | "attention" | "bidOnBy">(
     keptMyFilter<"outstanding" | "inProgress" | "finished" | "attention" | "bidOnBy">("status", ["outstanding", "inProgress", "finished", "attention", "bidOnBy"], "outstanding"));
-  let myBids = $state.raw<readonly ContractRow[]>([]);
-  let myBidsAsked = $state(0);
-  $effect(() => {
-    void myBidsAsked;
-    if (myStatus !== "bidOnBy") return;
-    void flow.contractMyBids(false).then((rows) => { myBids = rows; }).catch(() => { myBids = []; });
-  });
-  /**
-   * The Owner field (contractPanels.py 236 to 245; GetOwnerID 440 to 452): a text field, settings.char.ui
-   * 'mycontracts_filter_owner' (the pilot's name at first), whose combo offers the pilot's name and the corporation's; the
-   * pilot's name is the pilot, the corporation's the corporation, any other name an exact owner search (searchOld.Search
-   * categoryOwner, hideNPC, exact - here flow.searchPlayerOwners with exact matching, the first owner it finds). For an owner
-   * other than the pilot the lists are read for that owner: GetContractListForOwner(ownerID, status) for Outstanding, In
-   * Progress and Finished; Requires Attention GetMyExpiredContractList(True)'s list (myCorp); Bid On By GetMyBids(True).
-   */
+  // Resolve only the owner requested by the pilot. An unknown name must not
+  // open the pilot's own list or the first partial name match.
   const OWNER_KEY = `companion.char.${$station.online?.characterID ?? 0}.mycontracts_filter_owner`;
   let ownerText = $state((() => { try { return localStorage.getItem(OWNER_KEY) ?? ""; } catch { return ""; } })());
   let ownerID = $state<number | null>(null);
@@ -268,63 +242,74 @@
     if (name === corpName) return myCorpID;
     if (name.length < 3) return null;
     const found = await flow.searchPlayerOwners(name, 1).catch(() => []);
-    return found.find((owner) => owner.name.toLowerCase() === name.toLowerCase())?.id ?? found[0]?.id ?? null;
+    return found.find((owner) => owner.name.toLowerCase() === name.toLowerCase())?.id ?? null;
   }
   function setOwnerText(text: string): void {
     ownerText = text;
     try { localStorage.setItem(OWNER_KEY, text); } catch { /* storage refused */ }
-    ownerAsked += 1;
+    resetMyPages();
   }
-  let ownerAsked = $state(0);
-  let ownerRows = $state.raw<readonly ContractRow[]>([]);
-  const ownerIsMe = $derived(ownerID === null || ownerID === meID);
-  $effect(() => {
-    void ownerAsked;
-    const text = ownerText;
-    void resolveOwner(text).then((id) => { ownerID = id; ownerError = id === null && text.trim() !== "" ? (titleWord("UI/Contracts/ContractEntry/NoContractsFound") || "No contracts found") : ""; }).catch(() => {});
-  });
-  /**
-   * The panel's paging (contractPanels.py 259 to 272, UpdatePagination 340 to 348; RESULTS_PER_PAGE 100): pages maps a page
-   * to the startContractID it is read from (page 0 none); after each read the page keeps its first contract's ID and the
-   * next its last; the back caret (eveicon.caret_left, hint UI/Common/Previous) is disabled on page 0, the forward caret
-   * (caret_right, UI/Common/ViewMore) under a full page or in Requires Attention; Get Contracts reads page 0 again
-   * (FetchContracts) and is disabled 3 seconds (EnableButtonTimer). A page past the first is read for its owner by
-   * GetContractListForOwner(..., startContractID).
-   */
+  let refreshOwner = $state(0);
   let myPage = $state(0);
   let myPages = new Map<number, number | null>([[0, null]]);
+  let myRows = $state.raw<readonly ContractRow[]>([]);
+  let ownerLoading = $state(false);
   let getContractsResting = $state(false);
-  function notePages(rows: readonly ContractRow[]): void {
-    if (rows.length >= 2) { myPages.set(myPage, rows[0]!.contractID); myPages.set(myPage + 1, rows[rows.length - 1]!.contractID); }
-  }
-  function browseMyContracts(direction: number): void { myPage = Math.max(0, myPage + direction); }
-  function fetchMyContracts(): void {
-    if (getContractsResting) return;
-    getContractsResting = true;
-    setTimeout(() => { getContractsResting = false; }, 3000);
+  const latestHistory = $derived($contracts.finished);
+  const specialList = $derived(myStatus === "attention" || myStatus === "bidOnBy");
+
+  function resetMyPages(): void {
     myPage = 0;
     myPages = new Map([[0, null]]);
-    myBidsAsked += 1;
-    void run(() => flow.loadContracts(0));
+  }
+  function browseMyContracts(direction: number): void {
+    const next = myPage + direction;
+    if (!ownerLoading && myPages.has(next)) myPage = next;
+  }
+  function fetchMyContracts(): void {
+    if (getContractsResting || ownerLoading) return;
+    getContractsResting = true;
+    setTimeout(() => { getContractsResting = false; }, 3000);
+    resetMyPages();
+    refreshOwner += 1;
   }
   $effect(() => {
-    void ownerAsked; void myBidsAsked;
-    const id = ownerID ?? meID, status = myStatus, page = myPage;
-    if (id === null || (id === meID && page === 0)) return;
-    const forCorp = id === myCorpID;
-    const read = status === "attention" ? flow.contractExpiredList(id !== meID) : status === "bidOnBy" ? flow.contractMyBids(forCorp)
-      : flow.contractListForOwner(id, status === "outstanding" ? 0 : status === "inProgress" ? 1 : 4, myPages.get(page) ?? null);
-    void read.then((rows) => { ownerRows = rows; notePages(rows); }).catch(() => { ownerRows = []; });
+    if (!retail || detailsOnly || tab !== "mine" || meID === null) return;
+    // Refresh the selected list after a successful mutation, without reacting
+    // to detail reads, hover state or unrelated changes in the same store.
+    void latestHistory;
+    void refreshOwner;
+    const text = ownerText, status = myStatus, type = myType, action = myAction;
+    const page = myPage, cursor = myPages.get(page) ?? null;
+    const pilot = meID, corporation = myCorpID;
+    let current = true;
+    myRows = [];
+    ownerError = "";
+    ownerLoading = true;
+    ownerID = null;
+    void resolveOwner(text).then(async (id) => {
+      if (!current || id === null) return;
+      ownerID = id;
+      const forCorp = id === corporation;
+      if ((status === "attention" || status === "bidOnBy") && id !== pilot && !forCorp) return;
+      const rows = status === "attention" ? await flow.contractExpiredList(forCorp)
+        : status === "bidOnBy" ? await flow.contractMyBids(forCorp)
+        : await flow.contractListForOwner(id, status === "outstanding" ? 0 : status === "inProgress" ? 1 : 4, cursor, type, action);
+      if (!current) return;
+      myRows = rows;
+      // The cursor is inclusive. Back goes to the page's first ID, Forward
+      // goes to its last (contractPanels.UpdatePagination).
+      if (rows.length >= 2) {
+        myPages.set(page, rows[0]!.contractID);
+        myPages.set(page + 1, rows[rows.length - 1]!.contractID);
+      }
+    }).catch((cause) => {
+      if (current) ownerError = cause instanceof Error ? cause.message : "Could not read these contracts.";
+    }).finally(() => {
+      if (current) ownerLoading = false;
+    });
+    return () => { current = false; };
   });
-  const myRows = $derived.by(() => {
-    if (!ownerIsMe || myPage > 0) return myType === null ? ownerRows : ownerRows.filter((r) => r.type === myType);
-    const rows = myStatus === "outstanding"
-      ? [...(myAction !== "by" ? $contracts.assigned : []), ...(myAction !== "to" ? $contracts.outstanding : [])]
-      : myStatus === "inProgress" ? $contracts.accepted : myStatus === "attention" ? $contracts.expired : myStatus === "bidOnBy" ? myBids : $contracts.finished;
-    return myType === null ? rows : rows.filter((r) => r.type === myType);
-  });
-  // Page 0 of the pilot's own lists is the route's read; its first and last contracts mark the pages as any read does.
-  $effect(() => { if (ownerIsMe && myPage === 0) notePages(myRows); });
   /**
    * _GetListEntry's Requires Attention columns (contractPanels.py 374 to 384): the coloured status, then in red Overdue for
    * a contract the pilot accepted, else the time left of an unexpired auction, else UI/Contracts/Util/ContractExpired.
@@ -396,8 +381,9 @@
   function showContracts(status: "outstanding" | "attention" | "bidOnBy" | "inProgress", forCorp: boolean): void {
     chosenTab = "mine";
     myStatus = status;
-    const name = forCorp ? corpName : meName;
-    if (name && (ownerText || meName) !== name) setOwnerText(name);
+    myType = null;
+    myAction = "both";
+    setOwnerText(forCorp ? corpName : "");
   }
   // contracts.OpenAssignedToMe selects the search tab with FindMyContracts'
   // override. Keep the regular search filters intact for the next manual search.
@@ -1435,13 +1421,13 @@
    * contract has a start station and Drop-off Station where its end station is another (contractentry.py 76 to 81), each
    * the station's CelestialMenu as a submenu - here its route entries, as the Industry window's Facility submenu has
    * them (nav/waypoints celestialRouteEntries: Set Destination, Add Waypoint or Remove Waypoint); not the rest of the
-   * station's celestial menu. Ignore From This Issuer for another's contract (addIgnore). Forget Contract where
-   * offerForgetAuction allows it. Dismiss / Get Items / Get Money (contractentry.py 84 to 89) are offered only where the
-   * entry's node has canDismiss / canGetItems / canGetMoney, and no code in this client build sets them - so never.
+   * station's celestial menu. Forget Contract is for a losing bid. Dismiss
+   * acknowledges a completed notice and leaves the contract in history.
+   * Cash and goods are claimed in the details window.
    * Several rows' menu is contextMine's.
    */
   const rowMenu = new ContextMenu();
-  const ROW_MENU_WORDS = ["UI/Contracts/ContractEntry/ViewContract", "UI/Contracts/ContractEntry/ForgetContract", "UI/Contracts/ContractEntry/PlaceBid", "UI/Contracts/ContractEntry/Delete",
+  const ROW_MENU_WORDS = ["UI/Contracts/ContractEntry/ViewContract", "UI/Contracts/ContractEntry/ForgetContract", "UI/Contracts/ContractEntry/Dismiss", "UI/Contracts/ContractEntry/PlaceBid", "UI/Contracts/ContractEntry/Delete",
     "UI/Commands/ShowInfo", "UI/Inventory/ItemActions/ViewTypesMarketDetails", "UI/Contracts/ContractEntry/PickupStation",
     "UI/Contracts/ContractEntry/DropOffStation", "UI/Inflight/SetDestination", "UI/Inflight/AddWaypoint", "UI/Inflight/RemoveWaypoint",
     "UI/Contracts/ContractEntry/IgnoreFromThisIssuer", "UI/Contracts/ContractsSearch/ContractsFilteredOut"];
@@ -1506,6 +1492,10 @@
     }
     if (c.type === 2 && c.issuerID !== me && c.status === 0 && (c.dateExpired ?? 0n) > wallclockFiletime()) {
       entries.push({ label: say("UI/Contracts/ContractEntry/PlaceBid", "Place Bid"), run: () => void (async () => { await flow.openContract(c.contractID); if (await checkEndpointAccess(c.startStationID)) openBidForm(); })() });
+    }
+    if (attention && c.status === 4) {
+      entries.push({ label: say("UI/Contracts/ContractEntry/Dismiss", "Dismiss"),
+        run: () => void run(() => flow.dismissContractNotice(c.contractID, attention.forCorp)) });
     }
     // canIgnore is True for every row the page lists (only the ignore list window's own rows say otherwise).
     if (c.issuerID !== me) entries.push({ label: say("UI/Contracts/ContractEntry/IgnoreFromThisIssuer", "Ignore From This Issuer"), run: () => addIgnore(c) });
@@ -3983,7 +3973,7 @@
   {:else if retail}
     <div class="con-my-filters">
       <label>{titleWord("UI/Contracts/ContractsWindow/ContractType") || "Contract Type"}
-        <select bind:value={myType}>
+        <select data-contract-type bind:value={myType} onchange={resetMyPages} disabled={specialList}>
           <option value={null}>{titleWord("UI/Common/All") || "All"}</option>
           <option value={2}>{titleWord("UI/Contracts/Auction") || "Auction"}</option>
           <option value={1}>{titleWord("UI/Contracts/ContractsWindow/ItemExchange") || "Item Exchange"}</option>
@@ -3991,7 +3981,7 @@
         </select>
       </label>
       <label>{titleWord("UI/Contracts/ContractsWindow/Action") || "Action"}
-        <select bind:value={myAction}>
+        <select data-contract-action bind:value={myAction} onchange={resetMyPages} disabled={specialList}>
           <option value="both">{titleWord("UI/Contracts/ContractsWindow/IssuedToBy") || "Issued To/By"}</option>
           <option value="by">{titleWord("UI/Contracts/ContractsWindow/IssuedBy") || "Issued By"}</option>
           <option value="to">{titleWord("UI/Contracts/ContractsWindow/IssuedTo") || "Issued To"}</option>
@@ -4002,7 +3992,7 @@
         <datalist id="contract-owner-choices"><option value={meName}></option><option value={corpName}></option></datalist>
       </label>
       <label>{titleWord("UI/Contracts/ContractsWindow/Status") || "Status"}
-        <select bind:value={myStatus}>
+        <select data-contract-status bind:value={myStatus} onchange={resetMyPages}>
           <option value="outstanding">{titleWord("UI/Contracts/ContractEntry/Outstanding") || "Outstanding"}</option>
           <option value="inProgress">{titleWord("UI/Contracts/ContractsWindow/InProgress") || "In Progress"}</option>
           <option value="finished">{titleWord("UI/Contracts/ContractsWindow/Finished") || "Finished"}</option>
@@ -4010,9 +4000,9 @@
           <option value="bidOnBy">{titleWord("UI/Journal/JournalWindow/Contracts/BidOnByFilter") || "Bid On By"}</option>
         </select>
       </label>
-      <button type="button" data-contract-page="back" aria-label={titleWord("UI/Common/Previous") || "Previous"} title={titleWord("UI/Common/Previous") || "Previous"} disabled={myPage === 0} onclick={() => browseMyContracts(-1)}>‹</button>
-      <button type="button" data-contract-page="forward" aria-label={titleWord("UI/Common/ViewMore") || "View More"} title={titleWord("UI/Common/ViewMore") || "View More"} disabled={myRows.length < 100 || myStatus === "attention"} onclick={() => browseMyContracts(1)}>›</button>
-      <button type="button" data-contract-get disabled={busy || getContractsResting} onclick={fetchMyContracts}>{titleWord("UI/Contracts/ContractsWindow/GetContracts") || "Get Contracts"}</button>
+      <button type="button" data-contract-page="back" aria-label={titleWord("UI/Common/Previous") || "Previous"} title={titleWord("UI/Common/Previous") || "Previous"} disabled={ownerLoading || myPage === 0} onclick={() => browseMyContracts(-1)}>‹</button>
+      <button type="button" data-contract-page="forward" aria-label={titleWord("UI/Common/ViewMore") || "View More"} title={titleWord("UI/Common/ViewMore") || "View More"} disabled={ownerLoading || specialList || myRows.length < 100} onclick={() => browseMyContracts(1)}>›</button>
+      <button type="button" data-contract-get disabled={busy || ownerLoading || getContractsResting} onclick={fetchMyContracts}>{titleWord("UI/Contracts/ContractsWindow/GetContracts") || "Get Contracts"}</button>
     </div>
     <div class="con-scroll con-my-list">
       <table>
@@ -4033,7 +4023,7 @@
             </tr>
           {:else}
             <!-- DoFetchContracts: FetchingData while it reads, NoContractsFound (ContractEntry's) where none came. -->
-            <tr><td colspan="7" class="con-none">{$contracts.loaded ? titleWord("UI/Contracts/ContractEntry/NoContractsFound") || "No contracts found" : titleWord("UI/Contracts/ContractsWindow/FetchingData") || "Fetching data..."}</td></tr>
+            <tr><td colspan="7" class="con-none">{ownerError || (!ownerLoading ? titleWord("UI/Contracts/ContractEntry/NoContractsFound") || "No contracts found" : titleWord("UI/Contracts/ContractsWindow/FetchingData") || "Fetching data...")}</td></tr>
           {/each}
         </tbody>
       </table>

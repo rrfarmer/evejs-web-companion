@@ -906,17 +906,21 @@
   const confirmTime = $derived(page === 3 ? Date.now() : 0);
   let startRegion = $state.raw<{ id: number; name: string } | null>(null);
   $effect(() => {
-    if (page !== 3 || !startStation) return;
+    startRegion = null;
+    if (page !== 3 || avail !== 0 || !startStation) return;
     const station = startStation;
-    void flow.structureInfo(station).catch(() => null).then(async (structure) => {
-      // The start station's system: a structure's from the structure directory, the docked station's from the session, else the map's parents.
-      const systemID = structure?.solarSystemID ?? (station === here ? $flight.status?.solarSystemID ?? null : null)
-        ?? await flow.dockableSolarSystem(station).catch(() => null);
-      const info = systemID ? await flow.mapLocationShowInfo(systemID).catch(() => null) : null;
+    let current = true;
+    // The station table already identifies NPC systems. Only player structures
+    // need a directory lookup. Discard a late reply if the pilot goes back.
+    void flow.dockableSolarSystem(station).then(async (systemID) => {
+      if (!systemID || !current) return;
+      const info = await flow.mapLocationShowInfo(systemID);
       const region = info?.parents.find((p) => p.typeID === 3);
-      if (region) flow.requestNames([{ kind: "evelocation", id: region.itemID }]);
-      startRegion = region ? { id: region.itemID, name: region.name } : null;
-    });
+      if (!region || !current) return;
+      await flow.resolveNamesNow([{ kind: "evelocation", id: region.itemID }]);
+      if (current) startRegion = { id: region.itemID, name: region.name };
+    }).catch(() => {});
+    return () => { current = false; };
   });
   function fmtIsk(value: number): string { return `${Math.round(value).toLocaleString("en-US")} ISK`; }
   /** FmtISK(value) with its default showFractionsAlways=1: two places always. */
@@ -950,12 +954,12 @@
     if (page !== 3) return [];
     const p = Math.trunc(amount(price)), r = Math.trunc(amount(reward)), c = Math.trunc(amount(collateral));
     const typeText = type === 1 ? word(WORD.typeExchange, "Item Exchange") : type === 2 ? word(WORD.typeAuction, "Auction") : word(WORD.typeCourier, "Courier");
-    const availText = avail > 0 ? `${word(WORD.private, "Private")} (${assignee?.name || nameOf("evelocation", assignee?.id ?? 0, "")})`
+    const availText = avail > 0 ? `${word(WORD.private, "Private")} (${assignee?.name || resolvedName($names.resolved, "owner", assignee?.id ?? 0, "")})`
       : word(WORD.public, "Public") + (startRegion ? word(WORD.regionName, ` (${startRegion.name})`, { region: startRegion.id }) : "");
     const expireAt = new Date(confirmTime + expireTime * 60000), pad = (n: number) => String(n).padStart(2, "0");
     const at = `${expireAt.getUTCFullYear()}.${pad(expireAt.getUTCMonth() + 1)}.${pad(expireAt.getUTCDate())} ${pad(expireAt.getUTCHours())}:${pad(expireAt.getUTCMinutes())}`;
     const span = expireOptions.find((o) => o.value === expireTime)?.text ?? "";
-    const assigneeName = assignee?.name || nameOf("evelocation", assignee?.id ?? 0, "");
+    const assigneeName = assignee?.name || resolvedName($names.resolved, "owner", assignee?.id ?? 0, "");
     const assigneeSubject: InfoSubject | null = avail > 0 && assignee?.id ? (avail === 2 ? { kind: "corporation", corporationID: assignee.id } : avail === 3 ? { kind: "alliance", allianceID: assignee.id }
       : isCharacterOwner(assignee.id) ? { kind: "character", characterID: assignee.id } : { kind: "corporation", corporationID: assignee.id }) : null;
     const stationName = nameOf("evelocation", startStation, String(startStation));

@@ -68,10 +68,8 @@ export type NameKind =
   | "systemRegion"
   /** A planet by its number, as cfg.evelocations names one ("Muvolailen X"): the planets window's launches. */
   | "planet"
-  /**
-   * A named item by its own ID, as cfg.evelocations names it (a ship, a container: uix.GetItemName), asked of the game
-   * server as the client asks it (config.GetMultiLocationsEx) and kept from its OnCfgDataChanged.
-   */
+  /** Map locations and NPC stations come from local tables. Dynamic names such
+   * as ships use config.GetMultiLocationsEx and OnCfgDataChanged. */
   | "evelocation"
   | "owner"
   /** A player owner's cfg.eveowners.typeID, kept as a decimal string for an exact showinfo character link. */

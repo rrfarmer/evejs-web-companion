@@ -1163,7 +1163,7 @@ test("a contract taken on is a write of the page's own: its ID and for whom go a
     const refused = await accept([8100, false], more);
     assert.deepEqual([refused.response.status, refused.payload.error], [403, "BRIDGE_WRITE_REFUSED"], JSON.stringify(more));
   }
-  for (const method of ["CreateContract", "CompleteContract", "DeleteContract", "PlaceBid", "DeleteContractNotification"]) {
+  for (const method of ["CreateContract", "CompleteContract", "DeleteContract", "PlaceBid", "DeleteContractNotification", "DeleteNotification"]) {
     const call = (args, more) => apiRequest(baseUrl, "/api/bridge/call", { method: "POST", body: { service: "contractProxy", method, args, kwargs: null, ...more } });
     for (const missing of [{ pilot: true }, { confirm: true }]) {
       const refused = await call([8100], missing);
@@ -1173,11 +1173,13 @@ test("a contract taken on is a write of the page's own: its ID and for whom go a
     assert.deepEqual([invalid.response.status, invalid.payload.error], [400, "INVALID_REQUEST"], method);
   }
   assert.equal(gateway.calls.call.length, before);
-  const dismiss = await apiRequest(baseUrl, "/api/bridge/call", { method: "POST", body: {
-    service: "contractProxy", method: "DeleteContractNotification", args: [8100, false], kwargs: null, pilot: true, confirm: true,
-  } });
-  assert.equal(dismiss.response.status, 200);
-  assert.deepEqual(gateway.calls.call.at(-1).args, [8100, false]);
+  for (const method of ["DeleteContractNotification", "DeleteNotification"]) {
+    const dismiss = await apiRequest(baseUrl, "/api/bridge/call", { method: "POST", body: {
+      service: "contractProxy", method, args: [8100, false], kwargs: null, pilot: true, confirm: true,
+    } });
+    assert.equal(dismiss.response.status, 200);
+    assert.deepEqual(gateway.calls.call.at(-1).args, [8100, false]);
+  }
   const made = await accept([8100, false], { pilot: true, confirm: true });
   assert.deepEqual([made.response.status, made.payload.service, made.payload.method], [200, "contractProxy", "AcceptContract"]);
   const sent = gateway.calls.call.at(-1);

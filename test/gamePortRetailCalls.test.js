@@ -2195,8 +2195,8 @@ test("contract creation uses an ObjectEx2 instance and an explicit confirmation 
   ]) assert.equal(create(args, kwargs).status, "differs");
 });
 
-test("courier contract lookups and auction dismissal use the package ID and contract ID respectively", () => {
-  for (const [method, args] of [["GetCourierContractFromItemID", [1990001010]], ["DeleteContractNotification", [9, false]]]) {
+test("courier contract lookups and notice dismissal use the package ID and contract ID respectively", () => {
+  for (const [method, args] of [["GetCourierContractFromItemID", [1990001010]], ["DeleteContractNotification", [9, false]], ["DeleteNotification", [12, true]]]) {
     const call = retailForm("contractProxy", method, args, null);
     assert.deepEqual([call.status, call.proxy, call.args], ["same", true, args]);
     for (const bad of [[], [0], [-2, true], [123, "false"]]) {

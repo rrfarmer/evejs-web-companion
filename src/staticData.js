@@ -2335,6 +2335,13 @@ function resolveOneName(kind, id) {
       return getCharacterName(numericID);
     case "agent":
       return getAgentName(numericID);
+    // eveCfg.LoadEveLocations primes these tables before asking for dynamic names.
+    case "evelocation":
+      if (numericID >= 10_000_000 && numericID < 20_000_000) return resolveOneName("region", numericID);
+      if (numericID >= 20_000_000 && numericID < 30_000_000) return resolveOneName("constellation", numericID);
+      if (numericID >= 30_000_000 && numericID < 40_000_000) return resolveOneName("system", numericID);
+      if (numericID >= 60_000_000 && numericID < 64_000_000) return resolveOneName("station", numericID);
+      return null;
     case "station":
       return getStation(numericID) ? getStationName(numericID) : null;
     case "system":
