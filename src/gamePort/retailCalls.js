@@ -2369,6 +2369,8 @@ const RETAIL_CALLS = Object.freeze({
     (args, kwargs) => ({ args: Array.isArray(args[2]) ? [args[0], args[1], args[2].map(asFloat)] : args, kwargs }),
     "Deployed fighter IDs and a zero-based slot, followed by a target ID or a point tuple only when required."),
   "fighterMgr.CmdDeactivateAbilitySlots": same("eve/client/script/parklife/fightersSvc.py:205", "Stop this slot on the named deployed squadrons."),
+  "fighterMgr.CmdAbandonFighter": same("eve/client/script/parklife/fightersSvc.py:232", "One deployed fighter ID after confirmation."),
+  "fighterMgr.CmdScoopAbandonedFighterFromSpace": same("eve/client/script/parklife/fightersSvc.py:235", "Grid fighter ID followed by the destination flag."),
   "bountyProxy.GetBounties": reshaped("eve/client/script/ui/shared/bountySvc.py:148", bountyTargets(false), "Send the distinct owners as a set."),
   "bountyProxy.GetBountiesAndKillRights": reshaped("eve/client/script/ui/shared/bountySvc.py:292", bountyTargets(true), "Owner set and character list."),
   "shipCosmeticsMgr.GetEnabledCosmetics": same("shipcosmetics/client/fittingsgateway/quasar.py:35", "GetEnabledCosmetics(shipID)"),

@@ -3685,6 +3685,7 @@ export interface AppFlow {
   scoopToCargo(itemID: number): Promise<void>;
   /** menusvc.RealScoopToFleetHangar: ship.ScoopToFleetHangar(objectID), flown to within reach. */
   scoopToFleetHangar(itemID: number): Promise<void>;
+  scoopFighter(itemID: number, flag: 5 | 155 | 158): Promise<void>;
   /** deploy.DeployAction: LaunchFromShip(items, charID, maxQty=1) - ship.Drop of one of each stack; the holds read again. */
   deployItems(itemIDs: readonly number[]): Promise<void>;
   /** itemCompression.CompressItemInSpace(item, ballID): whether the stack was compressed (an answer other than None). */
@@ -23643,6 +23644,21 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     await navigateSystemTo(itemID, CARGO_INTERACTION_RANGE_M, async () => {
       await bridgeDo("ship", "ScoopToFleetHangar", [itemID]);
       await loadMiningHolds().catch(() => {});
+    });
+  }
+  async function scoopFighter(itemID: number, flag: 5 | 155 | 158): Promise<void> {
+    const start = store.flight.get().status;
+    if (!start?.inSpace || !start.shipID || !fighters.canRecover(itemID)) return;
+    await navigateSystemTo(itemID, CARGO_INTERACTION_RANGE_M, async () => {
+      const flight = store.flight.get().status;
+      const target = store.space.get().snapshot?.entities.find(e => e.itemID === itemID);
+      if (flight?.shipID !== start.shipID || !flight.inSpace || flight.solarSystemID !== start.solarSystemID ||
+          target?.categoryID !== 87 || target.isSelf || !fighters.canRecover(itemID)) return;
+      if (!await fighters.recover(itemID, flag)) {
+        sayDialog("CustomNotify", null, "Could not recover this squadron. Check that it is abandoned and that the destination has room.");
+        return;
+      }
+      await Promise.all([loadInventory(), loadMiningHolds()]).catch(() => {});
     });
   }
   async function deployItems(itemIDs: readonly number[]): Promise<void> {
@@ -45489,6 +45505,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     renameSpaceItem,
     scoopToCargo,
     scoopToFleetHangar,
+    scoopFighter,
     corporationAllianceID,
     placeBounty,
     topBounties,

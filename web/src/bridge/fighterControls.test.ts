@@ -28,6 +28,131 @@ function make(overrides: Partial<FighterPorts> = {}) {
   return { ctrl, writes, dialogs, reads: () => reads };
 }
 
+test("tray selection respects Ctrl, reverse Shift ranges, gaps and the ship", async () => {
+  const { ctrl } = make({ ask: async () => read([tube, [163, id + 9, firbolg, 9]], [outside]) });
+  await ctrl.attach(ship, 5, true);
+  const picked = () => [...ctrl.state.get().selected].sort();
+  ctrl.command("CmdToggleShipSelection");
+  ctrl.selectTube(163, false);
+  assert.deepEqual(picked(), [id + 9]);
+  assert.equal(ctrl.state.get().shipSelected, false);
+  ctrl.selectTube(159, false, 163);
+  assert.deepEqual(picked(), [id, deployed, id + 9].sort());
+  ctrl.selectTube(160, true);
+  ctrl.selectTube(162, false);
+  assert.deepEqual(picked(), [id, id + 9]);
+  ctrl.command("CmdToggleShipSelection");
+  ctrl.selectTube(160, true);
+  assert.equal(ctrl.state.get().shipSelected, true);
+  ctrl.clearNavigation();
+  assert.deepEqual(picked(), []);
+  assert.equal(ctrl.state.get().shipSelected, false);
+});
+
+test("a tray movement order goes to the clicked deployed fighter only", async () => {
+  const { ctrl, writes } = make();
+  await ctrl.attach(ship, 3, true);
+  ctrl.command("CmdSelectAllFighters");
+  ctrl.command("CmdToggleShipSelection");
+  await ctrl.moveOne(id, "orbit");
+  await ctrl.moveOne(deployed, "orbit");
+  await ctrl.moveOne(deployed, "stop");
+  assert.deepEqual(writes, [
+    ["fighterMgr", "ExecuteMovementCommandOnFighters", [list(deployed), "ORBIT", ship, 1500]],
+    ["fighterMgr", "ExecuteMovementCommandOnFighters", [list(deployed), "STOP"]],
+  ]);
+  assert.equal(ctrl.state.get().shipSelected, true);
+});
+
+test("abandonment requires a deployed fighter and a confirmation in the same flight", async () => {
+  const writes: unknown[] = [];
+  const { ctrl } = make({ act: async (s, m, a) => { writes.push([s, m, a]); return true; } });
+  await ctrl.attach(ship, 3, true);
+  await ctrl.abandon(id, async () => { throw Error("ready fighters stay in their tube"); });
+  await ctrl.abandon(deployed, async () => false);
+  await ctrl.abandon(deployed, async () => { await ctrl.attach(ship, 3, false); return true; });
+  await ctrl.attach(ship, 3, true);
+  assert.deepEqual(writes, []);
+  await ctrl.abandon(deployed, async () => true);
+  assert.deepEqual(writes, [["fighterMgr", "CmdAbandonFighter", [deployed]]]);
+  assert.equal(ctrl.canRecover(deployed), true);
+});
+
+test("removing control takes effect before the next scene update and cannot resurrect the old squadron", async () => {
+  let fresh = false;
+  const { ctrl } = make({ ask: async () => read([tube], fresh ? [] : [outside]) });
+  await ctrl.attach(ship, 3, true);
+  ctrl.command("CmdSelectAllFighters");
+  const current = () => ctrl.state.get().tubes[1];
+  ctrl.notice("OnFighterRemovedFromController", [deployed, 159]);
+  ctrl.notice("OnFighterRemovedFromController", [id, 160]);
+  assert.equal(current()?.squadron?.itemID, deployed);
+  ctrl.notice("OnFighterRemovedFromController", [deployed, 160]);
+  ctrl.notice("OnFighterTubeTaskStatus", [160, "EMPTY", null, null, null]);
+  assert.deepEqual(current(), { flag: 160, task: "EMPTY", squadron: null });
+  assert.deepEqual([...ctrl.state.get().selected], [id]);
+  assert.equal(ctrl.state.get().abilities.size, 0);
+  await ctrl.refresh();
+  assert.equal(current()?.task, "EMPTY", "old scene state must not overrule the control notification");
+  assert.equal(ctrl.canRecover(deployed), true);
+  fresh = true;
+  await ctrl.refresh();
+  fresh = false;
+  await ctrl.refresh();
+  assert.equal(current()?.task, "INSPACE", "a subsequent valid assignment can reuse the same fighter ID");
+});
+
+test("a removal during landing keeps the task and never hides a reloaded or reassigned fighter", async () => {
+  let landed = false;
+  const { ctrl } = make({ ask: async () => landed ? read([tube, outside], []) : read() });
+  await ctrl.attach(ship, 3, true);
+  const current = () => ctrl.state.get().tubes[1];
+  ctrl.notice("OnFighterTubeTaskStatus", [160, "LANDING", null, null, null]);
+  ctrl.notice("OnFighterRemovedFromController", [deployed, 160]);
+  assert.equal(current()?.task, "LANDING");
+  await ctrl.refresh();
+  assert.deepEqual(current(), { flag: 160, task: "LANDING", squadron: null });
+  landed = true;
+  await ctrl.refresh();
+  assert.equal(current()?.task, "READY");
+  assert.equal(current()?.squadron?.itemID, deployed);
+  landed = false;
+  await ctrl.refresh();
+  ctrl.notice("OnFighterRemovedFromController", [deployed, 160]);
+  ctrl.notice("OnFighterAddedToController", [deployed, firbolg, 160, 5, []]);
+  await ctrl.refresh();
+  assert.equal(current()?.task, "INSPACE");
+  assert.equal(ctrl.canRecover(deployed), false);
+});
+
+test("a refused abandonment leaves the squadron in space and offers no recovery", async () => {
+  const { ctrl } = make({ act: async () => false });
+  await ctrl.attach(ship, 3, true);
+  await ctrl.abandon(deployed, async () => true);
+  assert.equal(ctrl.state.get().tubes[1]?.squadron?.itemID, deployed);
+  assert.equal(ctrl.canRecover(deployed), false);
+  assert.ok(ctrl.state.get().warning);
+});
+
+test("fighter recovery names the exact inventory flag, skips controlled squadrons and refreshes the bay", async () => {
+  const calls: unknown[] = [];
+  const { ctrl, reads } = make({ act: async (s, m, a) => { calls.push([s, m, a]); return true; } });
+  await ctrl.attach(ship, 3, true);
+  const other = deployed + 2;
+  assert.equal(ctrl.canRecover(id), false);
+  assert.equal(ctrl.canRecover(deployed), false);
+  assert.equal(await ctrl.recover(deployed, 5), false);
+  assert.equal(await ctrl.recover(other, 999 as 5), false);
+  assert.equal(await ctrl.recover(other, 158), true);
+  assert.equal(reads(), 2);
+  assert.equal(await ctrl.recover(other, 155), true);
+  await ctrl.attach(ship, 0, true);
+  assert.equal(await ctrl.recover(other, 5), true);
+  await ctrl.attach(ship, 3, true, true);
+  assert.equal(await ctrl.recover(other, 5), false);
+  assert.deepEqual(calls, [158, 155, 5].map(flag => ["fighterMgr", "CmdScoopAbandonedFighterFromSpace", [other, flag]]));
+});
+
 test("tubes accept only whole IDs and complete assignments, including native long IDs", () => {
   assert.deepEqual(decodeShipFighters(read([[159, { type: "long", value: String(id) }, firbolg, 9]]))?.inTubes,
     [{ tubeFlagID: 159, itemID: id, typeID: firbolg, squadronSize: 9 }]);

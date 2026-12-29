@@ -1,0 +1,421 @@
+<script lang="ts">
+  import { getContext, onDestroy } from "svelte";
+  import type { AppFlow } from "../app/flow.ts";
+  import type { ClientStore } from "../store/clientStore.ts";
+  import { hudSetting, setHudSetting } from "../store/hudSettings.ts";
+  import type { FighterTube, TubeTask } from "../bridge/fighterControls.ts";
+  import { ATTRIBUTE_FIGHTER_SQUADRON_MAX_SIZE as MAX_SIZE, type FighterAbilitySlot } from "../bridge/dogma/fighters.ts";
+  import { cooldownRemaining, cycleRemaining, restrictedAbility, slotKey } from "../bridge/fighterAbilities.ts";
+  import { fighterDashes, fighterGeometry, fighterInSpace, fighterPosition, type FighterPosition } from "../play/legacyFighters.ts";
+  import type { SpaceView } from "../play/spaceView.ts";
+  import { ContextMenu, type ContextEntry } from "../play/contextMenu.ts";
+  import { hideLabelShortcutTooltip, showLabelShortcutTooltip, tooltipDue } from "../play/labelShortcutTooltip.ts";
+  import { shortcutOf } from "../play/shortcutKeys.ts";
+  import { activeTargetName } from "../play/activeTarget.ts";
+  import { INV_ITEMS_DRAG_TYPE } from "./droneGroups.ts";
+  import { clientTexture } from "./skillGroupIcons.ts";
+  import { showInfo } from "./showInfo.ts";
+  import { typeIconUrl } from "./typeIcons.ts";
+
+  let { flow, store, onBay, sizes, typeName, label, taskText, useSlot, now, security }: {
+    flow: AppFlow; store: ClientStore; onBay: () => void;
+    sizes: Readonly<Record<number, Readonly<Record<number, number>>>>;
+    typeName: (typeID: number) => string;
+    label: (id?: number | null) => string;
+    taskText: Record<TubeTask, string>;
+    useSlot: (itemID: number, slot: number, spec: FighterAbilitySlot, group: boolean) => Promise<void>;
+    now: number; security: number | null;
+  } = $props();
+
+  const controls = $derived(flow.fighters);
+  const panel = $derived(controls.state);
+  const station = $derived(store.station);
+  const pilot = $derived($station.online?.characterID);
+  const view = getContext<() => SpaceView | null>("flightSpaceView");
+  const hud = $derived(view()?.legacyHud);
+  const offset = $derived(hud?.placement.offset);
+  const dockedToHud = hudSetting("displayFighterUI");
+  const detached = hudSetting("detachFighterUI");
+  const alignTop = hudSetting("shipuialigntop");
+  const compass = hudSetting("showSensorOverlay");
+  const visible = $derived($detached || $dockedToHud);
+  const locked = $derived(!!$panel.error || $panel.loading || $panel.busy);
+  const menu = new ContextMenu();
+  const roles = [
+    "",
+    "res:/UI/Texture/classes/ShipUI/Fighters/roleIcon_Interceptor.png",
+    "res:/UI/Texture/classes/ShipUI/Fighters/roleIcon_General.png",
+    "res:/UI/Texture/classes/ShipUI/Fighters/roleIcon_Support.png",
+    "res:/UI/Texture/classes/ShipUI/Fighters/roleIcon_AntiCapital.png",
+    "res:/UI/Texture/classes/ShipUI/Fighters/roleIcon_Bomber.png",
+  ];
+  const placement = $derived("companion.ui.fightersDetachedPosition." + pilot);
+  let width = $state(innerWidth), height = $state(innerHeight);
+  let saved = $state<FighterPosition | null>(null);
+  let lastFlag: number | null = null;
+  let drag: { x: number; y: number; pointerID: number; moved: boolean } | null = null;
+  let dragEnded = false;
+  const layout = $derived(fighterGeometry($panel.tubes.length, { w: width, h: height },
+    $detached ? null : { top: $alignTop, compass: $compass, offset: $offset ?? 0 }, saved));
+  $effect(() => {
+    const key = placement;
+    try { saved = fighterPosition(localStorage.getItem(key)); } catch { saved = null; }
+  });
+  function resetPosition() {
+    saved = null;
+    try { localStorage.removeItem(placement); } catch { /* settings are optional */ }
+  }
+
+  function toggle() {
+    if ($detached) setHudSetting("detachFighterUI", false);
+    else setHudSetting("displayFighterUI", !$dockedToHud);
+    if (!$detached && !$dockedToHud) controls.clearNavigation();
+  }
+  function selectShip(ctrl: boolean) {
+    if (!visible || $panel.structure || !$panel.shipID) return;
+    if (ctrl) controls.command("CmdToggleShipSelection");
+    else controls.selectObject($panel.shipID, false);
+  }
+  $effect(() => {
+    if (!hud || !$panel.inSpace || !$panel.shipID) return;
+    return hud.bindFighters(toggle, selectShip, resetPosition);
+  });
+  $effect(() => {
+    if (!hud || !$panel.inSpace || !$panel.shipID) return;
+    hud.showFighters(visible && !$detached, visible && $panel.shipSelected);
+    if (!visible) {
+      menu.close();
+      hideLabelShortcutTooltip();
+      lastFlag = null;
+    }
+  });
+
+  function toggleAttachment(event: MouseEvent) {
+    if (dragEnded && event.detail) { dragEnded = false; return; }
+    setHudSetting("detachFighterUI", !$detached);
+    if (!visible) controls.clearNavigation();
+    hideLabelShortcutTooltip();
+  }
+  function begin(event: PointerEvent) {
+    if (event.button !== 0 || !event.isPrimary) return;
+    dragEnded = false;
+    drag = { x: event.clientX, y: event.clientY, pointerID: event.pointerId, moved: false };
+    (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
+  }
+  function move(event: PointerEvent) {
+    if (!drag || event.pointerId !== drag.pointerID) return;
+    if (!drag.moved && Math.hypot(event.clientX - drag.x, event.clientY - drag.y) < 5) return;
+    if (!drag.moved) {
+      drag.moved = true;
+      hideLabelShortcutTooltip();
+      setHudSetting("detachFighterUI", true);
+    }
+    saved = { x: event.clientX, y: event.clientY - layout.height * layout.scale };
+  }
+  function end(event: PointerEvent) {
+    if (!drag || event.pointerId !== drag.pointerID) return;
+    dragEnded = drag.moved;
+    drag = null;
+    if (!dragEnded) return;
+    saved = { x: Math.round(layout.x), y: Math.round(layout.y) };
+    try { localStorage.setItem(placement, JSON.stringify(saved)); } catch { /* still detachable */ }
+  }
+  onDestroy(() => { menu.close(); hideLabelShortcutTooltip(); });
+
+  const flying = $derived($panel.tubes.flatMap(t => t.squadron && fighterInSpace(t.task) ? [t.squadron.itemID] : []).join(","));
+  let readings = $state.raw<Record<number, { shield: number | null; distance: number; speed: number } | null>>({});
+  let showDistance = $state(false);
+  $effect(() => {
+    if (!visible || !flying) { readings = {}; return; }
+    const ids = flying.split(",").map(Number);
+    const tick = () => readings = Object.fromEntries(ids.map(id => [id, view()?.fighterTelemetry(id) ?? null]));
+    tick();
+    showDistance = false;
+    const read = setInterval(tick, 1000);
+    const change = setInterval(() => showDistance = !showDistance, 3000);
+    return () => { clearInterval(read); clearInterval(change); };
+  });
+  function distance(m: number) {
+    if (m < 10000) return Math.trunc(m).toLocaleString("en-US") + " m";
+    if (m < 1e10) return Math.trunc(m / 1000).toLocaleString("en-US") + " km";
+    return (m / 149597870700).toFixed(1) + " AU";
+  }
+  const velocity = (v: number) => Math.trunc(v).toLocaleString("en-US") + " m/s";
+  function tip(event: MouseEvent, text: string, cmd = "", lines: readonly string[] = []) {
+    const button = event.currentTarget as HTMLButtonElement;
+    tooltipDue(button, () => showLabelShortcutTooltip(button, text, cmd ? shortcutOf(cmd) : "",
+      lines, $alignTop && !$detached ? "top" : "bottom", "wrap"));
+  }
+  function select(event: MouseEvent, tube: FighterTube) {
+    hideLabelShortcutTooltip();
+    if (!tube.squadron) { tubeMenu(event, tube); return; }
+    controls.selectTube(tube.flag, event.ctrlKey, event.shiftKey ? lastFlag : null);
+    lastFlag = tube.flag;
+  }
+  function all(launch: boolean) {
+    hideLabelShortcutTooltip();
+    controls.command("CmdSelectAllFighters");
+    controls.command(launch ? "CmdLaunchAllFighters" : "CmdRecallAllFightersToTubes");
+  }
+  function stackClass(type: number) {
+    const attrs = sizes[type];
+    if (attrs?.[2214] || attrs?.[2742]) return 0;
+    if (attrs?.[2212] || attrs?.[2740]) return 1;
+    if (attrs?.[2213] || attrs?.[2741]) return 2;
+    return 3;
+  }
+
+  function tubeMenu(event: MouseEvent, tube: FighterTube) {
+    event.preventDefault();
+    event.stopPropagation();
+    hideLabelShortcutTooltip();
+    const { flag, squadron: squad, task } = tube;
+    const entries: (ContextEntry | null)[] = [];
+    const disabled = locked ? "Waiting for fighter assignments" : null;
+    if (task === "EMPTY" || task === "READY" && squad && squad.squadronSize < (sizes[squad.typeID]?.[MAX_SIZE] ?? 0)) {
+      const stacks = ($panel.stock ?? []).filter(s => !squad || squad.typeID === s.typeID)
+        .sort((a,b) => stackClass(a.typeID) - stackClass(b.typeID) || typeName(a.typeID).localeCompare(typeName(b.typeID)));
+      let previous = -1;
+      for (const s of stacks) {
+        const group = stackClass(s.typeID);
+        if (previous >= 0 && previous !== group) entries.push(null);
+        previous = group;
+        entries.push({ label: (squad ? "Top up · " : "") + typeName(s.typeID) + " × " + Math.max(1, s.quantity),
+          disabled, run: () => void controls.load(flag, s.itemID) });
+      }
+      if (!stacks.length && !squad) entries.push({
+        label: $panel.stock ? "No fighters in bay" : "Fighter bay unavailable", disabled: "Open the bay or refresh",
+      });
+      if (entries.length) entries.push(null);
+    }
+    if (squad && task === "READY") {
+      entries.push({ label: "Launch to Space", disabled, run: () => void controls.launch(false, flag) },
+        { label: "Unload from Launch Tube", disabled, run: () => void controls.unload(flag) });
+    }
+    if (squad && task === "INSPACE") {
+      entries.push({ label: "Recall to Launch Tube", disabled, run: () => void controls.recall(false, flag) },
+        { label: "Return and Orbit", disabled, run: () => void controls.moveOne(squad.itemID, "orbit") },
+        { label: "Stop", disabled, run: () => void controls.moveOne(squad.itemID, "stop") },
+        { label: "Abandon Fighter", disabled, run: () => void controls.abandon(squad.itemID, () =>
+          flow.askDialog("ConfirmAbandonFighter", { type: "dict", entries: [] },
+            "Abandon this squadron in space? You will lose control of these fighters.", "yesno", { defaultAnswer: "no" })) });
+    }
+    if (squad) {
+      entries.push({ label: "Show Info", info: true, run: () => showInfo({ kind: "type", typeID: squad.typeID, itemID: squad.itemID }) }, null);
+    }
+    entries.push({ label: "Open Fighter Bay", run: onBay }, { label: "Refresh", run: () => void controls.refresh() });
+    const at = (event.currentTarget as HTMLElement).getBoundingClientRect();
+    menu.open(event.clientX || at.left, event.clientY || at.top, entries);
+  }
+
+  function allow(event: DragEvent, tube: FighterTube) {
+    if (locked || !["EMPTY", "READY"].includes(tube.task) || !event.dataTransfer?.types.includes(INV_ITEMS_DRAG_TYPE)) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = "move";
+  }
+  function drop(event: DragEvent, tube: FighterTube) {
+    event.preventDefault();
+    event.stopPropagation();
+    if (locked) return;
+    let rows: unknown;
+    try { rows = JSON.parse(event.dataTransfer?.getData(INV_ITEMS_DRAG_TYPE) || "[]"); } catch { return; }
+    if (!Array.isArray(rows) || rows.length !== 1) return;
+    const row = rows[0];
+    const stack = $panel.stock?.find(s => s.itemID === row?.itemID && s.typeID === row?.typeID);
+    if (stack) void controls.load(tube.flag, stack.itemID);
+  }
+</script>
+
+<div class="fighter-layer" bind:clientWidth={width} bind:clientHeight={height}>
+  {#if visible && $panel.inSpace && hud}
+    <div role="group" class="legacy-fighters" class:detached={$detached} aria-label="Fighter squadrons" aria-busy={$panel.loading || $panel.busy}
+      style:left={layout.x + "px"} style:top={layout.y + "px"}
+      style:width={layout.width + "px"} style:height={layout.height + "px"} style:transform={"scale(" + layout.scale + ")"}>
+      <div class="commands">
+        <button class="tray-control launch" type="button" aria-label="Launch all fighters"
+          disabled={locked || !$panel.tubes.some(t => t.task === "READY")} onclick={() => all(true)}
+          onmouseenter={e => tip(e, "Launch all fighters", "CmdLaunchAllFighters")} onmouseleave={hideLabelShortcutTooltip}>
+          <img src={clientTexture("res:/UI/Texture/classes/ShipUI/Fighters/iconScrambleSquads-.png")} alt="" />
+        </button>
+        <button class="tray-control" type="button" aria-label="Open fighter bay" onclick={() => { hideLabelShortcutTooltip(); onBay(); }}
+          onmouseenter={e => tip(e, "Fighter Bay", "OpenFighterBayOfActiveShip")} onmouseleave={hideLabelShortcutTooltip}>
+          <img src={clientTexture("res:/UI/Texture/classes/ShipUI/Fighters/iconFighterBay.png")} alt="" />
+        </button>
+        <button class="tray-control recall" type="button" aria-label="Recall all fighters"
+          disabled={locked || !$panel.tubes.some(t => t.task === "INSPACE")} onclick={() => all(false)}
+          onmouseenter={e => tip(e, "Recall all fighters", "CmdRecallAllFightersToTubes")} onmouseleave={hideLabelShortcutTooltip}>
+          <img src={clientTexture("res:/UI/Texture/classes/ShipUI/Fighters/iconRecallSquads.png")} alt="" />
+        </button>
+        <button class="handle" type="button" aria-label={$detached ? "Attach fighter controls" : "Detach fighter controls"}
+          onmouseenter={e => tip(e, $detached ? "Click to attach" : "Drag to detach")} onmouseleave={hideLabelShortcutTooltip}
+          onpointerdown={begin} onpointermove={move} onpointerup={end} onpointercancel={end} onlostpointercapture={end}
+          onclick={toggleAttachment}>
+          <img alt="" draggable="false" src={clientTexture($detached ? "res:/UI/Texture/classes/ShipUI/Fighters/moveFighters_Up.png"
+            : "res:/UI/Texture/classes/ShipUI/Fighters/positionFighters_Up.png")} />
+        </button>
+      </div>
+
+      {#each $panel.tubes as tube, i (tube.flag)}
+        {@const squad = tube.squadron}
+        {@const picked = squad && $panel.selected.has(squad.itemID)}
+        {@const flying = fighterInSpace(tube.task)}
+        {@const reading = squad && flying ? readings[squad.itemID] : null}
+        {@const role = squad ? roles[sizes[squad.typeID]?.[2270] ?? 0] : null}
+        {@const maximum = squad ? sizes[squad.typeID]?.[MAX_SIZE] : undefined}
+        {@const count = squad ? squad.squadronSize + (maximum ? "/" + maximum : "") : ""}
+        {@const name = squad ? typeName(squad.typeID) : $panel.error ? "Unknown" : "Empty"}
+        {@const icon = squad ? typeIconUrl(squad.typeID) : null}
+        {@const hint = squad ? [name + "  " + count, taskText[tube.task],
+          ...(reading ? [distance(reading.distance) + " · " + velocity(reading.speed)] : []), "Right-click for orders"]
+          : ["Click to load a squadron or drag fighters from your bay."]}
+        <div class="tube" data-tube={tube.flag} data-task={tube.task} class:picked={!!picked}>
+          <button class="squad" type="button" aria-pressed={!!picked} class:empty={!squad}
+            aria-label={"Tube " + (i + 1) + ", " + name} aria-describedby={"squad-hint-" + tube.flag}
+            onmouseenter={e => tip(e, "Tube " + (i + 1), "CmdToggleTubeSelection_" + i, hint)} onmouseleave={hideLabelShortcutTooltip}
+            oncontextmenu={e => tubeMenu(e, tube)} onclick={e => select(e, tube)}
+            ondragover={e => allow(e, tube)} ondrop={e => drop(e, tube)}>
+            <span hidden id={"squad-hint-" + tube.flag}>{hint.join(" · ")}</span>
+            <span class="face">
+              {#if squad}
+                {#if icon}<img alt="" src={icon} draggable="false" class="hull" />{/if}
+                <span class="rim"></span>
+                <svg class="health" aria-hidden="true" viewBox="0 0 86 86">
+                  {#each fighterDashes(squad.squadronSize, maximum, flying, reading?.shield ?? null) as dash}
+                    <circle cx="43" cy="43" r="30" pathLength="360" stroke-width="2.5" fill="none" stroke={dash.color}
+                      stroke-dasharray={dash.span + " 360"} transform={"rotate(" + dash.start + " 43 43)"} />
+                  {/each}
+                </svg>
+                {#if role}<img alt="" class="role" src={clientTexture(role)} />{/if}
+                {#if picked}<span class="selected"></span>{/if}
+              {/if}
+              <span class="number">{i + 1}</span>
+            </span>
+            <span class="status">{$panel.error ? "Unknown" : taskText[tube.task]}</span>
+            {#if reading}
+              <span class="reading">{showDistance ? distance(reading.distance) : velocity(reading.speed)}</span>
+            {:else if squad}<span class="reading">{count}</span>{/if}
+          </button>
+          {#if squad && tube.task === "INSPACE"}
+            <div class="abilities" data-fighter={squad.itemID}>
+              {#each $panel.slots.get(squad.typeID) ?? [] as spec, slot}
+                {#if spec?.targetMode}
+                  {@const state = $panel.abilities.get(slotKey(squad.itemID, slot))}
+                  {@const cycle = state?.cycle}
+                  {@const left = cooldownRemaining(state, now)}
+                  {@const remaining = cycle && now ? cycleRemaining(cycle, now) : 0}
+                  {@const title = label(spec.displayNameID) || "Ability " + (slot + 1)}
+                  {@const restricted = restrictedAbility(spec, security)}
+                  {@const target = cycle?.targetID}
+                  {@const aim = spec.targetMode === "untargeted" ? "Self"
+                    : spec.targetMode === "pointTargeted" ? "Click twice in space to aim. Right-click to cancel."
+                    : target ? "Assigned target · " + (view()?.slimItemName(target) || target) : "Selected target · " + ($activeTargetName || "None")}
+                  {@const details = [label(spec.tooltipTextID), restricted ? "Restricted in this system" : aim,
+                    "Shift-click for matching selected squadrons"].filter(Boolean)}
+                  <button class="ability" type="button" data-ability={slot} data-ability-target={target}
+                    aria-label={title} aria-pressed={!!cycle} aria-describedby={"ability-hint-" + tube.flag + "-" + slot}
+                    class:running={!!cycle} class:pending={!!state?.pending} class:cooling={!cycle && !!left}
+                    style:bottom={slot * 50 + "px"} style:--progress={cycle && now ? (100 - 100 * remaining / cycle.duration) + "%" : "0%"}
+                    onmouseenter={e => tip(e, title, "CmdActivateHighPowerSlot" + (slot + 1), details)}
+                    onmouseleave={hideLabelShortcutTooltip}
+                    disabled={locked || !state || !!state.pending || !cycle && (restricted || left > 0 || state.charges === 0)}
+                    onclick={e => { hideLabelShortcutTooltip(); void useSlot(squad.itemID, slot, spec, e.shiftKey); }}>
+                    <span hidden id={"ability-hint-" + tube.flag + "-" + slot}>{details.join(" · ")}</span>
+                    {#if spec.iconFile}<img src={clientTexture(spec.iconFile)} alt="" />{:else}F{slot + 1}{/if}
+                    {#if state?.charges != null}<b>{state.charges}</b>{/if}
+                    {#if state?.pending}<span>…</span>
+                    {:else if left && !cycle}<span>{now ? Math.ceil(left / 1000) + "s" : "…"}</span>{/if}
+                  </button>
+                {/if}
+              {/each}
+            </div>
+          {/if}
+        </div>
+      {/each}
+      {#if $panel.warning || $panel.error}
+        <p role="status">{$panel.warning ?? $panel.error}
+          <button type="button" onclick={() => void controls.refresh()} disabled={$panel.loading}>Refresh</button>
+        </p>
+      {/if}
+    </div>
+  {/if}
+</div>
+
+<style>
+  .fighter-layer, .legacy-fighters { position: absolute; pointer-events: none; }
+  .fighter-layer { inset: 0; }
+  .legacy-fighters {
+    display: flex; align-items: end; transform-origin: top left; user-select: none;
+    color: white; font: 12px/14px "EVE Sans Neue", "Segoe UI", sans-serif;
+    font-variant-numeric: tabular-nums; text-shadow: 0 1px 2px black;
+  }
+  .legacy-fighters button {
+    display: grid; position: relative; place-items: center; pointer-events: auto; cursor: pointer; color: inherit;
+    border: 0; padding: 0; background: transparent; font: inherit; text-shadow: inherit; box-shadow: none;
+    min-height: 0; min-width: 0; touch-action: none;
+  }
+  .legacy-fighters button:disabled { cursor: default; opacity: .55; }
+  .legacy-fighters button:enabled:is(:hover,:focus-visible) { filter: brightness(1.4); }
+  .legacy-fighters button:enabled:active { filter: brightness(1.7); }
+  button :is(span,img,svg,b) { pointer-events: none; }
+  .commands { width: 40px; height: 121px; flex: none; }
+  .commands .tray-control {
+    width: 36px; height: 32px; border-radius: 50%;
+    background: url("/client-res/ui/texture/classes/shipui/utilbtnbaseandshadow.png") center / 36px no-repeat;
+  }
+  .commands .tray-control img { width: 32px; height: 32px; }
+  .commands .handle { width: 24px; height: 24px; margin: 1px 0 0 2px; cursor: grab; }
+  .commands .handle img { width: 24px; height: 24px; }
+  .commands .handle:active { cursor: grabbing; }
+  .tube { position: relative; width: 86px; height: 116px; flex: none; }
+  .tube .squad { display: flex; width: 86px; height: 116px; flex-direction: column; align-items: center; }
+  .face {
+    position: relative; display: grid; place-items: center; width: 86px; height: 86px; flex-shrink: 0;
+    background: url("/client-res/ui/texture/classes/shipui/fighters/fighteritemunderlay.png") center / contain no-repeat;
+  }
+  .squad:hover .face { background-image: url("/client-res/ui/texture/classes/shipui/fighters/fighteritemunderlayover.png"); }
+  .empty .face { background-image: url("/client-res/ui/texture/classes/shipui/fighters/fighteritemempty_up.png"); }
+  .empty:hover .face { background-image: url("/client-res/ui/texture/classes/shipui/fighters/fighteritemempty_over.png"); }
+  .face .number {
+    position: absolute; top: 1px; left: 1px; font-size: 10px; width: 14px; height: 14px; text-align: center;
+    background: url("/client-res/ui/texture/classes/shipui/fighters/squadnumberflag.png") center / contain no-repeat;
+  }
+  .hull { width: 52px; height: 52px; mask: url("/client-res/ui/texture/classes/shipui/fighters/fighteritemmask.png") center / contain; }
+  .face .role { position: absolute; bottom: 18px; width: 16px; height: 16px; }
+  .health, .rim, .selected { position: absolute; inset: 0; width: 86px; height: 86px; }
+  .rim { background: url("/client-res/ui/texture/classes/shipui/fighters/fighteritemoverlay.png") center / contain no-repeat; }
+  .selected {
+    background: url("/client-res/ui/texture/classes/shipui/fighters/selectionbracket.png") center / contain no-repeat,
+      url("/client-res/ui/texture/classes/shipui/fighters/selectionring.png") center / contain no-repeat;
+    animation: squad-select .2s;
+  }
+  @keyframes squad-select { from { opacity: .2; } }
+  .status, .reading { white-space: nowrap; padding: 0 4px; background: #03080d80; border-radius: 2px; }
+  .status { color: #c5c5c5; }
+  .reading { font-size: 11px; }
+  [data-task="INSPACE"] .status { color: #76d6ff; }
+  [data-task="READY"] .status { color: #87f858; }
+  :is([data-task="LANDING"], [data-task="RECALLING"], [data-task="REFUELLING"]) .status { color: #ffed82; }
+  .abilities { position: absolute; height: 150px; bottom: 116px; left: 20px; width: 48px; }
+  .abilities .ability {
+    width: 48px; height: 48px; position: absolute; border-radius: 50%;
+    background: url("/client-res/ui/texture/classes/shipui/fighters/slotfighterability.png") center / 64px no-repeat;
+  }
+  .ability img { width: 32px; height: 32px; }
+  .ability.running::after {
+    content: ""; position: absolute; inset: 0; border-radius: 50%;
+    background: conic-gradient(#9cf372 var(--progress), #22492083 0);
+    mask: radial-gradient(circle, transparent 58%, black 60%);
+  }
+  .ability.running { box-shadow: 0 0 9px #71ce5a; }
+  .ability.pending { animation: waiting .5s infinite alternate; }
+  @keyframes waiting { to { filter: brightness(2); } }
+  .ability.cooling { opacity: .95; }
+  .ability.cooling img { opacity: .45; }
+  .ability :is(b,span) { position: absolute; padding: 0 3px; background: #080b10e0; border-radius: 2px; }
+  .ability b { bottom: 4px; right: 4px; font-size: 10px; }
+  .legacy-fighters p {
+    position: absolute; left: 0; right: 0; bottom: 118px; margin: 0; background: #11171bed;
+    border-left: 2px solid #fd9f58; padding: 8px; pointer-events: auto;
+  }
+  .legacy-fighters p button { display: inline-block; margin-left: 6px; color: #a6d9ef; }
+</style>

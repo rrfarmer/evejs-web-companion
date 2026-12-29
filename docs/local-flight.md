@@ -35,13 +35,22 @@ The browser's Network tab should show only 127.0.0.1, including the image servic
 
 New browser profiles start with the classic round ship HUD. A saved preview choice is preserved. To leave the preview, choose **New Ship HUD (preview)** in its options and confirm the page reload while it is safe to reconnect.
 
-* Click the bottom speed arc to set a fraction of maximum speed. The ends have stop and full-speed buttons. The center capacitor opens the ship menu on right-click.
+* Click the bottom speed arc to set a fraction of maximum speed. The ends have stop and full-speed buttons. The center capacitor opens the ship menu on right-click. Drag the capacitor to move the HUD sideways. It snaps to center within eight pixels. The saved offset belongs to the current pilot. Moving the HUD also moves the attached fighter tray and the effect bar. If a window covers the rack, move either the window or the dial.
 * Use the utility cluster to the left for cargo, camera modes, the tactical overlay, autopilot and scanners. Right-click cargo to change the tracked hold. Right-click the orbit camera to change automatic tracking.
 * Press the scanner and drag toward an action, or click it and choose an icon. The top action is Moon Probe and Analysis, the right is directional scan, the bottom is the system map and the left is probe scan.
 * Use the small menu at the lower right of the gauges to show hit points, zoom buttons, empty slots or the sensor compass. **Ctrl+O** toggles site brackets. Click the compass ring to filter site categories.
 * Drag a fitted module to another slot to move its shortcut. **Shift-click** an overloadable module to toggle heat. Module and overload locks are separate settings.
 * Hover over a module for its shortcut, ammunition and attributes. The panel opens after 700 ms by default. Move to the next slot to get a shorter delay, or turn off **Display Module Tooltips** in HUD options.
 * When operating an Astrahus, the release arrow replaces the speed arc. Structure weapons use the same shortcuts as the ship rack. Ship navigation is unavailable from that seat. Selected deployed fighters keep their own orders.
+
+### Fighter controls on the round HUD
+
+* On a carrier, click the blue button to the right of the speed gauge to switch between modules and squadrons. In station, the separate bay and launch tube panel remains available.
+* Click an empty tube to choose a stack or drag a stack from the open fighter bay. Right-click a tube for individual launch, recall, a return orbit or a stop. The three buttons beside the tray launch all, open the fighter bay and recall all. Tube status comes from EveSharper.
+* Click a squadron to select it. **Ctrl-click** changes one selection and **Shift-click** selects a range. Click the capacitor to return navigation to the ship. **Ctrl-click** it to include or exclude the ship alongside selected fighters.
+* Use the ability icons or **F1** through **F3**. A second press can end an active cycle even if the cooldown has started. **Shift-click** an icon to act on matching selected squadrons. Targeted attacks still require the correct lock and safety level.
+* Drag the small handle to place the tray separately and keep the ship rack visible. Click the handle to attach it again. Right-click the blue button to reset the detached position.
+* Use **Abandon Fighter** only if you intend to release the squadron. Cancel keeps control. To retrieve an abandoned squadron, right-click its overview row and choose **Scoop to Fighter Bay**, cargo or the fleet hangar if available. EveSharper checks range, capacity and control.
 
 ## Survey a moon
 

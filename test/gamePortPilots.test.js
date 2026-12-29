@@ -451,6 +451,10 @@ test("fighter orders keep tube flags and squadron IDs distinct and use confirmed
     ["CmdActivateAbilitySlots", [listOf(1990000400), 0, 121], [[listOf(12), 0, 0], [listOf(12, 12), 2, 11]]],
     ["CmdActivateAbilitySlots", [listOf(1990000400), 2, [1.1, 2.5, -3.5]], [[listOf(12), 2, [1, 2]], [listOf(12), 2, [1, NaN, 2]]]],
     ["CmdDeactivateAbilitySlots", [listOf(1990000400), 2], [[listOf(12), 0, 11], [listOf(12), 0.5]]],
+    ["CmdAbandonFighter", [1990000400], [[], [0], [1.2], [1, 2], [listOf(1990000400)]]],
+    ["CmdScoopAbandonedFighterFromSpace", [1990000400, 158], [[1], [1, 164], [0, 155], [1, 5, 11], [1, "158"]]],
+    ["CmdScoopAbandonedFighterFromSpace", [1990000400, 155], [[1, 159]]],
+    ["CmdScoopAbandonedFighterFromSpace", [1990000400, 5], [[listOf(1), 5]]],
     ["ExecuteMovementCommandOnFighters", [listOf(1990000400), "ORBIT", SHIP, 1500],
       [[listOf(12), "STOP", 12], [listOf(12), "FOLLOW", SHIP, -1], [listOf(12), "GOTO_POINT", [0, 1]], [listOf(12), "unknown"]]],
   ];

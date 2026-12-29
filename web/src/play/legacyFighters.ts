@@ -1,0 +1,92 @@
+import type { FighterAbilitySlot } from "../bridge/dogma/fighters.ts";
+import { cooldownRemaining, slotKey } from "../bridge/fighterAbilities.ts";
+import type { FighterPanel, TubeTask } from "../bridge/fighterControls.ts";
+
+export const FIGHTER_TRAY_HEIGHT = 266;
+export interface FighterPosition { readonly x: number; readonly y: number }
+
+/** The handle column takes 40 px. Each squadron occupies 80 px with a 6 px gap. */
+export function fighterGeometry(tubes: number, desktop: { w: number; h: number },
+  attached: { top: boolean; compass: boolean; offset: number } | null, saved: FighterPosition | null) {
+  const width = 40 + 86 * Math.max(1, Math.min(5, tubes));
+  const height = FIGHTER_TRAY_HEIGHT;
+  const { w, h } = desktop;
+  const start = w / 2 + (attached?.offset ?? 0) + (attached?.compass ? 100 : 84);
+  // Keep end tubes reachable at small window sizes and prevent the tray covering the gauges.
+  const available = attached ? w - start : w;
+  const scale = Math.min(1, Math.max(1, available) / width, Math.max(1, h - (attached ? 10 : 0)) / height);
+  const x = attached ? start : saved?.x ?? w / 2;
+  const y = attached ? attached.top ? 10 : h - 10 - scale * height : saved?.y ?? h / 2 - 60;
+  return {
+    width, height, scale,
+    x: Math.max(0, Math.min(x, w - width * scale)),
+    y: Math.max(0, Math.min(y, h - height * scale)),
+  };
+}
+
+export function fighterPosition(raw: string | null): FighterPosition | null {
+  if (!raw) return null;
+  try {
+    const value = JSON.parse(raw);
+    if (Number.isFinite(value?.x) && Number.isFinite(value?.y)) return { x: value.x, y: value.y };
+  } catch { /* use the middle of the screen */ }
+  return null;
+}
+
+export function fighterInSpace(task: TubeTask) {
+  return task === "INSPACE" || task === "RECALLING" || task === "LANDING";
+}
+
+/** The health line spans 265 degrees at radius 30. A missing fighter leaves an unlit dash.
+ * Damage applies to the last live fighter. Zero shield is a valid reading. */
+export function fighterDashes(count: number, maximum: number | undefined, deployed: boolean, shield: number | null) {
+  const size = Math.min(64, Math.max(Math.trunc(count), Math.trunc(maximum ?? 0)));
+  if (!size) return [];
+  const gap = 265 / (size * 7);
+  const healthy = deployed ? "#d4ebff" : "#78bf42";
+  return Array.from({ length: size }, (_, i) => {
+    const color = i >= count ? "#000"
+      : !deployed || shield === null || shield >= 0.99 || i !== count - 1 ? healthy
+      : shield < 0.33 ? "#cc0000" : shield < 0.67 ? "#ff9900" : "#fff200";
+    return { color, start: 138 + gap * (i * 7 + .5), span: gap * 6 };
+  });
+}
+
+export interface FighterGroup {
+  readonly spec: FighterAbilitySlot;
+  readonly ids: number[];
+}
+
+export interface FighterPlan {
+  readonly module: boolean;
+  readonly stop: boolean;
+  readonly groups: readonly FighterGroup[];
+}
+
+/** ShipUI.OnF routes the key between the two racks. A detached tray shares the key with the
+ * carrier only when included in navigation, or if there are no deployed fighters selected. */
+export function fighterRackPlan(p: FighterPanel, detached: boolean, family: "high" | "mid" | "low", slot: number,
+  active: boolean | null, now: number): FighterPlan {
+  const selected = p.tubes.filter(t => fighterInSpace(t.task) && t.squadron && p.selected.has(t.squadron.itemID));
+  const ship = detached && (!selected.length || p.shipSelected);
+  const candidates = selected.flatMap(t => {
+    const squad = t.squadron;
+    if (t.task !== "INSPACE" || !squad) return [];
+    const spec = p.slots.get(squad.typeID)?.[slot];
+    const state = p.abilities.get(slotKey(squad.itemID, slot));
+    if (!spec?.targetMode || !state) return [];
+    return [{ id: squad.itemID, spec, state, cooling: cooldownRemaining(state, now) > 0 }];
+  });
+  const stop = candidates.every(c => !!c.state.cycle || c.cooling);
+  const module = ship && active !== null && (stop || !active);
+  const groups = new Map<number, FighterGroup>();
+  if (family === "high" && !(ship && stop && active === false)) {
+    for (const { id, spec, state, cooling } of candidates) {
+      if (state.pending || !!state.cycle !== stop || (!stop && (cooling || state.charges === 0))) continue;
+      let group = groups.get(spec.abilityID);
+      if (!group) groups.set(spec.abilityID, group = { spec, ids: [] });
+      group.ids.push(id);
+    }
+  }
+  return { module, stop, groups: [...groups.values()] };
+}

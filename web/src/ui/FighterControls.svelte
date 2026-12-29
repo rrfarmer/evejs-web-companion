@@ -16,8 +16,11 @@
   import { cooldownRemaining, cycleRemaining, restrictedAbility, slotKey } from "../bridge/fighterAbilities.ts";
   import { ATTRIBUTE_FIGHTER_SQUADRON_MAX_SIZE as MAX_SIZE } from "../bridge/dogma/fighters.ts";
   import TypeIcon from "./TypeIcon.svelte";
+  import { hudSettingNow } from "../store/hudSettings.ts";
+  import { fighterRackPlan } from "../play/legacyFighters.ts";
+  import LegacyFighters from "./LegacyFighters.svelte";
 
-  let { flow, store, onBay }: { flow: AppFlow; store: ClientStore; onBay: () => void } = $props();
+  let { flow, store, onBay, legacy = false }: { flow: AppFlow; store: ClientStore; onBay: () => void; legacy?: boolean } = $props();
   const controls = $derived(flow.fighters);
   const panel = $derived(controls.state);
   const names = $derived(store.names);
@@ -55,17 +58,41 @@
     EMPTY: "Empty", READY: "Ready", INSPACE: "In space", RECALLING: "Returning", LANDING: "Landing", REFUELLING: "Refuelling",
   };
   const typeName = (id: number) => resolvedName($names.resolved, "type", id, "Fighter " + id);
-  async function useSlot(itemID: number, slot: number, spec: FighterAbilitySlot, group: boolean) {
+  /** In the legacy HUD, a key may activate a ship module, matching selected fighters, or both.
+   * Keep targeted uses on the same safety and lock checks as a click. */
+  export function rackKey(family: "high" | "mid" | "low", slot: number, moduleActive: boolean | null): boolean {
+    const current = controls, p = current.state.get();
+    const detached = hudSettingNow("detachFighterUI");
+    if (!legacy || !p.inSpace || !p.shipID || !(detached || hudSettingNow("displayFighterUI"))) return false;
+    const plan = fighterRackPlan(p, detached, family, slot, moduleActive, sim?.() ?? 0);
+    const points = plan.groups.filter(group => !plan.stop && group.spec.targetMode === "pointTargeted");
+    if (points.length && !p.loading && !p.busy && !p.error) {
+      const origin = system;
+      spaceView()?.aimFighterAbility(async point => {
+        const location = store.flight.get().status;
+        if (!location || !hasSpaceView(location) || location.shipID !== p.shipID || location.solarSystemID !== origin) return;
+        await Promise.all(points.map(({ ids, spec }) => current.ability(ids, slot, spec, false, sim?.() ?? 0, security, point)));
+      });
+    }
+    for (const group of plan.groups) {
+      if (points.includes(group)) continue;
+      void useSlot(group.ids[0]!, slot, group.spec, true, group.ids);
+    }
+    return !plan.module;
+  }
+
+  async function useSlot(itemID: number, slot: number, spec: FighterAbilitySlot, group: boolean, explicit?: readonly number[]) {
     const current = controls, p = current.state.get();
     const stop = !!p.abilities.get(slotKey(itemID, slot))?.cycle;
-    const ids = group && p.selected.has(itemID) ? p.tubes.flatMap(t => {
+    const ids = explicit ?? (group && p.selected.has(itemID) ? p.tubes.flatMap(t => {
       const squad = t.squadron;
       if (t.task !== "INSPACE" || !squad || !p.selected.has(squad.itemID) ||
           p.slots.get(squad.typeID)?.[slot]?.abilityID !== spec.abilityID) return [];
       const state = p.abilities.get(slotKey(squad.itemID, slot));
       return !state?.pending && !!state?.cycle === stop &&
         (stop || state?.charges !== 0 && !cooldownRemaining(state, sim?.() ?? 0)) ? [squad.itemID] : [];
-    }) : [itemID];
+    }) : [itemID]);
+    if (!ids.length) return;
     if (stop || spec.targetMode === "untargeted") {
       void current.ability(ids, slot, spec, stop, sim?.() ?? 0, security);
     } else if (spec.targetMode === "itemTargeted") {
@@ -120,13 +147,16 @@
     let current = true;
     const ids = types.split(",").map(Number);
     flow.requestNames(ids.map(id => ({ kind: "type", id })));
-    void fetchTypeDogma(ids, [MAX_SIZE], flow.requestOptions()).then(attrs => {
+    void fetchTypeDogma(ids, [MAX_SIZE, 2270, 2212, 2213, 2214, 2740, 2741, 2742], flow.requestOptions()).then(attrs => {
       if (current) sizes = attrs;
     }).catch(() => {});
     return () => { current = false; };
   });
 </script>
 
+{#if legacy}
+  <LegacyFighters {flow} {store} {onBay} {sizes} {typeName} {label} {taskText} {useSlot} {now} {security} />
+{:else}
 <section class="fighter-controls" aria-label="Fighter squadrons" aria-busy={$panel.loading || $panel.busy}>
   <div class="stock-row">
     <button type="button" class="open-bay" onclick={onBay} title="Open fighter bay">Bay</button>
@@ -202,12 +232,13 @@
               ? "Click twice in space to aim. Right-click to cancel."
               : cycle ? "Assigned target · " + (targetName || "Unknown") : "Selected target · " + ($activeTargetName || "None")}
             <button type="button" data-ability={slot} aria-label={title} aria-pressed={!!cycle} class:running={!!cycle}
-              aria-description={aim} style:grid-column={slot + 1}
+              aria-describedby={"ability-hint-" + t.flag + "-" + slot} style:grid-column={slot + 1}
               style:--cycle-progress={cycle && now ? (100 - 100 * remaining / cycle.duration) + "%" : "0%"}
               title={[title, label(spec.tooltipTextID), restricted ? "Restricted in this system" : aim,
                 "Shift-click for matching selected squadrons"].filter(Boolean).join("\n")}
               disabled={locked || !state || !!state.pending || !cycle && (restricted || left > 0 || state.charges === 0)}
               onclick={event => useSlot(squad.itemID, slot, spec, event.shiftKey)}>
+              <span hidden id={"ability-hint-" + t.flag + "-" + slot}>{aim}</span>
               {#if icon}<img src={clientTexture(icon)} alt="" />{/if}
               <span class="label">{title}</span>
               {#if state?.charges != null}<b>{state.charges}</b>{/if}
@@ -240,6 +271,7 @@
     <p class="warning" role="status">{$panel.error ?? $panel.warning}</p>
   {/if}
 </section>
+{/if}
 
 <style>
   .fighter-controls { box-sizing: border-box; min-height: 100%; padding: 5px 7px; font-size: 13px; color: #d5dbdd; }

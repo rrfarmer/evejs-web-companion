@@ -9,6 +9,7 @@ import { moduleTooltipDelay } from "./radialSettings.ts";
 import { cameraChoices, type CameraMode } from "./flightCamera.ts";
 import { shortcutOf } from "./shortcutKeys.ts";
 import { gaugeSpeedFraction, healthReadout } from "./legacyHudLayout.ts";
+import { LegacyHudPosition } from "./legacyHudPosition.ts";
 import type { HudHold, HudModule, ShipHudState } from "./shipHud.ts";
 import type { ModuleTooltipRow } from "./moduleTooltip.ts";
 import { playUiEvent } from "./uiAudio.ts";
@@ -20,6 +21,7 @@ const icons = "/client-res/ui/texture/icons/";
 const pools = ["Shield", "Armor", "Structure"] as const;
 const H = "UI/Inflight/HUDOptions/";
 export const LEGACY_HUD_WORDS = [
+  H + "ClickToToggle", "UI/Inflight/ResetFighterPosition",
   H + "DisplaySensorOverlay", H + "DisplayZoomButtons", H + "BlinkCargo", H + "LockOverloadState", H + "ReleaseControl",
   "Tooltips/Hud/Scanners", "Tooltips/Hud/Scanners_description", ...scannerActions.map(a => a.path),
   "UI/Inflight/Options", "Tooltips/Hud/CargoHold", "UI/Inflight/ShowTacticalOverlay",
@@ -27,6 +29,7 @@ export const LEGACY_HUD_WORDS = [
 
 export const LEGACY_CONTROL_STYLE = COMPASS_STYLE + SCANNER_STYLE + `
 .ship-hud-root [hidden] { display: none !important; }
+.ship-hud-root [data-name="CapacitorContainer"] { touch-action: none; cursor: ew-resize; }
 .ship-hud-root .legacy-button {
   position: absolute; width: 36px; height: 36px; min-width: 0; min-height: 0; padding: 0; border: 0;
   border-radius: 50%; pointer-events: auto; cursor: pointer; display: grid; place-items: center;
@@ -61,6 +64,20 @@ export const LEGACY_CONTROL_STYLE = COMPASS_STYLE + SCANNER_STYLE + `
 .ship-hud-root .health-readout > div::after { content: ""; display: inline-block; vertical-align: middle;
   width: 55px; height: 1px; background: #a6b5bc80; margin-left: 4px; }
 .ship-hud-root .legacy-speed { cursor: pointer; clip-path: polygon(7% 72%,93% 72%,93% 100%,7% 100%); pointer-events: auto; }
+.ship-hud-root .legacy-button.fighter-toggle, .ship-hud-root .legacy-button.fighter-toggle img {
+  width: 24px; height: 24px; background-image: none;
+}
+.ship-hud-root.with-compass .fighter-toggle { translate: 16px 0; }
+.ship-hud-root.fighters-attached [data-name="slotsContainer"] { display: none; }
+.ship-hud-root.fighter-ship-selected::after {
+  content: ""; position: absolute; top: 50%; left: 50%; translate: -50% -50%;
+  width: 172px; height: 172px; pointer-events: none;
+  background: url("/client-res/ui/texture/classes/shipui/fighters/selectionbracketlarge.png") center / contain no-repeat,
+    url("/client-res/ui/texture/classes/shipui/fighters/selectionringlarge.png") center / contain no-repeat;
+  animation: fighter-select-in 200ms;
+}
+.ship-hud-root.with-compass.fighter-ship-selected::after { width: 206px; height: 206px; }
+@keyframes fighter-select-in { from { opacity: .2; } }
 .ship-hud-root .legacy-health { pointer-events:auto; clip-path: polygon(0 0,100% 0,100% 100%,75% 100%,63% 63%,37% 63%,25% 100%,0 100%); }
 .ship-hud-root .legacy-buttons { position: absolute; right: 680px; top: 49px; width: 64px; height: 132px; }
 .ship-hud-root .legacy-buttons.zoom { width: 92px; }
@@ -74,6 +91,7 @@ type Lines = readonly (string | TooltipValue)[];
 /** Controls arranged around ShipUI's 160 px gauges. The button group is anchored at its right edge. */
 export class LegacyHudControls {
   readonly root = document.createElement("div");
+  readonly placement = new LegacyHudPosition();
   readonly compass = new LegacyCompass(this.root);
   onSetSpeed: (ratio: number) => void = () => {};
   onOpenHold: (key: string) => void = () => {};
@@ -108,6 +126,31 @@ export class LegacyHudControls {
   private tracked = "cargo";
   private used: number | null = null;
   private state: ShipHudState | null = null;
+
+  private fighters: { toggle: () => void; selectShip: (ctrl: boolean) => void; reset: () => void } | null = null;
+  private fighterButton!: HTMLButtonElement;
+
+  /** Only an in-space controller with tubes owns the switch and the navigation highlight. */
+  bindFighters(toggle: () => void, selectShip: (ctrl: boolean) => void, reset: () => void): () => void {
+    const actions = { toggle, selectShip, reset };
+    this.fighters = actions;
+    this.placement.carrier(true);
+    this.fighterButton.hidden = false;
+    return () => {
+      if (this.fighters !== actions) return;
+      this.fighters = null;
+      this.placement.carrier(false);
+      this.fighterButton.hidden = true;
+      this.showFighters(false, false);
+    };
+  }
+
+  showFighters(attached: boolean, selected: boolean): void {
+    if (attached && !this.root.classList.contains("fighters-attached")) this.clearModuleTip();
+    this.root.classList.toggle("fighters-attached", attached);
+    this.root.classList.toggle("fighter-ship-selected", selected);
+    this.fighterButton.setAttribute("aria-pressed", String(attached));
+  }
 
   get cameraButton(): HTMLButtonElement { return this.cameras.get("orbit")!; }
 
@@ -253,6 +296,22 @@ export class LegacyHudControls {
     this.release.hidden = true;
     this.release.classList.add("release");
     this.tip(this.release, () => this.word(H + "ReleaseControl") ?? "Release control");
+
+    const switcher = this.fighterButton = this.button(this.root, 658, 142, "Toggle fighter controls",
+      "/client-res/ui/texture/classes/shipui/fighters/togglemodules_up.png", () => this.fighters?.toggle());
+    switcher.hidden = true;
+    switcher.classList.add("fighter-toggle");
+    this.tip(switcher, () => this.word(H + "ClickToToggle") ?? "Switch between ship modules and fighters");
+    switcher.addEventListener("contextmenu", e => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (!hudSettingNow("detachFighterUI")) return;
+      hideLabelShortcutTooltip();
+      this.menu.open(e.clientX, e.clientY, [
+        { label: this.word("UI/Inflight/ResetFighterPosition") ?? "Reset fighter position", run: () => this.fighters?.reset() },
+      ]);
+    });
+    this.off.push(this.placement.bind(this.root, cap, ctrl => this.fighters?.selectShip(ctrl)));
 
     const gear: HTMLButtonElement = this.button(this.root, 659, 164, "HUD options", icons + "73_16_50.png", () => this.options(gear));
     gear.classList.add("options");

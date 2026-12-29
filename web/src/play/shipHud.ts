@@ -28,6 +28,7 @@
 import { fmtAmt } from "../bridge/pyNumbers.ts";
 import { WeaponGroupButton } from "./weaponGroupButton.ts";
 import { LegacyHudControls, LEGACY_CONTROL_STYLE } from "./legacyHudControls.ts";
+import { LEGACY_RACK_WIDTH } from "./legacyHudPosition.ts";
 import { legacySlots, type RackCounts } from "./legacyHudLayout.ts";
 import { DEFAULT_SLOT_ORDER, hudSettingNow } from "../store/hudSettings.ts";
 import { hideLabelShortcutTooltip } from "./labelShortcutTooltip.ts";
@@ -128,7 +129,6 @@ const SHIP_UI_WIDTH = 1200; // shipHudConst.py
 const SHIP_UI_HEIGHT = 200;
 const SLOTS_CONTAINER_LEFT = SHIP_UI_WIDTH / 2 + 70; // shipUI.py
 const SLOTS_CONTAINER_TOP = -1;
-const SLOTS_CONTAINER_WIDTH = 512;
 const SLOTS_CONTAINER_HEIGHT = 152;
 
 /** carbonui's CENTER alignment, with Python 2's integer division (it floors). */
@@ -945,7 +945,7 @@ export class ShipHud extends LegacyHudControls {
 
   private buildSlots(counts: RackCounts, modules: readonly HudModule[] = [], onModule?: (m: HudModule) => void): void {
     const box = div(this.root, SLOTS_CONTAINER_LEFT - 8, mid(SHIP_UI_HEIGHT, SLOTS_CONTAINER_HEIGHT) + SLOTS_CONTAINER_TOP,
-      SLOTS_CONTAINER_WIDTH, SLOTS_CONTAINER_HEIGHT, "slotsContainer");
+      LEGACY_RACK_WIDTH, SLOTS_CONTAINER_HEIGHT, "slotsContainer");
     this.slotsBox = box;
     box.append(this.groupAll.el);
     const fitted = legacySlots(modules, counts, this.slotOrder, hudSettingNow("showPassiveModules"), !onModule || hudSettingNow("showEmptySlots"));

@@ -1,0 +1,82 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import type { FighterPanel } from "../bridge/fighterControls.ts";
+import { slotKey, type AbilityState } from "../bridge/fighterAbilities.ts";
+import { fighterDashes, fighterGeometry, fighterRackPlan, fighterPosition } from "./legacyFighters.ts";
+
+test("a tray follows the gauges, flips vertically and shrinks only when needed", () => {
+  const screen = { w: 1440, h: 900 };
+  const attach = { top: false, compass: false, offset: 0 };
+  const regular = fighterGeometry(3, screen, attach, null);
+  assert.deepEqual(regular, { x: 804, y: 624, width: 298, height: 266, scale: 1 });
+  assert.deepEqual(fighterGeometry(3, screen, { top: true, compass: true, offset: -21 }, { x: 10, y: 11 }),
+    { ...regular, x: 799, y: 10 });
+  const small = fighterGeometry(5, { w: 900, h: 500 }, attach, null);
+  assert.ok(small.scale < 1 && small.x + small.width * small.scale <= 900 && small.y >= 0);
+});
+
+test("detached location is kept inside the desktop and ignores damaged preferences", () => {
+  const screen = { w: 1440, h: 900 };
+  const initial = fighterGeometry(2, screen, null, null);
+  assert.deepEqual(initial, { x: 720, y: 390, width: 212, height: 266, scale: 1 });
+  for (const raw of [null, "bad", "[]", "null", '{"x":1,"y":"4"}']) assert.equal(fighterPosition(raw), null);
+  const where = fighterPosition('{"x":-8,"y":1400}');
+  assert.deepEqual(fighterGeometry(2, screen, null, where), { ...initial, x: 0, y: 634 });
+});
+
+test("each fighter has a dash, with a damage band on the last live fighter only", () => {
+  for (const [shield, color] of [[0, "#cc0000"], [.33, "#ff9900"], [.67, "#fff200"], [.99, "#d4ebff"]] as const) {
+    const dashes = fighterDashes(2, 3, true, shield);
+    assert.deepEqual(dashes.map(d => d.color), ["#d4ebff", color, "#000"]);
+    assert.ok(dashes[0]!.start > 138 && dashes[2]!.start + dashes[2]!.span < 403);
+  }
+  assert.equal(fighterDashes(1, undefined, false, .1)[0]!.color, "#78bf42");
+  assert.deepEqual(fighterDashes(0, undefined, true, null), []);
+});
+
+function fixture(): FighterPanel {
+  const slot = { abilityID: 7, targetMode: "itemTargeted" as const, cooldownSeconds: null, chargeCount: null, rearmTimeSeconds: null };
+  return {
+    shipID: 8, inSpace: true, structure: false, stock: null, selected: new Set([11, 12, 13, 14]), shipSelected: false,
+    slots: new Map([[1, [slot]], [2, [{ ...slot, abilityID: 9, targetMode: "untargeted" }]]]),
+    tubes: [11, 12, 13, 14].map((itemID, i) => ({
+      flag: 159 + i, task: i === 3 ? "READY" : "INSPACE",
+      squadron: { itemID, tubeFlagID: 159 + i, typeID: i === 2 ? 2 : 1, squadronSize: 4 },
+    })),
+    abilities: new Map([11, 12, 13].map(id => [slotKey(id, 0), { cycle: null, charges: null, pending: null, cooldown: null }])),
+    loading: false, busy: false, error: null, warning: null,
+  };
+}
+
+test("the attached fighter rack takes the key and groups selected deployed fighters by ability", () => {
+  const p = fixture();
+  const plan = fighterRackPlan(p, false, "high", 0, false, 100);
+  assert.deepEqual(plan.groups.map(g => g.ids), [[11, 12], [13]]);
+  assert.equal(plan.stop, false);
+  assert.equal(plan.module, false);
+  assert.equal(fighterRackPlan(p, false, "mid", 0, false, 100).groups.length, 0);
+  assert.equal(fighterRackPlan(p, false, "low", 0, false, 100).module, false);
+  assert.equal(fighterRackPlan(p, false, "high", 7, false, 100).groups.length, 0);
+});
+
+test("a detached tray gives the ship the key only when selected or no deployed fighter is selected", () => {
+  const p = fixture();
+  const plan = (state: FighterPanel, module: boolean) => fighterRackPlan(state, true, "high", 0, module, 100);
+  assert.equal(plan(p, false).module, false);
+  assert.equal(plan({ ...p, selected: new Set([14]) }, false).module, true);
+  assert.equal(plan({ ...p, shipSelected: true }, false).module, true);
+  assert.equal(plan({ ...p, shipSelected: true }, true).module, false);
+  const idle: AbilityState = { cycle: null, pending: null, charges: 1, cooldown: null };
+  const active = { ...idle, cooldown: [30, 180] as const, cycle: { start: 50, duration: 110 } };
+  const abilities = new Map<string, AbilityState>([[slotKey(11, 0), active],
+    [slotKey(12, 0), { ...idle, cooldown: [10, 180] }], [slotKey(13, 0), { ...active, pending: { kind: "stop" } }]]);
+  const selected = { ...p, shipSelected: true, abilities };
+  assert.deepEqual(plan(selected, true).groups.map(g => g.ids), [[11]]);
+  assert.equal(plan(selected, false).groups.length, 0);
+  assert.equal(plan(selected, true).module, true);
+  assert.equal(plan(selected, true).stop, true);
+  abilities.set(slotKey(12, 0), { ...idle, charges: 0 });
+  assert.deepEqual(plan(selected, true).groups, []);
+  abilities.set(slotKey(12, 0), idle);
+  assert.deepEqual(plan(selected, true).groups.map(g => g.ids), [[12]]);
+});

@@ -2806,7 +2806,8 @@ function createGamePortPilots({
     }
     assertAllowed(service, method, entry, args, kwargs);
     if (service === "fighterMgr" && ["LoadFightersToTube", "UnloadTubeToFighterBay", "LaunchFightersFromTubes",
-      "RecallFightersToTubes", "ExecuteMovementCommandOnFighters", "CmdActivateAbilitySlots", "CmdDeactivateAbilitySlots"].includes(method)) {
+      "RecallFightersToTubes", "ExecuteMovementCommandOnFighters", "CmdActivateAbilitySlots", "CmdDeactivateAbilitySlots",
+      "CmdAbandonFighter", "CmdScoopAbandonedFighterFromSpace"].includes(method)) {
       const tube = (flag) => Number.isSafeInteger(flag) && flag >= 159 && flag <= 163;
       const item = (id) => Number.isSafeInteger(id) && id > 0;
       const batch = (check) => isAPythonList(args[0]) &&
@@ -2828,6 +2829,8 @@ function createGamePortPilots({
       const valid = Array.isArray(args) && kwargs === null && positive(attribute(entry, "shipid")) !== null && (
         method === "LoadFightersToTube" ? args.length === 2 && item(args[0]) && tube(args[1]) :
         method === "UnloadTubeToFighterBay" ? args.length === 1 && tube(args[0]) :
+        method === "CmdAbandonFighter" ? args.length === 1 && item(args[0]) :
+        method === "CmdScoopAbandonedFighterFromSpace" ? args.length === 2 && item(args[0]) && [5, 155, 158].includes(args[1]) :
         method === "ExecuteMovementCommandOnFighters" ? movement() :
         method === "CmdActivateAbilitySlots" || method === "CmdDeactivateAbilitySlots" ? ability() :
         args.length === 1 && batch(method === "LaunchFightersFromTubes" ? tube : item));

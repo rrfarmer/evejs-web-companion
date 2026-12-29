@@ -133,6 +133,7 @@ test("the writes the page makes itself are writes, each named once", () => {
     "fighterMgr.LoadFightersToTube", "fighterMgr.UnloadTubeToFighterBay",
     "fighterMgr.LaunchFightersFromTubes", "fighterMgr.RecallFightersToTubes",
     "fighterMgr.ExecuteMovementCommandOnFighters", "fighterMgr.CmdActivateAbilitySlots",
+    "fighterMgr.CmdAbandonFighter", "fighterMgr.CmdScoopAbandonedFighterFromSpace",
     "fighterMgr.CmdDeactivateAbilitySlots", "jumpCloneSvc.OfferShipCloneInstallation",
     "jumpCloneSvc.AcceptShipCloneInstallation", "jumpCloneSvc.CancelShipCloneInstallation",
     "dogmaIM.InjectImplant", "dogmaIM.DestroyImplant", "industryManager.CompleteManyJobs",

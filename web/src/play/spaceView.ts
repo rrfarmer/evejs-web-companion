@@ -105,7 +105,7 @@ import { inRangeShown, overviewMisc } from "./overviewMisc.ts";
 import { fmtDist as fmtDistance } from "../space/overview.ts";
 import { DScanWindow } from "./dscan.ts";
 import { SolarSystemMapWindow, MARKER_GROUPS, type MapScanResult } from "./solarSystemMap.ts";
-import { Neocom, type ChatRailEntry, type NeocomSkillState } from "./neocom.ts";
+import { Neocom, NEOCOM_POSITION_CHANGED, neocomSideOffset, type ChatRailEntry, type NeocomSkillState } from "./neocom.ts";
 import { bracketIcon, hasBracketData, loadBrackets } from "./brackets.ts";
 import { PROXIMITY_TRAP_RANGES } from "./proximityTraps.ts";
 import { probeNumber } from "../bridge/scannerWrites.ts";
@@ -137,6 +137,7 @@ import { isActiveComponent, spaceComponents, spaceComponentsNow } from "../space
 export interface Entity {
   kind: string; itemID: number; typeID: number | null; groupID: number | null; categoryID: number | null; name: string | null;
   radius: number; position: { x: number; y: number; z: number }; velocity: { x: number; y: number; z: number };
+  shieldRatio?: number | null; armorRatio?: number | null; hullRatio?: number | null;
   isSelf: boolean; mode?: string | null; maxVelocity?: number | null; isNpc?: boolean; targetEntityID?: number | null;
   /** A wreck's: the ship type it was (its slim nameID's WreckTypeID). */
   wreckTypeID?: number;
@@ -190,7 +191,7 @@ interface Snapshot {
   ship: (Entity & {
     maxVelocity: number | null; speedFraction: number | null;
     warp?: ShipWarp | null;
-    shieldRatio?: number | null; armorRatio?: number | null; hullRatio?: number | null; capacitorRatio?: number | null;
+    capacitorRatio?: number | null;
   }) | null;
 }
 /** Where a radial menu was opened from, for its indicator: a bracket (or space), an overview window's entry, or neither. */
@@ -227,6 +228,8 @@ export interface SpaceViewOptions {
   onSystem?: (solarSystemID: number, security: number | null) => void;
   rack?: {
     modules(): HudModule[];
+    /** Return true when the fighter tray consumed this key without a ship activation. */
+    fighterKey?(family: HudModule["family"], slot: number, active: boolean | null): boolean;
     jams?(): readonly ActiveJamCycle[];
     use(m: HudModule, targetID: number | null, passiveLock?: boolean): Promise<void>;
     targeting(itemID: number): Promise<"lock" | "passive" | null>;
@@ -396,6 +399,8 @@ export interface SpaceActions {
   scoopToCargo?(itemID: number): Promise<void>;
   /** menusvc.RealScoopToFleetHangar: ship.ScoopToFleetHangar(objectID), flown to within reach. */
   scoopToFleetHangar?(itemID: number): Promise<void>;
+  canRecoverFighter?(itemID: number): boolean;
+  scoopFighter?(itemID: number, flag: 5 | 155 | 158): Promise<void>;
   /** GetFleetMemberMenu's members: the fleet's in the ballpark, not the pilot, with their names and the watchlist's. */
   fleetMembersHere?(): readonly { readonly charID: number; readonly name: string; readonly watched: boolean }[];
   /** droneFunctions.Assist / Guard on these drones. */
@@ -855,8 +860,7 @@ export class SpaceView {
   /**
    * CelestialChecker.IsScoopable: never a non-scoopable type; a drone or biomass always, a free structure; nothing
    * dead; a thing with a scoop component once active, if it is the pilot's own; for a freighter's pilot a freight
-   * container or a free anchorable that is no container; else a free anchorable, a cargo or freight container. (The
-   * fighter case - one not in the pilot's own squadrons - is left out: the page has no fighters.)
+   * container or a free anchorable that is no container. Other ships can recover a fighter outside their roster.
    */
   private isScoopable(e: Entity, comps: ReturnType<typeof spaceComponentsNow>): boolean {
     const typeID = e.typeID ?? null;
@@ -875,6 +879,7 @@ export class SpaceView {
       if (group === 649) return true;
       return anchorable && !!e.isFree && group !== 448 && group !== 340 && group !== 12;
     }
+    if (category === 87) return !!this.actions.canRecoverFighter?.(e.itemID);
     if (anchorable && e.isFree) return true;
     return group === 12 || group === 649;
   }
@@ -2281,7 +2286,14 @@ export class SpaceView {
       void playUiEvent("msg_ListEntryClick_play");
       this.select(id);
     });
-    addEventListener("resize", () => this.resize());
+    const resize = () => this.resize();
+    addEventListener("resize", resize);
+    this.unhold.push(() => removeEventListener("resize", resize));
+    if (this.legacyHud) {
+      const move = () => this.legacyHud?.placement.resize(neocomSideOffset());
+      addEventListener(NEOCOM_POSITION_CHANGED, move);
+      this.unhold.push(() => removeEventListener(NEOCOM_POSITION_CHANGED, move));
+    }
     this.resize();
     this.renderer.setAnimationLoop(() => this.frame());
   }
@@ -2580,6 +2592,7 @@ export class SpaceView {
 
   private resize(): void {
     const w = innerWidth, h = innerHeight;
+    this.legacyHud?.placement.resize(neocomSideOffset());
     this.renderer.setSize(w, h);
     this.bloom?.setSize(w, h);
     this.camera.aspect = w / h;
@@ -3873,7 +3886,7 @@ export class SpaceView {
       if (now >= a.until) { impact?.setImpactAnimation(a.name, false, a.cycle / 1000); this.impactAnimations.delete(key); continue; }
       if (now >= a.next) { a.next += a.cycle; impact?.setImpactAnimation(a.name, true, a.cycle / 1000); }
     }
-    const byID = new Map((this.snapshot?.entities ?? []).map((e) => [e.itemID, e as Entity & { shieldRatio?: number | null; armorRatio?: number | null; hullRatio?: number | null }]));
+    const byID = new Map((this.snapshot?.entities ?? []).map(e => [e.itemID, e]));
     const pixelsPerRadian = innerHeight / (2 * Math.tan(THREE.MathUtils.degToRad(this.camera.fov) / 2));
     const camAt = this.camera.getWorldPosition(new THREE.Vector3());
     for (const [id, mark] of this.marks) {
@@ -4314,11 +4327,11 @@ export class SpaceView {
     const placeFlag = order ? order[({ high: 0, mid: 1, low: 2 } as const)[family] * 8 + index] ?? null : null;
     const FLAG_BASE = { high: 27, mid: 19, low: 11 } as const;
     const m = this.options.rack?.modules().find((each) => (placeFlag !== null ? FLAG_BASE[each.family] + each.index === placeFlag : each.family === family && each.index === index)) ?? null;
+    if (slot[1] === "Activate" && (e.repeat || this.options.rack?.fighterKey?.(family, index, m && !m.passive ? m.active : null))) return;
     // ModuleTray.ActivateAtPosition: an empty place is Disabled; in overload mode, so is a module with no overload effect;
     // otherwise the slot's PrimaryActivate (an offline module says ClickOffllineModule there, a winding-down one flashes)
     if (!m) { this.sayDisabled(); return; }
     if (slot[1] === "Activate") {
-      if (e.repeat) return;
       if (m.passive || (this.shipHud instanceof NewShipHud && this.shipHud.overloadModeOn && m.overloadable === false)) {
         this.sayDisabled();
         return;
@@ -6155,10 +6168,19 @@ export class SpaceView {
     // (the drone group under a line of its own, after Add ... to Overview)
     // OfferScoopToCargoHold (IsScoopable) and OfferScoopToFleetHangar (the same, a ship with hasFleetHangars, 911)
     const scoops: ContextEntry[] = [];
-    if (ship && this.isScoopable(e, comps) && this.actions.scoopToCargo) {
-      scoops.push({ path: "UI/Inflight/ScoopToCargoHold", label: word("UI/Inflight/ScoopToCargoHold", "Scoop to Cargo Hold"), run: run("Scoop", () => this.actions.scoopToCargo!(id)) });
-      if ((this.actions.shipAttribute?.(911) ?? 0) > 0 && this.actions.scoopToFleetHangar) {
-        scoops.push({ path: "UI/Inflight/ScoopToFleetHangar", label: word("UI/Inflight/ScoopToFleetHangar", "Scoop to Fleet Hangar"), run: run("Scoop", () => this.actions.scoopToFleetHangar!(id)) });
+    if (ship && this.isScoopable(e, comps)) {
+      if (category === 87 && this.actions.scoopFighter) {
+        const add = (flag: 5 | 155 | 158, path: string, label: string) => scoops.push({
+          path, label: word(path, label), run: run("Scoop", () => this.actions.scoopFighter!(id, flag)),
+        });
+        add(5, "UI/Inflight/ScoopToCargoHold", "Scoop to Cargo Hold");
+        if ((this.actions.shipAttribute?.(2055) ?? 0) > 0) add(158, "UI/Inflight/ScoopToFighterBay", "Scoop to Fighter Bay");
+        if ((this.actions.shipAttribute?.(911) ?? 0) > 0) add(155, "UI/Inflight/ScoopToFleetHangar", "Scoop to Fleet Hangar");
+      } else if (category !== 87 && this.actions.scoopToCargo) {
+        scoops.push({ path: "UI/Inflight/ScoopToCargoHold", label: word("UI/Inflight/ScoopToCargoHold", "Scoop to Cargo Hold"), run: run("Scoop", () => this.actions.scoopToCargo!(id)) });
+        if ((this.actions.shipAttribute?.(911) ?? 0) > 0 && this.actions.scoopToFleetHangar) {
+          scoops.push({ path: "UI/Inflight/ScoopToFleetHangar", label: word("UI/Inflight/ScoopToFleetHangar", "Scoop to Fleet Hangar"), run: run("Scoop", () => this.actions.scoopToFleetHangar!(id)) });
+        }
       }
     }
     // a drone's: its drone entries under a line of their own, after Add ... to Overview, and its scoops in that same
@@ -6325,6 +6347,18 @@ export class SpaceView {
     const hudTop = hud.height > 0 ? hud.top - view.top : view.height - 200;
     this.alertLabel.style.top = `${Math.round(hudTop - 100 - 40)}px`;
     this.alertLabel.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 2000, fill: "forwards" });
+  }
+
+  /** The optional fighter tray is mounted by the in-flight desktop. Keep its gauge controls
+   * and ball readings with this exact view, including when the pilot changes hulls. */
+  get legacyHud(): ShipHud | null {
+    return this.shipHud instanceof ShipHud ? this.shipHud : null;
+  }
+
+  fighterTelemetry(itemID: number) {
+    const e = this.snapshot?.entities.find(row => row.itemID === itemID);
+    if (!e || !this.snapshot?.ship) return null;
+    return { shield: e.shieldRatio ?? null, distance: this.distanceTo(e), speed: Math.hypot(e.velocity.x, e.velocity.y, e.velocity.z) };
   }
 
   private distanceTo(e: Entity): number {
@@ -7273,7 +7307,7 @@ export class SpaceView {
     const now = jams.length ? Date.now() : 0;
     const shipID = this.snapshot?.ship?.itemID;
     for (const id of this.locked) {
-      const e = byID.get(id) as (Entity & { shieldRatio?: number | null; armorRatio?: number | null; hullRatio?: number | null }) | undefined;
+      const e = byID.get(id);
       if (!e) continue;
       // targetMgr.OnTargetAdded: with no active target, the new one becomes it
       if (this.activeTarget === null) this.activeTarget = id;

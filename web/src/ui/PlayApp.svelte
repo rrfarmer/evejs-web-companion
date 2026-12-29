@@ -2278,6 +2278,7 @@
 
   let live: LivePark | null = null;
   let fighterWin = $state<JobDetailsWindow | null>(null);
+  let fighterTray: ReturnType<typeof FighterControlsWindow> | undefined = $state();
   const fighterHull = $derived(stage === "game" ? $flight?.status?.shipID ?? null : null);
   const cloneHull = $derived(!inControlSeat && fighterHull && $fitting?.activeShipID === fighterHull && cloneFacility($fitting.shipAttributes)
     ? fighterHull : null);
@@ -5542,6 +5543,8 @@
   let spaceHost = $state<HTMLDivElement | null>(null);
   // Repaint the current window groups when the space rail replaces the station rail.
   let view = $state.raw<SpaceView | null>(null);
+  const hudOffset = $derived(view?.legacyHud?.placement.offset);
+  $effect(() => view?.legacyHud?.placement.setPilot($station?.online?.characterID ?? null));
   /** What is selected in space (the view's), for the drones window's entries. */
   let spaceSelected = $state<number | null>(null);
   const miningSurveyBusy = createSignal(false);
@@ -6468,6 +6471,8 @@
       openCargo: (id) => s.flow.openCargo(id),
       scoopToCargo: (id) => s.flow.scoopToCargo(id),
       scoopToFleetHangar: (id) => s.flow.scoopToFleetHangar(id),
+      canRecoverFighter: id => s.flow.fighters.canRecover(id),
+      scoopFighter: (id, flag) => s.flow.scoopFighter(id, flag),
       fleetMembersHere: () => {
         const fleet = s.store.fleet.get();
         if (fleet.availability !== "ready") return [];
@@ -7028,6 +7033,7 @@
       },
       viewPlanet: showPlanetInMode,
       rack: {
+        fighterKey: (family, slot, active) => fighterTray?.rackKey(family, slot, active) ?? false,
         jams: () => s.flow.buffBar.get().activeJams,
         modules: () => {
           const active = new Set(s.store.space.get().snapshot?.ship?.activeModuleIDs ?? []);
@@ -7472,8 +7478,9 @@
       <MiningOverlayControl store={session.store} survey={flightMiningSurvey}
         openResults={() => open("miningScan")} openLedger={() => open("miningLedger")} disable={disableMiningOverlay} requestWords={(labels) => session?.flow.requestWords(labels)} />
     {/if}
-    <!-- hudLayer._ConstructKeepers: the new HUD's buff bar centred on the medallion, its foot on the band's top -->
-    <div class="fly-buffs" class:new-hud={newHudOn} class:hud-top={$hudTop}><BuffBar store={session.store} flow={session.flow} effectSimNow={() => live?.effectSimNow()} /></div>
+    <!-- The buff bar follows the active gauge. -->
+    <div class="fly-buffs" class:new-hud={newHudOn} class:hud-top={$hudTop}
+      style:left={$hudOffset ? "calc(50% + " + $hudOffset + "px)" : undefined}><BuffBar store={session.store} flow={session.flow} effectSimNow={() => live?.effectSimNow()} /></div>
     {#if hudSafety && spaceViewActive}
       <HudSafetySelector flow={session.flow} safety={hudSafety} locks={hudSafetyLocks} anchor={safetyAnchor} words={$hudWordStore?.templates ?? {}}
         onhover={() => view?.safetySelectorHover(true)} onleave={() => { view?.safetySelectorHover(false); }} />
@@ -7819,7 +7826,10 @@
     <span class="fly-windows-anchor" hidden></span>
     {#if session && fighterWin && planetInMode === null}
       {@const fw = fighterWin}
-      {#if fw.minimized}
+      {#if spaceViewActive && !newHudOn}
+        <FighterControlsWindow bind:this={fighterTray} legacy store={session.store} flow={session.flow}
+          onBay={() => controllingStructure ? openStructureCargo(true) : toggleBay("fighter", "Fighter bay")} />
+      {:else if fw.minimized}
         <button type="button" class="restore-fighters" onclick={() => { fw.minimized = false; fw.z = topZ() + 1; activeWinKey = fw.id; }}>Fighter tubes</button>
       {:else}
         <DesktopWindow win={fw} title="Fighter tubes" frame="small" killable={false}
@@ -8119,7 +8129,7 @@
   .fly-invitations, .fly-trades { --char-bar-h: 0px; }
   .fly-fade { position: fixed; inset: 0; background: #000; pointer-events: none; z-index: 15; opacity: 0; }
   /* the layer's windows take the pointer; the info windows' own full-size layer does not (its windows do) */
-  .fly-windows :global(> :not(.info-window-layer, .calendar-window-layer)) { pointer-events: auto; }
+  .fly-windows :global(> :not(.info-window-layer, .calendar-window-layer, .fighter-layer)) { pointer-events: auto; }
   .fly-hangar { position: absolute; inset: 0; }
   .fly-hangar :global(.hangar-view) { position: absolute; inset: 0; }
   .fly-neocom { position: absolute; left: 0; top: 0; bottom: 0; width: 44px; }

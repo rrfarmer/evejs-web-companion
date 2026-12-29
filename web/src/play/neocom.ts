@@ -273,6 +273,8 @@ function applyLightBackground(on: boolean): void {
   try { localStorage.setItem(LIGHT_KEY, on ? "on" : "off"); } catch { /* storage off */ }
   document.documentElement.classList.toggle("nc-nolight", !on);
 }
+export const NEOCOM_POSITION_CHANGED = "companion:neocom-position-changed";
+
 /** neocom_align_setting (SetAlignRight / SetAlignLeft): the Neocom at the desktop's left (TOLEFT, the default) or right
  * (TORIGHT), its resize line on the other side; drawn by .nc-right on the document. */
 const ALIGN_KEY = "companion.play.neocomAlign";
@@ -280,6 +282,7 @@ function isAlignedRight(): boolean { try { return localStorage.getItem(ALIGN_KEY
 function applyAlignRight(right: boolean): void {
   try { localStorage.setItem(ALIGN_KEY, right ? "right" : "left"); } catch { /* storage off */ }
   document.documentElement.classList.toggle("nc-right", right);
+  dispatchEvent(new Event(NEOCOM_POSITION_CHANGED));
 }
 /** settings.char.ui 'neocomAutoHideActive' (SetAutoHideOn / SetAutoHideOff), off by default. */
 const AUTOHIDE_KEY = "companion.play.neocomAutohide";
@@ -295,6 +298,7 @@ function applyNeocomWidth(w: number): void {
   const width = Math.max(32, Math.min(72, Math.round(w)));
   document.documentElement.style.setProperty("--nc-w", `${width}px`);
   try { localStorage.setItem(WIDTH_KEY, String(width)); } catch { /* storage off */ }
+  dispatchEvent(new Event(NEOCOM_POSITION_CHANGED));
 }
 function isSizeLocked(): boolean { try { return localStorage.getItem(LOCK_KEY) === "on"; } catch { return false; } }
 function setSizeLocked(on: boolean): void {

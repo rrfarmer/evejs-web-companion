@@ -34,6 +34,9 @@ export const HUD_SETTING_DEFAULTS = Object.freeze({
   shipuialigntop: false,
   /** The legacy ship UI is the default. Preserve an explicit preview preference. */
   shipHudNew_preview: false,
+  /** The legacy rack starts on ship modules, with fighters attached. */
+  displayFighterUI: false,
+  detachFighterUI: false,
   /** hudConst.HIDE_EMPTY_SLOTS_SETTING (moduleTray.ShowsEmptySlots): the new HUD's empty slots hidden. */
   shipHudNew_hideEmptySlots: true,
   /** tactical.IsTacticalOverlayActive (settings.user.overview viewTactical, False): the tactical overlay shown. */

@@ -9,6 +9,7 @@ import { createSignal, readonlySignal } from "../store/signals.ts";
 
 export interface FighterStock { readonly itemID: number; readonly typeID: number; readonly quantity: number }
 export type TubeTask = "EMPTY" | "READY" | "INSPACE" | "RECALLING" | "LANDING" | "REFUELLING";
+export type FighterMovement = ["STOP"] | ["ORBIT" | "FOLLOW", number, number] | ["GOTO_POINT", [number, number, number]];
 export interface FighterTube {
   readonly flag: number;
   readonly task: TubeTask;
@@ -75,6 +76,7 @@ export class FighterControls {
   private readVersion = 0;
   private refreshTimer: ReturnType<typeof setTimeout> | undefined;
   private readonly confirmations = new Set<ReturnType<typeof setTimeout>>();
+  private readonly released = new Map<number, number>();
   private readonly tasks = new Map<number, TubeTask>();
 
   constructor(ports: FighterPorts) { this.ports = ports; }
@@ -91,6 +93,7 @@ export class FighterControls {
     for (const timer of this.confirmations) clearTimeout(timer);
     this.confirmations.clear();
     this.tasks.clear();
+    this.released.clear();
     const tubes = FIGHTER_TUBE_FLAGS.slice(0, count).map(flag => ({ flag, task: "EMPTY" as const, squadron: null }));
     this.panel.set({ ...cleanState(), shipID, inSpace, structure, tubes });
     if (shipID !== null) await this.refresh();
@@ -119,23 +122,47 @@ export class FighterControls {
       if (rows.length !== read.inSpace.length + read.inTubes.length ||
         new Set(rows.map(r => r.itemID)).size !== rows.length ||
         rows.some(r => !state.tubes.some(t => t.flag === r.tubeFlagID))) throw new Error("Inconsistent tube assignments");
+      for (const [flag, id] of this.released) {
+        if (!read.inSpace.some(r => r.tubeFlagID === flag && r.itemID === id)) this.released.delete(flag);
+      }
+      const controlled = read.inSpace.filter(r => this.released.get(r.tubeFlagID) !== r.itemID);
       const tubes = state.tubes.map(({ flag }): FighterTube => {
-        const squadron = rows.find(r => r.tubeFlagID === flag) ?? null;
+        const squadron = rows.find(r => r.tubeFlagID === flag && this.released.get(flag) !== r.itemID) ?? null;
         const status = this.tasks.get(flag);
-        const inSpace = squadron !== null && read.inSpace.includes(squadron);
+        if (!squadron && this.released.has(flag) && (status === "LANDING" || status === "REFUELLING")) {
+          return { flag, task: status, squadron: null };
+        }
+        const inSpace = squadron !== null && controlled.includes(squadron);
         const task = !squadron ? "EMPTY" : inSpace
           ? status === "RECALLING" || status === "LANDING" ? status : "INSPACE"
           : status === "REFUELLING" ? status : "READY";
         return { flag, task, squadron };
       });
-      const abilities = readAbilityStates(answer, read.inSpace, state.abilities);
+      const abilities = readAbilityStates(answer, controlled, state.abilities);
       this.update({ tubes, stock, slots: slots ?? state.slots, abilities,
-        selected: new Set(rows.map(r => r.itemID).filter(id => state.selected.has(id))), error: null });
+        selected: new Set(tubes.filter(hasItem).map(t => t.squadron.itemID).filter(id => state.selected.has(id))), error: null });
     } catch {
       if (version === this.readVersion) this.update({ error: "Could not read squadron assignments. Refresh to try again." });
     } finally {
       if (version === this.readVersion) this.update({ loading: false });
     }
+  }
+
+  /** A release notification names the exact item and tube. Discard navigation and ability
+   * state immediately. A read started in the same simulation tick can still contain the
+   * old assignment until the scene publishes the controller change. */
+  private release(itemID: number, flag: number) {
+    const p = this.state.get();
+    const current = p.tubes.find(t => t.flag === flag);
+    if (!p.inSpace || !current || current.squadron?.itemID !== itemID || current.task === "READY") return;
+    this.released.set(flag, itemID);
+    const task = current.task === "LANDING" || current.task === "REFUELLING" ? current.task : "EMPTY";
+    this.tasks.set(flag, task);
+    const selected = new Set(p.selected);
+    selected.delete(itemID);
+    const abilities = new Map(p.abilities);
+    for (let slot = 0; slot < 3; slot++) abilities.delete(slotKey(itemID, slot));
+    this.update({ selected, abilities, tubes: p.tubes.map(t => t === current ? { flag, task, squadron: null } : t) });
   }
 
   /** Server notifications can be interleaved with an order's reply or a session read.
@@ -173,6 +200,14 @@ export class FighterControls {
     }
     if (method === "OnFighterTubeContentUpdate" || method === "OnFighterTubeContentEmpty" ||
         method === "OnFighterAddedToController" || method === "OnFighterRemovedFromController") {
+      if (method === "OnFighterRemovedFromController") this.release(Number(unwrapLong(args[0])), Number(unwrapLong(args[1])));
+      if (method === "OnFighterAddedToController") {
+        const flag = Number(unwrapLong(args[2]));
+        if (state.tubes.some(t => t.flag === flag) && positive(Number(unwrapLong(args[0])))) {
+          this.released.delete(flag);
+          this.tasks.delete(flag);
+        }
+      }
       this.invalidate();
     }
   }
@@ -199,6 +234,27 @@ export class FighterControls {
     if (selected.has(id)) selected.delete(id);
     else selected.add(id);
     this.update({ selected });
+  }
+
+  /** A tray click can select a ready tube as well as a deployed squadron. Ctrl toggles,
+   * Shift extends the selection across occupied tubes and a plain click replaces it. */
+  selectTube(flag: number, ctrl: boolean, from: number | null = null) {
+    const state = this.state.get();
+    const id = state.tubes.find(t => t.flag === flag)?.squadron?.itemID;
+    if (!id || state.error) return;
+    if (from !== null) {
+      const selected = new Set(state.selected);
+      for (const t of state.tubes) {
+        if (t.squadron && t.flag >= Math.min(from, flag) && t.flag <= Math.max(from, flag)) selected.add(t.squadron.itemID);
+      }
+      this.update({ selected });
+    } else if (ctrl) this.toggle(flag);
+    else this.update({ selected: new Set([id]), shipSelected: false });
+  }
+
+  clearNavigation() {
+    const p = this.state.get();
+    if (p.shipSelected || p.selected.size) this.update({ selected: new Set(), shipSelected: false });
   }
 
   /** A plain click in space selects one controlled object. Ctrl includes it in a group. */
@@ -262,6 +318,40 @@ export class FighterControls {
   async unload(flag: number) {
     if (!this.state.get().tubes.some(t => t.flag === flag && t.squadron && t.task === "READY")) return;
     await this.order("UnloadTubeToFighterBay", [flag], "Could not unload that tube. Check the available space in the fighter bay.");
+  }
+
+  /** Resolve the item again after the dialog. A different hull or a replacement in the same tube
+   * must never inherit an abandoned squadron's confirmation. */
+  async abandon(itemID: number, confirm: () => Promise<boolean>) {
+    const valid = () => {
+      const p = this.state.get();
+      return p.inSpace && p.tubes.some(t => t.task === "INSPACE" && t.squadron?.itemID === itemID);
+    };
+    const generation = this.generation;
+    if (!valid() || !await confirm() || generation !== this.generation || !valid()) return;
+    const message = "Could not abandon this squadron.";
+    await this.order("CmdAbandonFighter", [itemID], message, reply => {
+      if (reply !== true) return this.update({ warning: message });
+      const tube = this.state.get().tubes.find(t => t.squadron?.itemID === itemID);
+      if (tube) this.release(itemID, tube.flag);
+    });
+  }
+
+  /** The active ship can take an unassigned squadron even if it has no tubes of its own.
+   * Only the game service can confirm that a fighter on the grid is actually abandoned. */
+  canRecover(itemID: number) {
+    const p = this.state.get();
+    return positive(itemID) && !p.structure && !p.busy && !p.loading && !p.error &&
+      (!p.shipID || p.inSpace) && !p.tubes.some(t => t.squadron?.itemID === itemID);
+  }
+
+  async recover(itemID: number, flag: 5 | 155 | 158): Promise<boolean> {
+    if (!this.canRecover(itemID) || ![5, 155, 158].includes(flag)) return false;
+    const generation = this.generation;
+    const ok = await this.ports.act("fighterMgr", "CmdScoopAbandonedFighterFromSpace", [itemID, flag]);
+    if (ok !== true) return false;
+    if (generation === this.generation && flag === 158 && this.state.get().shipID) await this.refresh();
+    return true;
   }
 
   private batch(rows: readonly FighterTube[], recall: boolean) {
@@ -384,13 +474,24 @@ export class FighterControls {
     return { ids, ship: !s.structure && (!ids.length || s.shipSelected) };
   }
 
-  async move(orders: ["STOP"] | ["ORBIT" | "FOLLOW", number, number] | ["GOTO_POINT", [number, number, number]],
-             ship?: () => Promise<void>) {
+  async move(orders: FighterMovement, ship?: () => Promise<void>) {
     const { ids, ship: includeShip } = this.navigation();
     if (!ids.length) { if (includeShip && ship) await ship(); return; }
     const generation = this.generation;
     if (includeShip && ship) await ship();
     if (generation !== this.generation) return;
+    return this.moveFighters(ids, orders);
+  }
+
+  /** The clicked squadron's menu never moves the rest of the selection or the carrier. */
+  async moveOne(itemID: number, action: "orbit" | "stop") {
+    const p = this.state.get();
+    if (!p.inSpace || !p.shipID || !p.tubes.some(t => t.task === "INSPACE" && t.squadron?.itemID === itemID)) return;
+    await this.moveFighters([itemID], action === "orbit" ? ["ORBIT", p.shipID, 1500] : ["STOP"]);
+  }
+
+  private async moveFighters(ids: readonly number[], orders: FighterMovement) {
+    const generation = this.generation;
     try {
       await this.ports.act("fighterMgr", "ExecuteMovementCommandOnFighters", [list(ids), ...orders]);
       if (generation === this.generation) this.update({ warning: null });
