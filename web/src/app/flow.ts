@@ -31606,10 +31606,14 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
   }
 
   async function loadCharacterSheet(): Promise<void> {
-    const reads = await characterSheetReads.read({ characterID: store.station.get().online?.characterID ?? null });
+    const characterID = onlineCharacterID();
+    const current = callOptions.captureRequestGuard!();
+    const reads = await characterSheetReads.read({ characterID });
+    current();
+    if (characterID !== onlineCharacterID()) return;
     const identity = reads.errors.publicInfo
       ? null
-      : decodeCharacterIdentity(reads.publicInfo, reads.errors.securityStatus ? null : reads.securityStatus);
+      : decodeCharacterIdentity(reads.publicInfo, reads.errors.securityStatus ? null : reads.securityStatus, characterID);
     const description = reads.errors.description
       ? null
       : decodeCharacterDescription(reads.description);

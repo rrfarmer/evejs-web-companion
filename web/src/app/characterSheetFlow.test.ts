@@ -318,10 +318,29 @@ test("member editor selects saved tabs and restores the earlier summary preferen
   assert.equal(memberDetailsSavedTab("other"), "general");
 });
 
+test("the sheet keeps the requested portrait ID when GetPublicInfo only supplies a name and corporation", async () => {
+  const { store, flow } = await withPilot({
+    publicInfo: keyval([["characterName", "Farmer"], ["corporationID", 98000001]]),
+  });
+  await flow.loadCharacterSheet();
+  assert.equal(store.characterSheet.get().identity?.characterID, PILOT);
+});
+
+test("a late character sheet reply cannot restore a logged out pilot's identity", async () => {
+  const { store, flow } = await withPilot({ publicInfo: publicInfo(), description: "Previous pilot" });
+  const loading = flow.loadCharacterSheet();
+  store.apply({ type: "session/logged-out" });
+  await loading;
+  const sheet = store.characterSheet.get();
+  assert.equal(sheet.loaded, false);
+  assert.equal(sheet.identity, null);
+  assert.equal(sheet.description, null);
+});
+
 test("loadCharacterSheet decodes identity, bio, home station and a clean clone", async () => {
   const { store, flow, asked } = await withPilot({
     publicInfo: publicInfo(),
-    description: "Character created via EveJS Elysian",
+    description: "Local pilot biography",
     homeStation: HOME_STATION,
     implants: IMPLANTS_NONE,
   });
@@ -340,7 +359,7 @@ test("loadCharacterSheet decodes identity, bio, home station and a clean clone",
   assert.equal(sheet.identity?.corporationID, 98000001);
   assert.equal(sheet.identity?.allianceID, null);
   assert.equal(sheet.identity?.securityStatus, 0.1404);
-  assert.equal(sheet.description, "Character created via EveJS Elysian");
+  assert.equal(sheet.description, "Local pilot biography");
   assert.equal(sheet.homeStationID, 60015249);
   // A clean clone is [] implants — a real answer, not a failure.
   assert.deepEqual(sheet.clone?.implants, []);

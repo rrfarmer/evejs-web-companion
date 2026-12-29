@@ -1,5 +1,5 @@
 import { decodeKillReport, killReportRows, type KillReport } from "./corpKillReports.ts";
-import { readRowField, unwrapLong, unwrapReal, type JsonValue } from "./wire.ts";
+import { readRowField, unwrapLong, unwrapReal, unwrapText, type JsonValue } from "./wire.ts";
 
 export interface CombatLogReport extends KillReport {
   readonly killTime: bigint | null;
@@ -31,7 +31,6 @@ export function decodeCombatReport(row: JsonValue): CombatLogReport | null {
   const report = decodeKillReport(row);
   if (report === null) return null;
   const id = (field: string) => Number(unwrapLong(readRowField(row, field)) ?? 0n) || null;
-  const blob = readRowField(row, "killBlob");
   return {
     ...report,
     killTime: unwrapLong(readRowField(row, "killTime")),
@@ -46,7 +45,7 @@ export function decodeCombatReport(row: JsonValue): CombatLogReport | null {
     bountyClaimed: unwrapReal(readRowField(row, "bountyClaimed")),
     loyaltyPoints: unwrapReal(readRowField(row, "loyaltyPoints")),
     killRightSupplied: id("killRightSupplied"),
-    killBlob: typeof blob === "string" ? blob : "",
+    killBlob: unwrapText(readRowField(row, "killBlob")) ?? "",
   };
 }
 

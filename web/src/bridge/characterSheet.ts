@@ -106,17 +106,21 @@ function publicInfoRow(result: JsonValue | null | undefined): JsonValue | null {
 export function decodeCharacterIdentity(
   result: JsonValue | null | undefined,
   securityStatus: JsonValue | null | undefined = null,
+  requestedID: number | null = null,
 ): CharacterIdentity | null {
   const row = publicInfoRow(result);
   if (row === null) {
     return null;
   }
-  const characterID = toInt(readKeyVal(row, "characterID"));
+  // GetPublicInfo can omit the pilot ID already supplied in the request.
+  const reportedID = toInt(readKeyVal(row, "characterID"));
   const characterName = toStringOrEmpty(readKeyVal(row, "characterName"));
-  // A row that carries neither an id nor a name is not a public-info row.
-  if (characterID <= 0 && characterName === "") {
+  if (reportedID <= 0 && characterName === "") return null;
+  if (reportedID > 0 && requestedID !== null && reportedID !== requestedID) {
     return null;
   }
+  const characterID = reportedID > 0 ? reportedID : requestedID;
+  if (characterID === null || !Number.isSafeInteger(characterID) || characterID <= 0) return null;
   const allianceID = toInt(readKeyVal(row, "allianceID"));
   return {
     characterID,

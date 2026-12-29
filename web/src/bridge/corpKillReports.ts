@@ -28,9 +28,7 @@ function idOf(value: JsonValue | undefined): number | null {
   return Number.isFinite(n) && n > 0 ? n : null;
 }
 
-/** The kills of a GetRecentKills / GetRecentLosses answer (a CRowset) or of a war's GetKills (warReport.py 395: the
- * client reads each kill by attribute, so a list of KeyVals as EveJS sends serves it as well), as the server ordered
- * them; [] for none or a malformed one. */
+/** Preserve the server order of personal, corporation and war reports across CRowsets and KeyVal lists. */
 export function killReportRows(result: JsonValue | null | undefined): readonly JsonValue[] {
   const rowset = unwrapCachedResult((result ?? null) as JsonValue) as { list?: unknown } | null;
   return isListValue(rowset) ? (rowset.items as JsonValue[])

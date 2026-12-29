@@ -453,6 +453,14 @@ export function readDictPairs(value: unknown): readonly DictEntry[] {
   );
 }
 
+/** Read a Python byte string already decoded as text or a tagged Unicode string. */
+export function unwrapText(value: unknown): string | null {
+  if (typeof value === "string") return value;
+  if (readPlainJsonField(value, "type") !== "wstring") return null;
+  const text = readPlainJsonField(value, "value");
+  return typeof text === "string" ? text : null;
+}
+
 /**
  * Unwrap a retail long to bigint. Accepts the {type:"long"} wrapper with a
  * number or decimal-string value (both are on the wire per the contract),

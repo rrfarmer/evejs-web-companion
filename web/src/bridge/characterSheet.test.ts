@@ -60,7 +60,7 @@ const PUBLIC_INFO: JsonValue = keyval([
   ["allianceID", null],
   ["warFactionID", null],
   ["age", 0],
-  ["description", "Character created via EveJS Elysian"],
+  ["description", "Local pilot biography"],
 ]);
 
 test("decodeCharacterIdentity reads the public KeyVal (name, corp) and the security status read beside it", () => {
@@ -103,6 +103,14 @@ test("decodeCharacterIdentity's security status is its own read's, never a field
   assert.equal(identity!.securityStatus, 2.5);
 });
 
+test("GetPublicInfo uses the requested pilot for an omitted ID and rejects inconsistent identities", () => {
+  const row = keyval([["characterName", "Farmer"], ["corporationID", 98000001]]);
+  assert.equal(decodeCharacterIdentity(row, null, 140000005)?.characterID, 140000005);
+  assert.equal(decodeCharacterIdentity(row), null);
+  assert.equal(decodeCharacterIdentity(keyval([["age", 0]]), null, 140000005), null);
+  assert.equal(decodeCharacterIdentity(PUBLIC_INFO, null, 140000006), null);
+});
+
 test("decodeCharacterIdentity returns null for a shape it did not get", () => {
   assert.equal(decodeCharacterIdentity(null), null);
   assert.equal(decodeCharacterIdentity({}), null);
@@ -115,8 +123,8 @@ test("decodeCharacterIdentity returns null for a shape it did not get", () => {
 
 test("decodeCharacterDescription returns the bio, keeps '' as a real empty bio", () => {
   assert.equal(
-    decodeCharacterDescription("Character created via EveJS Elysian"),
-    "Character created via EveJS Elysian",
+    decodeCharacterDescription("Local pilot biography"),
+    "Local pilot biography",
   );
   // "" is a REAL empty bio — distinct from a failed read.
   assert.equal(decodeCharacterDescription(""), "");
