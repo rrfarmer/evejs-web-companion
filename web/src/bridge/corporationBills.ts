@@ -1,5 +1,5 @@
 import type { Ask } from "./ask.ts";
-import { isListValue, readDictPairs, readKeyVal, unwrapLong, unwrapReal, type JsonValue } from "./wire.ts";
+import { readDictPairs, readRowField, readRowSequence, unwrapLong, unwrapReal, type JsonValue } from "./wire.ts";
 
 /** 3698585 billtypes.data names from the installed billTypes resource. */
 export const billTypeNameIDs: Readonly<Record<number, number>> = {
@@ -37,9 +37,11 @@ export function canPayCorporationBills(role: string | null | undefined): boolean
 
 function decodeBills(value: JsonValue): readonly CorporationBill[] {
   if (value === null) return [];
-  if (!isListValue(value)) throw new Error("The corporation bill list could not be read.");
-  return value.items.flatMap(row => {
-    const get = (key: string) => readKeyVal(row, key);
+  // billMgr and allianceRegistry both return a headed CRowset, even for an empty list.
+  const rows = readRowSequence(value);
+  if (!rows) throw new Error("The corporation bill list could not be read.");
+  return rows.flatMap(row => {
+    const get = (key: string) => readRowField(row, key);
     const id = integer(get("billID"));
     if (!Number.isSafeInteger(id) || id <= 0) return [];
     return [{
