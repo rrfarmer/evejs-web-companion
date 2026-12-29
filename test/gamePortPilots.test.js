@@ -1672,7 +1672,7 @@ test("a pilot's ballpark ends with its session, and what goes wrong in the park'
 
 const WHO = { userid: ACCOUNT };
 
-test("inventory filter sharing sends native dict and tuple shapes and rejects other setting kinds", async () => {
+test("inventory filters and fleet broadcasts have distinct native shared-setting payloads and link keys", async () => {
   const service = "sharedSettingsMgr";
   const store = "StoreSettingLinkAndGetID";
   const get = "GetStoredSharedSetting";
@@ -1690,7 +1690,11 @@ test("inventory filter sharing sends native dict and tuple shapes and rejects ot
   });
   assert.equal((await call(get, [[hash, 5, 2]])).result, yaml);
   await rejects(call(store, [3, filter]), "CALL_INVALID", /shared item filter/);
-  await rejects(call(get, [[hash, 5, 3]]), "CALL_INVALID", /shared item filter/);
+  await rejects(call(get, [[hash, 5, 4]]), "CALL_INVALID", /shared item filter/);
+  await rejects(call(store, [3, [[23, true, null], [23, false, null]]]), "CALL_INVALID", /fleet broadcast/);
+  await rejects(call(store, [3, [[23, true, [1, 0, -1]]]]), "CALL_INVALID", /fleet broadcast/);
+  await call(store, [3, [[23, true, [0.1, 0.2, 0.3]], ["ShowOwnBroadcasts", false, null]]]);
+  await call(get, [[hash, 5, 3]]);
   const calls = session.calls.filter(call => call.service === service);
   assert.deepEqual(calls.map(call => call.args), [
     [2, { type: "dict", entries: [["filter", { type: "tuple", items: [
@@ -1699,6 +1703,11 @@ test("inventory filter sharing sends native dict and tuple shapes and rejects ot
       ] },
     ] }]] }],
     [{ type: "tuple", items: [hash, 5, 2] }],
+    [3, { type: "dict", entries: [["broadcastSettings", { type: "list", items: [
+      { type: "tuple", items: [23, true, { type: "tuple", items: [0.1, 0.2, 0.3] }] },
+      { type: "tuple", items: ["ShowOwnBroadcasts", false, null] },
+    ] }]] }],
+    [{ type: "tuple", items: [hash, 5, 3] }],
   ]);
 });
 const STRUCTURE = 1030000000001;

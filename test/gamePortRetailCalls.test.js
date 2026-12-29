@@ -1255,9 +1255,14 @@ test("an order taken down or repriced is named by its number, as the client has 
 test("an order repriced goes out with the order's number first and the rest as the client's nine, and says so where the route made one up", () => {
   const nine = (orderID, issueDate = 134360504783110000n) => [orderID, 5.5, true, 60003760, 30000142, 5, -1, 1, issueDate];
   const repriced = form("marketProxy.ModifyCharOrder", nine("1129"));
-  assert.deepEqual([repriced.status, repriced.args], ["reshaped", nine(1129)]);
+  const wire = nine(1129);
+  wire[5] = { type: "real", value: 5 };
+  assert.deepEqual([repriced.status, repriced.args], ["reshaped", wire]);
   assert.match(repriced.source, /marketsvc\.py:288$/);
-  assert.deepEqual([form("marketProxy.ModifyCharOrder", nine(1129)).status, form("marketProxy.ModifyCharOrder", nine(1129)).args], ["same", nine(1129)]);
+  const integral = form("marketProxy.ModifyCharOrder", nine(1129));
+  assert.deepEqual([integral.status, integral.args], ["reshaped", wire]);
+  const ready = form("marketProxy.ModifyCharOrder", wire);
+  assert.deepEqual([ready.status, ready.args], ["same", wire]);
   // The BFF's route has no date of issue to send, and sends nought: the client sends the order's own.
   const dateless = form("marketProxy.ModifyCharOrder", nine("1129", 0));
   assert.deepEqual([dateless.status, dateless.args], ["differs", nine(1129, 0)]);
@@ -1316,6 +1321,10 @@ test("an order repriced goes out as the client's nine: the new price, and the re
   // No new price is no reprice, whatever the row has.
   const priceless = withContext("marketProxy.ModifyCharOrder", ["77"], null, ordersHeld());
   assert.deepEqual([priceless.status, priceless.args], ["differs", [77]]);
+  const fresh = withContext("marketProxy.ModifyCharOrder", ["77", 7, true, 60003760, 30000142, 5, -1, 1, clients[8]], null, {});
+  assert.deepEqual([fresh.status, fresh.args], ["reshaped", [
+    77, { type: "real", value: 7 }, true, 60003760, 30000142, { type: "real", value: 5 }, -1, 1, clients[8],
+  ]]);
   // A row short of one of the seven is not made up for: the call as it came.
   for (const name of ["bid", "stationID", "solarSystemID", "price", "range", "volRemaining", "issueDate"]) {
     const short = withContext("marketProxy.ModifyCharOrder", ["77", 0.02, true, 60000004, 30000001, 5, 32767, 9, 0], null, ordersHeld(without(name)));

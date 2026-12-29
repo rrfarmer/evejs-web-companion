@@ -3408,13 +3408,15 @@ const RETAIL_CALLS = Object.freeze({
         const clients = [row.orderID, asFloat(rest[0]), ...sevenOfTheRow.slice(0, 3), asFloat(sevenOfTheRow[3]), ...sevenOfTheRow.slice(4)];
         return sameValues(clients, [given, ...rest]) ? { args: clients, kwargs } : { args: clients, kwargs, status: "reshaped" };
       }
-      const args = [orderID, asFloat(rest[0]), ...rest.slice(1)];
+      const args = [orderID, ...rest];
+      if (rest.length) args[1] = asFloat(rest[0]);
       if (rest.length !== 8) return { args, kwargs, status: "differs", note: "The client sends nine: the order's number, the new price, and seven more off the order's row." };
       const issued = rest[7];
       if (!((typeof issued === "bigint" && issued > 0n) || (typeof issued === "number" && issued > 0) || (issued && typeof issued === "object"))) {
         return { args, kwargs, status: "differs", note: "The client sends the order's own date of issue. This call has none." };
       }
-      return orderID === given && args[1] === rest[0] ? { args, kwargs } : { args, kwargs, status: "reshaped" };
+      args[5] = asFloat(rest[4]);
+      return orderID === given && args[1] === rest[0] && args[5] === rest[4] ? { args, kwargs } : { args, kwargs, status: "reshaped" };
     },
   }), "orders"),
   "marketProxy.CharGetTransactions": Object.freeze({
