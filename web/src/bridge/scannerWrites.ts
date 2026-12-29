@@ -97,6 +97,8 @@ import type { ScannerOperationsSnapshot, ScannerProbeOperation } from "../scanne
 import type { Ask } from "./ask.ts";
 import { rangeStepFor, type Placement } from "./probeFormations.ts";
 import type { JsonValue } from "./wire.ts";
+import { isVoidSystem, probeScannerSuppressed } from "./systemRestrictions.ts";
+export { isAbyssalSystem } from "./systemRestrictions.ts";
 
 /** probescanning/const.py: a probe's states. */
 export const PROBE_STATE = Object.freeze({ INACTIVE: 0, IDLE: 1, MOVING: 2, WARPING: 3, SCANNING: 4, RETURNING: 5 });
@@ -119,21 +121,11 @@ export const MIN_PROBE_RECOVER_DISTANCE = 2000;
 export const SCAN_RANGE_STEPS = 8;
 /** scanSvc.py 24: RECONNECT_DELAY_MINUTES = 1. */
 export const RECONNECT_DELAY_MS = 60_000;
-/** inventorycommon/const.py 48 and 49: mapVoidSystemMin and mapVoidSystemMax (idCheckers.IsVoidSpaceSystem, 129). */
-const VOID_SYSTEMS: readonly [number, number] = [34_000_000, 34_999_999];
-/** inventorycommon/const.py 46 and 47: mapAbyssalSystemMin and mapAbyssalSystemMax (idCheckers.IsAbyssalSpaceSystem, 101). */
-const ABYSSAL_SYSTEMS: readonly [number, number] = [32_000_000, 32_999_999];
-
 /**
  * The client's question before a scan in Abyssal space (scanSvc.RequestScans_Check, 183 to 187): the dialog it puts
  * up, Yes and No, with suppress=uiconst.ID_YES (so Yes alone may be kept); a No and nothing is asked of the server.
  */
 export const ABYSSAL_SCAN_QUESTION = "ProbeScannerAbyssalSpaceWarning";
-
-/** Whether a system is an Abyssal pocket (idCheckers.IsAbyssalSpaceSystem). */
-export function isAbyssalSystem(systemID: number | null): boolean {
-  return systemID !== null && systemID >= ABYSSAL_SYSTEMS[0] && systemID <= ABYSSAL_SYSTEMS[1];
-}
 
 // The page's own words for what the client refuses. (The client's are its own text, and are not copied.)
 export const SCANNER_NEEDS_SPACE = "Your ship must be in space to use the scanner.";
@@ -249,7 +241,7 @@ export function scanOf(scanner: ScannerRead): { readonly probes: Readonly<Record
   const not = standing(scanner);
   if (not) return not;
   const system = scanner.solarSystemID;
-  if (system !== null && system >= VOID_SYSTEMS[0] && system <= VOID_SYSTEMS[1]) return { refusal: NO_SCANNING_HERE };
+  if (isVoidSystem(system) || probeScannerSuppressed(system)) return { refusal: NO_SCANNING_HERE };
   if (scanner.probes.length === 0) return { refusal: NO_PROBES_OUT };
   const idle = scanner.probes.filter(isIdle);
   if (idle.length === 0) {

@@ -1,6 +1,6 @@
 import { MathUtils, PerspectiveCamera, Quaternion, Vector3 } from "three";
 import type { OrbitControls } from "three/addons/controls/OrbitControls.js";
-import { isAbyssalSystem } from "../bridge/scannerWrites.ts";
+import { isEmptySystem, ZARZAKH } from "../bridge/systemRestrictions.ts";
 import { setCameraDistance, setCameraPose } from "./spaceCameraPose.ts";
 
 export const cameraChoices = [
@@ -12,8 +12,7 @@ export type CameraMode = typeof cameraChoices[number]["mode"];
 
 // eveuniverse.solar_systems suppresses tactical and POV in empty and hazard systems.
 export function alternateCamerasAllowed(system: number | null): boolean {
-  return system !== null && system !== 30100000 && !isAbyssalSystem(system) &&
-    !(system >= 34000000 && system <= 34999999) && !(system >= 36000000 && system <= 36999999);
+  return system !== null && system !== ZARZAKH && !isEmptySystem(system);
 }
 
 const ZOOM = [1, 0.625, 0.25] as const;

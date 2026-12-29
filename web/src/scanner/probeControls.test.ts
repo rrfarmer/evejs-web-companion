@@ -1,7 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { AU, centerOf } from "../bridge/probeFormations.ts";
-import { PROBE_STATE, scanOf } from "../bridge/scannerWrites.ts";
+import { NO_SCANNING_HERE, PROBE_STATE, scanOf } from "../bridge/scannerWrites.ts";
+import { directionalScannerSuppressed, isEmptySystem, probeScannerSuppressed, ZARZAKH } from "../bridge/systemRestrictions.ts";
 import type { ScannerOperationsSnapshot, ScannerProbeOperation } from "./scannerCenter.ts";
 import { centerOnShip, probeControls, probeSize, resizeFormation } from "./probeControls.ts";
 
@@ -15,6 +16,26 @@ const ready = (probes: readonly ScannerProbeOperation[] = []): ScannerOperations
   maxActiveProbes: 8, inSpace: true, solarSystemID: 30002187, shipID: 7,
 });
 const pair = [probe(1, 4, -4), probe(2, 5, 6)];
+
+test("probe window, analyze and directional scanning follow different system rules", () => {
+  const scan = (solarSystemID: number) => scanOf({ ...ready(pair), solarSystemID });
+  for (const system of [30002187, 31000001, 33000000, 35000000, 37000000]) {
+    assert.equal(directionalScannerSuppressed(system), false);
+    assert.equal(probeScannerSuppressed(system), false);
+    assert.ok("probes" in scan(system));
+  }
+  assert.equal(isEmptySystem(ZARZAKH), false);
+  assert.equal(directionalScannerSuppressed(ZARZAKH), true);
+  assert.equal(probeScannerSuppressed(ZARZAKH), true);
+  assert.deepEqual(scan(ZARZAKH), { refusal: NO_SCANNING_HERE });
+  for (const system of [32000000, 32999999, 34000000, 34999999, 36000000, 36999999]) {
+    assert.equal(isEmptySystem(system), true);
+    assert.equal(directionalScannerSuppressed(system), true);
+    assert.equal(probeScannerSuppressed(system), false);
+    if (system >= 34000000 && system < 35000000) assert.deepEqual(scan(system), { refusal: NO_SCANNING_HERE });
+    else assert.ok("probes" in scan(system));
+  }
+});
 
 test("launch with a loaded launcher, then analyze with the deployed probes", () => {
   const before = probeControls(ready());

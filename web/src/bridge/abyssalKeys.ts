@@ -32,6 +32,7 @@
 
 import type { Ask } from "./ask.ts";
 import { isListValue, readDictEntry, unwrapLong, type JsonValue } from "./wire.ts";
+import { isAbyssalSystem, isVoidSystem, ZARZAKH } from "./systemRestrictions.ts";
 
 /** inventorycommon.const.groupAbyssalKeys. */
 export const GROUP_ABYSSAL_KEYS = 1979;
@@ -48,12 +49,6 @@ export const CRIMINAL_TIMER_TIMEOUT = 9_000_000_000n;
 /** crimewatch/const.py pvpTimerStateIdle and shipSafetyLevelFull. */
 export const PVP_TIMER_STATE_IDLE = 200;
 export const SHIP_SAFETY_LEVEL_FULL = 2;
-/** inventorycommon.const mapVoidSystemMin and mapVoidSystemMax (idCheckers.IsVoidSpaceSystem). */
-const VOID_SYSTEMS = [34_000_000, 34_999_999] as const;
-/** inventorycommon.const mapAbyssalSystemMin and mapAbyssalSystemMax (idCheckers.IsAbyssalSpaceSystem). */
-const ABYSSAL_SYSTEMS = [32_000_000, 32_999_999] as const;
-/** appConst.solarSystemZarzakh (idCheckers.IsZarzakh). */
-const SOLAR_SYSTEM_ZARZAKH = 30_100_000;
 
 /** abyss.game_mode.GameModeID. */
 export const GAME_MODE = Object.freeze({ SOLO: 1, COOP: 2, TWO_PLAYER: 3 } as const);
@@ -289,7 +284,6 @@ export function isSuspicious(security: number | null, keyTier: number | null): b
   return keyTier > maxTier;
 }
 
-const within = (id: number | null, [low, high]: readonly [number, number]): boolean => id !== null && id >= low && id <= high;
 
 /**
  * ClientValidator.validate_deploy's errors, in the order the client finds them (perform_base_validation_checks, then
@@ -329,7 +323,7 @@ function baseErrors(facts: DeployFacts, mode: AbyssGameMode): AbyssErrorEntry[] 
   const errors: AbyssErrorEntry[] = [];
   const add = (code: number, ...args: (number | string)[]) => errors.push([code, args]);
   if (isInSecureSystem(facts)) add(ABYSS_ERROR.VERY_SECURE_SYSTEM_DISALLOWED);
-  if (within(facts.solarSystemID, VOID_SYSTEMS)) add(ABYSS_ERROR.VOID_SPACE_DISALLOWED);
+  if (isVoidSystem(facts.solarSystemID)) add(ABYSS_ERROR.VOID_SPACE_DISALLOWED);
   if (facts.shipTypeID === null) {
     add(ABYSS_ERROR.SHIP_NOT_FOUND);
   } else if (mode.allowedShipsListID !== -1 && facts.shipTypeLists !== null && !facts.shipTypeLists.includes(mode.allowedShipsListID)) {
@@ -340,10 +334,10 @@ function baseErrors(facts: DeployFacts, mode: AbyssGameMode): AbyssErrorEntry[] 
   if (facts.pvpTimerState !== null && facts.pvpTimerState !== PVP_TIMER_STATE_IDLE) add(ABYSS_ERROR.PVP_TIMER_ACTIVE);
   if (facts.selfDestructing) add(ABYSS_ERROR.SHIP_IS_SELF_DESTRUCTING);
   if (facts.inWarp) add(ABYSS_ERROR.SHIP_IN_WARP);
-  if (within(facts.solarSystemID, ABYSSAL_SYSTEMS)) add(ABYSS_ERROR.IN_ABYSS_SYSTEM);
+  if (isAbyssalSystem(facts.solarSystemID)) add(ABYSS_ERROR.IN_ABYSS_SYSTEM);
   if (facts.sessionChangeInProgress) add(ABYSS_ERROR.SESSION_CHANGE_IN_PROGRESS);
   // _is_in_banned_system: eveuniverse.solar_systems.is_abyssal_filament_restricted, a hazard system, which is Zarzakh.
-  if (facts.solarSystemID === SOLAR_SYSTEM_ZARZAKH) add(ABYSS_ERROR.IN_BANNED_SYSTEM);
+  if (facts.solarSystemID === ZARZAKH) add(ABYSS_ERROR.IN_BANNED_SYSTEM);
   return errors;
 }
 

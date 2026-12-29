@@ -32,6 +32,7 @@ export interface DScanResult {
 
 
 export interface DScanHooks {
+  allowed?(): boolean;
   scan(angleRadians: number, rangeMetres: number, direction: [number, number, number]): Promise<unknown>;
   /** The way the camera looks, in EVE's own space. */
   direction(): [number, number, number];
@@ -194,6 +195,7 @@ export class DScanWindow {
   private readonly word: (label: string, own: string, args?: Readonly<Record<string, string | number>>) => string;
   private busy = false;
   private nextScanAt = 0;
+  private grid = 0;
   rows: DScanRow[] = [];
 
   /** Whether the window's close button has taken it off the page (it is put back on opening). */
@@ -470,17 +472,33 @@ export class DScanWindow {
   }
 
   get isOpen(): boolean { return !this.detached && this.window.root.style.display !== "none"; }
-  toggle(): void { if (this.isOpen) this.window.root.style.display = "none"; else this.open(); }
+  close(): void { this.window.root.style.display = "none"; }
+  toggle(): void { if (this.isOpen) this.close(); else this.open(); }
   open(): void {
+    if (this.hooks.allowed?.() === false) return;
     if (this.detached) { this.host.appendChild(this.window.root); this.detached = false; }
     this.window.root.style.display = "";
-    this.updateMaxValue();
+    if (this.scanning) this.updateMaxValue();
+    else void this.scan();
+  }
+
+  /** DirectionalScannerPalette.OnBallparkSetState. A reply for the departed grid
+   * must never populate the new system, even if its window has reopened. */
+  onBallparkSetState(): void {
+    this.grid++;
+    this.busy = false;
+    this.nextScanAt = 0;
+    this.status.textContent = "";
+    this.rows = [];
+    this.draw();
+    if (this.isOpen) void this.scan();
   }
 
   get scanning(): boolean { return this.busy || performance.now() < this.nextScanAt; }
 
   async scan(direction?: [number, number, number]): Promise<void> {
-    if (this.scanning) return;
+    if (this.scanning || this.hooks.allowed?.() === false) return;
+    const grid = this.grid;
     this.busy = true;
     const angle = ((ANGLES[Number(this.angle.value)] ?? 360) * Math.PI) / 180;
     this.updateMaxValue();
@@ -489,7 +507,9 @@ export class DScanWindow {
     this.status.textContent = "Scanning…";
     try {
       this.hooks.scanStarted?.();
-      this.rows = dscanRows(await this.hooks.scan(angle, range, aim));
+      const reply = await this.hooks.scan(angle, range, aim);
+      if (this.grid !== grid) return;
+      this.rows = dscanRows(reply);
       this.draw();
       this.hooks.scanned?.({ rows: this.rows, direction: aim, rangeMetres: range });
       // directionalScanSvc.PlayResultSound: results, or none
@@ -497,10 +517,12 @@ export class DScanWindow {
       // The client says nothing under its list on a scan: the line is for the scan under way and a failure only.
       this.status.textContent = "";
     } catch (e) {
-      this.status.textContent = (e as Error).message;
+      if (this.grid === grid) this.status.textContent = (e as Error).message;
     } finally {
-      this.busy = false;
-      this.nextScanAt = performance.now() + SCAN_COOLDOWN_MS;
+      if (this.grid === grid) {
+        this.busy = false;
+        this.nextScanAt = performance.now() + SCAN_COOLDOWN_MS;
+      }
     }
   }
 

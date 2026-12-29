@@ -106,6 +106,7 @@ import { Neocom, type ChatRailEntry, type NeocomSkillState } from "./neocom.ts";
 import { bracketIcon, hasBracketData, loadBrackets } from "./brackets.ts";
 import { PROXIMITY_TRAP_RANGES } from "./proximityTraps.ts";
 import { probeNumber } from "../bridge/scannerWrites.ts";
+import { directionalScannerSuppressed, ZARZAKH } from "../bridge/systemRestrictions.ts";
 import { aggressorFlagHolds, gridBracketWanted, iconAndBackgroundFlags, type BracketOverride, type OverviewRelationships, stateFlagColor } from "./overviewFilters.ts";
 import { panelErrorWords } from "../bridge/refusals.ts";
 import { PlayWindow, clientTexture } from "./window.ts";
@@ -498,6 +499,7 @@ export interface SpaceActions {
   shipBays?(shipID: number): readonly { readonly key: string; readonly used: number | null; readonly capacity: number | null }[] | null;
   /** A client command run from a HUD button (ToggleProbeScanner, CmdToggleAutopilot, ...), as the page runs its shortcut. */
   runCommand?(cmd: string): void;
+  cannotProbeScan?(): void;
   /** autoPilotSvc.GetState: whether the autopilot is on, for the new HUD's autopilot button. */
   autopilotOn?(): boolean;
 }
@@ -1792,7 +1794,7 @@ export class SpaceView {
       // the HUD's command buttons: the directional scanner and solar system map are this view's, the rest the page's
       this.shipHud.onCommand = (cmd) => {
         if (cmd === "OpenDirectionalScanner" && this.dscan) this.dscan.toggle();
-        else if (cmd === "CmdToggleSolarSystemMap" && this.systemMap) this.systemMap.toggle();
+        else if (cmd === "CmdToggleSolarSystemMap") this.toggleSystemMap();
         else this.actions.runCommand?.(cmd);
       };
     }
@@ -2043,6 +2045,11 @@ export class SpaceView {
     if (this.actions.coneScan) {
       const coneScan = this.actions.coneScan.bind(this.actions);
       this.dscan = new DScanWindow({
+        allowed: () => {
+          if (!directionalScannerSuppressed(this.live.hello?.solarSystemID ?? this.seenSystem)) return true;
+          this.toast(this.actions.word?.("UI/InfoWindow/DscanDisabled") || "Directional scanning is disabled in this system.");
+          return false;
+        },
         scan: (angle, range, [x, y, z]) => coneScan(angle, range, x, y, z),
         direction: () => { const d = this.camera.getWorldDirection(new THREE.Vector3()); return [d.x, d.y, -d.z]; },
         known: (id) => {
@@ -2055,7 +2062,7 @@ export class SpaceView {
         activePreset: () => this.overview?.activePreset() ?? null,
         presets: () => this.overview?.presetList() ?? [],
         maxRangeMetres: () => this.actions.shipAttribute?.(5796) ?? null,
-        openMap: () => this.systemMap?.toggle(),
+        openMap: () => this.toggleSystemMap(),
         scanStarted: () => this.systemMap?.scanStarted(),
         scanned: (result) => this.systemMap?.scanEffect(result),
         hoverResult: (typeID) => this.systemMap?.hoverScanResult(typeID),
@@ -2072,7 +2079,7 @@ export class SpaceView {
     }
     addEventListener("keydown", this.onKey);
     // a panel's MapBtnClicked (the probe scanner's solar system map button): CmdToggleSolarSystemMap
-    const toggleMap = () => this.systemMap?.toggle();
+    const toggleMap = () => this.toggleSystemMap();
     addEventListener("companion:toggle-solar-system-map", toggleMap);
     this.unhold.push(() => removeEventListener("companion:toggle-solar-system-map", toggleMap));
     // a window's entry for an object in space (the drones window's DroneInSpaceEntry: TryExpandActionMenu with its itemID)
@@ -2554,6 +2561,14 @@ export class SpaceView {
    * text, audio msg_Disabled_play) - the client only plays its sound; the page had put up the word Disabled.
    */
   sayDisabled(): void { void playUiEvent("msg_Disabled_play"); }
+
+  private toggleSystemMap(): void {
+    if ((this.live.hello?.solarSystemID ?? this.seenSystem) === ZARZAKH) {
+      this.actions.cannotProbeScan?.();
+      return;
+    }
+    this.systemMap?.toggle();
+  }
 
   toast(text: string): void {
     this.toastEl.textContent = text;
@@ -4047,7 +4062,7 @@ export class SpaceView {
       return;
     }
     if (cmd === "OpenDirectionalScanner" && this.dscan) { e.preventDefault(); this.dscan.toggle(); return; }
-    if (cmd === "CmdToggleSolarSystemMap" && this.systemMap) { e.preventDefault(); this.systemMap.toggle(); return; }
+    if (cmd === "CmdToggleSolarSystemMap" && this.systemMap) { e.preventDefault(); this.toggleSystemMap(); return; }
     if (cmd === "CmdRefreshDirectionalScan" && this.dscan) {
       e.preventDefault();
       if (e.repeat) return;
@@ -6426,14 +6441,21 @@ export class SpaceView {
     }
     // a new system: the space menu's reads primed (the bookmarks, the journal, the anomalies), as the client's services hold
     // them before any menu - so a first CmdGetLocationMenuForNavigation finds the bookmarks there
-    if (systemID !== null && systemID !== this.primedSystem) {
+    const systemChanged = systemID !== null && systemID !== this.primedSystem;
+    if (systemChanged) {
       this.primedSystem = systemID;
+      if (directionalScannerSuppressed(systemID)) {
+        this.dscanKey = null;
+        this.dscan?.close();
+      }
+      if (systemID === ZARZAKH && this.systemMap?.isOpen) this.systemMap.close();
       this.sweep = null;
       this.sweepDue = { at: performance.now() };
       this.actions.locationsMenu?.();
       this.actions.missionsMenu?.();
       this.actions.anomalies?.();
     }
+    if (gridReset || systemChanged) this.dscan?.onBallparkSetState();
     if (systemID !== null) this.seenSystem = systemID;
     // the ship's place is the scene's origin; with no ship (blown up, the capsule not yet in the park) the last one stays
     const origin = ego ? ego.position : this.lastOrigin;

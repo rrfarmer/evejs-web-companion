@@ -35,6 +35,7 @@
   import DronesWindowActions from "./DronesWindowActions.svelte";
   import InventoryWindowActions from "./InventoryWindowActions.svelte";
   import ScannerWindowActions from "./ScannerWindowActions.svelte";
+  import { isEmptySystem, probeScannerSuppressed } from "../bridge/systemRestrictions.ts";
   import { probeScannerCompact } from "./scannerWindowSettings.ts";
   const scannerCompact = probeScannerCompact;
   import { droneWindowCompact } from "./droneSettings.ts";
@@ -3869,6 +3870,14 @@
     }
   }
   function open(tab: TabID, force = false) {
+    if (tab === "scanner") {
+      if (docked) {
+        notify({ kind: "info", title: "Probe Scanner",
+          detail: plainText(session?.store.words.get().templates["UI/ErrorDialog/mustUndockToTakeAction"] ?? "") || "You must undock to use the probe scanner." });
+        return;
+      }
+      if (probeScannerSuppressed(locationSystem)) { cannotProbeScan(); return; }
+    }
     if (tab === "systemLocations" && !locationSystem) return;
     if (tab === "capitalNavigation" && (!session?.store.flight.get().status?.shipID || controllingStructure)) return;
     if (tab === "shipConfig" && !cloneHull) return;
@@ -4051,6 +4060,7 @@
     if (!session) return;
     const s = session;
     s.flow.requestWords([...Object.values(CAPTION_LABELS) as string[], ...DSCAN_WORDS, ...COMBAT_WORDS, ...COMBAT_LOG_WORDS, TARGET_LOCKED_LABEL, ACADEMY_BUTTON, "UI/Neocom/ActiveShipCargoBtn",
+      "UI/InfoWindow/DscanDisabled", "UI/ErrorDialog/mustUndockToTakeAction",
       "UI/Station/CreateNewbieShipButton", "UI/Station/CreateNewbieShipTooltip", "UI/Station/AlreadyInNewbieShip", CONFIRM_MOVE_TO_NEWBIE_SHIP]);
     return s.store.words.subscribe((w) => {
       const a = w.templates["UI/Neocom/ActiveShipCargoBtn"];
@@ -4197,6 +4207,15 @@
   let siteBookmark = $state<{ readonly resultID: string; readonly name: string } | null>(null);
   const hudNames = $derived(session?.store.names);
   const locationSystem = $derived(sessionPlace($flight?.status ?? null, $station?.online ?? null).solarSystemID);
+  function cannotProbeScan() {
+    session?.flow.sayDialog("CannotProbeScanInSystem", null, "Probe scanning is disabled in this system.");
+  }
+  $effect(() => {
+    if (isEmptySystem(locationSystem)) mapBrowserRequest = null;
+    if (probeScannerSuppressed(locationSystem) && wins.some(w => w.id === "scanner")) {
+      untrack(() => closePlayWindow("scanner"));
+    }
+  });
   const locationsCaption = $derived(locationSystem && $hudNames
     ? "Locations in " + resolvedName($hudNames.resolved, "system", locationSystem, String(locationSystem))
     : "System locations");
@@ -4385,6 +4404,11 @@
     showLocationOnMap(systemID, false);
   }
   function showSystemInMapBrowser(systemID: number) {
+    if (isEmptySystem(locationSystem)) {
+      mapBrowserRequest = null;
+      session?.flow.sayDialog("CannotOpenMapBrowserInAbyssSpace", null, "The map browser is unavailable in this system.");
+      return;
+    }
     mapBrowserRequest = { systemID };
   }
   function toggleStarMap(show = !starMap, mode?: StarMapColorMode) {
@@ -4614,6 +4638,7 @@
       return true;
     }
     if (!s || planetInMode) return false;
+    if (cmd === "OpenProbeScanner") { open("scanner"); return true; }
     if (cmd === "OpenSeason") {
       if (windowsEl?.querySelector(`[data-win="finder"] [data-agency-group="${SEASONS_GROUP_ID}"]`)) {
         closePlayWindow("finder");
@@ -6036,6 +6061,7 @@
       },
       // directionalScanSvc.DirectionalScan: scanMgr.ConeScan(scanAngle, scanRange, *direction).
       coneScan: (angle, range, x, y, z) => act("scanMgr", "ConeScan", [angle, range, x, y, z]),
+      cannotProbeScan,
       dscanHologramTypes: (ids) => getDscanHologramTypes(ids, s.flow.requestOptions()),
       probes: () => {
         const operations = s.store.scanner.get().operations;
