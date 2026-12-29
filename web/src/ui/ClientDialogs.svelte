@@ -759,7 +759,7 @@
     }
     // (And the words a dialog's numeric distance and ISK are written in: questions.ts, writeDistance and writeIsk.)
     flow.requestWords([
-      ...wordsLabels(parts), ...$said.map(typeKey), ...$said.map(audioKey), ...$said.map((one) => suppressKey(one.dialog)), ...Object.keys(OWN_TITLES), ...NUMERIC_WORD_LABELS,
+      ...wordsLabels(parts, client), ...$said.map(typeKey), ...$said.map(audioKey), ...$said.map((one) => suppressKey(one.dialog)), ...Object.keys(OWN_TITLES), ...NUMERIC_WORD_LABELS,
       ...Object.keys(ANSWER_WORDS), DO_NOT_SHOW_AGAIN_LABEL, DO_NOT_ASK_AGAIN_LABEL,
       ...($said.some(one => one.pilotInControl) ? ["UI/Station/PilotInControl", "UI/Commands/TakeStructureControl", "UI/Generic/Cancel"] : []),
     ]);

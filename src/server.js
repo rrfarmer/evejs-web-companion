@@ -16488,15 +16488,35 @@ app.get("/api/client-data/effect-names", requireAuth, async (req, res, next) => 
 // not be read. At most 50.
 app.get("/api/client-data/fighter-abilities", requireAuth, async (req, res, next) => {
   try {
-    const asked = [];
-    for (const part of String((req.query && req.query.typeIDs) || "").split(",")) {
-      const typeID = Number(part);
-      if (Number.isSafeInteger(typeID) && typeID > 0 && !asked.includes(typeID)) asked.push(typeID);
-    }
-    const table = typeof clientBuiltData.fighterAbilitiesByType === "function" ? await clientBuiltData.fighterAbilitiesByType() : null;
+    const requested = (raw, limit) => {
+      const ids = new Set();
+      for (const part of String(raw || "").split(",")) {
+        const id = Number(part);
+        if (Number.isSafeInteger(id) && id > 0) ids.add(id);
+        if (ids.size === limit) break;
+      }
+      return [...ids];
+    };
+    const table = await clientBuiltData.fighterAbilitiesByType?.() ?? null;
     const types = {};
-    for (const typeID of asked.slice(0, 50)) types[typeID] = table ? table[String(typeID)] ?? null : null;
-    res.json({ ok: true, available: table !== null, types });
+    for (const typeID of requested(req.query?.typeIDs, 50)) types[typeID] = table?.[typeID] ?? null;
+    // Both the squadron panel and assigned weapons need the same local icon and targeting rules.
+    const abilitySlots = Object.values(types).flat().filter(Boolean);
+    const effectIDs = requested(req.query?.effectIDs, 32);
+    const [files, effects] = abilitySlots.length ? await Promise.all([
+      clientBuiltData.table?.("iconFiles"),
+      effectIDs.length ? clientBuiltData.rows?.("dogmaEffects", effectIDs) : null,
+    ]) : [];
+    const iconFiles = {}, offensiveTargetEffects = [];
+    for (const { iconID } of abilitySlots) {
+      const file = files?.[iconID];
+      if (typeof file === "string") iconFiles[iconID] = file;
+    }
+    for (const id of effectIDs) {
+      const effect = effects?.[id];
+      if (effect?.effectCategory === 2 && effect.isOffensive === 1) offensiveTargetEffects.push(id);
+    }
+    res.json({ ok: true, available: table !== null, types, iconFiles, offensiveTargetEffects });
   } catch (error) {
     next(error);
   }

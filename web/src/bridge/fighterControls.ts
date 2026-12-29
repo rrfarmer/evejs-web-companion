@@ -294,6 +294,15 @@ export class FighterControls {
     return s.tubes.filter(hasItem).filter(t => (flag === undefined || t.flag === flag) && (!selectedOnly || s.selected.has(t.squadron.itemID)));
   }
 
+  /** A stale target-bar icon must never stop a new order on a different target. */
+  async stopAtTarget(itemID: number, slot: number, targetID: number, now: number): Promise<void> {
+    const panel = this.state.get();
+    if (panel.abilities.get(slotKey(itemID, slot))?.cycle?.targetID !== targetID) return;
+    const squad = panel.tubes.find(t => t.squadron?.itemID === itemID)?.squadron;
+    const spec = squad && panel.slots.get(squad.typeID)?.[slot];
+    if (spec?.targetMode === "itemTargeted") await this.ability([itemID], slot, spec, true, now, null);
+  }
+
   /** Give an ability order to the deployed squadrons named at the time of the click.
    * A positional command can be aimed long after the panel closed or the carrier changed. */
   async ability(ids: readonly number[], slot: number, spec: FighterAbilitySlot, stop: boolean,
@@ -303,7 +312,8 @@ export class FighterControls {
     const rows = this.pick(false).filter(t => t.task === "INSPACE" && ids.includes(t.squadron.itemID));
     if (rows.length !== ids.length || !rows.every(t => s.slots.get(t.squadron.typeID)?.[slot]?.abilityID === spec.abilityID)) return;
     const targets = new Map(s.abilities);
-    const pending = { kind: stop ? "stop" as const : "start" as const };
+    const pending = stop ? { kind: "stop" as const } :
+      { kind: "start" as const, ...(typeof target === "number" ? { targetID: target } : {}) };
     if (!stop && restrictedAbility(spec, security)) {
       this.update({ warning: "This ability cannot be used in the current security band." });
       return;

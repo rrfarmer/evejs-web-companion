@@ -29,6 +29,7 @@ import {
   formatTemplate,
   plainText,
   prepareArguments,
+  templateMessageKeys,
   templateNameRefs,
   typedLabels,
   typedNameRefs,
@@ -386,11 +387,15 @@ export function questionText(words: QuestionWords, nameOf: NameOf = nameByID, cl
  * for the page to ask the client's text of; and with a dialog, the labels its
  * typed values are worded with.
  */
-export function wordsLabels(all: ReadonlyArray<QuestionWords | null | undefined>): string[] {
+export function wordsLabels(all: ReadonlyArray<QuestionWords | null | undefined>, client?: ClientWording): string[] {
   const keys: string[] = [];
   for (const words of messageTree(all)) {
     const key = wordsKey(words);
     const more = typeof words.dialog === "string" ? typedLabels(parametersOf(words.parameters)) : [];
+    const template = key && client?.templates[key];
+    if (client && template && /\[messageid\]/i.test(template)) {
+      more.push(...templateMessageKeys(template, argumentsFor(words, client, nameByID)));
+    }
     for (const each of key === null ? more : [key, ...more]) {
       if (!keys.includes(each)) {
         keys.push(each);

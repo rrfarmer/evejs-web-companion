@@ -188,6 +188,11 @@ const CSS = `
 .target-bar :is(.tb-target, .tb-target-depleted) { position: absolute; width: ${MAX_TARGET_WIDTH}px; }
 .target-bar .tb-bar { pointer-events: auto; }
 .target-bar .tb-target .tb-weapon { pointer-events: auto; }
+.target-bar .tb-fighter { border: none; padding: 0; background: transparent; color: #fff; }
+.target-bar .tb-fighter img { width: 100%; height: 100%; pointer-events: none; }
+.target-bar .tb-fighter::after { content: attr(data-squadron); position: absolute; top: -1px; left: -2px; padding: 0 3px; background: #152734ee; font: bold 11px/14px ${FONT}; }
+.target-bar .tb-fighter:disabled { opacity: .5; }
+.target-bar .tb-fighter:enabled:hover, .target-bar .tb-fighter:focus-visible { outline: 1px solid #99dcec; }
 .target-bar .tb-target-depleted .tb-bar { pointer-events: none; }
 .target-bar .tb-mining { pointer-events: none; text-align: center; font: 10px/14px ${FONT}; color: #e9f8ff; }
 .target-bar .tb-ecm > img { display: block; width: 100%; height: 100%; opacity: 0.3; pointer-events: none; }
@@ -517,18 +522,41 @@ class TargetInBar {
    */
   private arrangeWeapons(modules: readonly TargetWeapon[], drones: { readonly hint: string } | null = null): boolean {
     // the drones' icon (res:/UI/Texture/Icons/56_64_5.png, moduleID 'drones') after the modules'
-    const weapons: { itemID: number | "drones"; typeID: number; hint?: string; ecm?: TargetWeapon["ecm"] }[] = [...modules, ...(drones ? [{ itemID: "drones" as const, typeID: 0, hint: drones.hint }] : [])];
-    const key = weapons.map((w) => `${w.itemID}:${w.typeID}:${w.ecm ? 1 : 0}:${w.hint ?? ""}`).join(",");
+    const weapons: { itemID: number | "drones"; typeID: number; hint?: string; ecm?: TargetWeapon["ecm"]; fighter?: TargetWeapon["fighter"] }[] = [...modules, ...(drones ? [{ itemID: "drones" as const, typeID: 0, hint: drones.hint }] : [])];
+    const key = weapons.map((w) => `${w.itemID}:${w.typeID}:${w.ecm ? 1 : 0}:${w.hint ?? ""}:${w.fighter ? JSON.stringify(w.fighter) : ""}`).join(",");
     if (key === this.weaponsKey) return false;
     this.weaponsKey = key;
     const size = weapons.length > 2 ? 24 : 32;
     this.assigned.replaceChildren(...weapons.map((w, i) => {
       const img = document.createElement("img");
-      const icon = w.ecm ? document.createElement("span") : img;
-      if (w.ecm) icon.appendChild(img);
-      icon.className = w.ecm ? "tb-weapon tb-ecm" : "tb-weapon";
-      icon.dataset.module = String(w.itemID);
-      img.src = w.itemID === "drones" ? "/client-res/ui/texture/icons/56_64_5.png" : typeIcon(w.typeID);
+      let icon: HTMLElement = img;
+      if (w.fighter && w.itemID !== "drones") {
+        const fighterID = w.itemID, { slot, squadron, hint, disabled } = w.fighter;
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "tb-weapon tb-fighter";
+        button.dataset.fighter = String(fighterID);
+        button.dataset.ability = String(slot);
+        button.dataset.squadron = String(squadron);
+        button.title = hint;
+        button.setAttribute("aria-label", hint);
+        button.disabled = disabled;
+        button.addEventListener("click", event => {
+          event.stopPropagation();
+          this.owner.onFighterClick?.(fighterID, slot, this.itemID);
+        });
+        button.appendChild(img);
+        img.src = w.fighter.icon ? res(w.fighter.icon) : typeIcon(w.typeID);
+        icon = button;
+      } else {
+        if (w.ecm) {
+          icon = document.createElement("span");
+          icon.appendChild(img);
+        }
+        icon.className = w.ecm ? "tb-weapon tb-ecm" : "tb-weapon";
+        icon.dataset.module = String(w.itemID);
+        img.src = w.itemID === "drones" ? "/client-res/ui/texture/icons/56_64_5.png" : typeIcon(w.typeID);
+      }
       img.alt = "";
       if (w.hint) img.title = w.hint;
       img.draggable = false;
@@ -885,6 +913,7 @@ export class TargetBar {
   onSelect: (itemID: number) => void = () => {};
   /** Weapon.ClickWeapon (the module clicked) and OnMouseEnterWeapon / Exit (its hairline the other way). */
   onWeaponClick: ((moduleID: number) => void) | null = null;
+  onFighterClick: ((fighterID: number, slot: number, targetID: number) => void) | null = null;
   onWeaponHover: ((moduleID: number | null) => void) | null = null;
   private hoveredWeapon: HTMLElement | null = null;
   private hoverWeapon(weapon: HTMLElement | null): void {

@@ -20,6 +20,7 @@ export interface OverviewRelationships {
   readonly fleetMembers: ReadonlySet<number>;
   readonly contacts: ContactStandings | null;
   readonly wars: readonly CorpWar[];
+  readonly warsReady?: boolean;
   readonly now: bigint;
   /** crimewatchSvc's flagged pilots in the system (GetClientStates, OnSystemCriminalFlagUpdates): criminals and suspects. */
   readonly criminals?: ReadonlySet<number>;
@@ -153,6 +154,9 @@ function isUpdateItem(category: number, group: number): boolean {
 }
 /** factionWarfare's combat enemies (IsMyCombatEnemyFaction): Caldari and Gallente, Amarr and Minmatar, Guristas and Angels. */
 const FW_ENEMIES: Readonly<Record<number, number>> = { 500001: 500004, 500004: 500001, 500003: 500002, 500002: 500003, 500010: 500011, 500011: 500010 };
+export function combatEnemy(own: number | null, other: number | null | undefined): boolean {
+  return own != null && other != null && FW_ENEMIES[own] === other;
+}
 const OUTLAW_SECURITY_STATUS = -5;
 function isCharacter(item: OverviewItem, relations?: OverviewRelationships): boolean {
   const id = item.ownerID;
@@ -161,7 +165,7 @@ function isCharacter(item: OverviewItem, relations?: OverviewRelationships): boo
 }
 
 /** war_cso.GetRelationship's warRelationshipAtWarCanFight: a war under way between the two, either side, or an ally's. */
-function atWarCanFight(other: number, relations: OverviewRelationships): boolean {
+export function atWarCanFight(other: number, relations: OverviewRelationships): boolean {
   const own = relations.allianceID ?? relations.corporationID;
   if (own === null || other === own) return false;
   const { now } = relations;
@@ -200,7 +204,7 @@ function flagHolds(flag: number, item: OverviewItem, group: number, category: nu
     case 10: return charID !== null && -0.1 > security && security >= OUTLAW_SECURITY_STATUS;
     case 11: case 12: case 14: case 45: case 49: case 15: case 16: case 36: case 37: return stateMatches(flag, item, group, category, relations);
     case 13: { const owner = item.allianceID ?? item.corporationID; return !!relations && owner != null && atWarCanFight(owner, relations); }
-    case 44: return !!relations && relations.warFactionID != null && item.warFactionID != null && FW_ENEMIES[relations.warFactionID] === item.warFactionID;
+    case 44: return !!relations && combatEnemy(relations.warFactionID, item.warFactionID);
     case 18: case 19: {
       if (!relevant || !filtered || !relations) return false;
       return standingsWith(item, relations).some((s) => (flag === 19 ? s < -5 : s < 0 && s >= -5));

@@ -408,6 +408,11 @@ export class NewShipHud {
   safetyHeld(): void {
     if (this.safetyCloseTimer) { clearTimeout(this.safetyCloseTimer); this.safetyCloseTimer = null; }
   }
+  /** Show a refused order without changing the selected safety level. */
+  blinkSafety(): void {
+    this.safetyTint?.animate?.([{ opacity: 1 }, { opacity: .15 }, { opacity: 1 }], { duration: 400, iterations: 3 });
+  }
+
   /** SafetyBadge._ApplyLevel: the glyph (TEX_SAFETY_GLYPHS) and the backing's colour for the level (0 none, 1 partial, 2 full). */
   setSafetyLevel(level: 0 | 1 | 2 | null): void {
     const l = level ?? 2;

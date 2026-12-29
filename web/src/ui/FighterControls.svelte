@@ -4,13 +4,15 @@
   import type { ClientStore } from "../store/clientStore.ts";
   import { resolvedName } from "../store/names.ts";
   import type { TubeTask } from "../bridge/fighterControls.ts";
-  import { fetchTypeDogma, getDbuffCollections } from "../app/api.ts";
+  import { fetchTypeDogma } from "../app/api.ts";
   import { clientTexture } from "./skillGroupIcons.ts";
   import { plainText } from "../bridge/clientWords.ts";
   import { activeTargetID, activeTargetName } from "../play/activeTarget.ts";
+  import { friendlyFireAt } from "../bridge/ownerInfo.ts";
+  import { fighterSafety, type FighterSafetyInput } from "../play/fighterSafety.ts";
   import type { SpaceView } from "../play/spaceView.ts";
   import type { FighterAbilitySlot } from "../bridge/dogma/fighters.ts";
-  import { cooldownRemaining, restrictedAbility, slotKey } from "../bridge/fighterAbilities.ts";
+  import { cooldownRemaining, cycleRemaining, restrictedAbility, slotKey } from "../bridge/fighterAbilities.ts";
   import { ATTRIBUTE_FIGHTER_SQUADRON_MAX_SIZE as MAX_SIZE } from "../bridge/dogma/fighters.ts";
   import TypeIcon from "./TypeIcon.svelte";
 
@@ -23,22 +25,15 @@
   const sim = getContext<() => number | null>("flightSimNow");
   const spaceView = getContext<() => SpaceView | null>("flightSpaceView");
   const system = $derived($flight.status?.solarSystemID ?? null);
-  const security = $derived(system ? flow.systemSecurity(system) : null);
+  const security = $derived(system ? $names.systemSecurity[system] ?? flow.systemSecurity(system) : null);
   let now = $state(0);
-  let icons = $state.raw<ReadonlyMap<number, string | null>>(new Map());
   const slots = $derived([...$panel.slots.values()].flat().filter((slot): slot is FighterAbilitySlot => !!slot));
-  const resources = $derived(slots.map(slot => [slot.displayNameID, slot.tooltipTextID, slot.iconID].join("/")).join(","));
+  const resources = $derived(slots.map(slot => [slot.displayNameID, slot.tooltipTextID].join("/")).join(","));
   const label = (id?: number | null) => id ? plainText($words.templates["#" + id] ?? "") : "";
   $effect(() => {
     if (!resources) return;
-    let current = true;
     const entries = resources.split(",").map(ref => ref.split("/").map(Number));
     flow.requestWords(entries.flatMap(([name, text]) => [name, text].filter(Boolean).map(id => "#" + id)));
-    const ids = [...new Set(entries.flatMap(([, , icon]) => icon ? [icon] : []))];
-    if (ids.length) void getDbuffCollections([], ids, flow.requestOptions()).then(result => {
-      if (current) icons = result.iconFiles;
-    }).catch(() => {});
-    return () => { current = false; };
   });
   const timing = $derived([...$panel.abilities.values()].some(row => row.cycle || cooldownRemaining(row, now) > 0));
   $effect(() => {
@@ -59,7 +54,7 @@
     EMPTY: "Empty", READY: "Ready", INSPACE: "In space", RECALLING: "Returning", LANDING: "Landing", REFUELLING: "Refuelling",
   };
   const typeName = (id: number) => resolvedName($names.resolved, "type", id, "Fighter " + id);
-  function useSlot(itemID: number, slot: number, spec: FighterAbilitySlot, group: boolean) {
+  async function useSlot(itemID: number, slot: number, spec: FighterAbilitySlot, group: boolean) {
     const current = controls, p = current.state.get();
     const stop = !!p.abilities.get(slotKey(itemID, slot))?.cycle;
     const ids = group && p.selected.has(itemID) ? p.tubes.flatMap(t => {
@@ -74,18 +69,38 @@
       void current.ability(ids, slot, spec, stop, sim?.() ?? 0, security);
     } else if (spec.targetMode === "itemTargeted") {
       const target = activeTargetID.get();
+      const fighter = p.tubes.find(t => t.squadron?.itemID === itemID)?.squadron;
+      const values = { type: "dict", entries: [
+        ["fighterTypeID", fighter?.typeID ?? null], ["abilityNameID", spec.displayNameID ?? null],
+      ] };
       if (!target || !store.targeting.get().lockedTargetIDs.includes(target)) {
-        const fighter = p.tubes.find(t => t.squadron?.itemID === itemID)?.squadron;
-        flow.sayDialog("CannotActivateAbilityRequiresTarget", { type: "dict", entries: [
-          ["fighterTypeID", fighter?.typeID ?? null], ["abilityNameID", spec.displayNameID ?? null],
-        ] }, "Select a locked target first.");
+        flow.sayDialog("CannotActivateAbilityRequiresTarget", values, "Select a locked target first.");
         return;
       }
-      const owner = store.space.get().snapshot?.entities.find(row => row.itemID === target)?.characterID;
-      if (system && system >= 30100032 && system <= 30100084 && owner) {
+      const check = (friendlyFire?: FighterSafetyInput["friendlyFire"]) => fighterSafety({
+        systemID: system, security, safety: store.flight.get().crimewatch?.states?.safetyLevel,
+        pilotID: store.station.get().online?.characterID, offensive: spec.offensiveTarget === true,
+        target: store.space.get().snapshot?.entities.find(row => row.itemID === target),
+        relations: spaceView()?.targetRelationships(), friendlyFire,
+      });
+      let block = check();
+      if (block && typeof block === "object") {
+        const corporationID = block.checkCorporation, origin = system;
+        const read = await flow.corporationAggressionAt(corporationID).catch(() => null);
+        if (system !== origin || current !== controls || current.state.get().shipID !== p.shipID ||
+            activeTargetID.get() !== target || !store.targeting.get().lockedTargetIDs.includes(target)) return;
+        block = check({ corporationID, allowed: read?.settings ? friendlyFireAt(read.settings, read.readAt).legal : null });
+      }
+      if (block === "starter") {
         flow.sayDialog("CustomNotify", null, "You cannot attack another pilot in this starter system.");
         return;
       }
+      if (block === "safety") {
+        spaceView()?.safetyCheckFailed();
+        flow.sayDialog("CannotActivateAbilityViolatesSafety", values, "Your safety setting prevents you from using this ability on that target.");
+        return;
+      }
+      if (block) return;
       void current.ability(ids, slot, spec, false, sim?.() ?? 0, security, target);
     } else if (spec.targetMode === "pointTargeted") {
       const origin = system;
@@ -176,12 +191,18 @@
             {@const state = $panel.abilities.get(slotKey(squad.itemID, slot))}
             {@const left = cooldownRemaining(state, now)}
             {@const cycle = state?.cycle}
+            {@const remaining = cycle && now ? cycleRemaining(cycle, now) : 0}
             {@const title = label(spec.displayNameID) || "Ability " + (slot + 1)}
-            {@const icon = icons.get(spec.iconID ?? 0)}
+            {@const icon = spec.iconFile}
             {@const restricted = restrictedAbility(spec, security)}
+            {@const assigned = cycle?.targetID}
+            {@const targetName = assigned ? spaceView()?.slimItemName(assigned) || "Target " + assigned : null}
             {@const aim = spec.targetMode === "untargeted" ? "Self" : spec.targetMode === "pointTargeted"
-              ? "Click twice in space to aim. Right-click to cancel." : "Selected target · " + ($activeTargetName || "None")}
+              ? "Click twice in space to aim. Right-click to cancel."
+              : cycle ? "Assigned target · " + (targetName || "Unknown") : "Selected target · " + ($activeTargetName || "None")}
             <button type="button" data-ability={slot} aria-label={title} aria-pressed={!!cycle} class:running={!!cycle}
+              aria-description={aim} style:grid-column={slot + 1}
+              style:--cycle-progress={cycle && now ? (100 - 100 * remaining / cycle.duration) + "%" : "0%"}
               title={[title, label(spec.tooltipTextID), restricted ? "Restricted in this system" : aim,
                 "Shift-click for matching selected squadrons"].filter(Boolean).join("\n")}
               disabled={locked || !state || !!state.pending || !cycle && (restricted || left > 0 || state.charges === 0)}
@@ -191,9 +212,13 @@
               {#if state?.charges != null}<b>{state.charges}</b>{/if}
               {#if state?.pending}<em>…</em>
               {:else if cycle}
-                <em>{now ? Math.max(0, Math.ceil((cycle.start + cycle.duration - now) / 1000)) + "s" : "On"}</em>
+                <em>{now ? Math.ceil(remaining / 1000) + "s" : "On"}</em>
               {:else if left}<em>{now ? Math.ceil(left / 1000) + "s" : "…"}</em>{/if}
             </button>
+            {#if targetName}
+              <span class="assigned label" data-ability-target={assigned} style:grid-column={slot + 1}
+                title={title + " → " + targetName}>→ {targetName}</span>
+            {/if}
           {/if}
         {:else}<span>Ability data unavailable.</span>{/each}
       </div>
@@ -241,8 +266,10 @@
   .orders { margin-top: 7px; }
   .abilities { display: grid; grid-template-columns: minmax(0, .84fr) minmax(0, 1fr) minmax(0, 1.16fr); gap: 4px; margin: 0 0 5px 18px; }
   .abilities > span { grid-column: 1/-1; font-size: 11px; color: #9cabb5; }
-  .abilities button { min-width: 0; display: flex; height: 26px; align-items: center; gap: 4px; padding: 2px 4px; font-size: 12px; }
-  .abilities button.running { border-color: #7cd4ab; background: #288c5a42; }
+  .abilities button { grid-row: 1; min-width: 0; display: flex; height: 26px; align-items: center; gap: 4px; padding: 2px 4px; font-size: 12px; }
+  .abilities .assigned { grid-row: 2; color: #92e1c0; padding-left: 4px; }
+  .abilities button.running { position: relative; border-color: #7cd4ab; background: #288c5a42; }
+  .abilities button.running::after { content: ""; position: absolute; left: 0; bottom: 0; height: 2px; width: var(--cycle-progress); background: #7cd4ab; pointer-events: none; }
   .abilities img { width: 17px; height: 17px; }
   .abilities em { font-size: 11px; font-style: normal; margin-left: auto; font-variant-numeric: tabular-nums; }
   .orders button { flex: 1; }

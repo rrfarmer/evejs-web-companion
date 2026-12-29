@@ -10,6 +10,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import {
+  DATE_LABELS,
   LIST_DELIMITER,
   QUANTITY_AND_ITEM,
   convertTyped,
@@ -289,11 +290,11 @@ test("the names and the client's labels a dialog's typed arguments need are foun
     place: [3, 30002780],
     nested: [2, [3, 60000004]],
     plain: 34,
-    undone: [14, 1],
+    timestamp: [14, 1],
     bad: [4, "34x"],
   };
   assert.deepEqual(typedNameRefs(args as never).map((ref) => `${ref.kind}:${ref.id}`), ["owner:500001", "type:3721", "type:3713", "type:34", "system:30002780", "station:60000004"]);
-  assert.deepEqual(typedLabels(args as never), [QUANTITY_AND_ITEM]);
+  assert.deepEqual(typedLabels(args as never), [QUANTITY_AND_ITEM, DATE_LABELS.ll]);
   // A list with no separator needs the client's delimiter; one label is asked for once.
   assert.deepEqual(typedLabels({ a: [103, list([24, 34, 1], [24, 35, 2])], b: [103, [[4, 34]], null] } as never), [QUANTITY_AND_ITEM, LIST_DELIMITER]);
   assert.deepEqual(typedLabels({ a: [4, 34], b: 7 } as never), []);

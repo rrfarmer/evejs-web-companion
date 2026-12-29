@@ -7,9 +7,10 @@ export type AimPoint = readonly [number, number, number];
 export interface AbilityState {
   readonly charges: number | null;
   readonly cooldown: readonly [number, number] | null;
-  readonly cycle: { start: number; duration: number } | null;
+  /** Activation notices carry the timing, while the command supplies the assigned item. */
+  readonly cycle: { start: number; duration: number; readonly targetID?: number } | null;
   /** A distinct reference for each order, retained across roster reads until its notice arrives. */
-  readonly pending: { readonly kind: "start" | "stop" } | null;
+  readonly pending: { readonly kind: "start" | "stop"; readonly targetID?: number } | null;
 }
 export type AbilityStates = ReadonlyMap<string, AbilityState>;
 export type FighterSlots = ReadonlyMap<number, readonly (FighterAbilitySlot | null)[]>;
@@ -66,11 +67,23 @@ export function abilityUpdate(current: AbilityStates, active: boolean, args: rea
   if (active) {
     const start = filetimeToUnixMs(unwrapLong(args[3])), duration = whole(args[4]);
     if (start === null || !duration || args.length < 6) return null;
-    next = { charges: whole(args[2]), cooldown: timer(args[5]), cycle: { start, duration }, pending: null };
+    // OnFighterAbilitySlotActivated can precede the reply or replay a still-running cycle.
+    const targetID = prev.pending?.kind === "start" ? prev.pending.targetID : prev.cycle?.targetID;
+    next = {
+      charges: whole(args[2]), cooldown: timer(args[5]),
+      cycle: targetID ? { start, duration, targetID } : { start, duration },
+      pending: prev.pending?.kind === "stop" ? prev.pending : null,
+    };
   } else {
     next = { ...prev, cycle: null, pending: null };
   }
   return new Map(current).set(key, next);
+}
+
+/** While the activation is live, each completed cycle starts the next ramp on the simulation clock. */
+export function cycleRemaining(cycle: NonNullable<AbilityState["cycle"]>, now: number): number {
+  const elapsed = Math.max(0, now - cycle.start);
+  return cycle.duration - elapsed % cycle.duration;
 }
 
 export function cooldownRemaining(state: AbilityState | undefined, now: number): number {

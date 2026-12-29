@@ -193,7 +193,7 @@
   import SystemMenu from "./SystemMenu.svelte";
   import { commandForKey, COMBAT_WORDS, mouseButtonsAsKeys, onShortcutsChanged, scannerSliderCommand, setJobBoardMode } from "../play/shortcutKeys.ts";
   import { TARGET_LOCKED_LABEL } from "../play/targetLock.ts";
-  import { ECM_TIME_LEFT } from "../play/targetWeapons.ts";
+  import { ECM_TIME_LEFT, targetFighterWeapons } from "../play/targetWeapons.ts";
   import type { InfoWindowHost, PreviewInfoWindow } from "./infoWindowHost.ts";
   import { showInfoRequests } from "./showInfo.ts";
   import { jobBoardRequests, openAgentMissionJob, openCorporationGoalJob, openDungeonJob, openEpicArcJob, openFreelanceJob, openMercenaryOperation, serveJobBoardRequest } from "./jobBoardRequests.ts";
@@ -2268,9 +2268,15 @@
     void session?.flow.fighters.attach(fighterHull, tubeCount, !docked);
     if (!session || !fighterHull || !tubeCount) { fighterWin = null; return; }
     const { w, h } = flightDesktopSize();
+    // Leave the first row of locked targets and its weapon buttons accessible.
+    // On shorter screens the tubes can scroll above the ship controls.
+    const y = docked ? Math.min(68, Math.max(0, h - 310)) : Math.min(216, Math.max(0, h - 240));
+    const right = w - 586 - 8; // Default overview edge and a small gutter
+    const width = Math.min(w - 54, docked ? 408 : Math.min(502, Math.max(312, right - 54)));
     const rect = keptPlace(id) ?? {
-      x: Math.max(54, Math.round(w * (docked ? .45 : .38) - 190)), y: Math.min(68, Math.max(0, h - 310)),
-      w: Math.min(docked ? 408 : 502, w - 54), h: Math.min(h, (docked ? 150 : 186) + (docked ? 34 : 65) * Math.min(5, tubeCount)),
+      x: Math.max(54, docked ? Math.round(w * .45 - 190) : Math.min(Math.round(w * .38 - 190), right - width)), y, w: width,
+      h: docked ? Math.min(h - y, 150 + 34 * Math.min(5, tubeCount))
+        : Math.min(h - y, Math.max(282, h - y - 284), 186 + 65 * Math.min(5, tubeCount)),
     };
     fighterWin = { id, ...rect, z: 7, minimized: false };
   });
@@ -5917,6 +5923,7 @@
     }
     let contactsKey = "";
     let warsKey = "";
+    let warsReady = false;
     let contacts: OverviewRelationships["contacts"] = null;
     let wars: OverviewRelationships["wars"] = [];
     let lastFleet: ReturnType<typeof s.store.fleet.get>["fleet"] = null;
@@ -6001,8 +6008,9 @@
       const warOwner = allianceID ?? corporationID;
       if (warOwner !== null && nextWarsKey !== warsKey) {
         warsKey = nextWarsKey;
+        warsReady = false;
         void s.flow.ownerWars(warOwner).then(read => {
-          if (!disposed && warsKey === nextWarsKey) wars = read;
+          if (!disposed && warsKey === nextWarsKey) { wars = read; warsReady = true; }
         }).catch(() => {});
       }
       const roster = fleet.availability === "ready" ? fleet.fleet : null;
@@ -6011,7 +6019,7 @@
         fleetMembers = new Set(roster ? authoritativeFleetMemberCharacterIDs({ availability: "ready", fleet: roster }) ?? [] : []);
       }
       return {
-        corporationID, allianceID, warFactionID: online.warFactionID ?? null, fleetMembers, contacts, wars,
+        corporationID, allianceID, warFactionID: online.warFactionID ?? null, fleetMembers, contacts, wars, warsReady,
         now: BigInt(Date.now()) * 10000n + 116444736000000000n,
         // crimewatchSvc: the system's criminals and suspects and this pilot's limited engagements (its client states)
         ...crimewatchSets(),
@@ -6773,6 +6781,11 @@
           hp: typeof ratio === "number" ? ratio * max : max, max,
           resists: RES.map((id) => ({ icon: attributeLook.get(id)?.icon ?? null, percent: (1 - (typeof attrs[id] === "number" ? attrs[id] as number : 1)) * 100 })),
         };
+      },
+      fighterWeapons: targetID => targetFighterWeapons(s.flow.fighters.state.get(), targetID,
+        id => plainText(s.store.words.get().templates["#" + id] ?? "")),
+      stopFighterWeapon: (fighterID, slot, targetID) => {
+        void s.flow.fighters.stopAtTarget(fighterID, slot, targetID, live?.simNow() ?? 0);
       },
       safetyLevel: () => {
         const level = s.store.flight.get().crimewatch?.states?.safetyLevel;

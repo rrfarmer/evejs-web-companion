@@ -30,7 +30,7 @@ export const TUBE_COUNT_ATTRIBUTE_BY_CLASS: Readonly<Record<string, number>> = {
 };
 
 /** fighters/abilityAttributes.py dogmaEffectByAbilityID: each ability's dogma effect. */
-const EFFECT_BY_ABILITY: Readonly<Record<number, number>> = {
+export const EFFECT_BY_ABILITY: Readonly<Record<number, number>> = {
   1: 6430, 2: 6435, 3: 6419, 4: 6441, 5: 6442, 6: 6420, 7: 6485, 9: 6440, 10: 6436, 11: 6434, 12: 6437, 13: 6439, 14: 6431,
   16: 6464, 17: 6465, 18: 6431, 19: 6431, 20: 6431, 21: 6431, 22: 6465, 23: 6465, 24: 6465, 25: 6465, 26: 6465, 27: 6465,
   29: 6431, 30: 6431, 31: 6431, 32: 6431, 33: 6431, 34: 6431, 35: 6431, 36: 6431, 38: 6554, 44: 6465, 45: 6465,
@@ -61,6 +61,8 @@ export interface FighterAbilitySlot {
   readonly displayNameID?: number | null;
   readonly tooltipTextID?: number | null;
   readonly iconID?: number | null;
+  readonly iconFile?: string;
+  readonly offensiveTarget?: boolean;
   readonly disallowInHighSec?: boolean;
   readonly disallowInLowSec?: boolean;
   readonly cooldownSeconds: number | null;

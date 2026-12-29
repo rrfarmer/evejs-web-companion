@@ -334,6 +334,21 @@ test("what the client adds to a message is used, and what the server sent wins o
   assert.equal(questionText(elsewhere, (kind, id) => `${kind} ${id}`, client), "Greetings, owner 140000002, from station 60000004.");
 });
 
+test("a dialog requests only tagged message IDs and fills a localized ability name", () => {
+  const dialog = "CannotActivateAbilityViolatesSafety";
+  const body = { label: null, dialog, part: "body" as const, text: null, parameters: {
+    type: "dict", entries: [["fighterTypeID", 23059], ["abilityNameID", 514402], ["quantity", 7]],
+  } };
+  const key = "dialog:" + dialog + "/body";
+  const templates = { [key]: "{[item]fighterTypeID.name} · {[messageid]abilityNameID} ({[messageid]abilityNameID, uppercase})" };
+  assert.deepEqual(wordsLabels([body]), [key]);
+  assert.deepEqual(wordsLabels([body], { templates }), [key, "#514402"]);
+  assert.equal(questionText(body, () => "Firbolg I", { templates: { ...templates, "#514402": "Blaster Cannon" } }),
+    "Firbolg I · Blaster Cannon (BLASTER CANNON)");
+  const invalid = { ...body, parameters: { type: "dict", entries: [["abilityNameID", -9]] } };
+  assert.deepEqual(wordsLabels([invalid], { templates }), [key]);
+});
+
 test("the labels among some words are each asked for once, and text and nothing are not labels", () => {
   const choice = decodeQuestion(CHOICE)!;
   assert.deepEqual(wordsLabels([choice.title, choice.body, ...choice.choices, null, undefined, { label: null, parameters: null, text: "plain" }]), [

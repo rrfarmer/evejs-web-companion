@@ -57,7 +57,7 @@
   // The client's text for the questions' labels, and the names their words are about (a skill, a datacore,
   // contraband, a faction); a dialog's type and whether it may be kept, and the boxes' and titles' own words.
   $effect(() => {
-    const labels = wordsLabels($live.questions.flatMap((question) => [question.title, question.body, ...question.choices]));
+    const labels = wordsLabels($live.questions.flatMap((question) => [question.title, question.body, ...question.choices]), client);
     const dialogs = $live.questions.map(questionDialog).filter((dialog): dialog is string => dialog !== null);
     const kept = $live.questions.some((question) => questionKeeping(question) !== null);
     const asked = [

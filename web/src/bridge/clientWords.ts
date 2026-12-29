@@ -399,8 +399,13 @@ function renderToken(token: TemplateToken, args: TemplateArguments, context: Typ
       text = typeof given === "string" ? given : value === null ? "" : String(value);
       break;
     }
+    case "messageid": {
+      const id = idOf(given);
+      // A basic text value, e.g. a fighter ability's display name. Treat it as data like the other text arguments.
+      text = id === null ? "" : context.templates?.[messageKey(id)] ?? "";
+      break;
+    }
     default:
-      // characterlist and messageid: a list of names and a message inside a message are not done.
       text = "";
   }
   return applyModifiers(text, token.modifiers);
@@ -840,6 +845,17 @@ export function plainText(marked: string): string {
     .replace(/&(amp|lt|gt|nbsp);/gi, (_whole, name: string) => LABEL_ENTITIES[name.toLowerCase()]!);
 }
 const LABEL_ENTITIES: Readonly<Record<string, string>> = Object.freeze({ amp: "&", lt: "<", gt: ">", nbsp: " " });
+
+/** A [messageid] tag refers to a localized value. Other numeric fields can be item IDs or quantities. */
+export function templateMessageKeys(template: string, args: TemplateArguments): string[] {
+  const keys: string[] = [];
+  for (const part of parseTemplate(template)) {
+    if (typeof part === "string" || part.type !== "messageid" || part.conditionals.length) continue;
+    const id = idOf(args[part.name]);
+    if (id !== null) keys.push(messageKey(id));
+  }
+  return keys;
+}
 
 /** The names a template's tags need for these arguments, for the page's name cache to fetch. */
 export function templateNameRefs(template: string, args: TemplateArguments, context: Pick<FormatContext, "playerID"> = {}): NameRef[] {

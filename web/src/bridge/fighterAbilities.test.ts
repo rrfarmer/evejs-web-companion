@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { abilityArgs, abilityUpdate, cooldownRemaining, readAbilityStates, restrictedAbility, slotKey } from "./fighterAbilities.ts";
+import { abilityArgs, abilityUpdate, cooldownRemaining, cycleRemaining, readAbilityStates, restrictedAbility, slotKey } from "./fighterAbilities.ts";
 import { FighterControls } from "./fighterControls.ts";
+import { targetFighterWeapons } from "../play/targetWeapons.ts";
 import type { FighterAbilitySlot } from "./dogma/fighters.ts";
 import type { JsonValue } from "./wire.ts";
 
@@ -18,6 +19,35 @@ const cooldown = [time(now + 10_000), time(now + 70_000)];
 const deployed = [list(), list([159, a, typeID, 6], [160, b, typeID, 6]), dict(
   [a, [dict([2, 17]), dict()]], [b, [dict([2, 0]), dict()]],
 )];
+
+test("slot data joins the installed targeting effects and accepts only local ability art", async () => {
+  const { getFighterAbilities } = await import("../app/api.ts");
+  const result = await getFighterAbilities([typeID], { token: null, fetch: async url => {
+    const parts = new URL(String(url), "http://127.0.0.1");
+    assert.equal(parts.pathname, "/api/client-data/fighter-abilities");
+    assert.equal(parts.searchParams.get("typeIDs"), String(typeID));
+    assert.ok(parts.searchParams.get("effectIDs")?.split(",").includes("6465"));
+    return Response.json({
+      ok: true, available: true, offensiveTargetEffects: [6465],
+      iconFiles: { 111: "res:/ui/texture/icons/shot.png", 112: "https://invalid.example/drive.png" },
+      types: { [typeID]: [{ ...gun, iconID: 111 }, { ...drive, iconID: 112 }, null] },
+    });
+  } });
+  const slots = result.types[typeID]!;
+  assert.equal(slots[0]?.offensiveTarget, true);
+  assert.equal(slots[0]?.iconFile, "res:/ui/texture/icons/shot.png");
+  assert.equal(slots[1]?.offensiveTarget, false);
+  assert.equal(slots[1]?.iconFile, undefined);
+  assert.equal(slots[2], null);
+});
+
+test("the squadron ramp wraps on simulation time even after skipped cycles", () => {
+  const cycle = { start: now, duration: 5000 };
+  assert.equal(cycleRemaining(cycle, now - 400), 5000);
+  assert.equal(cycleRemaining(cycle, now + 2000), 3000);
+  assert.equal(cycleRemaining(cycle, now + 5000), 5000);
+  assert.equal(cycleRemaining(cycle, now + 17_000), 3000);
+});
 
 test("a fighter slot determines the target shape and system restrictions", () => {
   assert.deepEqual(abilityArgs(drive, 1, volley), [list(a, b), 1]);
@@ -107,7 +137,61 @@ test("a partial refusal clears only the affected squadron and reports the native
   assert.deepEqual(errors, [["CustomNotify", args, "Outside control range."]]);
   assert.equal(panel.state.get().abilities.get(slotKey(a, 0))?.pending, null);
   assert.equal(panel.state.get().abilities.get(slotKey(b, 0))?.pending?.kind, "start");
+  panel.notice("OnFighterAbilitySlotActivated", [b, 0, null, time(now), 10000, null]);
+  assert.equal(panel.state.get().abilities.get(slotKey(a, 0))?.cycle, null);
+  assert.equal(panel.state.get().abilities.get(slotKey(b, 0))?.cycle?.targetID, 136);
   await panel.attach(null, 0, false);
+});
+
+test("a target-bar click stops just that fighter and slot, even with another target or tube selected", async () => {
+  const { panel, writes } = fixture();
+  await panel.attach(ship, 3, true);
+  await panel.ability(volley, 0, gun, false, now, .9, 136);
+  const icons = (target: number) => targetFighterWeapons(panel.state.get(), target, () => "");
+  assert.deepEqual(icons(136), []);
+  for (const id of volley) panel.notice("OnFighterAbilitySlotActivated", [id, 0, null, time(now), 5000, null]);
+  panel.toggle(159);
+  assert.deepEqual(icons(136).map(x => [x.itemID, x.fighter?.slot, x.fighter?.squadron]), [[a, 0, 1], [b, 0, 2]]);
+  assert.deepEqual(icons(137), []);
+  await panel.stopAtTarget(b, 0, 137, now);
+  await panel.stopAtTarget(b, 1, 136, now);
+  assert.equal(writes.length, 1);
+  await panel.stopAtTarget(b, 0, 136, now);
+  await panel.stopAtTarget(b, 0, 136, now);
+  assert.deepEqual(writes.slice(1), [["fighterMgr", "CmdDeactivateAbilitySlots", [list(b), 0]]]);
+  assert.deepEqual(icons(136).map(x => x.fighter?.disabled), [false, true]);
+  panel.notice("OnFighterAbilitySlotDeactivated", [b, 0, null]);
+  assert.deepEqual(icons(136).map(x => x.itemID), [a]);
+  await panel.attach(null, 0, false);
+  assert.deepEqual(icons(136), []);
+});
+
+test("an assigned fighter target follows the confirmed cycle across replays and clears on stop", async () => {
+  const { panel } = fixture();
+  await panel.attach(ship, 3, true);
+  const status = (id: number) => panel.state.get().abilities.get(slotKey(id, 0));
+  const started = (id: number, at: number) => panel.notice("OnFighterAbilitySlotActivated", [id, 0, null, time(at), 5000, null]);
+  const first = panel.ability([a], 0, gun, false, now, .9, 136);
+  assert.equal(status(a)?.cycle, null);
+  started(a, now); // Notice arrives before the method returns.
+  await first;
+  await panel.ability([b], 0, gun, false, now, .9, 137);
+  started(b, now);
+  await panel.refresh();
+  started(a, now + 5000);
+  assert.deepEqual(status(a)?.cycle, { start: now + 5000, duration: 5000, targetID: 136 });
+  assert.equal(status(b)?.cycle?.targetID, 137);
+  await panel.ability([a], 0, gun, true, now + 5001, .9);
+  started(a, now + 5000);
+  assert.equal(status(a)?.pending?.kind, "stop");
+  assert.equal(status(a)?.cycle?.targetID, 136);
+  panel.notice("OnFighterAbilitySlotDeactivated", [a, 0, null]);
+  assert.equal(status(a)?.cycle, null);
+  started(a, now + 10000);
+  assert.equal(status(a)?.cycle?.targetID, undefined);
+  assert.equal(status(b)?.cycle?.targetID, 137);
+  await panel.attach(null, 0, false);
+  assert.equal(status(b), undefined);
 });
 
 test("a squadron loss only changes the affected deployed flight", async () => {

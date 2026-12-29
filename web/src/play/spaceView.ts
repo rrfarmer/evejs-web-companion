@@ -92,7 +92,7 @@ import { ALERT_ANIMATION_MS, ALERT_DURATION_MS, CAPACITOR, HULL, activeAlertLeve
 import { LocationBanner, DEPLETION_COLORS, DEPLETION_FORMATTED_LABEL, DEPLETION_LABELS, PLANET_TYPE_LABELS, beltOriginalCounts, depletionStatus, dungeonOriginalCounts, locationNameParts, RESOURCE_HARVESTING_ARCHETYPES } from "./locationBanner.ts";
 import { alignText, indicationHeader, indicationText, pointText, shipIndication, shipStoppingText, warpProgress, warpText, SHIP_STOPPING_MS } from "../space/actionIndication.ts";
 import { TargetBar, type TargetBarEntry } from "./targetBar.ts";
-import { ECM_TIME_LEFT, targetWeapons } from "./targetWeapons.ts";
+import { ECM_TIME_LEFT, targetWeapons, type TargetWeapon } from "./targetWeapons.ts";
 import type { ActiveJamCycle } from "../bridge/buffBar.ts";
 import { TARGET_LOCKED_LABEL, targetLockDurationMs, type TargetLockRadii } from "./targetLock.ts";
 import { loadDds } from "../three/ddsTexture.ts";
@@ -146,6 +146,7 @@ export interface Entity {
   characterID?: number | null;
   allianceID?: number | null;
   warFactionID?: number | null;
+  securityStatus?: number | null;
   hackingSecurityState?: number;
   dunObjectID?: number | null;
   dunRotation?: readonly [number, number, number];
@@ -466,6 +467,8 @@ export interface SpaceActions {
   safetySelector?(at: DOMRect | null): void;
   /** crimewatchSvc.GetSafetyLevel: 0 none, 1 partial, 2 full; null where not known. */
   safetyLevel?(): 0 | 1 | 2 | null;
+  fighterWeapons?(targetID: number): readonly TargetWeapon[];
+  stopFighterWeapon?(fighterID: number, slot: number, targetID: number): void;
   /** GetBookmarkMenuForNavigation: the Locations entry of the system's bookmarks (none where none, or not read yet). */
   locationsMenu?(): (ContextEntry | null)[];
   /** home_station.get_home_station: the pilot's home station, null while not known (asked then). */
@@ -1133,6 +1136,12 @@ export class SpaceView {
     document.addEventListener("mousedown", this.overlapDown, true);
   }
 
+  targetRelationships(): OverviewRelationships | undefined {
+    return this.options.overviewRelationships?.(this.snapshot?.entities ?? []) ?? this.lastRelations;
+  }
+  safetyCheckFailed(): void {
+    if (this.shipHud instanceof NewShipHud) this.shipHud.blinkSafety();
+  }
   /** The safety selector (over the HUD badge) has the pointer, or has lost it. */
   safetySelectorHover(over: boolean): void {
     if (!(this.shipHud instanceof NewShipHud)) return;
@@ -1859,6 +1868,7 @@ export class SpaceView {
     this.targetBar.onSelect = (id) => this.select(id);
     // Weapon.ClickWeapon: the module clicked, as its slot would be (switched off)
     this.targetBar.onWeaponClick = (moduleID) => { const m = this.options.rack?.modules().find((each) => each.itemID === moduleID); if (m) void this.useRackModule(m); };
+    this.targetBar.onFighterClick = (fighter, slot, target) => this.actions.stopFighterWeapon?.(fighter, slot, target);
     this.targetBar.onUnlock = (id) => void this.act("Unlock Target", () => this.actions.unlock(id)).then(() => this.refreshTargets());
     this.selectedEl.classList.add("space-only-window");
     this.layer.appendChild(this.selectedEl);
@@ -7204,8 +7214,8 @@ export class SpaceView {
         // (has_damage_bar: none on an asteroid, a fighter, a harvestable cloud, an orbital target)
         noDamageBar: e.categoryID === 25 || e.categoryID === 87 || e.groupID === 711 || e.groupID === 1198,
         locking: false, active: id === this.activeTarget, mining,
-        weapons: targetWeapons(rackModules, jams, shipID, id, now, simNow,
-          secondsLeft => this.actions.word?.(ECM_TIME_LEFT, { secondsLeft })),
+        weapons: [...targetWeapons(rackModules, jams, shipID, id, now, simNow,
+          secondsLeft => this.actions.word?.(ECM_TIME_LEFT, { secondsLeft })), ...(this.actions.fighterWeapons?.(id) ?? [])],
         drones: this.targetDrones(id),
       });
     }

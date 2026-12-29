@@ -8,7 +8,7 @@
 
 import { BridgeCallError, callMethod, refusalOfBody } from "../bridge/callMethod.ts";
 import type { Ask } from "../bridge/ask.ts";
-import type { FighterAbilitySlot } from "../bridge/dogma/fighters.ts";
+import { EFFECT_BY_ABILITY, type FighterAbilitySlot } from "../bridge/dogma/fighters.ts";
 import type { AcademyCatalogue } from "../bridge/academyShips.ts";
 import type { ShipTreeCatalogue } from "../bridge/shipTree.ts";
 import type { AchievementCatalogue } from "../bridge/achievements.ts";
@@ -4304,7 +4304,11 @@ export async function getFighterAbilities(
   readonly available: boolean;
   readonly types: Readonly<Record<number, readonly (FighterAbilitySlot | null)[] | null>>;
 }> {
-  const data = await getJson(`/api/client-data/fighter-abilities?typeIDs=${typeIDs.join(",")}`, options);
+  const effectIDs = [...new Set(Object.values(EFFECT_BY_ABILITY))].join(",");
+  const data = await getJson(`/api/client-data/fighter-abilities?typeIDs=${typeIDs.join(",")}&effectIDs=${effectIDs}`, options);
+  const icons = data.iconFiles && typeof data.iconFiles === "object" && !Array.isArray(data.iconFiles)
+    ? data.iconFiles as Record<string, JsonValue> : {};
+  const offensive = new Set(Array.isArray(data.offensiveTargetEffects) ? data.offensiveTargetEffects : []);
   const types: Record<number, (FighterAbilitySlot | null)[] | null> = {};
   const record = typeof data.types === "object" && data.types !== null && !Array.isArray(data.types) ? (data.types as Record<string, JsonValue>) : {};
   const orNull = (value: JsonValue | undefined): number | null => (typeof value === "number" && Number.isFinite(value) ? value : null);
@@ -4318,12 +4322,15 @@ export async function getFighterAbilities(
           const abilityID = orNull(facts.abilityID);
         if (!abilityID || !Number.isSafeInteger(abilityID) || abilityID < 0) return null;
         const mode = facts.targetMode;
+          const file = icons[String(facts.iconID)];
         return {
           abilityID, cooldownSeconds: orNull(facts.cooldownSeconds), chargeCount: orNull(facts.chargeCount),
           rearmTimeSeconds: orNull(facts.rearmTimeSeconds),
           ...(mode === "untargeted" || mode === "itemTargeted" || mode === "pointTargeted" ? {
             targetMode: mode, displayNameID: orNull(facts.displayNameID), tooltipTextID: orNull(facts.tooltipTextID),
             iconID: orNull(facts.iconID), disallowInHighSec: facts.disallowInHighSec === true, disallowInLowSec: facts.disallowInLowSec === true,
+              ...(typeof file === "string" && /^res:\/[^?#\\]+$/i.test(file) ? { iconFile: file } : {}),
+              offensiveTarget: offensive.has(EFFECT_BY_ABILITY[abilityID]),
           } : {}),
         };
         })
