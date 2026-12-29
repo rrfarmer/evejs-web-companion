@@ -104,6 +104,7 @@
 //   between MAP2D_ZOOM_TUBE_BUBBLE 0.75 and MAP2D_ZOOM_CONSTELLATION_NAME_MAX 0.81, else nothing, 20 px lower.
 
 import * as THREE from "three";
+import { eligibleJumpSystem, METRES_PER_LIGHT_YEAR } from "../bridge/capitalNavigation.ts";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { loadDds } from "../three/ddsTexture.ts";
 import { logDepth } from "../three/logDepth.ts";
@@ -115,8 +116,7 @@ import { activityClusterCentroid, groupActivityPins, mapZoomValue, type Activity
 
 /** mapViewConst.py */
 const UNIVERSE_SCALE = 1.5e-13;
-const MAP_LIGHT_YEAR = 9460000000000000 * UNIVERSE_SCALE;
-const JOVE_REGIONS = new Set([10000004, 10000017, 10000019]);
+const MAP_LIGHT_YEAR = METRES_PER_LIGHT_YEAR * UNIVERSE_SCALE;
 const MIN_CAMERA_DISTANCE = 1.0;
 const MAX_CAMERA_DISTANCE = 160000.0;
 /** mapView.py ZOOM_DIST_SYSTEM: the distance the map opens at on a system. */
@@ -674,7 +674,7 @@ export class StarMap {
       for (const [id, , , , faction, region, , , security] of this.data?.systems ?? []) {
         const position = this.layouts.own.get(id);
         if (id === source || !position || position.distanceToSquared(origin) > radius * radius) continue;
-        const eligible = (security ?? 0) < 0.45 && faction !== 500026 && id !== 30100000 && !JOVE_REGIONS.has(region);
+        const eligible = eligibleJumpSystem(id, region, faction, security);
         (excludeIneligible && !eligible ? this.jumpExcluded : this.jumpTargets).add(id);
       }
       if (!this.jumpSphere) {

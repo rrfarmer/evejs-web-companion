@@ -168,6 +168,7 @@ const PLUGIN_FALLBACK_GLYPH: NeocomGlyph = ["M5 5h14v14H5z", "M12 9v6M9 12h6"];
  * registered (tabs.ts `registerTab`).
  */
 export function neocomGlyph(id: TabID): NeocomGlyph {
+  if (id === "capitalNavigation") return NEOCOM_GLYPHS.routeWindow;
   if (isFlightTool(id)) return id === "systemLocations" ? NEOCOM_GLYPHS.locations : NEOCOM_GLYPHS.log;
   if (!isPluginTab(id)) return NEOCOM_GLYPHS[id];
   return allTabs().find((tab) => tab.id === id)?.glyph ?? PLUGIN_FALLBACK_GLYPH;

@@ -383,7 +383,7 @@ export function decodeCynoBeacons(
 ): CynoBeaconStructure[] {
   const beacons: CynoBeaconStructure[] = [];
   for (const entry of listItems((result ?? null) as JsonValue)) {
-    const cells = listItems(entry);
+    const cells = Array.isArray(entry) ? entry : listItems(entry);
     const structureID = toNumber(cells[0]);
     if (structureID <= 0) {
       continue;

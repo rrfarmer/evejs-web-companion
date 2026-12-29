@@ -65,7 +65,7 @@ function fakeStore() {
 }
 
 function fakeStaticData() {
-  return { getStation() { return null; }, getTypeName(id) { return `Type ${id}`; } };
+  return { getStation() { return null; }, getSolarSystem() { return null; }, getCorporation() { return null; }, getTypeName(id) { return `Type ${id}`; } };
 }
 
 // A fake gateway whose flight state advances the way the real space handlers do:
@@ -145,6 +145,9 @@ function fakeGateway(overrides = {}) {
       } else if (service === "structureJumpBridgeMgr" && method === "CmdJumpThroughStructureStargate") {
         state.solarSystemID = DEST_SYSTEM_ID;
         state.shipMode = "STOP";
+      } else if (service === "structureCynoBeaconMgr" && method === "CmdJumpToStructureBeacon") {
+        state.solarSystemID = args[1];
+        state.shipMode = "STOP";
       }
       return { service, method, result: null, notifications: [] };
     },
@@ -208,7 +211,7 @@ async function apiRequest(baseUrl, path, options = {}) {
 
 async function selectOnServer(baseUrl) {
   const selected = await apiRequest(baseUrl, "/api/bridge/select", { method: "POST", body: { characterID: 7 } });
-  assert.equal(selected.response.status, 200);
+  assert.equal(selected.response.status, 200, JSON.stringify(selected.payload));
   const ready = await apiRequest(baseUrl, "/api/bridge/drone-recovery/ready", {
     method: "POST", body: { checkID: selected.payload.droneRecoveryCheckID },
   });
@@ -341,6 +344,33 @@ test("the page's jump dispatches CmdStargateJump; the follow-up status shows the
   assert.equal(after.transition.locationReady, true);
   assert.equal(after.transition.sceneReady, true);
   assert.equal(after.transition.egoReady, true);
+});
+
+test("a structure beacon jump waits for the destination park and a bridge leaves the pilot in place", async () => {
+  const gateway = fakeGateway();
+  gateway.state.inSpace = true;
+  gateway.state.shipMode = "STOP";
+  const origin = gateway.state.solarSystemID;
+  const { baseUrl } = await startTestServer({ gateway });
+  await selectOnServer(baseUrl);
+  const service = "structureCynoBeaconMgr", args = [1000000000901, DEST_SYSTEM_ID];
+  const send = (method, extra) => apiRequest(baseUrl, "/api/bridge/call", {
+    method: "POST", body: { service, method, args, pilot: true, confirm: true, ...extra },
+  });
+  const jump = "CmdJumpToStructureBeacon", bridge = "CmdBridgeToStructureBeacon";
+  const sent = () => gateway.calls.call.filter(c => c.service === service).map(c => [c.method, c.args]);
+  assert.equal((await send(jump, { args: [null, DEST_SYSTEM_ID] })).response.status, 400);
+  assert.equal((await send(bridge, { args: [3, ...args] })).response.status, 400);
+  assert.notEqual((await send(jump, { confirm: false })).response.status, 200);
+  assert.deepEqual(sent(), []);
+  assert.equal((await send(bridge)).response.status, 200);
+  assert.equal(gateway.state.solarSystemID, origin);
+  assert.equal((await send(jump)).response.status, 200);
+  assert.deepEqual(sent(), [[bridge, args], [jump, args]]);
+  const after = (await apiRequest(baseUrl, "/api/bridge/flight/status")).payload.flight;
+  assert.equal(after.solarSystemID, DEST_SYSTEM_ID);
+  assert.equal(after.transition.phase, "ready");
+  assert.ok(after.transition.egoReady && after.transition.sceneReady && after.transition.locationReady);
 });
 
 test("wormhole entry accepts one local endpoint and waits for the destination park", async () => {
@@ -576,7 +606,7 @@ test("an order to the ship goes while the pilot's lost drones are looked for: do
   gateway.state.shipMode = "STOP";
   const { baseUrl } = await startTestServer({ gateway });
   const selected = await apiRequest(baseUrl, "/api/bridge/select", { method: "POST", body: { characterID: 7 } });
-  assert.equal(selected.response.status, 200);
+  assert.equal(selected.response.status, 200, JSON.stringify(selected.payload));
   const byTheCall = (service, method, args = [], more = { pilot: true, confirm: true }) => apiRequest(baseUrl, "/api/bridge/call", {
     method: "POST",
     body: { service, method, args, kwargs: null, ...more },

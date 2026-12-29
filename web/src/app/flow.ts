@@ -9,6 +9,8 @@ import { dailyRewardIDs } from "../bridge/dailyRewards.ts";
 import { ShipStances } from "../bridge/shipStance.ts";
 import { FighterControls } from "../bridge/fighterControls.ts";
 import { APPROACH_RANGE_M, KEEP_AT_RANGE_DEFAULT_M, ORBIT_DEFAULT_M } from "../bridge/movementWrites.ts";
+import { readCynoBeacons, travelToBeacon } from "../bridge/capitalNavigation.ts";
+import type { CynoBeaconStructure } from "../bridge/structures.ts";
 import { getCharacterSelectionData } from "../bridge/characterSelection.ts";
 import { SHIP_SKINR_GATEWAY, decodeShipSkinrCapacity, decodeShipSkinrDesign, decodeShipSkinrEntries, decodeShipSkinrEntry,
   decodeShipSkinrEarlyPricing, shipSkinrSequencingCapacity, type ShipSkinrDesign, type ShipSkinrEarlyPrice,
@@ -3220,6 +3222,8 @@ export interface AppFlow {
    * BridgeToMember): by the member's cyno the fleet told of, nothing where it told of none.
    */
   toFleetMemberBeacon(characterID: number, how: "jump" | "group" | "bridge"): Promise<void>;
+  readCynoBeacons(): Promise<readonly CynoBeaconStructure[]>;
+  travelToBeacon(shipID: number, source: number, beacon: CynoBeaconStructure, bridge: boolean): Promise<void>;
   /**
    * Broadcast Travel To Me, from the fleet's menu for the pilot's own: a TravelTo broadcast of the pilot's own solar
    * system to the whole fleet, after the client's checks. What came of it: sent, not sent (the client's wait between
@@ -44376,6 +44380,16 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     warpDistance,
     keepWarpDistance,
     toFleetMemberBeacon,
+    readCynoBeacons: () => readCynoBeacons(bridgeAsk),
+    async travelToBeacon(shipID, source, beacon, bridge) {
+      if (bridge && !store.fleet.get().authoritativeFleetID) {
+        sayDialog("FleetNotInFleet", null, "Join a fleet to open a jump bridge.");
+        return;
+      }
+      const current = callOptions.captureRequestGuard!();
+      await runFlightStep(bridge ? "Bridge" : "Jump", () => orderedStep(now =>
+        travelToBeacon(fencedDo(current), now, shipID, source, beacon, bridge)));
+    },
     broadcastTravelToMe,
     broadcastTravelToSystem: systemID => broadcastTravelToLocation(systemID, 5),
     broadcastExpeditionDestination,

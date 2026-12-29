@@ -1737,6 +1737,12 @@ app.post("/api/bridge/call", requireAuth, async (req, res, next) => {
   // A write that takes the pilot to another place is made under the BFF's keeping of the session change, as the
   // client's session manager makes it and as its route made it (bridgeCallPolicy.js, PAGE_PLACE_CHANGE_CALLS): it
   // is answered as any call here is, once the pilot is usable in its new place.
+  if (body.service === "structureCynoBeaconMgr" &&
+      (!Array.isArray(body.args) || body.args.length !== 2 || body.kwargs != null ||
+       !body.args.every(id => Number.isSafeInteger(id) && id > 0))) {
+    res.status(400).json({ ok: false, error: "INVALID_BEACON", message: "Choose a structure beacon and its destination system." });
+    return;
+  }
   const placeChange = placeChangeOf(body.service, body.method, body.args);
   if (objectKind === "corporationExpected") {
     if (body.service === "account") await dispatchCorporationCashWrite(req, res, next, body);
@@ -5698,9 +5704,11 @@ async function dispatchPlaceChangeWrite(req, res, next, kind, service, method, a
         res.status(409).json({ ok: false, error: "NOT_IN_SPACE", message: "The ship is not in space; undock first." });
         return;
       }
-      const [memberID, beaconID, beaconSystemID] = args.map(Number);
-      if (![memberID, beaconID, beaconSystemID].every((id) => Number.isSafeInteger(id) && id > 0)) {
-        res.status(400).json({ ok: false, error: "INVALID_BEACON", message: "A member, its beacon and the beacon's system are each a positive number." });
+      const expectedCount = service === "structureCynoBeaconMgr" ? 2 : 3;
+      const ids = args.map(Number);
+      const beaconSystemID = ids.at(-1);
+      if (ids.length !== expectedCount || !ids.every((id) => Number.isSafeInteger(id) && id > 0)) {
+        res.status(400).json({ ok: false, error: "INVALID_BEACON", message: "Choose a beacon and its destination system." });
         return;
       }
       expected = { fromSolarSystemID: Number(before.flight.solarSystemID) || null, toSolarSystemID: beaconSystemID, shipID };

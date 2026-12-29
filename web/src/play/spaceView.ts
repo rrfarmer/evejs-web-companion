@@ -385,6 +385,7 @@ export interface SpaceActions {
   droneFleetOrder?(kind: "assist" | "guard", charID: number, droneIDs: readonly number[]): void;
   /** Use Fitting Service: the fitting window (CmdOpenFitting). */
   openFitting?(): void;
+  jumpCapable?(shipID: number): boolean;
   /** ShipModuleButton.GetMenu of a fitted module: its ammunition, its own entries (auto reload / repeat, online,
    *  overload, repair), at the pointer. */
   moduleMenu?(moduleID: number, typeID: number, x: number, y: number): void;
@@ -5790,6 +5791,10 @@ export class SpaceView {
       // camera's interest) and Look At My Ship (UI/Inflight/ResetCamera); Show Info; the holds; the group's overview
       // toggle; Reconnect To Lost Drones (a drone-capable ship, not warping)
       const selfGroup = e.groupID ?? null;
+      if (this.actions.jumpCapable?.(id)) {
+        const path = "UI/CapitalNavigation/CapitalNavigationWindow/OpenJumpNavigation";
+        holds.push({ path, label: word(path, "Open Capital Navigation"), run: () => this.actions.runCommand?.("OpenCapitalNavigation") });
+      }
       const tail: (ContextEntry | null)[] = [];
       if (selfGroup !== null) tail.push(null, this.overviewToggleEntry(selfGroup));
       if (present.has("drone") && this.snapshot?.ship?.mode !== "WARP") {

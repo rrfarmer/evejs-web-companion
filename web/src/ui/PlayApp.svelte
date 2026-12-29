@@ -129,6 +129,8 @@
   import FighterControlsWindow from "./FighterControls.svelte";
   import Locations from "./Locations.svelte";
   import FpsMonitor from "./FpsMonitor.svelte";
+  import CapitalNavigation from "./CapitalNavigation.svelte";
+  import { jumpDrive } from "../bridge/capitalNavigation.ts";
   import { availableInSystem } from "../play/systemLocations.ts";
   import FlyInventoryWindow from "./FlyInventoryWindow.svelte";
   import FilterCreationWindow from "./FilterCreationWindow.svelte";
@@ -3537,6 +3539,7 @@
    * agencyWnd (AgencyWndNew) 1188 x 694, walletWnd 900 x 600, planetWindow 500 x 500, uilog (logger) 400 x 200.
    */
   const CLIENT_SIZES: Partial<Record<TabID, { w: number; h: number }>> = {
+    capitalNavigation: { w: 690, h: 390 },
     systemLocations: { w: 382, h: 270 }, fpsMonitor: { w: 360, h: 180 },
     newEdenStore: { w: 960, h: 620 },
     projectDiscovery: { w: 1268, h: 726 },
@@ -3574,6 +3577,7 @@
     characterRecustomization: { w: 610, h: 442 },
   };
   const FLIGHT_MINIMUMS: Partial<Record<TabID, { w: number; h: number }>> = {
+    capitalNavigation: { w: 350, h: 200 },
     systemLocations: { w: 220, h: 120 }, fpsMonitor: { w: 248, h: 140 },
     repairShop: { w: 350, h: 270 },
     // ListWindow.ShowList's minw 340 / minh 400 (both search windows natively 340 x 400, docked-search-windows-place.py)
@@ -3748,6 +3752,7 @@
   }
   function open(tab: TabID, force = false) {
     if (tab === "systemLocations" && !locationSystem) return;
+    if (tab === "capitalNavigation" && (!session?.store.flight.get().status?.shipID || controllingStructure)) return;
     if (tab === "journal" && jobBoardMode === "full" && !force || tab === "jobBoard" && jobBoardMode === "disabled") return;
     if (tab === "hyperNet" && !hyperNetAvailable) return;
     if (tab === "projectDiscovery" && !discoveryAvailable) {
@@ -3878,6 +3883,7 @@
    * the Log. The page's own tab label stands until the words are had.
    */
   const CAPTION_LABELS: Partial<Record<TabID, string>> = {
+    capitalNavigation: "UI/CapitalNavigation/CapitalNavigationWindow/CapitalNavigationLabel",
     journal: "UI/Journal/JournalWindow/Caption",
     auraGuidance: "UI/Accessories/AuraGuidance/WindowTitle",
     newEdenStore: "UI/VirtualGoodsStore/VgsName",
@@ -4064,6 +4070,7 @@
   // shortcuts (clientShortcuts.ts, matched by shortcutKeys.ts) - Alt-E People & Places, L Locations, as the client has
   // them. OpenDirectionalScanner (Alt-D) and CmdRefreshDirectionalScan (V) are the space view's own.
   const WINDOW_COMMANDS: Record<string, TabID> = {
+    OpenCapitalNavigation: "capitalNavigation",
     ToggleCurrentSystemLocationWnd: "systemLocations", OpenFpsMonitor: "fpsMonitor",
     OpenFleet: "fleet", OpenManageRoute: "routeWindow", OpenMoonMining: "moonMining",
     ToggleProbeScanner: "scanner", OpenInventory: "inventory", OpenFitting: "fitting", OpenMail: "mail", OpenMarket: "market", OpenMarketOrders: "marketOrders",
@@ -6012,6 +6019,10 @@
       },
       droneFleetOrder: (kind, charID, ids) => void s.flow.droneFleetOrder(kind, charID, ids).catch((cause) => notify({ kind: "danger", title: "Drones", detail: cause instanceof Error ? cause.message : String(cause) })),
       openFitting: () => open("fitting"),
+      jumpCapable: id => {
+        const fit = s.store.fitting.get();
+        return fit.activeShipID === id && !!jumpDrive(fit.shipAttributes);
+      },
       renameShip: (id) => { void s.flow.renameShip(id).catch(() => {}); },
       enterShipPassword: () => { shipPasswordAsk = true; },
       ejectFromShip: () => { view?.noteEject(); void s.flow.ejectFromShip().catch(() => {}); },
@@ -7339,6 +7350,8 @@
             {#key docked}<FlyInventoryWindow store={session.store} flow={session.flow} {docked} />{/key}
           {:else if win.id === "fpsMonitor"}
             <FpsMonitor />
+          {:else if win.id === "capitalNavigation"}
+            <CapitalNavigation store={session.store} flow={session.flow} onMap={showSystemOnMap} />
           {:else if win.id === "systemLocations"}
             <Locations store={session.store} flow={session.flow} currentSystemOnly />
           {:else if win.id === "repairShop"}

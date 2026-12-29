@@ -733,6 +733,8 @@ const TRANSPORT_OWN_CALLS = Object.freeze([
  * (importExportUI.py 549), and the gateway never had it.
  */
 const GAME_PORT_ONLY_CALLS = Object.freeze([
+  "structureCynoBeaconMgr.CmdJumpToStructureBeacon",
+  "structureCynoBeaconMgr.CmdBridgeToStructureBeacon",
   "shipStanceMgr.SetShipStance",
   "shipCosmeticsMgr.GetEnabledCosmetics",
   "shipCosmeticsMgr.GetLicencedSkins", "shipCosmeticsMgr.GetLicencedSkinsForShipType", "shipCosmeticsMgr.ApplySkinToShip", "shipCosmeticsMgr.ActivateSkinLicense",
@@ -2706,6 +2708,12 @@ const RETAIL_CALLS = Object.freeze({
   "map.GetStationInfo": same("eve/client/script/ui/services/uisvc.py:246", "RemoteSvc('map').GetStationInfo(), no arguments"),
   "structureDirectory.GetMyCharacterStructures": same("eve/client/script/ui/services/structure/structureDirectory.py:65", "RemoteSvc('structureDirectory').GetMyCharacterStructures(), no arguments, kept by the client per region (GetMarketDockableLocationsInRegion) and for five seconds by the structure browser (GetStructures)"),
   "structureDirectory.GetStructureMapData": same("eve/client/script/ui/services/structure/structureDirectory.py:76", "RemoteSvc('structureDirectory').GetStructureMapData(solarsystemID), the system's structures for its items (mapSvc.GetSolarsystemItems), kept three minutes (Memoize(3))"),
+  "structureDirectory.GetMyAccessibleOnlineCynoBeaconStructures": same("eve/client/script/ui/services/structure/structureDirectory.py:80",
+    "Capital navigation lists online beacons available to the selected pilot. The service takes no arguments."),
+  "structureCynoBeaconMgr.CmdJumpToStructureBeacon": same("eve/client/script/parklife/cynoTravelSvc.py:58",
+    "The jump changes session through the named structure service with structureID and solarSystemID in that order."),
+  "structureCynoBeaconMgr.CmdBridgeToStructureBeacon": same("eve/client/script/parklife/cynoTravelSvc.py:88",
+    "A fleet bridge is opened through the named structure service without moving the pilot to the destination."),
   "structureDirectory.GetStructureInfo": same("eve/client/script/ui/services/structure/structureDirectory.py:38", "RemoteSvc('structureDirectory').GetStructureInfo(structureID), kept by structure"),
   // ── the reprocessing plant (the reprocessing service's Moniker) ───────────
   "reprocessingSvc.GetQuotes": judged("reprocessing/ui/quotes.py:20", quotingReprocessing,

@@ -4,10 +4,11 @@
 // the 32 px icon and an 18 px caption, SmallWindowHeader 32 high with a 12 px one and no icon.
 
 import { clientTexture } from "./skillGroupIcons.ts";
-import type { CoreTabID, TabID } from "./tabs.ts";
+import type { TabID } from "./tabs.ts";
 
 const W = "res:/UI/Texture/WindowIcons/";
-const ICONS: Partial<Record<CoreTabID, string>> = {
+const ICONS: Partial<Record<TabID, string>> = {
+  capitalNavigation: `${W}capitalNavigation.png`,
   fitting: `${W}fitting.png`, fittingManagement: `${W}fittingManagement.png`, provisioning: `${W}fittingManagement.png`,
   reprocessing: `${W}Reprocess.png`, insurance: `${W}insurance.png`, repairShop: `${W}repairshop.png`, lpStore: `${W}lpstore.png`,
   securityOffice: `${W}concord.png`, market: `${W}market.png`, marketOrders: `${W}marketOrders.png`, industry: `${W}Industry.png`,
@@ -41,7 +42,7 @@ const PLAIN_BACKGROUND: ReadonlySet<TabID> = new Set<TabID>(["jobBoard"]);
 
 export type WindowFrameKind = "default" | "bare" | "small";
 
-export const windowIcon = (id: TabID): string => clientTexture(ICONS[id as CoreTabID] ?? OTHER);
+export const windowIcon = (id: TabID): string => clientTexture(ICONS[id] ?? OTHER);
 export const windowFrame = (id: TabID): WindowFrameKind => (SMALL.has(id) ? "small" : UNPADDED.has(id) ? "bare" : "default");
 /** The window actions this window offers in its More menu. */
 export const windowActions = (id: TabID): { lock: boolean; light: boolean; collapse: boolean } => ({
