@@ -74,6 +74,25 @@ function namesRequestCount(requests: Recorded[]): number {
   return requests.filter((r) => r.path === "/api/names").length;
 }
 
+test("a name requested by a second combat line waits for the first lookup", async () => {
+  const store = createClientStore();
+  const { fetch, requests } = makeFakeFetch(namesResponder);
+  let release!: () => void;
+  const hold = new Promise<void>(resolve => { release = resolve; });
+  const flow = createAppFlow(store, { fetch: async (...args) => { await hold; return fetch(...args); } });
+  const refs = [{ kind: "type" as const, id: 34 }];
+  flow.requestNames(refs);
+  await Promise.resolve();
+  let resolved = false;
+  const name = flow.resolveNamesNow(refs).then(() => { resolved = true; });
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.equal(resolved, false);
+  release();
+  await name;
+  assert.equal(store.names.get().resolved["type:34"], "Tritanium");
+  assert.equal(namesRequestCount(requests), 1);
+});
+
 test("requestNames batches all refs from one tick into a single round-trip", async () => {
   const store = createClientStore();
   const { fetch, requests } = makeFakeFetch(namesResponder);

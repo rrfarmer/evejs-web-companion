@@ -42,6 +42,7 @@
   const dronesCompact = droneWindowCompact;
   import { combatFlag, combatFontSize, damageMessageShown } from "./combatSettings.ts";
   import type { CombatMessageIcon } from "../play/combatMessage.ts";
+  import { COMBAT_LOG_WORDS, combatNames, combatText, type CombatContact } from "../play/combatText.ts";
   import type { ActionMessage, CorporationGoal, CorporationGoals, DailyGoal, DungeonJob, EpicArcsRead, FleetMenuAction, FreelanceJob, FreelanceProject, SeparateMissionDetails, StationServiceRestriction } from "../app/flow.ts";
   import type { EpicArcView } from "../bridge/epicArcs.ts";
   import EpicArcPage from "./EpicArcPage.svelte";
@@ -4048,7 +4049,7 @@
   $effect(() => {
     if (!session) return;
     const s = session;
-    s.flow.requestWords([...Object.values(CAPTION_LABELS) as string[], ...DSCAN_WORDS, ...COMBAT_WORDS, TARGET_LOCKED_LABEL, ACADEMY_BUTTON, "UI/Neocom/ActiveShipCargoBtn",
+    s.flow.requestWords([...Object.values(CAPTION_LABELS) as string[], ...DSCAN_WORDS, ...COMBAT_WORDS, ...COMBAT_LOG_WORDS, TARGET_LOCKED_LABEL, ACADEMY_BUTTON, "UI/Neocom/ActiveShipCargoBtn",
       "UI/Station/CreateNewbieShipButton", "UI/Station/CreateNewbieShipTooltip", "UI/Station/AlreadyInNewbieShip", CONFIRM_MOVE_TO_NEWBIE_SHIP]);
     return s.store.words.subscribe((w) => {
       const a = w.templates["UI/Neocom/ActiveShipCargoBtn"];
@@ -4074,59 +4075,6 @@
     };
     return s.store.drones.subscribe(show);
   });
-
-  // The client's combat line in its log (uilog.Logger.AddCombatMessageFromDict / AddCombatMessage): the message by the hit -
-  // AttackMiss for quality 0, else AttackHits - and the attack type (+R for otherPlayerWeapons, +RD for otherPlayer,
-  // +Banked for a banked shot of one's own), its words filled with the names (the park's), the weapon and the client's
-  // colour and font markup; the hit's damage before it, " - weapon" and " - " the hit quality's words
-  // (UI/Inflight/HitQuality1 .. 6) after it; logged as combat.
-  const COMBAT_KEYS = ["AttackHits", "AttackMiss", "AttackHitsR", "AttackMissR", "AttackHitsRD", "AttackMissRD", "AttackHitsBanked", "AttackMissBanked"];
-  function logCombatLine(d: DamageEvent): void {
-    const s = session;
-    if (!s || d.attackType === undefined) return;
-    // godma.OnDamageMessage's gates (damageMessages, damageMessagesNoDamage, damageMessagesEnemy / Mine)
-    if (!damageMessageShown(d.direction, d.amount)) return;
-    const quality = d.quality ?? 0;
-    const key = (quality === 0 ? "AttackMiss" : "AttackHits")
-      + (d.attackType === "otherPlayer" ? "RD" : d.attackType === "otherPlayerWeapons" ? "R" : d.banked ? "Banked" : "");
-    const words = s.store.words.get().templates;
-    const template = words[`dialog:${key}/body`];
-    if (typeof template !== "string") { s.flow.requestWords([...COMBAT_KEYS.map((k) => `dialog:${k}/body`), "UI/Inflight/HitQuality1", "UI/Inflight/HitQuality2", "UI/Inflight/HitQuality3", "UI/Inflight/HitQuality4", "UI/Inflight/HitQuality5", "UI/Inflight/HitQuality6"]); return; }
-    const entities = s.store.space.get().snapshot?.entities ?? [];
-    const own = s.store.space.get().snapshot?.ship ?? null;
-    const resolved = s.store.names.get().resolved;
-    // uix.GetSlimItemName as the space view has it (its own name, else its type's); 'Some object' where none
-    const nameOfItem = (id: number | null) => {
-      if (id === null) return "Some object";
-      const e = entities.find((x) => x.itemID === id);
-      return view?.itemName(id) || e?.name || (e?.typeID ? resolved[nameKey("type", e.typeID)] ?? "" : "") || "Some object";
-    };
-    const targetID = d.direction === "dealt" ? d.otherPartyID : own?.itemID ?? null;
-    const sourceID = d.direction === "taken" ? d.otherPartyID : own?.itemID ?? null;
-    const owner = d.ownerID ? resolved[nameKey("owner", d.ownerID)] ?? "" : "";
-    if (d.ownerID) s.flow.requestNames([{ kind: "owner", id: d.ownerID }]);
-    if (d.weaponTypeID) s.flow.requestNames([{ kind: "type", id: d.weaponTypeID }]);
-    const args = { target: nameOfItem(targetID), source: nameOfItem(sourceID), owner, weapon: d.weaponTypeID ?? 0, extraNameText: "",
-      // the small font a step below the notification's (max(10, notificationFontSize - 2))
-      strongColor: "<color=0xff00ffff>", faintColor: "<color=0x77ffffff>", fontMarkUpStart: `<font size=${Math.max(10, storeValue(combatFontSize) - 2)}>`, fontMarkUpEnd: "</font>" };
-    const markup = formatTemplate(template, args as never, { nameOf: (kind, id) => resolved[nameKey(kind, id)] ?? "" }).trim();
-    let text = plainText(markup).trim();
-    if (d.weaponTypeID) text += ` - ${resolved[nameKey("type", d.weaponTypeID)] ?? ""}`;
-    const hq = quality >= 1 && quality <= 6 ? words[`UI/Inflight/HitQuality${quality}`] : undefined;
-    if (typeof hq === "string") text += ` - ${plainText(hq)}`;
-    if (quality > 0) text = `${Math.round(d.amount)} ${text}`;
-    addGameLogLine(text, "combat");
-    // the in-space line (logger.Say, msgLimited) where damageMessageShowInspaceNotifications is on: the message, then
-    // " - " the weapon (damageMessagesShowWeapon) and " - " the hit quality (damageMessagesShowQuality), the damage
-    // before it in damage_html's colour - red for a shot at us, cyan for ours - and a miss's from one attacker once in
-    // 10 s. (The ticker / ship type extras need the payload's tickerText / typeName, not read here.)
-    if (!combatFlag("damageMessageShowInspaceNotifications")) return;
-    let post = "";
-    if (d.weaponTypeID && combatFlag("damageMessagesShowWeapon")) post += ` - ${resolved[nameKey("type", d.weaponTypeID)] ?? ""}`;
-    if (typeof hq === "string" && combatFlag("damageMessagesShowQuality")) post += ` - ${hq}`;
-    view?.combatMessage.add(markup + post, quality, sourceID,
-      quality > 0 ? { amount: d.amount, color: d.attackType !== "me" ? "#cc0000" : "#00ffff" } : null);
-  }
 
   // The logger's action messages (uilog.AddMiningMessage / AddBountyMessage, their words from actionLog/client/
   // formatters.py), each said in space and logged (SayMessage: AddActionMessage, AddText by its type):
@@ -4190,7 +4138,7 @@
   const WINDOW_COMMANDS: Record<string, TabID> = {
     OpenCapitalNavigation: "capitalNavigation",
     OpenShipConfig: "shipConfig",
-    ToggleCurrentSystemLocationWnd: "systemLocations", OpenFpsMonitor: "fpsMonitor",
+    ToggleCurrentSystemLocationWnd: "systemLocations", OpenFpsMonitor: "fpsMonitor", OpenLog: "log",
     OpenFleet: "fleet", OpenManageRoute: "routeWindow", OpenMoonMining: "moonMining",
     ToggleProbeScanner: "scanner", OpenInventory: "inventory", OpenFitting: "fitting", OpenMail: "mail", OpenMarket: "market", OpenMarketOrders: "marketOrders",
     OpenWallet: "wallet", OpenCharactersheet: "characterSheet", OpenSkillsWindow: "skills", OpenPeopleAndPlaces: "contacts",
@@ -4890,8 +4838,7 @@
       return true;
     }
     if (cmd === "CmdReloadAmmo") {
-      const reloading = new Set(Object.keys(s.store.fitting.get().reloads ?? {}).map(Number));
-      void s.flow.reloadAll(reloading).catch(say("Reload all"));
+      void s.flow.reloadAll().catch(say("Reload all"));
       return true;
     }
     // CmdHideUI (Ctrl-F9): uiSvc.ToggleUiVisible - every UI layer hidden (UI_LAYER_NAMES: main, shipui, bracket, target,
@@ -6902,6 +6849,34 @@
     }).catch(() => {});
     (window as unknown as { __play: unknown }).__play = { live: liveFeed, view: v, session: s, audio: uiAudioLog, appView: () => view };
     // Damage numbers: each new entry of the damage log (the client's damage notifications) floats up in space.
+    // Keep the identity observed on grid and publish in arrival order even when
+    // a later hit's weapon name is available first.
+    let combatLogQueue = Promise.resolve();
+    const logCombatLine = (d: DamageEvent) => {
+      if (!d.attackType || !damageMessageShown(d.direction, d.amount)) return;
+      const other = s.store.space.get().snapshot?.entities.find(e => e.itemID === d.otherPartyID);
+      const corporation = other?.corporationID;
+      const contact: CombatContact = {
+        name: (d.otherPartyID ? v.itemName(d.otherPartyID) : null) || other?.name || null,
+        typeID: other?.typeID ?? null,
+        playerCorporation: corporation && !isNpcCorporation(corporation) ? corporation : null,
+      };
+      const names = s.flow.resolveNamesNow(combatNames(d, contact)).catch(() => {});
+      const ticker = contact.playerCorporation ? v.corporationTicker(contact.playerCorporation) : null;
+      combatLogQueue = combatLogQueue.then(async () => {
+        const [, symbol] = await Promise.all([names, ticker]);
+        if (disposed || session !== s) return;
+        const line = combatText(d, contact, {
+          names: s.store.names.get().resolved, words: s.store.words.get().templates,
+          ticker: symbol, fontSize: storeValue(combatFontSize), show: combatFlag,
+        });
+        addGameLogLine(line.text, "combat", line.markup);
+        if (combatFlag("damageMessageShowInspaceNotifications")) {
+          v.combatMessage.add(line.notification, d.quality, d.attackerID ?? null, line.damage,
+            line.icons.map(path => ({ src: clientTexture(path), color: null })));
+        }
+      }).catch(() => {});
+    };
     let lastDamageID = s.store.targeting.get().damageLog.at(-1)?.id ?? 0;
     const stopDamage = s.store.targeting.subscribe((t) => {
       for (const d of t.damageLog) if (d.id > lastDamageID) { v.showDamage(d); logCombatLine(d); }

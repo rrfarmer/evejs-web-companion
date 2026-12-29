@@ -702,8 +702,9 @@ test("R29: the log is a BOUNDED tail, never an unbounded ledger", async () => {
   );
 });
 
-test("R29: a burst of shots coalesces into ONE authoritative health read", async () => {
+test("R29: a burst of shots coalesces into ONE authoritative health read", async (t) => {
   const { source, state } = await onlineFlow();
+  t.mock.timers.enable({ apis: ["setTimeout"] });
   const before = state.snapshotReads;
 
   // One frigate produced 16 frames in a single engagement. The bars must not be
@@ -711,9 +712,10 @@ test("R29: a burst of shots coalesces into ONE authoritative health read", async
   for (let i = 0; i < 16; i += 1) {
     source.emit(incoming(19.8, i + 1));
   }
-  // The health window is deliberately WIDER than the hold's, so this waits past
-  // it rather than reusing settle().
-  await new Promise((resolve) => setTimeout(resolve, 700));
+  t.mock.timers.tick(999);
+  assert.equal(state.snapshotReads, before);
+  t.mock.timers.tick(1);
+  await new Promise<void>(resolve => setImmediate(resolve));
 
   assert.equal(
     state.snapshotReads - before,

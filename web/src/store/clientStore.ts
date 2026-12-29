@@ -2518,6 +2518,7 @@ export function createClientStore(): ClientStore {
       }
       case "targeting/damage": {
         const prev = targeting.get();
+        const { type: _type, ...damage } = event;
         targeting.set({
           ...prev,
           damageLog: [
@@ -2525,14 +2526,7 @@ export function createClientStore(): ClientStore {
             {
               // Position in the session's stream, used only as a render key.
               id: (prev.damageLog[prev.damageLog.length - 1]?.id ?? 0) + 1,
-              direction: event.direction,
-              otherPartyID: event.otherPartyID,
-              weaponTypeID: event.weaponTypeID,
-              amount: event.amount,
-              quality: event.quality,
-              ...(event.routing ? { routing: event.routing } : {}),
-              ...(event.attackType !== undefined ? { attackType: event.attackType, banked: event.banked === true, ownerID: event.ownerID ?? null } : {}),
-              atMs: event.atMs,
+              ...damage,
             },
           ].slice(-DAMAGE_LOG_LIMIT),
         });

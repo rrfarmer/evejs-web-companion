@@ -2648,6 +2648,13 @@ export interface DamageEvent {
   readonly attackType?: string;
   readonly banked?: boolean;
   readonly ownerID?: number | null;
+  /** Typed owner for incoming shots, plus names to use if the ball left the grid. */
+  readonly ownerKind?: "type" | "owner";
+  readonly attackerID?: number | null;
+  readonly sourceCharID?: number | null;
+  readonly targetOwnerID?: number | null;
+  /** Positive damage channels, in wire order. */
+  readonly damageTypes?: readonly number[];
   /** Browser clock reading for when the frame arrived. */
   readonly atMs: number;
 }

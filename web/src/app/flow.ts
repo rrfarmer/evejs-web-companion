@@ -539,6 +539,7 @@ import { argumentsOf, createBotPresses, decodeQuestion, dialogOfKey, keptQuestio
 import { classifyDistributionAgentConversation, selectDistributionAgent } from "../nav/distributionAgentSelection.ts";
 import { refusalWords as sayRefusalWords } from "../bridge/refusals.ts";
 import { decodeKillRights, type KillRight } from "../bridge/killRights.ts";
+import { decodeCombatDamage } from "../bridge/combatDamage.ts";
 import { isListValue, readDictEntry, readDictPairs, readKeyVal, readPlainJsonField, readRowField, readRowsetRows, unwrapBool, unwrapLong, unwrapReal, type CallKwargs, type JsonValue } from "../bridge/wire.ts";
 import { canManageMoonPull, decodeCorporationMoonPulls, decodeMoonResources, decodeMoonSchedule, hasMoonStationManagerRole, moonRefineryYieldMultiplier,
   MOON_FRACTURE_MS, moonMiningID, moonPullDuration,
@@ -2769,10 +2770,10 @@ export interface AppFlow {
   setAutoRepeat(moduleID: number, on: boolean): void;
   /**
    * Reload all, as the client's slotsContainer.OnReloadAmmo: each module of the rack that takes charges, reloaded with
-   * the type it holds or last held, where the cargo has it; `reloading` the modules reloading now. Answers each load's
+   * the type it holds or last held, where the cargo has it; `reloading` can exclude locally busy modules. Answers each load's
    * outcome.
    */
-  reloadAll(reloading: ReadonlySet<number>): Promise<readonly { readonly moduleID: number; readonly outcome: AmmoOutcome }[]>;
+  reloadAll(reloading?: ReadonlySet<number>): Promise<readonly { readonly moduleID: number; readonly outcome: AmmoOutcome }[]>;
   /** A fitted module dropped on a slot of the ship (the slot's OnDropData): grouped with Shift held, else moved there. */
   dropFittedModuleOnSlot(moduleID: number, flagID: number, shift: boolean): Promise<void>;
   /** The charge in one slot dropped on another's module (FitCharges): unloaded to the cargo, then loaded there. */
@@ -9779,63 +9780,11 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     return { kind: "bounty", amount: num("amount"), isModified: Boolean(field("isModified")) };
   }
 
-  // `OnDamageMessage` (R29). One shot. The payload is a BARE marshaled dict —
-  // not a util.KeyVal — and the fields used here were read off the live wire:
-  //
-  //   attackType  "me" for a shot WE fired; "otherPlayerWeapons" for one fired
-  //               at us. This is the ONLY honest direction signal, and it is
-  //               read rather than inferred from the ids.
-  //   source      the shooter's itemID; `target` the thing hit.
-  //   weapon      the weapon's typeID, for naming.
-  //   damage      what this shot did. ZERO IS REAL — it is a clean miss, and it
-  //               is kept rather than dropped, because "it shot and missed" is
-  //               information the player wants.
-  //   hitQuality  the server's own band. Passed through unnamed; this server
-  //               does not publish the wording, so none is invented.
-  //
-  // Both directions were measured: a rat shooting an idle ship produced 16 of
-  // these with our ship as target, and our two turrets produced their own with
-  // attackType "me". The payload is used for its CONTENT, like the cycle event
-  // above and unlike the items event — but a health re-read is still scheduled,
-  // because the log is a lossy tail and the bars must come from the snapshot.
   function applyDamageNotification(args: readonly unknown[]): void {
-    const payload = args[0];
-    const attackType = readDictEntry(payload, "attackType");
-    const rawAmount = readDictEntry(payload, "damage");
-    const amountValue =
-      rawAmount && typeof rawAmount === "object" && "value" in (rawAmount as Record<string, unknown>)
-        ? Number((rawAmount as Record<string, unknown>).value)
-        : Number(rawAmount);
-    if (!Number.isFinite(amountValue)) {
-      return;
-    }
-    const dealt = attackType === "me";
-    const other = dealt ? readDictEntry(payload, "target") : readDictEntry(payload, "source");
-    const otherPartyID = Number(other) > 0 ? Number(other) : null;
-    const weapon = Number(readDictEntry(payload, "weapon"));
-    const quality = Number(readDictEntry(payload, "hitQuality"));
-    const idOf = (key: string) => { const v = readDictEntry(payload, key); return v === undefined || v === null ? null : Number(v) > 0 ? Number(v) : null; };
-    store.apply({
-      type: "targeting/damage",
-      routing: {
-        observed: readDictEntry(payload, "observed") !== undefined,
-        targetID: readDictEntry(payload, "target") !== undefined ? idOf("target") ?? 0 : null,
-        hasOwner: readDictEntry(payload, "owner") !== undefined,
-        sourceID: idOf("source"),
-      },
-      direction: dealt ? "dealt" : "taken",
-      otherPartyID,
-      weaponTypeID: weapon > 0 ? weapon : null,
-      amount: amountValue,
-      quality: Number.isFinite(quality) ? quality : null,
-      // what the client's logger words its line by (AddCombatMessageFromDict): the attack type, the bank, the owner
-      // (a (UE_OWNERID, id) pair: its id)
-      attackType: typeof attackType === "string" ? attackType : "me",
-      banked: Boolean(readDictEntry(payload, "isBanked")),
-      ownerID: (() => { const o = readDictEntry(payload, "owner"); const pair = Array.isArray(o) ? o : (o as { items?: unknown[] } | undefined)?.items; const id = Number(pair?.[1]); return Number.isFinite(id) && id > 0 ? id : null; })(),
-      atMs: Date.now(),
-    });
-    // The bars are read, never derived from these frames.
+    const shot = decodeCombatDamage(args[0], Date.now());
+    if (!shot) return;
+    store.apply({ type: "targeting/damage", ...shot });
+    // Damage messages are private and can be filtered. Read the actual health separately.
     scheduleSpaceRefresh();
   }
 
@@ -38032,10 +37981,13 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
    */
   async function resolveNamesNow(refs: readonly NameRef[]): Promise<void> {
     requestNames(refs);
-    if (nameFlushScheduled) {
-      nameFlushScheduled = false;
-      await flushNameQueue();
+    if (nameFlushScheduled) void flushNameQueue();
+    const pending = new Set<Promise<void>>();
+    for (const ref of refs) {
+      const batch = namesLoading.get(nameKey(ref.kind, ref.id));
+      if (batch) pending.add(batch);
     }
+    await Promise.all(pending);
   }
 
   /**
@@ -42172,10 +42124,26 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
   let nameQueue: NameRef[] = [];
   let nameFlushScheduled = false;
 
+  // A second hit can ask for the same weapon while its first name request is in flight.
+  const namesLoading = new Map<string, Promise<void>>();
   async function flushNameQueue(): Promise<void> {
     nameFlushScheduled = false;
     const batch = nameQueue;
     nameQueue = [];
+    if (batch.length === 0) return;
+    const work = resolveNameBatch(batch);
+    for (const ref of batch) namesLoading.set(nameKey(ref.kind, ref.id), work);
+    try {
+      await work;
+    } finally {
+      for (const ref of batch) {
+        const key = nameKey(ref.kind, ref.id);
+        if (namesLoading.get(key) === work) namesLoading.delete(key);
+      }
+    }
+  }
+
+  async function resolveNameBatch(batch: readonly NameRef[]): Promise<void> {
     for (let start = 0; start < batch.length; start += NAMES_REQUEST_CAP) {
       const chunk = batch.slice(start, start + NAMES_REQUEST_CAP);
       let result: Awaited<ReturnType<typeof api.resolveNames>>;
@@ -43947,7 +43915,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       return loadAmmoNow(requestedModuleIDs, chargeItemIDs, source);
     },
 
-    async reloadAll(reloading) {
+    async reloadAll(reloading = new Set<number>()) {
       // slotsContainer.OnReloadAmmo (574 to 609): the rack's modules (a bank's slaves have no button: 293 to 297) that
       // take charges (cfg.IsChargeCompatible), by the charge each holds or last held (GetChargeReloadInfo); for each
       // type the cargo's matching stacks of it (GetMatchingAmmo of its first module), and where there are any, each
@@ -43979,7 +43947,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
           && isChargeCompatibleWithLauncher(staticData, row.typeID, row.groupID, group[0]!.typeID));
         if (matching.length === 0) continue;
         for (const module of group) {
-          if (reloading.has(module.itemID)) continue;
+          if (reloading.has(module.itemID) || moduleReloading(module.itemID)) continue;
           const room = roomForReload(staticData, module.typeID, chargeTypeID, module.charge && module.charge.typeID === chargeTypeID ? module.charge.quantity : 0);
           if (room <= 0) continue;
           const stacks = cargo.filter((row) => row.typeID === chargeTypeID).map((row) => row.itemID);

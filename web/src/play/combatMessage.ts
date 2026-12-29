@@ -94,7 +94,8 @@ export class CombatMessage {
   private readonly onResize = () => this.place();
 
   /** AddMessage: a combat line - a miss from the same attacker put up once in 10 s, its damage shown only on a hit. */
-  add(markup: string, hitQuality: number | null, attackerID: number | null, damage: { amount: number; color: string } | null): void {
+  add(markup: string, hitQuality: number | null, attackerID: number | null, damage: { amount: number; color: string } | null,
+    icons: readonly CombatMessageIcon[] = []): void {
     const now = performance.now();
     if (hitQuality === 0 && attackerID) {
       const last = this.noDamage.get(attackerID);
@@ -102,7 +103,7 @@ export class CombatMessage {
       this.noDamage.set(attackerID, now);
       damage = null;
     } else if (attackerID) this.noDamage.delete(attackerID);
-    this.queue.push({ at: now, markup, damage, icons: [] });
+    this.queue.push({ at: now, markup, damage, icons });
   }
 
   /** AddActionMessage: a mining / bounty line (logger.SayMessage), its icons before it. */

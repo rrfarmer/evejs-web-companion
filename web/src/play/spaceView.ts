@@ -1577,7 +1577,25 @@ export class SpaceView {
   }
   /** Corporation tickers known (null: the corporation has none), and those being asked. */
   private readonly tickers = new Map<number, string | null>();
-  private readonly tickersAsked = new Set<number>();
+  private readonly tickersAsked = new Map<number, Promise<string | null>>();
+
+  /** Share a pending ticker across target labels and combat messages. */
+  corporationTicker(corp: number): Promise<string | null> {
+    const pending = this.tickersAsked.get(corp);
+    if (pending) return pending;
+    if (!this.options.corpTickers) return Promise.resolve(null);
+    const lookup = this.options.corpTickers([corp]).then(rows => {
+      const ticker = rows[String(corp)] ?? null;
+      this.tickers.set(corp, ticker);
+      return ticker;
+    }).catch(() => {
+      setTimeout(() => this.tickersAsked.delete(corp), 10_000);
+      return null;
+    });
+    this.tickersAsked.set(corp, lookup);
+    return lookup;
+  }
+
   /**
    * targetInBar.SetTargetLabel: its name (GetSlimItemName), with its corporation's ticker where its slim item has one
    * (UI/Inflight/Target/TargetLabelWithTicker "{target} [{ticker}]"); the ticker asked for once, the plain name until.
@@ -1586,12 +1604,7 @@ export class SpaceView {
     const name = this.nameOf(e);
     const corp = e.corporationID ?? null;
     if (!corp) return name;
-    if (!this.tickers.has(corp) && !this.tickersAsked.has(corp) && this.options.corpTickers) {
-      this.tickersAsked.add(corp);
-      // (a failed ask let go 10 s on, so the label asks again: one made as the session starts can fail)
-      void this.options.corpTickers([corp]).then((t) => { this.tickers.set(corp, t[String(corp)] ?? null); })
-        .catch(() => { setTimeout(() => this.tickersAsked.delete(corp), 10_000); });
-    }
+    if (!this.tickersAsked.has(corp) && this.options.corpTickers) void this.corporationTicker(corp);
     const ticker = this.tickers.get(corp);
     return ticker ? `${name} [${ticker}]` : name;
   }
