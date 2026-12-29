@@ -1520,6 +1520,8 @@ export interface AppFlowOptions {
    * to the browser's own EventSource; tests supply a fake.
    */
   readonly eventSource?: (url: string) => api.EventSourceLike;
+  /** Restrict this pilot to the live stream emitted by the local game port and companion. */
+  readonly gamePortStreamOnly?: boolean;
   /**
    * How this client asks its user an OK / Cancel question of its own (the
    * warning before undocking with contraband). Defaults to the browser's
@@ -8295,7 +8297,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
 
     // BFF-originated status frame (the gateway socket connected / dropped).
     // The shared desktop can also receive frames from the older gateway profile.
-    const companion = record.source === "companion" || record.source === "evejs-web-bff";
+    const companion = record.source === "companion" || (!options.gamePortStreamOnly && record.source === "evejs-web-bff");
     if (companion && record.type === "stream-status") {
       const state = record.state;
       store.apply({
@@ -8312,7 +8314,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       applyLocalChat(record.chat);
       return;
     }
-    if (record.source !== "game-port" && record.source !== "evejs-web-gateway") {
+    if (record.source !== "game-port" && (options.gamePortStreamOnly || record.source !== "evejs-web-gateway")) {
       return;
     }
 

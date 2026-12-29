@@ -2106,7 +2106,7 @@
   async function signIn(e: Event) {
     e.preventDefault();
     error = "";
-    const s = createSession();
+    const s = createSession({ gamePortStreamOnly: true });
     try {
       await s.flow.login(username.trim(), password);
       session = s;

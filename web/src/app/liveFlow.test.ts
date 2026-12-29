@@ -103,11 +103,11 @@ function makeFakeFetch(): { fetch: typeof fetch; paths: string[] } {
   return { fetch: fakeFetch, paths };
 }
 
-async function onlineFlow() {
+async function onlineFlow(gamePortStreamOnly = false) {
   const store = createClientStore();
   const { fetch, paths } = makeFakeFetch();
   const { factory, sources } = makeFakeEventSource();
-  const flow = createAppFlow(store, { fetch, eventSource: factory });
+  const flow = createAppFlow(store, { fetch, eventSource: factory, gamePortStreamOnly });
   await flow.selectCharacter(7);
   const source = sources[0];
   assert.ok(source, "selecting a character must open the live event channel");
@@ -123,6 +123,37 @@ function gatewayFrame(event: unknown, sequence: number) {
     event,
   };
 }
+
+test("flight ignores legacy status, Local, snapshot and event frames before they can change the session", async () => {
+  const { source, store, paths } = await onlineFlow(true);
+  source.open();
+  const { live, chat } = store.get();
+  const requests = paths.length;
+  const snapshot = { type: "snapshot", reason: "cursor_not_replayable", cursor: { epoch: "live", sequence: 55 } };
+  const message = gatewayFrame({ kind: "chat", channel: "local", roomName: LOCAL_CHAT.roomName, entry: LOCAL_CHAT.messages[0] }, 56);
+  const notice = gatewayFrame({ kind: "notification", notification: { kind: "service", service: "OnX", method: "Notify" } }, 57);
+  source.emit({ source: "evejs-web-bff", type: "stream-status", state: "ended" });
+  source.emit({ source: "evejs-web-bff", type: "local-chat", chat: LOCAL_CHAT });
+  source.emit({ source: "evejs-web-gateway", ...snapshot });
+  source.emit(message);
+  source.emit(notice);
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(store.get().live, live);
+  assert.equal(store.get().chat, chat);
+  assert.equal(paths.length, requests);
+
+  source.emit({ source: "companion", type: "stream-status", state: "degraded" });
+  assert.equal(store.get().live.status, "degraded");
+  source.emit({ source: "game-port", ...snapshot, reason: "no_cursor" });
+  assert.equal(store.get().live.sequence, 55);
+  source.emit({ ...message, source: "game-port", cursor: { epoch: "live", sequence: 56 } });
+  assert.equal(store.get().chat.local.messages.at(-1)?.message, "o7");
+  source.emit({ ...notice, source: "game-port", cursor: { epoch: "live", sequence: 57 } });
+  assert.equal(store.get().live.sequence, 57);
+  assert.equal(store.get().live.notifications[0]?.service, "OnX");
+  source.emit({ source: "companion", type: "local-chat", chat: { ...LOCAL_CHAT, messages: [] } });
+  assert.equal(store.get().chat.local.messages.length, 0);
+});
 
 test("selecting a character opens the live event channel", async () => {
   const { source, sources, store } = await onlineFlow();

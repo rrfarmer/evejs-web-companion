@@ -82,7 +82,7 @@ The 52 unresolved names in the static inventory split into these groups.
 | Area | Current behavior |
 | --- | --- |
 | Local launch | [The local profile](../src/localFlight.js) strips inherited `EVEJS_*` settings. Loopback endpoints, a dedicated session cookie, CSP and local image checks apply. The old Docker launcher is retired. No remote clients, account websites or external asset mirrors are needed. |
-| Browser compatibility | [Preference migration](../web/src/app/importPreferences.ts) reads older storage keys. Current storage, events, drag types and stream frames use companion or game-port names. [The shared flow](../web/src/app/flow.ts) can still recognize two older incoming source labels. Session tokens stay scoped to browser session storage. |
+| Browser compatibility | [Preference migration](../web/src/app/importPreferences.ts) reads older storage keys. Current storage, events, drag types and stream frames use companion or game-port names. [The flight session](../web/src/ui/PlayApp.svelte) accepts only `game-port` and `companion` stream sources. The dashboard still accepts both older source labels. Session tokens stay scoped to browser session storage. |
 | Other applications in this repository | The older dashboard, onboarding, gateway configuration, error strings, bot format and plug-in settings still include EveJS names. They are outside the offline entry point. Do not enable plug-ins, the bot runtime or automatic downloads for local flight. |
 | Shared backend and tests | The alternative gateway adapter, contract data, policy fixtures, compatibility tests, archive docs and some historical filenames remain. Removing these wholesale would alter the separate dashboard and tools. Keep the flight policy independent as those paths retire. |
 
