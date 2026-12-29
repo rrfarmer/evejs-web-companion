@@ -215,6 +215,8 @@ export interface SpaceViewOptions {
   jumpBridge?: (itemID: number) => Promise<void>;
   wormholePolarization?: (itemID: number) => Promise<WormholePolarization | null>;
   onNeocom?: (id: string) => void;
+  /** A rail bound to the same pilot and window groups used while docked. */
+  createNeocom?: () => Neocom;
   stances?: ShipStances;
   chatRailEntries?: () => readonly ChatRailEntry[];
   /** The system the view is in, with its security, as its scene is loaded (the music's switch). */
@@ -2161,7 +2163,7 @@ export class SpaceView {
     for (const id of this.overview.storedWindowIDs()) this.addOverviewWindow(this.makeOverview!, id);
     // Brackets drawn before the client's tables are here are drawn again with the client's icons.
     void loadBrackets().then(() => { for (const el of this.bracketEls.values()) el.remove(); this.bracketEls.clear(); });
-    this.neocom = new Neocom((id) => (this.options.onNeocom ? this.options.onNeocom(id) : this.toast(`${id[0]!.toUpperCase()}${id.slice(1)} is not on the play page yet.`)), this.options.chatRailEntries);
+    this.neocom = this.options.createNeocom?.() ?? new Neocom((id) => (this.options.onNeocom ? this.options.onNeocom(id) : this.toast(`${id[0]!.toUpperCase()}${id.slice(1)} is not on the play page yet.`)), this.options.chatRailEntries);
     this.root.appendChild(this.neocom.root);
     this.renderer.domElement.addEventListener("dblclick", (e) => this.doubleClick(e));
     // a right-click in space (navigation.OnMouseUp, GetMenu): the thing under it (its pick) its CelestialMenu, else the

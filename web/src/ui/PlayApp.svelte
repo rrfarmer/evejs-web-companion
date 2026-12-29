@@ -2809,29 +2809,82 @@
     });
     return () => { clearInterval(comingTimer); hangarComing = false; stop(); hangar.dispose(); if (dockedHangar === hangar) dockedHangar = null; };
   });
-  $effect(() => {
-    if (!neocomHost) return;
+  // Detached windows keep their own server reads and close handlers. Use the
+  // same list for the Neocom, switcher, and individual and global commands.
+  const popupGroups = {
+    mailReadingWnd: { label: "Message", icon: "mail" },
+    AgentDialogueWindow: { label: "Agent Conversations", icon: "agents" },
+    MissionDetails: { label: "Mission Details", icon: "journal" },
+    opportunityDetails: { label: "Opportunity Details", icon: "jobBoard" },
+    fittingRestrictions: { label: "Fitting Restrictions", icon: "fitting" },
+    securityDetails: { label: "Security Status", icon: "characterSheet" },
+  } as const;
+  type PopupGroup = keyof typeof popupGroups;
+  interface FlightPopup {
+    group: PopupGroup;
+    frame: JobDetailsWindow;
+    caption(): string;
+    close(): void;
+  }
+  const flightPopups = $derived.by(() => {
+    const rows: FlightPopup[] = [];
+    function add<T extends JobDetailsWindow>(group: PopupGroup, frames: readonly T[], title: (frame: T) => string, close: (frame: T) => void) {
+      for (const frame of frames) rows.push({ group, frame, caption: () => title(frame), close: () => close(frame) });
+    }
+    add("mailReadingWnd", mailReaders, r => r.address.header.title || "Message", dismissReader);
+    add("AgentDialogueWindow", journalConversations, p => conversationCaption(p.agentID), closeJournalConversation);
+    add("MissionDetails", journalPopups, p => journalCaption(p.agentID), closeJournal);
+    add("MissionDetails", missionDetailsPopups, missionDetailsCaption, closeMissionDetailsPopup);
+    add("opportunityDetails", epicArcPopups, epicArcCaption, closeEpicArcPopup);
+    add("opportunityDetails", dungeonPopups, p => dungeonCaption(p.job), closeDungeonPopup);
+    add("opportunityDetails", operationPopups, p => operationCaption(p.operation), closeMercenaryOperationPopup);
+    add("opportunityDetails", dailyGoalPopups, dailyGoalCaption, closeDailyGoalPopup);
+    add("opportunityDetails", corporationGoalPopups, corporationGoalCaption, closeCorporationGoalPopup);
+    add("opportunityDetails", freelanceJobPopups, freelanceJobCaption, closeFreelanceJobPopup);
+    if (securityStatusDetails) add("securityDetails", [securityStatusDetails], p => p.title, closeSecurityStatusDetails);
+    if (fittedRestrictions) add("fittingRestrictions", [fittedRestrictions],
+      () => plainText($journalWords?.templates[FITTED_RESTRICTIONS_CAPTION] ?? "Fitting Restrictions"), closeFittedRestrictions);
+    return rows;
+  });
+
+  // A Neocom menu or Ctrl+Tab choice can outlive the exact frame. A new
+  // conversation with the same agent ID must not receive the old click.
+  function currentPopup(frame: JobDetailsWindow) {
+    return flightPopups.find(row => row.frame === frame);
+  }
+  function restorePopup(frame: JobDetailsWindow) {
+    if (!currentPopup(frame)) return;
+    frame.minimized = false;
+    focusJournal(frame);
+  }
+
+  // The space view and the station each own a rail. Both need the same
+  // commands, temporary window lists and pilot-specific text.
+  function createFlightNeocom(s: Session): Neocom {
     const neocom = new Neocom(neocomOpen, chatRailEntries, jobBoardMode);
-    neocom.ask = (dialog, fallback) => session.flow.askDialog(dialog, null, fallback, "yesno");
-    neocom.word = (label, own) => plainText(session.store.words.get().templates[label] ?? "") || own;
+    neocom.ask = (dialog, fallback) => s.flow.askDialog(dialog, null, fallback, "yesno");
+    neocom.word = (label, own) => plainText(s.store.words.get().templates[label] ?? "") || own;
     neocom.temporaryWindowGroup = (id) => {
-      if (id === "mailReadingWnd") {
-        const windows = mailReaders.map(reader => ({
+      const rows = flightPopups.filter(row => row.group === id);
+      if (rows.length) {
+        const group = popupGroups[rows[0]!.group];
+        const label = id === "mailReadingWnd" ? neocom.word("UI/Mail/Message", group.label) : group.label;
+        const windows = rows.map(({ frame, caption }) => ({
           ...neocomWindow({
-            id: reader.id, minimized: reader.minimized,
-            restore: () => showReader(reader),
-            minimize: () => { if (!reader.minimized) toggleJournalMinimize(reader); },
-            close: () => dismissReader(reader),
+            id: frame.id, minimized: frame.minimized,
+            restore: () => restorePopup(frame),
+            minimize: () => { if (currentPopup(frame) && !frame.minimized) toggleJournalMinimize(frame); },
+            close: () => currentPopup(frame)?.close(),
           }),
-          label: reader.address.header.title,
+          label: caption(),
         }));
-        return { label: neocom.word("UI/Mail/Message", "Message"), icon: windowIcon("mail"), windows };
+        return { label, icon: windowIcon(group.icon), windows };
       }
       if (id === "killReport") {
-        const windows = session.flow.combatReportWindows.get().map(report => {
-          const restore = () => session.flow.raiseCombatReportWindow(report.id);
-          const minimize = () => session.flow.minimizeCombatReportWindow(report.id);
-          const close = () => session.flow.closeCombatReportWindow(report.id);
+        const windows = s.flow.combatReportWindows.get().map(report => {
+          const restore = () => s.flow.raiseCombatReportWindow(report.id);
+          const minimize = () => s.flow.minimizeCombatReportWindow(report.id);
+          const close = () => s.flow.closeCombatReportWindow(report.id);
           return neocomWindow({ id: report.id, minimized: report.minimized, minimize, restore, close });
         });
         return { label: neocom.word(COMBAT_REPORT_LABEL, "Kill Report"),
@@ -2848,9 +2901,15 @@
       if (!tab || !win) return null;
       return { minimized: win.minimized, toggle: () => minimizePlayWindow(tab), close: () => closePlayWindow(tab) };
     };
-    session.flow.requestWords(["/Carbon/UI/Controls/Window/Minimize", "/Carbon/UI/Controls/Window/Maximize", "/Carbon/UI/Common/Close",
+    s.flow.requestWords(["/Carbon/UI/Controls/Window/Minimize", "/Carbon/UI/Controls/Window/Maximize", "/Carbon/UI/Common/Close",
       "/Carbon/UI/Commands/CmdCloseAllWindows", COMBAT_REPORT_LABEL]);
-    session.flow.requestWords(["UI/Neocom/NeocomGroup", "UI/Neocom/NeocomGroupName", "UI/Neocom/NeocomGroupNameAbbrev", "UI/Neocom/ButtonGroup", "UI/Neocom/GroupEmpty", "UI/Common/Confirm", "UI/Commands/Cancel"]);
+    s.flow.requestWords(["UI/Neocom/NeocomGroup", "UI/Neocom/NeocomGroupName", "UI/Neocom/NeocomGroupNameAbbrev", "UI/Neocom/ButtonGroup", "UI/Neocom/GroupEmpty", "UI/Common/Confirm", "UI/Commands/Cancel"]);
+    return neocom;
+  }
+
+  $effect(() => {
+    if (!neocomHost || !session) return;
+    const neocom = createFlightNeocom(session);
     neocomHost.appendChild(neocom.root);
     neocomInst = neocom;
     return () => { neocomInst = null; neocom.root.remove(); neocom.dispose(); };
@@ -2858,6 +2917,7 @@
   let neocomInst = $state<Neocom | null>(null);
   let hyperNetAvailable = $state(false);
   let bountiesAvailable = $state(false);
+  setContext("playerBountiesAvailable", () => bountiesAvailable);
   let discoveryAvailable = $state(false);
   $effect(() => {
     const s = session;
@@ -3562,15 +3622,18 @@
     const neocom = neocomInst, cockpit = view;
     const reports = $combatReportWindows ?? [];
     const previews = previewWindows;
-    const readers = mailReaders.map(({ id, minimized, z }) => ({ id, minimized, z }));
+    const secondary = flightPopups.map(({ group, frame: { id, minimized, z } }) => ({ group, id, minimized, z }));
     const sync = () => {
-      if (readers.length) states.set("mailReadingWnd", readers.some(r => !r.minimized && windowInFront(r.id)) ? "active" : "open");
+      for (const row of secondary) {
+        if (!row.minimized && windowInFront(row.id)) states.set(row.group, "active");
+        else if (!states.has(row.group)) states.set(row.group, "open");
+      }
       if (reports.length) states.set("killReport", reports.some(report => !report.minimized && windowInFront(report.id)) ? "active" : "open");
       for (const preview of previews) states.set(preview.id, !preview.minimized && windowInFront(preview.id) ? "active" : "open");
       neocom?.setWindowStates(states);
       cockpit?.setNeocomStates(states);
     };
-    if (!reports.length && !previews.length && !readers.length) { sync(); return; }
+    if (!reports.length && !previews.length && !secondary.length) { sync(); return; }
     let current = true;
     void tick().then(() => { if (current) sync(); });
     return () => { current = false; };
@@ -4722,8 +4785,8 @@
       return;
     }
     const list = wins.map(({ id, z }) => ({ label: tabLabel(id), z, select: () => showPlayWindow(id) }));
-    for (const reader of mailReaders) list.push({
-      label: reader.address.header.title || "Message", z: reader.z, select: () => showReader(reader),
+    for (const { frame, caption } of flightPopups) list.push({
+      label: caption(), z: frame.z, select: () => restorePopup(frame),
     });
     const floating = spaceWindows().filter(w => w.style.display !== "none");
     for (const el of floating) {
@@ -4737,7 +4800,7 @@
     }
     list.sort((a, b) => b.z - a.z);
     if (!list.length) return;
-    const open = wins.some(w => !w.minimized) || mailReaders.some(w => !w.minimized) || floating.some(w => !w.classList.contains("minimized"));
+    const open = wins.some(w => !w.minimized) || flightPopups.some(row => !row.frame.minimized) || floating.some(w => !w.classList.contains("minimized"));
     list.push({ label: open ? "Minimize all windows" : "Restore all windows", z: 0,
       select: () => { playWindowCommand("CmdToggleMinimizeMaximizeAllWindows"); } });
     switchList = list;
@@ -4854,27 +4917,27 @@
       if (collapseToggleState.length) {
         const keep = new Set(collapseToggleState);
         wins = wins.map((w) => (keep.has(w.id) && w.minimized ? { ...w, minimized: false } : w));
-        for (const reader of mailReaders) if (keep.has(reader.id)) reader.minimized = false;
+        for (const { frame } of flightPopups) if (keep.has(frame.id)) frame.minimized = false;
         for (const w of spaceWins) if (keep.has(w) && w.classList.contains("minimized")) w.querySelector<HTMLElement>(".pw-min")?.click();
         collapseToggleState = [];
         return true;
       }
       const state: (string | HTMLElement)[] = [];
       wins = wins.map((w) => { if (w.minimized) return w; state.push(w.id); return { ...w, minimized: true }; });
-      for (const reader of mailReaders) if (!reader.minimized) { state.push(reader.id); reader.minimized = true; }
+      for (const { frame } of flightPopups) if (!frame.minimized) { state.push(frame.id); frame.minimized = true; }
       for (const w of spaceWins) if (!w.classList.contains("minimized")) { state.push(w); w.querySelector<HTMLElement>(".pw-min")?.click(); }
       if (!state.length) {
         wins = wins.map((w) => (w.minimized ? { ...w, minimized: false } : w));
-        for (const reader of mailReaders) reader.minimized = false;
+        for (const { frame } of flightPopups) frame.minimized = false;
         for (const w of spaceWins) if (w.classList.contains("minimized")) w.querySelector<HTMLElement>(".pw-min")?.click();
       }
       collapseToggleState = state;
       return true;
     }
     if (cmd === "CmdToggleMinimizeMaximizeAllWindows") {
-      const anyOpen = wins.some(w => !w.minimized) || mailReaders.some(w => !w.minimized) ||
+      const anyOpen = wins.some(w => !w.minimized) || flightPopups.some(row => !row.frame.minimized) ||
         spaceWindows().some(w => !w.classList.contains("minimized"));
-      for (const reader of mailReaders) reader.minimized = anyOpen;
+      for (const { frame } of flightPopups) frame.minimized = anyOpen;
       wins = wins.map((w) => ({ ...w, minimized: anyOpen }));
       for (const w of spaceWindows()) if (w.classList.contains("minimized") !== anyOpen) w.querySelector<HTMLElement>(".pw-min")?.click();
       return true;
@@ -4914,74 +4977,10 @@
       if (activeWinKey === marketActionID && marketActionAsked.get()) {
         if (close) { void playUiEvent("ui_object_close_play"); closeMarketActionWindow(); activeWinKey = null; return true; }
       }
-      if (securityStatusDetails && activeWinKey === securityStatusDetails.id && !securityStatusDetails.minimized) {
-        if (close) { void playUiEvent("ui_object_close_play"); closeSecurityStatusDetails(); }
-        else toggleJournalMinimize(securityStatusDetails);
-        return true;
-      }
-      const reader = mailReaders.find(w => w.id === activeWinKey && !w.minimized);
-      if (reader) {
-        if (close) { void playUiEvent("ui_object_close_play"); dismissReader(reader); }
-        else toggleJournalMinimize(reader);
-        return true;
-      }
-      const journal = journalPopups.find(w => w.id === activeWinKey && !w.minimized);
-      if (journal) {
-        if (close) { void playUiEvent("ui_object_close_play"); closeJournal(journal); }
-        else toggleJournalMinimize(journal);
-        return true;
-      }
-      const conversation = journalConversations.find(w => w.id === activeWinKey && !w.minimized);
-      if (conversation) {
-        if (close) { void playUiEvent("ui_object_close_play"); closeJournalConversation(conversation); }
-        else toggleJournalMinimize(conversation);
-        return true;
-      }
-      if (fittedRestrictions && activeWinKey === fittedRestrictions.id && !fittedRestrictions.minimized) {
-        if (close) { void playUiEvent("ui_object_close_play"); closeFittedRestrictions(); }
-        else { fittedRestrictions.minimized = true; activeWinKey = null; }
-        return true;
-      }
-      const details = missionDetailsPopups.find(window => window.id === activeWinKey && !window.minimized);
-      if (details) {
-        if (close) { void playUiEvent("ui_object_close_play"); closeMissionDetailsPopup(details); }
-        else toggleJournalMinimize(details);
-        return true;
-      }
-      const epicArc = epicArcPopups.find(window => window.id === activeWinKey && !window.minimized);
-      if (epicArc) {
-        if (close) { void playUiEvent("ui_object_close_play"); closeEpicArcPopup(epicArc); }
-        else toggleJournalMinimize(epicArc);
-        return true;
-      }
-      const dailyGoal = dailyGoalPopups.find(window => window.id === activeWinKey && !window.minimized);
-      if (dailyGoal) {
-        if (close) { void playUiEvent("ui_object_close_play"); closeDailyGoalPopup(dailyGoal); }
-        else toggleJournalMinimize(dailyGoal);
-        return true;
-      }
-      const corporationGoal = corporationGoalPopups.find(window => window.id === activeWinKey && !window.minimized);
-      if (corporationGoal) {
-        if (close) { void playUiEvent("ui_object_close_play"); closeCorporationGoalPopup(corporationGoal); }
-        else toggleJournalMinimize(corporationGoal);
-        return true;
-      }
-      const operation = operationPopups.find(window => window.id === activeWinKey && !window.minimized);
-      if (operation) {
-        if (close) { void playUiEvent("ui_object_close_play"); closeMercenaryOperationPopup(operation); }
-        else toggleJournalMinimize(operation);
-        return true;
-      }
-      const dungeon = dungeonPopups.find(window => window.id === activeWinKey && !window.minimized);
-      if (dungeon) {
-        if (close) { void playUiEvent("ui_object_close_play"); closeDungeonPopup(dungeon); }
-        else toggleJournalMinimize(dungeon);
-        return true;
-      }
-      const freelanceJob = freelanceJobPopups.find(window => window.id === activeWinKey && !window.minimized);
-      if (freelanceJob) {
-        if (close) { void playUiEvent("ui_object_close_play"); closeFreelanceJobPopup(freelanceJob); }
-        else toggleJournalMinimize(freelanceJob);
+      const popup = flightPopups.find(row => row.frame.id === activeWinKey && !row.frame.minimized);
+      if (popup) {
+        if (close) { void playUiEvent("ui_object_close_play"); popup.close(); }
+        else toggleJournalMinimize(popup.frame);
         return true;
       }
       const bay = bayWindows.find((b) => b.win.id === activeWinKey);
@@ -5000,24 +4999,11 @@
     // (the space view's own windows too: one that can be closed (IsKillable) closed, one that cannot minimized)
     if (cmd === "CmdCloseAllWindows") {
       const guarded = wins.filter(win => closeGuards.has(win.id));
-      const othersOpen = guarded.length !== wins.length || journalPopups.length > 0 || mailReaders.length > 0 || fittedRestrictions !== null || securityStatusDetails !== null || marketActionAsked.get() !== null || journalConversations.length > 0 ||
-        missionDetailsPopups.length > 0 || epicArcPopups.length > 0 || dailyGoalPopups.length > 0 ||
-        corporationGoalPopups.length > 0 || freelanceJobPopups.length > 0 || dungeonPopups.length > 0 || operationPopups.length > 0;
+      const othersOpen = guarded.length !== wins.length || flightPopups.length > 0 || marketActionAsked.get() !== null;
       if (othersOpen) void playUiEvent("ui_object_close_play");
       closeRepairShop();
       wins = guarded;
-      journalPopups = [];
-      mailReaders = [];
-      journalConversations = [];
-      for (const popup of missionDetailsPopups) closeMissionDetailsPopup(popup);
-      for (const popup of epicArcPopups) closeEpicArcPopup(popup);
-      for (const popup of dungeonPopups) closeDungeonPopup(popup);
-      for (const popup of operationPopups) closeMercenaryOperationPopup(popup);
-      for (const popup of dailyGoalPopups) closeDailyGoalPopup(popup);
-      for (const popup of corporationGoalPopups) closeCorporationGoalPopup(popup);
-      for (const popup of freelanceJobPopups) closeFreelanceJobPopup(popup);
-      closeFittedRestrictions();
-      closeSecurityStatusDetails();
+      for (const popup of flightPopups) popup.close();
       closeMarketActionWindow();
       { const saleOpen = session?.flow.assetSaleAsked.get(); if (saleOpen) void session!.flow.answerAssetSale(saleOpen.n, null); }
       for (const win of guarded) closePlayWindow(win.id, !othersOpen);
@@ -5478,7 +5464,8 @@
 
   // Space: the SpaceView, made when the pilot is in space and let go when docked.
   let spaceHost = $state<HTMLDivElement | null>(null);
-  let view: SpaceView | null = null;
+  // Repaint the current window groups when the space rail replaces the station rail.
+  let view = $state.raw<SpaceView | null>(null);
   /** What is selected in space (the view's), for the drones window's entries. */
   let spaceSelected = $state<number | null>(null);
   const miningSurveyBusy = createSignal(false);
@@ -6852,6 +6839,7 @@
       covered: () => planetInMode !== null,
       mapInFront: () => !!starMap,
       onNeocom: neocomOpen,
+      createNeocom: () => createFlightNeocom(s),
       stances: s.flow.shipStances,
       chatRailEntries,
       flightSnapshot: () => s.store.space.get().snapshot,

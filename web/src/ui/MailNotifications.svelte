@@ -16,7 +16,7 @@
   // A subject and a body are the client's words where the page can be sure of them (notificationFormats.ts); a
   // subject it cannot word is the page's own word for the kind, a body it cannot word is said to be so.
 
-  import { onDestroy, onMount } from "svelte";
+  import { getContext, onDestroy, onMount } from "svelte";
   import { formatTemplate, plainText } from "../bridge/clientWords.ts";
   import { mailBodyLines } from "../bridge/mailMarkup.ts";
   import { ASKED_KEEPING_YES, DO_NOT_ASK_AGAIN_LABEL, suppressableKey } from "../bridge/dialogSuppression.ts";
@@ -31,6 +31,7 @@
     notificationGroupOrder,
     notificationHint,
     unreadCountsByGroup,
+    visibleNotificationGroup,
   } from "../bridge/notificationWindow.ts";
   import type { Notification } from "../bridge/notifications.ts";
   import { isSessionLost } from "../app/flow.ts";
@@ -39,8 +40,9 @@
   import { resolvedName } from "../store/names.ts";
 
   let { store, flow }: { store: ClientStore; flow: AppFlow } = $props();
-  const words = store.words;
-  const names = store.names;
+  const playerBountiesAvailable = getContext<(() => boolean) | undefined>("playerBountiesAvailable");
+  const words = $derived(store.words);
+  const names = $derived(store.names);
 
   /** The window's words, by their labels (neocom/notifications.py; notificationSvc.GetReadingText; evemail.py 103). */
   const WORDS = {
@@ -91,7 +93,7 @@
   let readTimer: ReturnType<typeof setTimeout> | null = null;
   let lastDeleted = 0;
 
-  const order = $derived(groups === null ? [] : notificationGroupOrder(groups, groupWords));
+  const order = $derived(groups === null ? [] : notificationGroupOrder(groups, groupWords, playerBountiesAvailable?.() ?? true));
   const counts = $derived(groups === null ? new Map<number, number>() : unreadCountsByGroup(unread, groups));
   const unreadIDs = $derived(new Set(unread.map((notification) => notification.notificationID)));
   const inUnreadGroup = $derived(groups !== null && shownGroup === groups.unread);
@@ -186,12 +188,20 @@
   }
 
   /** LoadGroupFromNode (159 to 223): the group kept as the last shown, its notifications read, the reading pane cleared. */
-  async function showGroup(groupID: number): Promise<void> {
+  async function showGroup(requested: number, freshUnread?: readonly Notification[]): Promise<void> {
     if (groups === null) return;
+    const groupID = visibleNotificationGroup(order, requested, groups.unread);
+    if (shownGroup !== groupID) {
+      clearReading();
+      shown = null;
+      selected = [];
+      anchor = null;
+    }
     shownGroup = groupID;
     menu = null;
     flow.keepNotificationGroupShown(groupID);
-    const found = await flow.notificationsOfGroup(groupID, groupID === groups.unread);
+    const found = groupID === groups.unread && freshUnread !== undefined
+      ? freshUnread : await flow.notificationsOfGroup(groupID, groupID === groups.unread);
     if (shownGroup !== groupID) return;
     shown = found;
     selected = [];
@@ -204,8 +214,18 @@
     if (groups === null) return;
     await loadUnread();
     const last = flow.notificationGroupShown();
-    await showGroup(last !== null && order.includes(last) ? last : (order[0] ?? groups.unread));
+    // The counters just requested these same unread notices from the pilot.
+    await showGroup(last ?? groups.unread, unread);
   }
+
+  // A live config change can hide the selected folder. Discard an old
+  // group read by switching the selection before starting the next one.
+  $effect(() => {
+    if (groups && shownGroup != null && !order.includes(shownGroup)) {
+      const unreadID = groups.unread;
+      void run(() => showGroup(unreadID));
+    }
+  });
 
   // A popup's click (mailFocus.ts; MailInteractor.SelectByNotificationID, 37 to 41): the notification's type's group
   // shown (SelectGroupForTypeID), and the notification selected in it, read a second after as any selection is.
@@ -252,7 +272,7 @@
   // OnNotificationsRefresh, 353 to 387: LoadLeftSide).
   const seenLive = new WeakSet<object>();
   let firstLive = true;
-  const stopLive = store.live.subscribe((live) => {
+  onMount(() => store.live.subscribe((live) => {
     if (firstLive) {
       for (const each of live.notifications) seenLive.add(each);
       firstLive = false;
@@ -265,11 +285,10 @@
       if (each.method === "OnNotificationReceived") void run(loadUnread);
       else if (each.method === "OnNotificationDeleted" || each.method === "OnNotificationUndeleted") void run(loadLeftSide);
     }
-  });
+  }));
 
   onDestroy(() => {
     cancelReadTimer();
-    stopLive();
     stopFocus();
   });
 

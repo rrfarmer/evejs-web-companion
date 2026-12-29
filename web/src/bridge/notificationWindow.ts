@@ -18,16 +18,23 @@ export const READ_DELAY_MS = 1000;
 /** const.ownerSystem, which a sender of -1 is (LoadGroupFromNode, 176 to 177; GetReadingText, 440 to 441). */
 export const OWNER_SYSTEM = 1;
 
-/**
- * The left side's groups in order (GetStaticLabelsGroups, 114 to 129): the Unread group first, then every group of
- * groupNamePaths sorted by its words lowercased (SortListOfTuples on StripTags(label).lower()). The Bounties group
- * is left out only where the server's global config hides player bounties (IsPlayerBountyHidden), which EveJS's
- * does not set, so it is shown (its default, globalConfig/const.py 30: '0').
- */
-export function notificationGroupOrder(groups: NotificationGroups, labelOf: (groupID: number) => string): readonly number[] {
-  const named = [...groups.names.keys()].map((groupID) => [plainText(labelOf(groupID)).toLowerCase(), groupID] as const);
+/** GetStaticLabelsGroups in notifications.py hides the player bounties
+ * folder when the server disables it. Unread still includes every type. */
+export function notificationGroupOrder(
+  groups: NotificationGroups,
+  labelOf: (groupID: number) => string,
+  playerBounties: boolean,
+): readonly number[] {
+  const named = [...groups.names.keys()]
+    .filter(groupID => playerBounties || groupID !== groups.bounties)
+    .map(groupID => [plainText(labelOf(groupID)).toLowerCase(), groupID] as const);
   named.sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0));
   return [groups.unread, ...named.map(([, groupID]) => groupID)];
+}
+
+/** A saved folder or a notification link can predate a global config change. */
+export function visibleNotificationGroup(order: readonly number[], requested: number | null | undefined, unread: number): number {
+  return requested != null && order.includes(requested) ? requested : unread;
 }
 
 /**
