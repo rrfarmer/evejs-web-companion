@@ -2,12 +2,12 @@
   import { onMount } from "svelte";
   import type { AppFlow } from "../app/flow.ts";
   import type { AchievementCatalogue, AchievementProgress, UnclaimedAchievementReward } from "../bridge/achievements.ts";
-  import { formatTemplate, plainText } from "../bridge/clientWords.ts";
+  import { plainText } from "../bridge/clientWords.ts";
   import { uuidFromBytes } from "../bridge/skillPlans.ts";
   import { clientTexture } from "../play/window.ts";
   import type { ClientStore } from "../store/clientStore.ts";
-  import { achievementRequest } from "./achievementRequests.ts";
-  import { achievementMilestone, achievementTrackingFor } from "./achievementTracking.ts";
+  import { achievementCommands, achievementRequest } from "./achievementRequests.ts";
+  import { achievementGoal, achievementMilestone, achievementTrackingFor, HIDDEN_ACHIEVEMENT_GOAL } from "./achievementTracking.ts";
 
   let { store, flow, compact, onToggle, onAvailable }: { store: ClientStore; flow: AppFlow; compact: boolean; onToggle: () => void; onAvailable?: (available: boolean) => void } = $props();
   // whether the panel is available (its IsAvailable), for the container's icon bar
@@ -42,7 +42,7 @@
   });
   $effect(() => {
     const keys = rows.flatMap(row => [row.name, row.description, categories.get(row.category)?.name ?? 0]).filter(Boolean);
-    if (keys.length) flow.requestWords([`${W}Title`, `${W}Rewards/ClaimRewards`, "UI/Achievements/Progress", "UI/Achievements/ViewCategory", "UI/Achievements/ViewDetails", "UI/Common/Untrack", ...keys.map(id => `#${id}`)]);
+    if (keys.length) flow.requestWords([HIDDEN_ACHIEVEMENT_GOAL, `${W}Title`, `${W}Rewards/ClaimRewards`, "UI/Achievements/Progress", "UI/Achievements/ViewCategory", "UI/Achievements/ViewDetails", "UI/Common/Untrack", ...keys.map(id => `#${id}`)]);
   });
   onMount(() => flow.gatewayNotices.subscribe(notice => {
     if (!notice?.typeName.startsWith("eve_public.achievement.")) return;
@@ -94,7 +94,7 @@
           {@const name = label(`#${row.name}`, row.icon)}
           <article class:completed={data?.completed}>
             <header class="row-top">
-              <button type="button" class="category" aria-label={label("UI/Achievements/ViewCategory", "View Category")} onclick={() => achievementRequest.set({ kind: "category", id: row.category })}>
+              <button type="button" class="category" aria-label={label("UI/Achievements/ViewCategory", "View Category")} onclick={() => achievementCommands.OpenAchievementCategory(row.category)}>
                 <img alt="" src={icon} />
               </button>
               <button type="button" class="row-title" aria-expanded={expanded} onclick={() => { menu = null; tracking.toggleExpanded(row.id); }}>
@@ -105,13 +105,13 @@
             </header>
             {#if menu === row.id}
               <div class="menu">
-                <button type="button" onclick={() => { menu = null; achievementRequest.set({ kind: "achievement", id: row.id }); }}>{label("UI/Achievements/ViewDetails", "View Details")}</button>
+                <button type="button" onclick={() => { menu = null; achievementCommands.OpenAchievement(row.id); }}>{label("UI/Achievements/ViewDetails", "View Details")}</button>
                 <button type="button" onclick={() => { menu = null; tracking.untrack(row.id); }}>{label("UI/Common/Untrack", "Untrack")}</button>
               </div>
             {/if}
             {#if expanded}
               <div class="details">
-                <p>{plainText(formatTemplate($words.templates[`#${row.description}`] ?? "", { amount: target }, { nameOf: () => "" }))}</p>
+                <p>{achievementGoal(row, data ?? undefined, $words.templates)}</p>
                 {#if row.milestones.length > 1}
                   <ol aria-label="Milestones">
                     {#each row.milestones as milestone (milestone.id)}

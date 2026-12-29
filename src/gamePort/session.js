@@ -585,7 +585,7 @@ class GamePortSession {
 
     // From here every frame is a packet.
     this.loggedIn = true;
-    this.onWorldLogin?.(this, Array.isArray(signedFunction) ? signedFunction[0] : signedFunction);
+    this.worldMessages = this.onWorldLogin?.(this, Array.isArray(signedFunction) ? signedFunction[0] : signedFunction)?.messages;
     this._emit("sessionAttributes", Object.freeze({ source: "login", revision: this.sessionAttributeRevision, records: Object.freeze(loginRecords) }));
     for (const value of this.handshakeInbox.splice(0)) this._dispatch(value);
 

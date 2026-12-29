@@ -3,6 +3,7 @@
 const assert = require("node:assert/strict");
 const test = require("node:test");
 const { EventEmitter } = require("node:events");
+const { deflateSync } = require("node:zlib");
 const { configureLocalFlight, flightHeaders, localImage } = require("../src/localFlight");
 const { worldGateway, WORLD_GATEWAY } = require("../src/gamePort/worldGateway");
 const { createPublicGateway, publicGatewayUrl } = require("../src/gamePort/publicGateway");
@@ -191,12 +192,13 @@ test("the flight indexes join a local export and reuse the projected type rows",
 });
 
 // Only the declarative fields are read from a login. No received program runs.
-function loginProgram({ account = 3, login = 17, port = 26003, seconds = 30, token = "test.first.grant", flags = "" } = {}) {
+function loginProgram({ account = 3, login = 17, port = 26003, seconds = 30, token = "test.first.grant", flags = "", messages = "" } = {}) {
   const wrap = (data, name) => "b64decode('" + Buffer.from(data).toString("base64") + "'), '<evesharper-" + name + ">', 'exec')";
   const fields = { ticket: "'" + token + "'", account, login, port, renew_seconds: seconds };
   const preamble = Object.entries(fields).map(([k, v]) => "_evesharper_gateway_" + k + " = " + v).join("\n");
   const bytes = Buffer.from(wrap(wrap(preamble, "gateway_ticket"), "gateway_ticket_guard") +
-    (flags ? "\n" + wrap(wrap(flags, "client_flags"), "client_flags_guard") : ""));
+    (flags ? "\n" + wrap(wrap(flags, "client_flags"), "client_flags_guard") : "") +
+    (messages ? "\n" + wrap(wrap(messages, "client_messages"), "client_messages_guard") : ""));
   const header = Buffer.alloc(5);
   header[0] = 0x74;
   header.writeUInt32LE(bytes.length, 1);
@@ -206,6 +208,51 @@ function loginProgram({ account = 3, login = 17, port = 26003, seconds = 30, tok
 function loginSession() {
   return { userID: 3, clientID: 17, onClose(fn) { this.close = fn; } };
 }
+
+function loginWithMessages(texts, overrides) {
+  const packed = deflateSync(JSON.stringify(texts)).toString("base64");
+  return loginProgram({ ...overrides, messages: "_evesharper_messages = '" + packed + "'\nthrow Error('never run')" });
+}
+
+test("authored messages belong to one validated pilot session and clear on replacement or close", () => {
+  const gateway = worldGateway(WORLD_GATEWAY, () => {});
+  const id = 2000000005;
+  const first = loginSession(), second = loginSession(), wing = { ...loginSession(), userID: 4 };
+  assert.equal(gateway.bind(first, loginWithMessages({ [id]: "stale" }, { login: 19 })), undefined);
+  const a = gateway.bind(first, loginWithMessages({ [id]: "Scan {amount} {site|sites}.", 2000000006: "Région" }));
+  const b = gateway.bind(wing, loginWithMessages({ [id]: "Industry" }, { account: 4 }));
+  assert.equal(a.messages.get(id), "Scan {amount} {site|sites}.");
+  assert.equal(a.messages.get(id + 1), "Région");
+  assert.equal(b.messages.get(id), "Industry");
+  const c = gateway.bind(second, loginProgram());
+  assert.equal(a.messages.size, 0);
+  assert.equal(c.messages.size, 0);
+  first.close();
+  assert.equal(b.messages.get(id), "Industry");
+  wing.close();
+  assert.equal(b.messages.size, 0);
+  gateway.close();
+});
+
+test("a broken or oversized optional text table cannot replace installed words or block login", () => {
+  const gateway = worldGateway(WORLD_GATEWAY, () => {});
+  const id = 2000000000;
+  for (const program of [
+    loginWithMessages({ 7: "not in the authored range" }),
+    loginWithMessages({ [id]: "x".repeat(1024 * 1024 + 1) }),
+    loginWithMessages({ [id]: { nested: true } }), loginWithMessages(["array"]),
+    loginProgram({ messages: "_evesharper_messages = 'bm90LXpsaWI='" }),
+    loginProgram({ messages: "_evesharper_messages = func()" }),
+    loginProgram({ messages: "_evesharper_messages = 'AA==' + other" }),
+  ]) {
+    const session = loginSession();
+    const { messages } = gateway.bind(session, program);
+    assert.equal(messages.size, 0);
+    assert.ok(gateway.headers(session.userID));
+    session.close();
+  }
+  gateway.close();
+});
 
 test("the market flag is a literal percentage on the current local login only", () => {
   const gateway = worldGateway(WORLD_GATEWAY, () => {});

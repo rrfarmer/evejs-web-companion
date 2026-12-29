@@ -256,6 +256,7 @@ import {
   decodeContractSummary,
   type ContractSearchEntry,
 } from "../bridge/contracts.ts";
+import { decodeAchievementProgress } from "../bridge/achievements.ts";
 import { canListContractDeliveries, managesContracts, readContractOfficeStations } from "../bridge/contractOffice.ts";
 import { CONTRACT_SHIP_LIMIT, maxContractShips, readContractShipCounts } from "../bridge/contractShips.ts";
 import { decodeAssetItems, decodeAssetSearchItems } from "../bridge/personalAssets.ts";
@@ -17329,12 +17330,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
   }
   async function achievementProgress(id: string): Promise<import("../bridge/achievements.ts").AchievementProgress> {
     const body = await achievementRead("api.GetRequest", { achievement: { uuid: bytesFromUuid(id) } });
-    const entries = achievementObject(body.checklist).values;
-    const checked = (Array.isArray(entries) ? entries : []).reduce((count, entry) => {
-      const values = achievementObject(entry).values;
-      return count + (Array.isArray(values) ? values.length : 0);
-    }, 0);
-    return { completed: Boolean(body.completed_date), current: Number(body.progress_value ?? checked) };
+    return decodeAchievementProgress(body);
   }
   async function achievementRewards(): Promise<readonly import("../bridge/achievements.ts").UnclaimedAchievementReward[]> {
     const result: import("../bridge/achievements.ts").UnclaimedAchievementReward[] = [];

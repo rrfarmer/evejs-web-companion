@@ -2,15 +2,18 @@
   // 24.02 achievement_system/client/ui/window: header tabs, grouped side navigation,
   // Career Overview banners and category cards. Definitions come from the client
   // CDN; progress and unclaimed rewards come from the selected pilot's gateway.
-  import { onMount } from "svelte";
+  import { onMount, tick } from "svelte";
   import type { AppFlow } from "../app/flow.ts";
   import type { AchievementCatalogue, AchievementCategory, AchievementDefinition, AchievementMilestone, AchievementProgress, AchievementReward, UnclaimedAchievementReward } from "../bridge/achievements.ts";
-  import { formatTemplate, plainText } from "../bridge/clientWords.ts";
+  import { plainText } from "../bridge/clientWords.ts";
   import { uuidFromBytes } from "../bridge/skillPlans.ts";
   import { clientTexture } from "../play/window.ts";
   import type { ClientStore } from "../store/clientStore.ts";
   import { achievementRequest } from "./achievementRequests.ts";
-  import { achievementMilestone, achievementTrackingFor } from "./achievementTracking.ts";
+  import { ACHIEVEMENT_LINKS, achievementLink, type AchievementLinkKind } from "../bridge/achievementLinks.ts";
+  import { startLinkDrag } from "./linkFollowers.ts";
+  import { notify } from "./notices.ts";
+  import { achievementGoal, achievementStep, achievementTrackingFor, HIDDEN_ACHIEVEMENT_GOAL } from "./achievementTracking.ts";
 
   let { store, flow }: { store: ClientStore; flow: AppFlow } = $props();
   // svelte-ignore state_referenced_locally
@@ -22,7 +25,6 @@
   const W = "UI/Achievements/Window/";
   const N = `${W}SideNavigation/`;
   const C = `${W}CareerProgram/`;
-  const hiddenDescription = `${W}Card/DiscoverableAchievementDescription`;
   const trackLabel = `${W}Card/TrackButtonLabel`, untrackLabel = `${W}Card/UntrackButtonLabel`;
   const trackLimit = "UI/Achievements/Error/TrackedAchievementLimitReached";
   const claimAllLabel = `${W}Rewards/ClaimAll`;
@@ -45,11 +47,8 @@
   const categoryName = (c: AchievementCategory) => label(c.name, careers[c.style]?.name ?? c.icon);
   const number = (value: number) => value.toLocaleString("en-US");
   const goal = (c: AchievementCategory) => c.milestones.at(-1)?.target ?? 0;
-  const describe = (a: AchievementDefinition, progress?: AchievementProgress) => {
-    if (a.visibility === 1 && !progress?.completed) return label(hiddenDescription, "Discover this achievement by completing it.");
-    const amount = achievementMilestone(a, progress)?.target ?? 0;
-    return plainText(formatTemplate($words.templates[`#${a.description}`] ?? "", { amount }, { nameOf: () => "" }));
-  };
+  const describe = (a: AchievementDefinition, progress?: AchievementProgress) =>
+    achievementGoal(a, progress, $words.templates);
   const rewardText = (r: AchievementReward) => label(r.description, r.kind === "title" ? titleNames.get(r.titleID ?? "") ?? "Character title" : `${number(r.amount ?? 0)} ${r.kind ?? ""}`);
 
   let catalogue = $state.raw<AchievementCatalogue | null>(null);
@@ -64,6 +63,9 @@
   let search = $state("");
   let limit = $state(24);
   let selected = $state<AchievementDefinition | null>(null);
+  let chosenStep = $state<string | null>(null);
+  let detailWindow = $state<HTMLDivElement>();
+  let opener: HTMLElement | null = null;
   let loading = $state(true);
   let error = $state("");
   let claiming = $state(false);
@@ -124,7 +126,9 @@
       const ids = [...data.categories.flatMap(row => [row.name, row.description]),
         ...data.achievements.flatMap(row => [row.name, row.description, row.flavor]),
         ...[...data.categories, ...data.achievements].flatMap(row => row.milestones.flatMap(m => m.rewards.map(r => r.description)))];
-      flow.requestWords([hiddenDescription, trackLabel, untrackLabel, trackLimit, claimAllLabel, ...Object.values(labels), ...Object.values(careers).map(row => row.desc), ...ids.filter(Boolean).map(id => `#${id}`)]);
+      flow.requestWords([HIDDEN_ACHIEVEMENT_GOAL, trackLabel, untrackLabel, trackLimit, claimAllLabel,
+        ...Object.values(ACHIEVEMENT_LINKS).flatMap(link => [link.label, link.hint, link.error]),
+        ...Object.values(labels), ...Object.values(careers).map(row => row.desc), ...ids.filter(Boolean).map(id => `#${id}`)]);
       if (c) void loadScores([c, ...data.categories.filter(row => row.parent === c.id)]);
       void loadScore().catch(() => {});
       void loadRewards().catch(() => {});
@@ -159,21 +163,46 @@
   $effect(() => {
     for (const a of matches.slice(0, limit)) fetchProgress(a.id);
   });
+  function openDetail(row: AchievementDefinition, source?: HTMLElement) {
+    opener = source ?? null;
+    chosenStep = null;
+    selected = row;
+    fetchProgress(row.id);
+    void tick().then(() => { if (selected?.id === row.id) detailWindow?.focus(); });
+  }
+  function closeDetail() {
+    selected = null;
+    if (opener?.isConnected) opener.focus();
+    opener = null;
+  }
   function selectTab(next: typeof tab) {
     tab = next; search = ""; limit = 24; selected = null;
     if (next === "rewards") void loadRewards().catch(e => { error = String(e.message ?? e); });
   }
   function show(id: string) { page = id; selectTab("achievements"); }
+  function dragLink(event: DragEvent, kind: AchievementLinkKind, id: string, name: string): void {
+    const link = achievementLink(kind, id, name, $words.templates[ACHIEVEMENT_LINKS[kind].label]);
+    if (link) startLinkDrag(event, link.url, link.text);
+    else event.preventDefault();
+  }
+  function missingLink(kind: AchievementLinkKind): void {
+    const fallback = kind === "achievement" ? "Achievement not found." : "Achievement category not found.";
+    notify({ kind: "warn", title: label(ACHIEVEMENT_LINKS[kind].error, fallback) });
+  }
   $effect(() => {
     const requested = $achievementRequest;
     if (!catalogue || requested === null) return;
+    achievementRequest.set(null);
     if (requested.kind === "rewards") selectTab("rewards");
-    if (requested.kind === "category") show(requested.id);
+    if (requested.kind === "category") {
+      if (categories.has(requested.id)) show(requested.id);
+      else missingLink("category");
+    }
     if (requested.kind === "achievement") {
       const row = definitions.get(requested.id);
-      if (row) { show(row.category); selected = row; fetchProgress(row.id); }
+      if (row) { show(row.category); openDetail(row); }
+      else missingLink("achievement");
     }
-    achievementRequest.set(null);
   });
   function pin(id: string) {
     pins = pins.includes(id) ? pins.filter(p => p !== id) : [...pins, id];
@@ -237,7 +266,9 @@
   </header>
 
   {#snippet nav(id: string, title: string, child = false)}
-    <button type="button" class:child aria-current={page === id ? "page" : undefined} onclick={() => show(id)}>{title}</button>
+    <button type="button" class:child aria-current={page === id ? "page" : undefined}
+      data-achievement-category={categories.has(id) ? id : undefined} draggable={categories.has(id)}
+      ondragstart={(event) => dragLink(event, "category", id, title)} onclick={() => show(id)}>{title}</button>
   {/snippet}
 
   {#snippet meter(score: number | undefined, target: number)}
@@ -301,7 +332,8 @@
         <div class="ach-careers">
           {#each children(career) as c (c.id)}
             <button type="button" class="ach-banner" style:background-image={`linear-gradient(transparent, #0b1016 92%), url('${banner(c)}')`}
-              onclick={() => show(c.id)}>
+              draggable="true" ondragstart={(event) => dragLink(event, "category", c.id, categoryName(c))}
+            onclick={() => show(c.id)}>
               <img alt="" src={icon(c.icon)} />
               <strong>{categoryName(c)}</strong>
               <small>{label(careers[c.style]?.desc ?? c.description)}</small>
@@ -341,12 +373,14 @@
         <div class="ach-cards">
           {#each listed as a (a.id)}
             {@const p = progress[a.id]}
+            {@const step = achievementStep(a, p)}
             <article class="ach-card">
-              <button type="button" class="ach-card-open" onclick={() => selected = a}>
+              <button type="button" class="ach-card-open" data-achievement={a.id} draggable="true"
+                ondragstart={(event) => dragLink(event, "achievement", a.id, label(a.name, a.icon))} onclick={event => openDetail(a, event.currentTarget)}>
                 <strong>{label(a.name, a.icon)}</strong>
                 <small>{describe(a, p)}</small>
-                {#if p && a.milestones.length}
-                  <span>{p.completed ? "Completed" : `${number(p.current)} / ${number(a.milestones.at(-1)?.target ?? 0)}`}</span>
+                {#if p && step && (a.visibility !== 1 || p.completed)}
+                  <span>{p.completed ? "Completed" : `${number(step.value)} / ${number(step.goal.target)}`}</span>
                 {/if}
               </button>
               <div class="ach-card-actions">
@@ -364,17 +398,58 @@
   </div>
 
   {#if selected}
-    <div class="ach-detail" role="dialog" aria-label={label(selected.name, selected.icon)}>
-      <button type="button" aria-label="Close achievement" onclick={() => selected = null}>✕</button>
-      <h2>{label(selected.name, selected.icon)}</h2>
-      {@render trackButton(selected)}
+    {@const row = selected}
+    {@const p = progress[row.id]}
+    {@const step = achievementStep(row, p, chosenStep)}
+    {@const hidden = row.visibility === 1 && !p?.completed}
+    {@const pendingReward = rewards.find(r => r.kind === "achievement" && r.source === row.id && r.milestone === step?.goal.id)}
+    <div class="ach-detail" role="dialog" data-achievement-detail={row.id} aria-label={label(row.name, row.icon)}
+      tabindex="-1" bind:this={detailWindow} onkeydown={event => {
+        if (event.key === "Escape") { event.stopPropagation(); closeDetail(); }
+      }}>
+      <button type="button" class="ach-close" aria-label="Close achievement" onclick={closeDetail}>✕</button>
+      {#if categories.has(row.category)}
+        <button type="button" class="ach-breadcrumb" onclick={() => show(row.category)}>{categoryName(categories.get(row.category)!)}</button>
+      {/if}
+      <h2>{label(row.name, row.icon)}</h2>
+      {@render trackButton(row)}
       {#if error}<p class="ach-error" role="alert">{error}</p>{/if}
-      <p>{describe(selected, progress[selected.id])}</p><p>{label(selected.flavor)}</p>
-      {#each selected.milestones as m (m.id)}
-        <article><strong>{number(m.target)}</strong> · {number(m.points ?? 0)} points
-          {#each m.rewards as r (r.id)}<div>{rewardText(r)}{r.omega ? " · Omega" : ""}</div>{/each}
-        </article>
-      {/each}
+      {#if !hidden && row.milestones.length > 1}
+        <div class="ach-steps" role="group" aria-label="Milestones">
+          {#each row.milestones as m, index (m.id)}
+            {@const status = achievementStep(row, p, m.id)}
+            <button type="button" data-achievement-milestone={m.id} aria-pressed={step?.goal.id === m.id}
+              aria-current={status?.current && !status.reached ? "step" : undefined}
+              class:reached={status?.reached} onclick={() => chosenStep = m.id}>
+              <small>Milestone {index + 1}</small>
+              <strong>{status?.reached ? "✓ " : ""}{number(m.target)}</strong>
+            </button>
+          {/each}
+        </div>
+      {/if}
+      <p class="ach-objective" aria-live="polite">{achievementGoal(row, p, $words.templates, step?.goal.target)}</p>
+      {#if !hidden && step}
+        <div class="ach-counts">
+          <span>{number(step.value)} / {number(step.goal.target)}</span>
+          {#if step.reached}
+            <span class="ach-award-date">Completed{step.reachedAt ? " · " + new Date(step.reachedAt).toISOString().slice(0, 10).replaceAll("-", ".") : ""}</span>
+          {/if}
+        </div>
+        <progress aria-label="Milestone progress" max={step.goal.target || 1} value={step.value}></progress>
+        <section class="ach-prizes">
+          <div>
+            <strong>{number(step.points)} {step.points === 1 ? "point" : "points"}</strong>
+            {#each step.goal.rewards as r (r.id)}
+              <div>{rewardText(r)}{r.omega ? " · Omega" : ""}</div>
+            {/each}
+          </div>
+          {#if pendingReward}
+            <button type="button" data-claim-achievement={pendingReward.milestone} disabled={claiming}
+              onclick={() => claim([pendingReward])}>Claim</button>
+          {/if}
+        </section>
+      {/if}
+      {#if row.flavor && label(row.flavor)}<p>{label(row.flavor)}</p>{/if}
     </div>
   {/if}
 </section>
@@ -426,9 +501,23 @@
   .ach-track:disabled { opacity: .45; cursor: default; }
   .ach-track[aria-pressed="true"] { color: #a4d4e5; }
   .ach-reward { display: flex; gap: 12px; align-items: center; justify-content: space-between; margin: 8px 0; padding: 12px; border: 1px solid #ffffff22; }
-  .ach-detail { position: absolute; z-index: 1; inset: 12% 12% auto; max-height: 80%; overflow: auto; background: #141d25; border: 1px solid #658496; padding: 18px; box-shadow: 0 12px 40px #000; }
-  .ach-detail > button:first-child { float: right; }
-  .ach-detail article { padding-top: 8px; }
+  .ach-detail { position: absolute; z-index: 1; inset: 9% 10% auto; max-height: 82%; overflow: auto; background: #111a21; border: 1px solid #567588; padding: 20px; box-shadow: 0 14px 54px #000; }
+  .ach-detail:focus { outline: none; }
+  .ach-detail h2 { margin: 6px 0 12px; }
+  .ach-close { float: right; }
+  .ach-breadcrumb { font-size: 13px; color: #9adcee; padding: 0; border: 0; background: transparent; }
+  .ach-steps { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 18px; }
+  .ach-steps button { flex: 1 1 116px; text-align: left; line-height: 1.6; }
+  .ach-steps button[aria-pressed="true"] { background: #1d3642; border-color: #70c8dd; }
+  .ach-steps button[aria-current="step"] { box-shadow: inset 0 -2px #70c8dd; }
+  .ach-steps .reached strong, .ach-award-date { color: #8edbb7; }
+  .ach-objective { margin: 18px 0 12px; font-size: 16px; line-height: 1.4; }
+  .ach-counts, .ach-prizes { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px; }
+  .ach-counts { margin: 4px 0; font-variant-numeric: tabular-nums; }
+  .ach-prizes { margin-top: 16px; padding: 12px; background: #ffffff08; line-height: 1.6; }
+  .ach-prizes strong { color: #edc56d; }
+  .ach-prizes button { background: #194451; border-color: #77c7da; }
+  .ach-prizes button:disabled { opacity: .5; cursor: default; }
   @container (min-width: 960px) { .ach-careers { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
   @container (max-width: 410px) { .ach-careers, .ach-cards { grid-template-columns: 1fr; } }
 </style>

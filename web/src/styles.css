@@ -10317,6 +10317,7 @@
 /* A link in a line of text, as tall as the text (the buttons' 40px minimum would open the line up). */
 .evelink { padding: 0; border: 0; background: none; font: inherit; font-weight: 700; color: #d98d00; cursor: pointer; min-height: 0; vertical-align: baseline; }
 .evelink:hover { color: #ffb732; }
+.evelink.achievement { font-weight: 400; }
 .evelink.web { color: #ffe400; }
 .evelink.web:hover { color: #ffffff; }
 .evelink.sharedSetting { color: #00a99d; }

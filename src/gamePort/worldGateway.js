@@ -1,5 +1,7 @@
 "use strict";
 
+const { inflateSync } = require("node:zlib");
+
 // EveSharper's password login carries a grant for this login's public gateway.
 // Read only the data preamble of that hook. Never execute received code.
 const WORLD_GATEWAY = "http://127.0.0.1:26003";
@@ -23,6 +25,27 @@ function loginData(program, hook) {
 
 // Login/ClientFlags.cs supplies the SDK value in percentage points. Only read a
 // numeric literal from the flag dictionary, leaving any other data on the server.
+// ClientMessages.cs prepends an ID-to-template table to the login hook.
+// Keep only bounded data from that line and leave all installed IDs alone.
+function loginMessages(program) {
+  const first = loginData(program, "client_messages").split(/\r?\n/, 1)[0];
+  const packed = /^_evesharper_messages = '([A-Za-z0-9+/]+={0,2})'$/.exec(first)?.[1];
+  if (!packed || packed.length > 512 * 1024 || packed.length % 4 !== 0) return new Map();
+  try {
+    const bytes = inflateSync(Buffer.from(packed, "base64"), { maxOutputLength: 1024 * 1024 });
+    const texts = JSON.parse(bytes.toString("utf8"));
+    if (!texts || typeof texts !== "object" || Array.isArray(texts)) return new Map();
+    const messages = new Map();
+    for (const [key, value] of Object.entries(texts)) {
+      if (!/^\d{10}$/.test(key) || Number(key) < 2_000_000_000 || Number(key) > 0xffffffff || typeof value !== "string") continue;
+      messages.set(Number(key), value);
+    }
+    return messages;
+  } catch {
+    return new Map();
+  }
+}
+
 function salesTaxBase(program) {
   const line = loginData(program, "client_flags").split(/\r?\n/, 1)[0];
   if (!line.startsWith("_evesharper_flag_values = {") || !line.endsWith("}")) return null;
@@ -58,9 +81,11 @@ function worldGateway(url, reset) {
     if (previous) previous.stop();
     if (!grant || session.closed) return;
     const binding = { token: grant.token, salesTaxBase: salesTaxBase(program), stop };
+    const messages = loginMessages(program);
     let timer;
     function stop() {
       clearTimeout(timer);
+      messages.clear();
       if (active.get(id) !== binding) return;
       active.delete(id);
       reset(id);
@@ -87,6 +112,7 @@ function worldGateway(url, reset) {
     active.set(id, binding);
     session.onClose(stop);
     schedule(grant.seconds);
+    return { messages };
   }
   function headers(id) {
     const binding = active.get(id);

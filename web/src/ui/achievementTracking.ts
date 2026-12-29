@@ -1,9 +1,54 @@
 import type { AchievementDefinition, AchievementProgress } from "../bridge/achievements.ts";
 import { createSignal, readonlySignal } from "../store/signals.ts";
+import { formatTemplate, plainText } from "../bridge/clientWords.ts";
 
 export const TRACKED_ACHIEVEMENT_LIMIT = 5;
-export const achievementMilestone = (achievement: AchievementDefinition, progress?: AchievementProgress) =>
-  (progress?.completed ? undefined : achievement.milestones.find(row => row.target > (progress?.current ?? 0))) ?? achievement.milestones.at(-1);
+type WithMilestones = Pick<AchievementDefinition, "milestones">;
+
+export function achievementMilestone(achievement: WithMilestones, progress?: AchievementProgress) {
+  const goals = achievement.milestones;
+  if (progress?.completed) return goals.at(-1);
+  const history = progress?.reached;
+  if (history?.length) return goals.find(goal => !history.some(row => row.id === goal.id)) ?? goals.at(-1);
+  return goals.find(row => row.target > (progress?.current ?? 0)) ?? goals.at(-1);
+}
+
+/** Browsing another milestone changes only the expanded view. */
+export function achievementStep(achievement: WithMilestones, progress?: AchievementProgress, selected?: string | null) {
+  const current = achievementMilestone(achievement, progress);
+  const goal = achievement.milestones.find(row => row.id === selected) ?? current;
+  if (!goal) return null;
+  const award = progress?.reached?.find(row => row.id === goal.id);
+  const reached = Boolean(award || progress?.completed || (!progress?.reached?.length && progress && progress.current >= goal.target));
+  return {
+    goal, reached, current: current?.id === goal.id,
+    value: reached ? goal.target : Math.min(goal.target, progress?.current ?? 0),
+    points: award?.points ?? goal.points ?? 0, reachedAt: award?.reachedAt ?? null,
+  };
+}
+
+export const HIDDEN_ACHIEVEMENT_GOAL = "UI/Achievements/Window/Card/DiscoverableAchievementDescription";
+
+/** The login supplies its own text for high message IDs. Its goal syntax
+ * uses an amount and a singular/plural pair. Installed messages retain
+ * the ordinary client template renderer. */
+export function achievementGoal(
+  row: Pick<AchievementDefinition, "visibility" | "description" | "milestones">,
+  progress: AchievementProgress | undefined,
+  templates: Readonly<Record<string, string | null | undefined>>,
+  amount = achievementMilestone(row, progress)?.target ?? 0,
+): string {
+  if (row.visibility === 1 && !progress?.completed) {
+    return plainText(templates[HIDDEN_ACHIEVEMENT_GOAL] ?? "") || "Discover this achievement by completing it.";
+  }
+  const template = templates[`#${row.description}`] ?? "";
+  if (row.description < 2_000_000_000) {
+    return plainText(formatTemplate(template, { amount }, { nameOf: () => "" }));
+  }
+  const number = Number.isInteger(amount) ? amount.toLocaleString("en-US") : amount.toFixed(2);
+  return plainText(template.replace(/\{([^{}|]*)\|([^{}|]*)\}/g, (_, single, multiple) => amount === 1 ? single : multiple)
+    .replaceAll("{amount}", number));
+}
 
 interface Tracking {
   readonly ids: readonly string[];

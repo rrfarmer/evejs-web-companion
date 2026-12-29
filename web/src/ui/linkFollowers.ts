@@ -34,6 +34,8 @@ import { COMBAT_REPORT_LABEL, parseCombatReportUrl } from "../bridge/combatLog.t
 import { showContract } from "./contractsSearch.ts";
 import { contractLinkUrl, parseContractUrl } from "../bridge/contractLink.ts";
 import { OPPORTUNITY_LINK_HINT, parseOpportunityLink } from "../bridge/opportunityLink.ts";
+import { ACHIEVEMENT_LINKS, parseAchievementLink } from "../bridge/achievementLinks.ts";
+import { achievementCommands } from "./achievementRequests.ts";
 import { openDungeonJob, openEpicArcJob, openMercenaryOperation } from "./jobBoardRequests.ts";
 export { contractLinkUrl };
 
@@ -81,6 +83,8 @@ export function itemLinksFromDrop(payload: unknown): ItemLink[] {
 /** The links' hints, the page's own words where the install's are not to hand. */
 export const LINK_WORDS: Readonly<Record<string, string>> = {
   [OPPORTUNITY_LINK_HINT]: "View Opportunity",
+  [ACHIEVEMENT_LINKS.achievement.hint]: "View achievement",
+  [ACHIEVEMENT_LINKS.category.hint]: "View achievement category",
   "UI/AclBookmarks/ShowAccessListInfo": "Show Access List Info",
   "UI/SkillPlan/SkillPlan": "Skill plan",
   "UI/Commands/ShowInfo": "Show information",
@@ -112,7 +116,7 @@ export function contractLinksFromDrop(payload: unknown): ItemLink[] {
 
 export interface LinkFollower {
   /** Its registry's kind, for its colour (styles.css .evelink.skillPlan, .showInfo, .web, .fitting). */
-  readonly kind: "skillPlan" | "showInfo" | "web" | "fitting" | "sharedSetting" | "helpPointer" | "shipSkinListing" | "shipSkinDesign" | "hyperNet" | "killReport" | "fleetAdvert" | "epicArc" | "opportunity" | "preview";
+  readonly kind: "skillPlan" | "showInfo" | "web" | "fitting" | "sharedSetting" | "helpPointer" | "shipSkinListing" | "shipSkinDesign" | "hyperNet" | "killReport" | "fleetAdvert" | "epicArc" | "opportunity" | "preview" | "achievement" | "achievementCategory";
   readonly hint: string;
   readonly follow: (event?: MouseEvent) => void;
   readonly contextMenu?: (event: MouseEvent | KeyboardEvent) => void;
@@ -158,6 +162,12 @@ export function linkFollowerOf(
   if (scheme === "preview" && flow.followPreviewLink && parsePreviewUrl(url) !== null) {
     const follow = flow.followPreviewLink;
     return { kind: "preview", hint: word("UI/Preview/Preview") || "Preview", follow: () => void follow(url).catch(() => {}) };
+  }
+  if (scheme === "achievement" || scheme === "achievementcategory") {
+    const target = parseAchievementLink(url);
+    if (!target) return null;
+    const { scheme: kind, hint, command } = ACHIEVEMENT_LINKS[target.kind];
+    return { kind, hint: word(hint) || LINK_WORDS[hint]!, follow: () => achievementCommands[command](target.id) };
   }
   if (scheme === "opportunity") {
     const target = parseOpportunityLink(url);

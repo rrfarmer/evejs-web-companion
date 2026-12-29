@@ -7337,8 +7337,13 @@ function createGamePortPilots({
       accountLines.get(id)?.hangUp();
     },
     localizedMessages: (sessionFields, bridgeSessionID, messageIDs) => {
-      const kept = held(bridgeSessionID, sessionFields).localizedMessages;
-      return Object.fromEntries(messageIDs.filter((id) => kept?.has(id)).map((id) => [id, kept.get(id)]));
+      const entry = held(bridgeSessionID, sessionFields);
+      const out = {};
+      for (const id of messageIDs) {
+        const text = entry.session.worldMessages?.get(id) ?? entry.localizedMessages?.get(id);
+        if (text !== undefined) out[id] = text;
+      }
+      return out;
     },
     /** A count scoped to the held pilot, so an older refusal cannot finish a new undock. */
     academyDeclines: (sessionFields, bridgeSessionID, reason) => held(bridgeSessionID, sessionFields).academyDeclines?.get(reason) ?? 0,

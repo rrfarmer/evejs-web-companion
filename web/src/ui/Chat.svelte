@@ -17,6 +17,7 @@
   import { getContext, onDestroy, onMount, tick, untrack } from "svelte";
   import { FLEET_MISSION_LINK_HINT, parseFleetMissionLink } from "../bridge/fleetMissionLink.ts";
   import { parseOpportunityLink } from "../bridge/opportunityLink.ts";
+  import { parseAchievementLink } from "../bridge/achievementLinks.ts";
   import { openAgentMissionJob } from "./jobBoardRequests.ts";
   import { BridgeCallError } from "../bridge/callMethod.ts";
   import { createChatPoller } from "../app/chatPoll.ts";
@@ -469,7 +470,8 @@
       }
       if (!link || typeof link !== "object" || !("url" in link) || !("text" in link) ||
           typeof link.url !== "string" || typeof link.text !== "string") return;
-      const plain = parseHelpPointerUrl(link.url) || parseFleetMissionLink(link.url) || parseOpportunityLink(link.url) !== null;
+      const plain = parseHelpPointerUrl(link.url) || parseFleetMissionLink(link.url)
+        || parseOpportunityLink(link.url) !== null || parseAchievementLink(link.url) !== null;
       dropped = { kind: "link", url: link.url, text: plain ? labelEscaped(link.text) : link.text };
     }
     const at = sendBox?.selectionStart ?? draft.length;
