@@ -14,6 +14,21 @@ function createFlightTables({ buildJsonlIndex, getLocalizedReferenceName, NPC_ST
 
   function project(name) {
     switch (name) {
+      case "clientTypeLists": {
+        // JSONL omits empty dimensions. A named empty list is valid, while a
+        // missing or malformed list must not authorize a trade or an unfit.
+        const fields = ["includedCategoryIDs", "excludedCategoryIDs", "includedGroupIDs",
+          "excludedGroupIDs", "includedTypeIDs", "excludedTypeIDs"];
+        const typeLists = [];
+        for (const [listID, row] of buildJsonlIndex("typeLists.jsonl")) {
+          if (!fields.every(key => row[key] === undefined ||
+            (Array.isArray(row[key]) && row[key].every(id => Number.isSafeInteger(id) && id > 0)))) continue;
+          const list = { listID, name: row.name };
+          for (const key of fields) list[key] = row[key] ?? [];
+          typeLists.push(list);
+        }
+        return { typeLists };
+      }
       case "itemTypes": {
         const groups = buildJsonlIndex("groups.jsonl");
         const types = Array.from(buildJsonlIndex("types.jsonl"), ([typeID, row]) => {

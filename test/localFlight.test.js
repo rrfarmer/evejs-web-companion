@@ -90,6 +90,37 @@ test("flight page and image relay only allow local origins", () => {
   }
 });
 
+test("local flight reads trade lists, applies category, group and item exceptions in order, and keeps unknowns distinct", t => {
+  const fs = require("node:fs");
+  const os = require("node:os");
+  const path = require("node:path");
+  const { execFileSync } = require("node:child_process");
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "flight-lists-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const dir = path.join(root, "_local", "sde", "eve-online-static-data-3720952-jsonl");
+  fs.mkdirSync(dir, { recursive: true });
+  const write = (name, rows) => fs.writeFileSync(path.join(dir, name + ".jsonl"), rows.map(r => JSON.stringify(r)).join("\n"));
+  write("groups", [{ _key: 5, categoryID: 16 }, { _key: 6, categoryID: 16 }, { _key: 8, categoryID: 18 }]);
+  write("types", [5, 5, 6, 6, 8].map((groupID, i) => ({ _key: i + 1, groupID })));
+  write("typeLists", [
+    { _key: 36, includedCategoryIDs: [16], excludedGroupIDs: [5], includedTypeIDs: [2], excludedTypeIDs: [3] },
+    { _key: 142, includedGroupIDs: [5], excludedCategoryIDs: [16] },
+    { _key: 338, name: "CannotBeUnfitted" },
+    { _key: 339, includedTypeIDs: "bad" },
+  ]);
+  const script = `
+    const sd = require("./src/staticData");
+    const membership = id => sd.getTypeListsHolding(id, [36, 142, 338]);
+    console.log(JSON.stringify([[1, 2, 3, 4, 5, 12345678].map(membership), sd.getTypeIDsByListID(36),
+      sd.getTypeIDsByListID(338), sd.getTypeListsHolding(5, [36, 999]), sd.getTypeListsHolding(5, [339])]));
+  `;
+  const out = execFileSync(process.execPath, ["-e", script], {
+    cwd: path.resolve(__dirname, ".."), windowsHide: true, encoding: "utf8",
+    env: { ...process.env, EVE_LOCAL_FLIGHT: "1", EVESHARPER_ROOT: root },
+  });
+  assert.deepEqual(JSON.parse(out), [[[142], [36, 142], [], [36], [], null], [2, 4], [], null, null]);
+});
+
 test("the flight indexes join a local export and reuse the projected type rows", () => {
   const source = {
     groups: [[5, { categoryID: 16, name: { en: "Skills" } }]],

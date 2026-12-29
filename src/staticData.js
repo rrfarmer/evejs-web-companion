@@ -2498,19 +2498,14 @@ function getTypesInGroup(groupID) {
   return list;
 }
 
-/**
- * One client type list as the gameStore holds it ({ includedTypeIDs, ... }), or
- * null. The server matches lists through this same table
- * (server/src/services/inventory/typeListAuthority.js).
- */
+/** A projected type list, or null if no data is available for the requested list. */
 function getClientTypeList(listID) {
   return buildIndex("clientTypeLists", "typeLists", "listID").get(Number(listID) || 0) || null;
 }
 
 /**
  * The client type lists among `listIDs` that hold a type (evetypes.GetTypeIDsByListID: the list's types and those of
- * its groups and categories, less those it leaves out), as the server matches them
- * (server/src/services/inventory/typeListAuthority.js). Null for a type the tables do not know or a list they lack.
+ * its groups and categories, less those it leaves out). Null for an unknown type or list.
  */
 function getTypeListsHolding(typeID, listIDs) {
   const type = getType(typeID);
@@ -2522,6 +2517,14 @@ function getTypeListsHolding(typeID, listIDs) {
     const list = getClientTypeList(listID);
     if (!list) return null;
     const has = (key, id) => Array.isArray(list[key]) && list[key].map(Number).includes(id);
+    if (config.localFlight) {
+      // Match StaticUniverse.TypeLists and getTypeIDsByListID. A narrower
+      // inclusion can re-add a type after a broader exclusion.
+      const category = has("includedCategoryIDs", categoryID) && !has("excludedCategoryIDs", categoryID);
+      const group = (category || has("includedGroupIDs", groupID)) && !has("excludedGroupIDs", groupID);
+      if ((group || has("includedTypeIDs", Number(typeID))) && !has("excludedTypeIDs", Number(typeID))) held.push(listID);
+      continue;
+    }
     const included = has("includedTypeIDs", Number(typeID)) || has("includedGroupIDs", groupID) || has("includedCategoryIDs", categoryID);
     const excluded = has("excludedTypeIDs", Number(typeID)) || has("excludedGroupIDs", groupID) || has("excludedCategoryIDs", categoryID);
     if (included && !excluded) held.push(listID);
