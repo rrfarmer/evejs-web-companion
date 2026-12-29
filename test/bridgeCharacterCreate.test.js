@@ -27,6 +27,7 @@ const assert = require("node:assert/strict");
 const { once } = require("events");
 
 const { createApp } = require("../src/server");
+const { sessionCookieName } = require("../src/config");
 
 const COOKIE_TOKEN = "raw-signed-login-cookie";
 const SESSION_ID = "signed-random-session-id";
@@ -244,7 +245,7 @@ async function startTestServer(options = {}) {
 
 async function apiRequest(baseUrl, path, options = {}) {
   const headers = { "content-type": "application/json", ...(options.headers || {}) };
-  headers.cookie = `evejs_web_poc=${COOKIE_TOKEN}`;
+  headers.cookie = `${sessionCookieName}=${COOKIE_TOKEN}`;
   const response = await ORIGINAL_FETCH(`${baseUrl}${path}`, {
     method: options.method || "GET",
     headers,

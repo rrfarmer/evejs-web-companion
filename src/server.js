@@ -5941,7 +5941,9 @@ async function dispatchPlaceChangeWrite(req, res, next, kind, service, method, a
 
 // --- charUnboundMgr WRITES (5) ----------------------------------------------
 
-const nativeCreation = config.localFlight || noGateway;
+// Use the account transport selected at login. Injected gateway adapters
+// provide their own creation tables, even under the local test runner.
+const nativeCreation = noGateway;
 /** Decode the compatibility gateway's creation tables for its seven-field write. */
 function decodeCharCreationTables(result) {
   const dictEntries =
