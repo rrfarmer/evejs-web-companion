@@ -34,9 +34,19 @@ test("decodes an OnJamStart with its six positional args", () => {
     moduleID: AGGRESSOR_MODULE,
     targetBallID: MY_SHIP,
     jammingType: "warpScramblerMWD",
+    startSimMs: 1_655_526_400_000,
     receivedAtMs: 1_000,
     durationMs: 5_000,
   });
+});
+
+test("preserves a wrapped cycle stamp and accepts natural expiry", () => {
+  const ids = [AGGRESSOR, AGGRESSOR_MODULE, MY_SHIP, "electronic"];
+  const start = decodeJamNotification("OnJamStart", [...ids, { type: "long", value: "133000000000010002" }, 20000], 10);
+  assert.equal(start?.startSimMs, 1_655_526_400_001);
+  const stop = decodeJamNotification("OnJamStop", ids, 20);
+  assert.equal(stop?.active, false);
+  assert.deepEqual(stop, decodeJamNotification("OnJamEnd", ids, 20));
 });
 
 test("decodes an OnJamEnd, which carries only the first four args", () => {

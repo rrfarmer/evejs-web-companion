@@ -1,56 +1,12 @@
-// Target notifications: the server telling THIS ship that one of its own locks
-// has landed, dropped, or been wiped.
-//
-// ⚠ WHY THIS EXISTS AT ALL, AND WHAT IT REPLACES. Nothing in this client read
-// `OnTarget`. The only authority on "what is locked" was `dogmaIM.GetTargets`,
-// polled once per loop tick — so a lock that completed a millisecond after a
-// tick's read was invisible until the NEXT tick, a whole cadence later. That is
-// dead time in the one place a fighting loop can least afford it: it will
-// not send drones onto a ship this hull has not locked, nor open fire until
-// the lock is OBSERVED, so every fight paid a full tick between "the lock
-// landed" and "anything used it".
-//
-// The poll is NOT replaced. `GetTargets` stays the authority and still runs
-// every tick; this decoder only lets the client learn the same fact sooner. A
-// dropped push therefore costs freshness and never correctness — the next tick's
-// read corrects whatever this folded.
-//
-// Wire contract, read off `space/runtime.js:32605` (`notifyTargetEvent`):
-//   OnTarget args = [what]                    — "clear"
-//                 = [what, targetID]          — "add"
-//                 = [what, targetID, reason]  — "lost"
-// `what` is always `String(...)`-ed server-side; the id and the reason are
-// appended only when the caller passed them.
-//
-// The five `what` values the server actually sends, and which session gets them:
-//
-//   "add"        this ship's own lock on `targetID` COMPLETED (`:33046`, the
-//                moment the pending lock resolves into `lockedTargets`)
-//   "lost"       this ship's own lock on `targetID` ended (`:33102`)
-//   "clear"      every one of this ship's locks was wiped (`:33340`)
-//   "otheradd"   SOMEBODY ELSE locked this ship (`:33063`)
-//   "otherlost"  somebody else dropped their lock on this ship (`:33115`)
-//
-// ⚠ THE FIRST THREE ARE DECODED HERE, THE OTHER TWO BY `decodeTargeterNotification`
-// BELOW, INTO A LIST OF THEIR OWN. `otheradd`/`otherlost` carry the SOURCE ship's
-// id, not a target of ours: who has this ship locked, the client's target
-// service's `targetedBy` (targetMgr.OnTargetByOther, 1162, and its loss, 1190).
-// Folding them into the lock list would put another ship's id where this hull's
-// own locks live, and every `isAlreadyLocked` check downstream would read it as
-// a lock we hold.
-//
-// ⚠ IT ALREADY REACHES THE BROWSER — no BFF route and no gateway patch. The web
-// gateway's notification stub suppresses exactly one method, `DoDestinyUpdate`
-// (`evejsWebGatewayRuntime.js:4317`), and captures every other `sendNotification`
-// onto the push stream AND onto the response drain. The same is true of
-// `OnJamStart`; see `jamNotifications.ts`'s header, which this file follows.
-
-import { unwrapLong } from "./wire.ts";
+// EveSharper sends lock updates directly or inside timed event batches.
+// OnTargetClear can preserve an explicit set of existing outgoing locks.
+// Other ships' locks on this one are tracked independently.
+import { readPythonSetItems, unwrapLong } from "./wire.ts";
 
 /** What one `OnTarget` push says about THIS ship's own lock list. */
 export type TargetEventKind = "locked" | "lost" | "cleared";
 
-/** One `OnTarget` push, narrowed to this ship's own locks. */
+/** A change to our ship's outgoing locks. */
 export interface TargetEvent {
   readonly kind: TargetEventKind;
   /**
@@ -58,6 +14,8 @@ export interface TargetEvent {
    * nothing because it is about all of them at once.
    */
   readonly targetID: number | null;
+  /** The server's exceptions to OnTargetClear. Never adds a lock. */
+  readonly preservedIDs?: readonly number[];
   /**
    * The server's own word for why a lock ended, verbatim and un-narrowed
    * (`TargetingAttemptCancelled`, and its siblings). Null on every other kind
@@ -99,6 +57,18 @@ export function decodeTargetNotification(
   method: string | null,
   args: readonly unknown[],
 ): TargetEvent | null {
+  if (method === "OnTargetClear") {
+    const arg = args[0];
+    const raw = arg == null ? [] : Array.isArray(arg) ? arg : readPythonSetItems(arg);
+    if (raw === null) return null;
+    const preservedIDs: number[] = [];
+    for (const item of raw) {
+      const id = positiveSafeID(item);
+      if (id === null) return null;
+      preservedIDs.push(id);
+    }
+    return { kind: "cleared", targetID: null, reason: null, preservedIDs };
+  }
   if (method !== "OnTarget") {
     return null;
   }
@@ -191,7 +161,10 @@ export function applyTargetEvent(
   event: TargetEvent,
 ): readonly number[] {
   if (event.kind === "cleared") {
-    return lockedTargetIDs.length === 0 ? lockedTargetIDs : [];
+    if (!event.preservedIDs?.length) return lockedTargetIDs.length === 0 ? lockedTargetIDs : [];
+    const keep = new Set(event.preservedIDs);
+    const remaining = lockedTargetIDs.filter(id => keep.has(id));
+    return remaining.length === lockedTargetIDs.length ? lockedTargetIDs : remaining;
   }
   if (event.targetID === null) {
     return lockedTargetIDs;

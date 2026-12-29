@@ -60,6 +60,25 @@ const TARGETERS = "targeters";
 /** The events of an OnMultiEvent the target service hears. */
 const TARGET_EVENTS = new Set(["OnTarget", "OnTargetClear"]);
 
+// The target service and the browser must apply each batch in the same
+// order. Within a timestamp godma scatters clears and early ends first,
+// then OnTarget, then timed jam starts and natural expiries.
+function orderedTargetEvents(events, methods = TARGET_EVENTS) {
+  const selected = [];
+  for (const pair of items(events)) {
+    const row = items(pair);
+    if (row.length < 2) continue;
+    const event = items(row[0]);
+    const method = text(event[0]);
+    if (!methods.has(method)) continue;
+    const stamp = row[row.length - 1];
+    const time = typeof stamp === "bigint" ? stamp : Number.isFinite(stamp) ? BigInt(Math.trunc(stamp)) : 0n;
+    const rank = method === "OnTarget" ? 1 : method === "OnJamStart" || method === "OnJamStop" ? 2 : 0;
+    selected.push({ event, method, time, rank });
+  }
+  return selected.sort((a, b) => a.time < b.time ? -1 : a.time > b.time ? 1 : a.rank - b.rank);
+}
+
 const text = (value) => (Buffer.isBuffer(value) ? value.toString("utf8") : typeof value === "string" ? value : null);
 const items = (value) => (Array.isArray(value) ? value : value && Array.isArray(value.items) ? value.items : []);
 /** What a Python set off the wire holds (objectex1 of __builtin__.set and a one-tuple of its list), or a list's items. */
@@ -141,15 +160,9 @@ function createPilotTargets({ hasBall = () => true } = {}) {
    * one of them was the target service's. A jam's OnTargetClear rides the same list.
    */
   function multiEvent(events) {
-    const moment = (pair) => (typeof pair[1] === "bigint" ? pair[1] : typeof pair[1] === "number" ? BigInt(Math.trunc(pair[1])) : 0n);
-    const told = items(events).map(items).filter((pair) => pair.length >= 2 && TARGET_EVENTS.has(text(items(pair[0])[0])));
-    told.sort((a, b) => {
-      const [x, y] = [moment(a), moment(b)];
-      return x < y ? -1 : x > y ? 1 : 0;
-    });
-    for (const [event] of told) {
-      const each = items(event);
-      if (text(each[0]) === "OnTargetClear") onTargetClear(each[1]);
+    const told = orderedTargetEvents(events);
+    for (const { event: each, method } of told) {
+      if (method === "OnTargetClear") onTargetClear(each[1]);
       else onTarget(text(each[1]), each[2]);
     }
     return told.length > 0;
@@ -242,4 +255,4 @@ function createPilotTargets({ hasBall = () => true } = {}) {
   };
 }
 
-module.exports = { createPilotTargets, TARGETS, TARGETERS };
+module.exports = { createPilotTargets, orderedTargetEvents, TARGETS, TARGETERS };

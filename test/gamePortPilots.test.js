@@ -6778,6 +6778,51 @@ test("what the ship has locked, and what has it locked, are asked for once on ar
   assert.deepEqual([tally["dogmaIM.GetTargets"], tally["dogmaIM.GetTargeters"]], [[1, { same: 1 }], [1, { same: 1 }]]);
 });
 
+test("the browser sees locks and successful ECM in simulation time and scatter order", async () => {
+  const { pilots, session, handle, read } = await flying({ "bound:GetTargets": idsOf() });
+  await read();
+  const stamp = 133000000000010002n;
+  const ids = [9001n, 9002n, 9003n, Buffer.from("electronic")];
+  session.notify("OnMultiEvent", [[
+    [[Buffer.from("OnJamStart"), ...ids, stamp, 20000], stamp],
+    [[Buffer.from("OnTarget"), Buffer.from("add"), 9001], stamp],
+    [[Buffer.from("OnTargetClear"), []], stamp],
+    [[Buffer.from("OnJamStop"), ...ids], stamp - 1n],
+  ]]);
+  const names = (await pilots.readSpaceSnapshot(handle)).notifications.map(e => e.method).filter(m => /^On(Jam|Target)/.test(m));
+  assert.deepEqual(names, ["OnJamStop", "OnTargetClear", "OnTarget", "OnJamStart"]);
+});
+
+test("the page sees the preserved set of an ECM lock clear on the same event stream", async () => {
+  const { pilots, session, handle, read } = await flying({ "bound:GetTargets": idsOf() });
+  await read();
+  const keep = { type: "objectex1", header: [{ type: "token", value: "__builtin__.set" }, [{ type: "list", items: [9001n] }]], list: [], dict: [] };
+  const stamp = 133000000000010002n;
+  session.notify("DoDestinyUpdate", [[], false, [[[Buffer.from("OnTargetClear"), keep], stamp]]]);
+  const frame = (await pilots.readSpaceSnapshot(handle)).notifications.filter(e => e.method === "OnTargetClear");
+  assert.equal(frame.length, 1);
+  assert.equal(frame[0].args[0].header[0].value, "__builtin__.set");
+  assert.equal(frame[0].args[0].header[1][0].items[0], 9001);
+});
+
+test("successful fitted ECM clocks and both stop kinds survive private and grid event batches", async () => {
+  const { pilots, session, handle, read } = await flying({ "bound:GetTargets": idsOf() });
+  await read();
+  const stamp = 133000000000010002n;
+  const ids = [9001n, 9002n, 9003n, Buffer.from("electronic")];
+  const start = [Buffer.from("OnJamStart"), ...ids, stamp, 20000];
+  const notices = async () => (await pilots.readSpaceSnapshot(handle)).notifications.filter(n => n.method.startsWith("OnJam"));
+  session.notify("OnMultiEvent", [[[start, stamp]]]);
+  const first = await notices();
+  assert.deepEqual(first.map(n => n.method), ["OnJamStart"]);
+  assert.equal(String(first[0].args[4].value ?? first[0].args[4]), String(stamp));
+  assert.equal(first[0].args[5], 20000);
+  session.notify("OnMultiEvent", [[[[Buffer.from("OnJamStop"), ...ids], stamp + 200000000n]]]);
+  assert.deepEqual((await notices()).map(n => n.method), ["OnJamStop"]);
+  session.notify("DoDestinyUpdate", [[], false, [[[Buffer.from("OnJamEnd"), ...ids], stamp + 210000000n]]]);
+  assert.deepEqual((await notices()).map(n => n.method), ["OnJamEnd"]);
+});
+
 test("a lock the server tells of inside an OnMultiEvent is kept and told to the page, alone or riding a destiny update", async () => {
   const { pilots, session, handle, read, hand } = await flying({ "bound:GetTargets": idsOf() });
   assert.deepEqual(await read(), []);

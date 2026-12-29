@@ -58,21 +58,31 @@ export interface EwarJammer {
   readonly moduleID: number;
 }
 
-/** One of godma's activeJams, on the browser's clock. */
-export interface ActiveJamCycle {
+interface JamRun {
+  readonly startMs: number;
+  readonly endMs: number;
+  readonly startSimMs?: number;
+}
+
+/** A paid cycle addressed to the target or the fitted pilot. */
+export interface ActiveJamCycle extends JamRun {
   readonly sourceID: number;
   readonly moduleID: number;
   readonly targetID: number;
   readonly jammingType: string;
-  readonly endMs: number;
 }
 
-/** One timer on a button (ModuleEffectTimer), its jammer (source, module, target) and its run, on the browser's clock. */
-export interface JamTimer {
+export interface JamTimer extends JamRun {
   readonly key: string;
   readonly sourceID: number;
-  readonly startMs: number;
-  readonly endMs: number;
+}
+
+// Use the original start across replay, delayed frames and time dilation.
+// Untimed notices can only be counted from receipt.
+export function jamRemaining(run: JamRun, nowMs: number, simNowMs?: number): number {
+  const elapsed = run.startSimMs !== undefined && simNowMs !== undefined
+    ? simNowMs - run.startSimMs : nowMs - run.startMs;
+  return Math.max(0, run.endMs - run.startMs - Math.max(0, elapsed));
 }
 
 /** The bar's state before anything is on the ship. */
@@ -384,28 +394,31 @@ export interface JamNotice {
   readonly targetID: number;
   readonly jammingType: string;
   readonly receivedAtMs: number;
+  readonly startSimMs?: number;
   readonly durationMs: number;
 }
 
-/**
- * godma.OnJamStart: the cycle among the active jams until its OnJamEnd or its time is up (StopJam); shipUI.OnJamStart:
- * on the pilot's own ship, its jammer's timer on the button started anew for its duration (StartTimer: GetTimer moves
- * the jammer's timer last). OnJamEnd takes it out of the active jams and leaves the timer.
- */
-export function jamNoticed(state: BuffBarState, notice: JamNotice, ownShipID: number | null): BuffBarState {
-  const same = (each: ActiveJamCycle) => each.sourceID === notice.sourceID && each.moduleID === notice.moduleID &&
-    each.targetID === notice.targetID && each.jammingType === notice.jammingType;
-  const activeJams = state.activeJams.filter((each) => !same(each) && each.endMs > notice.receivedAtMs);
-  if (!notice.active) return { ...state, activeJams };
-  const endMs = notice.receivedAtMs + notice.durationMs;
-  activeJams.push({ sourceID: notice.sourceID, moduleID: notice.moduleID, targetID: notice.targetID, jammingType: notice.jammingType, endMs });
-  if (ownShipID === null || notice.targetID !== ownShipID) return { ...state, activeJams };
-  const key = jammerKey(notice.sourceID, notice.moduleID, notice.targetID);
+/** Renew the same source, module, target and effect in place. A pilot's
+ * outgoing success belongs on the corresponding target, never on the HUD. */
+export function jamNoticed(state: BuffBarState, notice: JamNotice, ownShipID: number | null, simNowMs?: number): BuffBarState {
+  const { sourceID, moduleID, targetID, jammingType, receivedAtMs: nowMs, startSimMs } = notice;
+  if (ownShipID !== null && targetID !== ownShipID && sourceID !== ownShipID) return state;
+  const same = (each: ActiveJamCycle) => each.sourceID === sourceID && each.moduleID === moduleID &&
+    each.targetID === targetID && each.jammingType === jammingType;
+  const run = { startMs: nowMs, endMs: nowMs + notice.durationMs, startSimMs };
+  if (notice.active && (!jamRemaining(run, nowMs, simNowMs) ||
+    (startSimMs !== undefined && state.activeJams.some(jam => same(jam) && jam.startSimMs !== undefined && jam.startSimMs >= startSimMs)))) {
+    return state;
+  }
+  const activeJams = state.activeJams.filter(each => !same(each) && jamRemaining(each, nowMs, simNowMs) > 0);
+  if (notice.active) activeJams.push({ ...run, sourceID, moduleID, targetID, jammingType });
+  if (targetID !== ownShipID) return { ...state, activeJams };
+  const key = jammerKey(sourceID, moduleID, targetID);
   const jamTimers = new Map(state.jamTimers);
-  jamTimers.set(notice.jammingType, [
-    ...(jamTimers.get(notice.jammingType) ?? []).filter((timer) => timer.key !== key && timer.endMs > notice.receivedAtMs),
-    { key, sourceID: notice.sourceID, startMs: notice.receivedAtMs, endMs },
-  ]);
+  const timers = (jamTimers.get(jammingType) ?? []).filter(timer => timer.key !== key && jamRemaining(timer, nowMs, simNowMs) > 0);
+  if (notice.active) timers.push({ ...run, key, sourceID });
+  if (timers.length) jamTimers.set(jammingType, timers);
+  else jamTimers.delete(jammingType);
   return { ...state, activeJams, jamTimers };
 }
 
@@ -435,13 +448,18 @@ export function jammersWithout(state: BuffBarState, present: (ballID: number) =>
   return changed ? { ...state, jammers, activeJams, jamTimers } : state;
 }
 
-/**
- * The newest running timer on a slot's button, on the browser's clock, or null: its jammers' (ModuleEffectTimer, the
- * last started drawn over the rest) while they run.
- */
-export function slotJamTimer(slot: BuffSlot, state: BuffBarState, nowMs: number): JamTimer | null {
-  const running = (state.jamTimers.get(slot.slot) ?? []).filter((timer) => timer.endMs > nowMs);
-  return running.length === 0 ? null : running[running.length - 1]!;
+/** Newest running timer, projected onto the same time axis as HUD buffs. */
+export function slotJamTimer(slot: BuffSlot, state: BuffBarState, nowMs: number, simNowMs?: number): JamTimer | null {
+  const timers = state.jamTimers.get(slot.slot);
+  if (timers) for (let i = timers.length - 1; i >= 0; i--) {
+    const timer = timers[i]!;
+    const left = jamRemaining(timer, nowMs, simNowMs);
+    if (left > 0) {
+      const endMs = nowMs + left;
+      return { ...timer, startMs: endMs - (timer.endMs - timer.startMs), endMs };
+    }
+  }
+  return null;
 }
 
 /** One row of a hint (buffButtonsUtil.HintRow): its three columns, or a text across them. */
@@ -489,14 +507,14 @@ function sourceRow(sourceID: number, num: number, sourceOf: EwarSourceOf, write:
  * now, by name, then under Failed Attempts those whose modules did not, as many as six rows hold), any other slot's
  * as _GetBuffHintItems has them (the six with most modules on the ship, by name); and how many more there are.
  */
-export function ewarHintRows(slot: BuffSlot, state: BuffBarState, sourceOf: EwarSourceOf, write: EwarHintWriter, nowMs: number): HintRow[] {
+export function ewarHintRows(slot: BuffSlot, state: BuffBarState, sourceOf: EwarSourceOf, write: EwarHintWriter, nowMs: number, simNowMs?: number): HintRow[] {
   const sources = effectSources(state, slot.slot);
   const more = (extra: number): HintRow[] => (extra > 0 ? [{ col1: "", col2: write.andMore(extra), col3: "", fullRowText: null }] : []);
   const byName = (rows: HintRow[]) => rows.sort((a, b) => write.compare(a.col2, b.col2));
   if (slot.slot === "electronic") {
     const activeBySource = new Map<number, number>();
     for (const jam of state.activeJams) {
-      if (jam.jammingType !== slot.slot || jam.endMs <= nowMs) continue;
+      if (jam.jammingType !== slot.slot || jamRemaining(jam, nowMs, simNowMs) <= 0) continue;
       activeBySource.set(jam.sourceID, (activeBySource.get(jam.sourceID) ?? 0) + 1);
     }
     const aggressors = [...sources].map(([sourceID, moduleCount]) => ({ sourceID, moduleCount, activeCount: activeBySource.get(sourceID) ?? 0 }))

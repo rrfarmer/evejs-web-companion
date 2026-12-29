@@ -124,6 +124,17 @@ test("an OnMultiEvent's OnTarget events are worked in a moment at a time, and it
   assert.equal(targets.feed(notice("OnMultiEvent", [[[[Buffer.from("OnGodmaShipEffect"), 9001, 2255], 50n]]])), false);
 });
 
+test("a clear precedes OnTarget at the same simulation stamp and respects earlier notices", () => {
+  const targets = answered([9001], [7001]);
+  const next = 133000000000000001n;
+  targets.multiEvent([
+    [[Buffer.from("OnTarget"), Buffer.from("add"), 9003], next],
+    [[Buffer.from("OnTargetClear"), []], next],
+    [[Buffer.from("OnTarget"), Buffer.from("add"), 9002], next - 1n],
+  ]);
+  assert.deepEqual([read(targets), read(targets, TARGETERS)], [[9003], [7001]]);
+});
+
 test("a jam's OnTargetClear lets every target go but those it names, as the client's does", () => {
   const set = (...ids) => ({ type: "objectex1", header: [{ type: "token", value: "__builtin__.set" }, [{ type: "list", items: ids }]], list: [], dict: [] });
   // As the server sends it: riding an OnMultiEvent beside the jam's combat message, the jammer named to keep.

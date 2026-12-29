@@ -92,6 +92,8 @@ import { ALERT_ANIMATION_MS, ALERT_DURATION_MS, CAPACITOR, HULL, activeAlertLeve
 import { LocationBanner, DEPLETION_COLORS, DEPLETION_FORMATTED_LABEL, DEPLETION_LABELS, PLANET_TYPE_LABELS, beltOriginalCounts, depletionStatus, dungeonOriginalCounts, locationNameParts, RESOURCE_HARVESTING_ARCHETYPES } from "./locationBanner.ts";
 import { alignText, indicationHeader, indicationText, pointText, shipIndication, shipStoppingText, warpProgress, warpText, SHIP_STOPPING_MS } from "../space/actionIndication.ts";
 import { TargetBar, type TargetBarEntry } from "./targetBar.ts";
+import { ECM_TIME_LEFT, targetWeapons } from "./targetWeapons.ts";
+import type { ActiveJamCycle } from "../bridge/buffBar.ts";
 import { TARGET_LOCKED_LABEL, targetLockDurationMs, type TargetLockRadii } from "./targetLock.ts";
 import { loadDds } from "../three/ddsTexture.ts";
 import { Overview, flagMarkup, typeNames, type OverviewAffiliation } from "./overview.ts";
@@ -219,6 +221,7 @@ export interface SpaceViewOptions {
   onSystem?: (solarSystemID: number, security: number | null) => void;
   rack?: {
     modules(): HudModule[];
+    jams?(): readonly ActiveJamCycle[];
     use(m: HudModule, targetID: number | null, passiveLock?: boolean): Promise<void>;
     targeting(itemID: number): Promise<"lock" | "passive" | null>;
     capacitor?(): { max: number | null; ratio: number | null };
@@ -7175,6 +7178,10 @@ export class SpaceView {
     const entries: TargetBarEntry[] = [];
     const survey = this.locked.size ? this.options.miningSurvey?.() : undefined;
     const rackModules = this.locked.size ? this.options.rack?.modules() ?? [] : [];
+    const jams = this.locked.size ? this.options.rack?.jams?.() ?? [] : [];
+    const simNow = jams.length ? this.live.effectSimNow() : undefined;
+    const now = jams.length ? Date.now() : 0;
+    const shipID = this.snapshot?.ship?.itemID;
     for (const id of this.locked) {
       const e = byID.get(id) as (Entity & { shieldRatio?: number | null; armorRatio?: number | null; hullRatio?: number | null }) | undefined;
       if (!e) continue;
@@ -7195,12 +7202,12 @@ export class SpaceView {
         // (has_damage_bar: none on an asteroid, a fighter, a harvestable cloud, an orbital target)
         noDamageBar: e.categoryID === 25 || e.categoryID === 87 || e.groupID === 711 || e.groupID === 1198,
         locking: false, active: id === this.activeTarget, mining,
-        weapons: rackModules.filter((m) => m.active && m.targetID === id).map((m) => ({ itemID: m.itemID, typeID: m.typeID })),
+        weapons: targetWeapons(rackModules, jams, shipID, id, now, simNow,
+          secondsLeft => this.actions.word?.(ECM_TIME_LEFT, { secondsLeft })),
         drones: this.targetDrones(id),
       });
     }
     const pending = this.lockingIDs.size ? new Map([...this.acquiringTargets, ...this.lockingIDs]) : this.acquiringTargets;
-    const shipID = this.snapshot?.ship?.itemID;
     const scanResolution = pending.size && shipID != null ? this.options.targeting?.scanResolution(shipID) ?? null : null;
     const bracketLockedText = pending.size ? this.actions.word?.(TARGET_LOCKED_LABEL) ?? "Locked" : "Locked";
     for (const [id, startedAt] of pending) {

@@ -140,6 +140,7 @@ async function waitFor(predicate: () => boolean, message: string): Promise<void>
 async function onlineFleetFlow(
   fleetRead: (readNumber: number) => Promise<Response> | Response = () => json(populatedFleet()),
   watch?: (method: string, args: unknown[]) => void | Promise<void>,
+  readTargets?: () => Promise<Response>,
 ) {
   const store = createClientStore();
   const { factory, sources } = makeFakeEventSource();
@@ -171,6 +172,7 @@ async function onlineFleetFlow(
         state.activeFleetReads -= 1;
       }
     }
+    if (url === "/api/bridge/targets" && readTargets) return readTargets();
     if (url === "/api/bridge/call") {
       const request = JSON.parse(String(init?.body)) as { service: string; method: string; args: unknown[] };
       if (request.service === "fleetMgr") await watch?.(request.method, request.args);
@@ -725,6 +727,45 @@ test("the matching OnJamEnd takes it off again", async () => {
 
 // A jam push must not be mistaken for a roster invalidation - it carries its
 // own payload and there is no route to re-read it from.
+test("a jam preserves only confirmed exceptions and a slow poll cannot restore a lost target", async () => {
+  const before = deferred<Response>();
+  const { store, flow, source } = await onlineFleetFlow(undefined, undefined, () => before.promise);
+  store.apply({ type: "targeting/targets", targetIDs: [11, 12, 13], targeterIDs: [11, 21] });
+  store.apply({ type: "targeting/acquiring", targetID: 14 });
+  const initial = flow.loadTargets();
+  const keep = { type: "objectex1", header: [{ type: "token", value: "__builtin__.set" }, [
+    { type: "list", items: [13, { type: "long", value: "11" }, 99] },
+  ]] };
+  source.emit({ ...notificationFrame("OnTargetClear", 1, [keep]), source: "game-port" });
+  await waitFor(() => store.targeting.get().lockedTargetIDs.length === 2, "clear never landed");
+  before.resolve(json({ ok: true, targetIDs: [11, 12, 13], targeterIDs: [11, 21], notifications: [] }));
+  await initial;
+  assert.deepEqual(store.targeting.get().lockedTargetIDs, [11, 13]);
+  assert.deepEqual(store.targeting.get().lockedByIDs, [11, 21]);
+  assert.deepEqual(store.targeting.get().acquiringTargetIDs, [14]);
+  source.emit({ ...notificationFrame("OnTargetClear", 2, [[]]), source: "game-port" });
+  await waitFor(() => !store.targeting.get().lockedTargetIDs.length, "empty exceptions must clear all locks");
+  assert.deepEqual(store.targeting.get().lockedByIDs, [11, 21]);
+});
+
+test("outgoing ECM starts a target timer without adding an incoming jam or an attack alert", async () => {
+  const { store, flow, source, state } = await onlineFleetFlow();
+  store.apply({ type: "space/snapshot", snapshot: {
+    inSpace: true, solarSystemID: 30000142, shipID: 9001, sampledAtMs: 1000, entities: [], ship: null,
+  } });
+  const pair = [9001, 9002, 90000001, "electronic"];
+  source.emit(notificationFrame("OnJamStart", 1, [8811, 8812, 90000001, "electronic", 0, 20_000]));
+  source.emit(notificationFrame("OnJamStart", 2, [...pair, "133000000000000000", 20_000]));
+  await waitFor(() => flow.buffBar.get().activeJams.length > 0, "outgoing timer missing");
+  const cycles = flow.buffBar.get().activeJams;
+  assert.deepEqual(cycles.map(j => [j.moduleID, j.targetID, j.startSimMs]), [[9002, 90000001, 1_655_526_400_000]]);
+  assert.equal(flow.buffBar.get().jamTimers.size, 0);
+  assert.deepEqual(store.get().space.jams, []);
+  source.emit(notificationFrame("OnJamStop", 3, pair));
+  await waitFor(() => flow.buffBar.get().activeJams.length === 0, "outgoing timer stuck after stop");
+  assert.equal(state.fleetReads, 0);
+});
+
 test("a jam push triggers no fleet reread", async () => {
   const { store, source, state } = await onlineFleetFlow();
 

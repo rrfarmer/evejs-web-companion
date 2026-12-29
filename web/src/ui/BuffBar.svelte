@@ -39,7 +39,7 @@
   import { gateLinkFor } from "../space/gateLinks.ts";
   import { flyingDistances } from "./flyingDistances.ts";
 
-  let { store, flow }: { store: ClientStore; flow: AppFlow } = $props();
+  let { store, flow, effectSimNow }: { store: ClientStore; flow: AppFlow; effectSimNow?: () => number | undefined } = $props();
   // svelte-ignore state_referenced_locally
   const warpDistance = flow.warpDistance;
   // svelte-ignore state_referenced_locally
@@ -120,7 +120,7 @@
     const offset = $buffBar.clockOffsetMs;
     const buff = buffTimers[name];
     const fromBuff = buff === undefined ? null : { startMs: buff.fromMs - offset, endMs: buff.endMs - offset };
-    const jam = slotJamTimer(slot, $buffBar, nowMs);
+    const jam = slotJamTimer(slot, $buffBar, nowMs, effectSimNow?.());
     const timer = fromBuff === null ? jam : jam === null || fromBuff.startMs >= jam.startMs ? fromBuff : jam;
     if (timer === null) return null;
     const span = timer.endMs - timer.startMs;
@@ -167,7 +167,7 @@
   function hintRows(name: string): HintRow[] {
     const slot = buffSlotOf(name);
     if (slot === null) return [];
-    const ewar = ewarHintRows(slot, $buffBar, sourceOf, ewarWriter, nowMs);
+    const ewar = ewarHintRows(slot, $buffBar, sourceOf, ewarWriter, nowMs, effectSimNow?.());
     const buffs = buffHintRows(slot, $buffBar.incoming, $buffBar.facts, buffWriter, serverNowMs)
       .map((row) => ({ col1: row.value ?? "", col2: row.name, col3: row.timeLeft, fullRowText: null }));
     return [...ewar, ...buffs];
@@ -259,14 +259,13 @@
 </script>
 
 {#if order.length > 0}
-  <div class="buff-bar" role="list" aria-label="Effects on your ship">
+  <div class="buff-bar" role="group" aria-label="Effects on your ship">
     {#each order as name (name)}
       {@const slot = buffSlotOf(name)}
       {#if slot !== null}
         {@const iconFile = $buffBar.iconFiles.get(slot.iconID) ?? null}
         {@const left = timerLeft(name)}
-        <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-        <div class="buff-slot {slot.kind}" role="listitem" tabindex="0" data-buff-slot={name}
+        <button type="button" class="buff-slot {slot.kind}" data-buff-slot={name}
           onmouseenter={(event) => showTip(event, name)} onmouseleave={() => (tip = null)}
           onfocus={(event) => showTip(event, name)} onblur={() => (tip = null)}
           oncontextmenu={(event) => openMenu(event, name)} onclick={() => onSlotClick(name)}>
@@ -279,7 +278,7 @@
             <span class="buff-slot-timer" style:--left={`${left * 360}deg`} aria-hidden="true"></span>
           {/if}
           <span class="buff-slot-name">{said(slot.hint) || "An effect on your ship"}</span>
-        </div>
+        </button>
       {/if}
     {/each}
   </div>

@@ -88,6 +88,16 @@ const locked = (targetID: number): TargetEvent => ({ kind: "locked", targetID, r
 const lost = (targetID: number): TargetEvent => ({ kind: "lost", targetID, reason: null });
 const cleared: TargetEvent = { kind: "cleared", targetID: null, reason: null };
 
+test("a malformed exception set cannot clear locks and valid exceptions only retain existing IDs", () => {
+  assert.equal(decodeTargetNotification("OnTargetClear", [{ type: "objectex1", header: [] }]), null);
+  assert.equal(decodeTargetNotification("OnTargetClear", [[0]]), null);
+  const keep = decodeTargetNotification("OnTargetClear", [[RAT, 44, RAT]])!;
+  const locks = [RAT, OTHER_RAT];
+  assert.deepEqual(applyTargetEvent(locks, keep), [RAT]);
+  assert.equal(applyTargetEvent(locks, { ...keep, preservedIDs: [RAT, OTHER_RAT] }), locks);
+  assert.deepEqual(applyTargetEvent(locks, decodeTargetNotification("OnTargetClear", [])!), []);
+});
+
 test("a landed lock joins the list", () => {
   assert.deepEqual(applyTargetEvent([], locked(RAT)), [RAT]);
   assert.deepEqual(applyTargetEvent([RAT], locked(OTHER_RAT)), [RAT, OTHER_RAT]);

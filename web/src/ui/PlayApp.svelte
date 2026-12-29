@@ -189,6 +189,7 @@
   import SystemMenu from "./SystemMenu.svelte";
   import { commandForKey, COMBAT_WORDS, mouseButtonsAsKeys, onShortcutsChanged, scannerSliderCommand, setJobBoardMode } from "../play/shortcutKeys.ts";
   import { TARGET_LOCKED_LABEL } from "../play/targetLock.ts";
+  import { ECM_TIME_LEFT } from "../play/targetWeapons.ts";
   import type { InfoWindowHost, PreviewInfoWindow } from "./infoWindowHost.ts";
   import { showInfoRequests } from "./showInfo.ts";
   import { jobBoardRequests, openAgentMissionJob, openCorporationGoalJob, openDungeonJob, openEpicArcJob, openFreelanceJob, openMercenaryOperation, serveJobBoardRequest } from "./jobBoardRequests.ts";
@@ -2134,7 +2135,7 @@
   async function signIn(e: Event) {
     e.preventDefault();
     error = "";
-    const s = createSession({ gamePortStreamOnly: true, droneSettingsFor });
+    const s = createSession({ gamePortStreamOnly: true, droneSettingsFor, effectSimNow: () => live?.effectSimNow() });
     try {
       await s.flow.login(username.trim(), password);
       session = s;
@@ -4102,7 +4103,7 @@
   $effect(() => {
     if (!session) return;
     const s = session;
-    s.flow.requestWords([...Object.values(CAPTION_LABELS) as string[], ...DSCAN_WORDS, ...COMBAT_WORDS, ...COMBAT_LOG_WORDS, TARGET_LOCKED_LABEL, ACADEMY_BUTTON, "UI/Neocom/ActiveShipCargoBtn",
+    s.flow.requestWords([...Object.values(CAPTION_LABELS) as string[], ...DSCAN_WORDS, ...COMBAT_WORDS, ...COMBAT_LOG_WORDS, TARGET_LOCKED_LABEL, ECM_TIME_LEFT, ACADEMY_BUTTON, "UI/Neocom/ActiveShipCargoBtn",
       "UI/InfoWindow/DscanDisabled", "UI/ErrorDialog/mustUndockToTakeAction",
       "UI/Station/CreateNewbieShipButton", "UI/Station/CreateNewbieShipTooltip", "UI/Station/AlreadyInNewbieShip", CONFIRM_MOVE_TO_NEWBIE_SHIP]);
     return s.store.words.subscribe((w) => {
@@ -6845,6 +6846,7 @@
       },
       viewPlanet: showPlanetInMode,
       rack: {
+        jams: () => s.flow.buffBar.get().activeJams,
         modules: () => {
           const active = new Set(s.store.space.get().snapshot?.ship?.activeModuleIDs ?? []);
           const overloaded = new Set(s.store.space.get().snapshot?.ship?.overloadedModuleIDs ?? []);
@@ -6884,7 +6886,7 @@
             const charge = m.charge && m.charge.quantity > 0 ? m.charge : null;
             const typeFact = factsOf(m.typeID);
             const chargeGroup = charge ? factsOf(charge.typeID)?.groupID ?? null : null;
-            out.push({ family: slot.family, index: slot.index, itemID: m.itemID, typeID: m.typeID, name: typeNames[String(m.typeID)]?.[0] ?? undefined, online: m.online, active: running, icon: typeIconUrl(charge ? charge.typeID : m.typeID) ?? "", cycle: pct === null ? null : pct / 100,
+            out.push({ family: slot.family, index: slot.index, itemID: m.itemID, typeID: m.typeID, groupID: m.groupID ?? typeFact?.groupID ?? null, name: typeNames[String(m.typeID)]?.[0] ?? undefined, online: m.online, active: running, icon: typeIconUrl(charge ? charge.typeID : m.typeID) ?? "", cycle: pct === null ? null : pct / 100,
               overloadable: overloadable.get(m.typeID) ?? null, overloaded: overloaded.has(m.itemID), damage: damageOf(m.itemID),
               groupSize: tray.size(m.itemID),
               repair: s.flow.moduleRepairOf(m.itemID),
@@ -7268,7 +7270,7 @@
         openResults={() => open("miningScan")} openLedger={() => open("miningLedger")} disable={disableMiningOverlay} requestWords={(labels) => session?.flow.requestWords(labels)} />
     {/if}
     <!-- hudLayer._ConstructKeepers: the new HUD's buff bar centred on the medallion, its foot on the band's top -->
-    <div class="fly-buffs" class:new-hud={newHudOn} class:hud-top={$hudTop}><BuffBar store={session.store} flow={session.flow} /></div>
+    <div class="fly-buffs" class:new-hud={newHudOn} class:hud-top={$hudTop}><BuffBar store={session.store} flow={session.flow} effectSimNow={() => live?.effectSimNow()} /></div>
     {#if hudSafety && !docked}
       <HudSafetySelector flow={session.flow} safety={hudSafety} locks={hudSafetyLocks} anchor={safetyAnchor} words={$hudWordStore?.templates ?? {}}
         onhover={() => view?.safetySelectorHover(true)} onleave={() => { view?.safetySelectorHover(false); }} />

@@ -1,4 +1,5 @@
 import { retimeTargetLockStart } from "./targetLock.ts";
+import type { TargetWeapon } from "./targetWeapons.ts";
 import { playUiEvent } from "./uiAudio.ts";
 import { cancelGenericHint, scheduleGenericHint } from "./labelShortcutTooltip.ts";
 import type { MiningSurveyProgress } from "../store/types.ts";
@@ -186,8 +187,16 @@ const CSS = `
 .target-bar img, .target-bar canvas { display: block; }
 .target-bar :is(.tb-target, .tb-target-depleted) { position: absolute; width: ${MAX_TARGET_WIDTH}px; }
 .target-bar .tb-bar { pointer-events: auto; }
+.target-bar .tb-target .tb-weapon { pointer-events: auto; }
 .target-bar .tb-target-depleted .tb-bar { pointer-events: none; }
 .target-bar .tb-mining { pointer-events: none; text-align: center; font: 10px/14px ${FONT}; color: #e9f8ff; }
+.target-bar .tb-ecm > img { display: block; width: 100%; height: 100%; opacity: 0.3; pointer-events: none; }
+.target-bar .tb-ecm.tb-jamming > img, .target-bar .tb-ecm:hover > img { opacity: 1; }
+.target-bar .tb-jamming::after {
+  content: ""; position: absolute; inset: 0; border-radius: 50%; pointer-events: none;
+  background: conic-gradient(#e3f9ff var(--remaining), transparent 0);
+  mask: radial-gradient(closest-side, transparent 81%, #000 86% 96%, transparent);
+}
 .target-bar .tb-hilite { display: none; }
 .target-bar .tb-bar:hover .tb-hilite { display: block; }
 .target-bar .tb-icon { -webkit-mask: url("${TEX.shipMask}") center / 100% 100% no-repeat; mask: url("${TEX.shipMask}") center / 100% 100% no-repeat; }
@@ -261,7 +270,7 @@ export interface TargetBarEntry {
    */
   noDamageBar?: boolean;
   /** TargetInBar.activeModules: the modules running on it, each shown by its icon in the assigned box. */
-  weapons?: readonly { itemID: number; typeID: number }[];
+  weapons?: readonly TargetWeapon[];
   /** TargetInBar.UpdateDrones: one's drones busy with this target (fighting, repairing, mining, salvaging) - an icon
    *  among the weapons, its hint UI/Inflight/Target/DroneHintLabel of a DroneHintLine per drone type; null for none. */
   drones?: { readonly hint: string } | null;
@@ -377,14 +386,10 @@ class TargetInBar {
     this.assigned = div(this.root, 0, BAR_HEIGHT, MAX_TARGET_WIDTH, ASSIGNED_HEIGHT, "tb-assigned");
     this.assigned.addEventListener("click", (e) => {
       const w = (e.target as HTMLElement).closest<HTMLElement>("[data-module]");
-      if (w) { e.stopPropagation(); this.owner.onWeaponClick?.(Number(w.dataset.module)); }
-    });
-    this.assigned.addEventListener("mouseover", (e) => {
-      const w = (e.target as HTMLElement).closest<HTMLElement>("[data-module]");
-      if (w) this.owner.onWeaponHover?.(Number(w.dataset.module));
-    });
-    this.assigned.addEventListener("mouseout", (e) => {
-      if ((e.target as HTMLElement).closest("[data-module]") && !(e.relatedTarget as HTMLElement | null)?.closest?.("[data-module]")) this.owner.onWeaponHover?.(null);
+      if (w) {
+        e.stopPropagation();
+        if (w.dataset.module !== "drones") this.owner.onWeaponClick?.(Number(w.dataset.module));
+      }
     });
     this.bar.addEventListener("click", (e) => { e.stopPropagation(); this.owner.onSelect(this.itemID); });
     // OnTargetMouseHover (every HOVERTIME 250 ms while the mouse is on barAndImageCont): from the icon container's centre,
@@ -491,7 +496,18 @@ class TargetInBar {
     }
     this.stepHealth(now);
     this.updateMining(e.mining);
-    if (this.arrangeWeapons(e.weapons ?? [], e.drones ?? null)) resized = this.setLabels() || true;
+    const modules = e.weapons ?? [];
+    if (this.arrangeWeapons(modules, e.drones ?? null)) resized = this.setLabels() || true;
+    // A successful roll can change independently of module activation. Keep
+    // the element under the pointer while the ring and hint count down.
+    modules.forEach(({ ecm }, i) => {
+      if (!ecm) return;
+      const icon = this.assigned.children[i] as HTMLElement;
+      icon.classList.toggle("tb-jamming", ecm.fraction > 0);
+      const left = Math.ceil(ecm.fraction * 360) + "deg";
+      if (icon.style.getPropertyValue("--remaining") !== left) icon.style.setProperty("--remaining", left);
+      if (icon.title !== ecm.hint) icon.title = ecm.hint;
+    });
     return resized;
   }
 
@@ -499,22 +515,25 @@ class TargetInBar {
    * TargetInBar.ArrangeWeapons: 32 px icons, 24 px from three on, four to a row; the box at least 32 high. Returns true
    * when its height changed.
    */
-  private arrangeWeapons(modules: readonly { itemID: number; typeID: number }[], drones: { readonly hint: string } | null = null): boolean {
+  private arrangeWeapons(modules: readonly TargetWeapon[], drones: { readonly hint: string } | null = null): boolean {
     // the drones' icon (res:/UI/Texture/Icons/56_64_5.png, moduleID 'drones') after the modules'
-    const weapons: { itemID: number | "drones"; typeID: number; hint?: string }[] = [...modules, ...(drones ? [{ itemID: "drones" as const, typeID: 0, hint: drones.hint }] : [])];
-    const key = weapons.map((w) => `${w.itemID}:${w.typeID}:${w.hint ?? ""}`).join(",");
+    const weapons: { itemID: number | "drones"; typeID: number; hint?: string; ecm?: TargetWeapon["ecm"] }[] = [...modules, ...(drones ? [{ itemID: "drones" as const, typeID: 0, hint: drones.hint }] : [])];
+    const key = weapons.map((w) => `${w.itemID}:${w.typeID}:${w.ecm ? 1 : 0}:${w.hint ?? ""}`).join(",");
     if (key === this.weaponsKey) return false;
     this.weaponsKey = key;
     const size = weapons.length > 2 ? 24 : 32;
     this.assigned.replaceChildren(...weapons.map((w, i) => {
       const img = document.createElement("img");
-      img.className = "tb-weapon";
-      img.dataset.module = String(w.itemID);
+      const icon = w.ecm ? document.createElement("span") : img;
+      if (w.ecm) icon.appendChild(img);
+      icon.className = w.ecm ? "tb-weapon tb-ecm" : "tb-weapon";
+      icon.dataset.module = String(w.itemID);
       img.src = w.itemID === "drones" ? "/client-res/ui/texture/icons/56_64_5.png" : typeIcon(w.typeID);
       img.alt = "";
       if (w.hint) img.title = w.hint;
-      Object.assign(img.style, { position: "absolute", left: `${(i % 4) * size}px`, top: `${Math.floor(i / 4) * size}px`, width: `${size}px`, height: `${size}px`, cursor: "pointer" });
-      return img;
+      img.draggable = false;
+      Object.assign(icon.style, { position: "absolute", left: `${(i % 4) * size}px`, top: `${Math.floor(i / 4) * size}px`, width: `${size}px`, height: `${size}px`, cursor: w.itemID === "drones" ? "default" : "pointer" });
+      return icon;
     }));
     const rows = Math.max(1, Math.ceil(weapons.length / 4));
     const width = weapons.length > 4 ? 4 * size : size * weapons.length;
@@ -867,6 +886,12 @@ export class TargetBar {
   /** Weapon.ClickWeapon (the module clicked) and OnMouseEnterWeapon / Exit (its hairline the other way). */
   onWeaponClick: ((moduleID: number) => void) | null = null;
   onWeaponHover: ((moduleID: number | null) => void) | null = null;
+  private hoveredWeapon: HTMLElement | null = null;
+  private hoverWeapon(weapon: HTMLElement | null): void {
+    if (this.hoveredWeapon === weapon) return;
+    this.hoveredWeapon = weapon;
+    this.onWeaponHover?.(weapon ? Number(weapon.dataset.module) : null);
+  }
   /** The weapon icon of a module under any target. */
   weaponElement(moduleID: number): HTMLElement | null { for (const t of this.targets.values()) { const el = t.weaponElement(moduleID); if (el) return el; } return null; }
   onUnlock: (itemID: number) => void = () => {};
@@ -892,6 +917,15 @@ export class TargetBar {
   constructor() {
     ensureStyle();
     this.root.className = "target-bar";
+    this.root.addEventListener("mouseover", event => {
+      const weapon = (event.target as Element).closest<HTMLElement>(".tb-target .tb-weapon[data-module]");
+      this.hoverWeapon(weapon?.dataset.module === "drones" ? null : weapon);
+    });
+    this.root.addEventListener("mouseout", event => {
+      if (this.hoveredWeapon && !(event.relatedTarget instanceof Node && this.hoveredWeapon.contains(event.relatedTarget))) {
+        this.hoverWeapon(null);
+      }
+    });
     void loadImage(TEX.gaugeColor).then((img) => { this.gaugeColor = img; for (const t of this.targets.values()) t.redraw(); }).catch(() => {});
     addEventListener("pointerdown", this.onPointerDown, true);
   }
@@ -1014,6 +1048,11 @@ export class TargetBar {
         this.showMiningDeparture(pending.target);
       }
     }
+    // Removing the icon under a stationary pointer does not fire mouseout.
+    // A departing target can also linger in the bar for its fade animation.
+    if (this.hoveredWeapon && (!this.root.contains(this.hoveredWeapon) || !this.hoveredWeapon.closest(".tb-target"))) {
+      this.hoverWeapon(null);
+    }
     this.layout(changed);
   }
 
@@ -1091,6 +1130,7 @@ export class TargetBar {
   }
 
   dispose(): void {
+    this.hoverWeapon(null);
     this.clearMiningDepartures();
     removeEventListener("pointerdown", this.onPointerDown, true);
     this.closeMenu();

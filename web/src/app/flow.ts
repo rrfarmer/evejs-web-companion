@@ -1529,6 +1529,8 @@ export interface AppFlowOptions {
   readonly eventSource?: (url: string) => api.EventSourceLike;
   /** Restrict this pilot to the live stream emitted by the local game port and companion. */
   readonly gamePortStreamOnly?: boolean;
+  /** Latest BlueNet simulation time in milliseconds for paid effect timers. */
+  readonly effectSimNow?: () => number | undefined;
   /** The active pilot's saved behavior, sent before a drone launch in flight. */
   readonly droneSettingsFor?: (characterID: number) => { readonly aggressive: boolean; readonly focusFire: boolean };
   /**
@@ -8933,6 +8935,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     }
     const targetEvent = decodeTargetNotification(method, args);
     if (targetEvent !== null) {
+      targetNoticeRevision++;
       store.apply({ type: "targeting/lock-event", event: targetEvent });
       // ⚠ ONLY A LANDED LOCK WAKES A LOOP. A `lost` or a `clear` gives it
       // nothing new to act on -- a loop that wants to re-lock is going to
@@ -8948,6 +8951,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     // on the overview's row as the client's threatTargetsMe state.
     const targeterEvent = decodeTargeterNotification(method, args);
     if (targeterEvent !== null) {
+      targetNoticeRevision++;
       store.apply({ type: "targeting/targeter-event", event: targeterEvent });
       if (targeterEvent.locking) targetBack(targeterEvent.sourceID);
       return;
@@ -8958,28 +8962,30 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       buffBarSignal.set(ewarNoticed(buffBarSignal.get(), ewar, store.flight.get().status?.shipID ?? null));
       return;
     }
-    // `OnJamStart` / `OnJamEnd`, the ONLY read
-    // anywhere that says who is holding this ship down. Like the two fleet
-    // pushes above and unlike the invalidation sets below, these ARE the
-    // payload: there is no route to re-read them from, and a dropped one is a
-    // tackler nobody learns about.
+    // Successful fitted ECM is private to both pilots. Route the attacker's
+    // result to its locked target without triggering incoming fleet alerts.
     const jam = decodeJamNotification(method, args, receivedAtMs);
     if (jam !== null) {
-      store.apply({ type: "space/jam", event: jam });
-      // godma.OnJamStart and OnJamEnd, and shipUI's timer on the buff bar's button (bridge/buffBar.ts).
-      buffBarSignal.set(jamNoticed(buffBarSignal.get(), {
+      const space = store.space.get().snapshot;
+      const shipID = store.flight.get().status?.shipID ?? space?.ship?.itemID ?? space?.shipID ?? null;
+      const incoming = shipID === jam.targetBallID || (shipID === null && !options.gamePortStreamOnly);
+      if (!incoming && (shipID !== jam.sourceBallID || jam.jammingType !== "electronic" || (jam.active && jam.durationMs === null))) return;
+      const previous = buffBarSignal.get();
+      const next = jamNoticed(previous, {
         active: jam.active,
         sourceID: jam.sourceBallID,
         moduleID: jam.moduleID,
         targetID: jam.targetBallID,
         jammingType: jam.jammingType,
         receivedAtMs: jam.receivedAtMs,
+        ...(jam.startSimMs === undefined ? {} : { startSimMs: jam.startSimMs }),
         durationMs: jam.durationMs ?? JAM_ASSUMED_DURATION_MS,
-      }, store.flight.get().status?.shipID ?? null));
-      // A jam STARTING is rung 4's whole trigger: something has this pilot held
-      // down and the fleet has not been told. An END has nothing to issue.
-      if (jam.active) {
-        announcePush();
+      }, shipID, options.effectSimNow?.());
+      if (next === previous) return;
+      buffBarSignal.set(next);
+      if (incoming) {
+        store.apply({ type: "space/jam", event: jam });
+        if (jam.active) announcePush();
       }
       return;
     }
@@ -10250,6 +10256,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
   }
 
   let hullGeneration = 0;
+  let targetNoticeRevision = 0;
   async function loadInventory(): Promise<void> {
     const generation = hullGeneration;
     const cacheGeneration = safetyCacheGeneration;
@@ -32305,6 +32312,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
   /** Read the locked-target list. Also used by the overview poll. */
   async function loadTargets(): Promise<void> {
     const generation = hullGeneration;
+    const revision = targetNoticeRevision;
     let result;
     try {
       result = await api.getTargets(callOptions);
@@ -32328,7 +32336,8 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       }
       return;
     }
-    if (generation !== hullGeneration) return;
+    // A lock or jam notification overtaking the poll already describes a newer list.
+    if (generation !== hullGeneration || revision !== targetNoticeRevision) return;
     store.apply({
       type: "targeting/targets",
       targetIDs: decodeTargetIDs(result.targetIDs),

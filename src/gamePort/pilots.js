@@ -83,7 +83,7 @@ const { isBridgeWritePair, personalRepackageLocation } = require("../bridgeCallP
 const { namedAfterCall, namedOnNotice, namedOnSessionChange } = require("./cachedCallsNamed");
 const { brokersFeeRate, brokersFeeRateInStructure } = require("./brokerFee");
 const { averagePrice, historyRows } = require("./priceHistory");
-const { TARGETS, TARGETERS, createPilotTargets } = require("./pilotTargets");
+const { TARGETS, TARGETERS, createPilotTargets, orderedTargetEvents } = require("./pilotTargets");
 const { createPilotInventory, rowsOf: listingRows, CONTAINER_HANGAR: INVENTORY_HANGAR } = require("./pilotInventory");
 const { buildSkillSheet } = require("./skillSheet");
 const { projectFlight, projectSpace } = require("./spaceProjection");
@@ -959,7 +959,7 @@ const itemsOf = (value) => (Array.isArray(value) ? value : value && Array.isArra
 /** buffBarConst.FX_GUIDS_BY_SLOT's effects: the buff bar's slots an effect on the ship brings up. */
 const BUFF_BAR_FX_GUIDS = new Set(["effects.Tethering", "effects.TetheringRepair", "effects.ReserveBankHackingBeam", "effects.MainBankHackingBeam", "effects.DataLink", "effects.LinkedToTraceGate"]);
 /** The events in an OnMultiEvent the page is told of as godma scatters them (godma.OnMultiEvent_). */
-const SCATTERED_FROM_MULTI_EVENT = new Set(["OnEwarStart", "OnEwarEnd", "OnJamStart", "OnJamEnd", "OnTarget"]);
+const SCATTERED_FROM_MULTI_EVENT = new Set(["OnEwarStart", "OnEwarEnd", "OnJamStart", "OnJamEnd", "OnJamStop", "OnTarget", "OnTargetClear"]);
 
 /** A keyword by name from a decoded dict, or undefined. */
 function dictValue(dict, name) {
@@ -1436,10 +1436,8 @@ function createGamePortPilots({
 
   /** godma.OnMultiEvent_: the events it does not fold itself go on as if each had come alone, and the page is told of those it reads. */
   function scatterFromMultiEvent(entry, messages) {
-    for (const pair of itemsOf(messages)) {
-      const event = itemsOf(Array.isArray(pair) ? pair[0] : null);
-      const method = textOf(event[0]);
-      if (method !== null && SCATTERED_FROM_MULTI_EVENT.has(method)) record(entry, notificationToBridgeJson({ method, args: event.slice(1) }));
+    for (const { event, method } of orderedTargetEvents(messages, SCATTERED_FROM_MULTI_EVENT)) {
+      record(entry, notificationToBridgeJson({ method, args: event.slice(1) }));
     }
   }
 

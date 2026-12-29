@@ -62,6 +62,7 @@ export interface HudModule {
   index: number;
   itemID: number;
   typeID: number;
+  groupID?: number | null;
   name?: string;
   online: boolean;
   active: boolean;

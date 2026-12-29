@@ -2461,9 +2461,11 @@ export function createClientStore(): ClientStore {
       case "targeting/lock-event": {
         const prev = targeting.get();
         const locked = applyTargetEvent(prev.lockedTargetIDs, event.event);
+        // OnTargetClear removes confirmed locks. An in-flight lock request
+        // settles separately, including the cancellation of a pending lock.
         const acquiring =
           event.event.kind === "cleared"
-            ? []
+            ? event.event.preservedIDs ? prev.acquiringTargetIDs : []
             : prev.acquiringTargetIDs.filter((id) => id !== event.event.targetID);
         if (locked === prev.lockedTargetIDs && acquiring.length === prev.acquiringTargetIDs.length) {
           break;
