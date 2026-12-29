@@ -1,9 +1,16 @@
 <script lang="ts">
+  import { getContext } from "svelte";
   import type { AppFlow } from "../app/flow.ts";
   import type { ClientStore } from "../store/clientStore.ts";
   import { resolvedName } from "../store/names.ts";
   import type { TubeTask } from "../bridge/fighterControls.ts";
-  import { fetchTypeDogma } from "../app/api.ts";
+  import { fetchTypeDogma, getDbuffCollections } from "../app/api.ts";
+  import { clientTexture } from "./skillGroupIcons.ts";
+  import { plainText } from "../bridge/clientWords.ts";
+  import { activeTargetID, activeTargetName } from "../play/activeTarget.ts";
+  import type { SpaceView } from "../play/spaceView.ts";
+  import type { FighterAbilitySlot } from "../bridge/dogma/fighters.ts";
+  import { cooldownRemaining, restrictedAbility, slotKey } from "../bridge/fighterAbilities.ts";
   import { ATTRIBUTE_FIGHTER_SQUADRON_MAX_SIZE as MAX_SIZE } from "../bridge/dogma/fighters.ts";
   import TypeIcon from "./TypeIcon.svelte";
 
@@ -11,6 +18,36 @@
   const controls = $derived(flow.fighters);
   const panel = $derived(controls.state);
   const names = $derived(store.names);
+  const words = $derived(store.words);
+  const flight = $derived(store.flight);
+  const sim = getContext<() => number | null>("flightSimNow");
+  const spaceView = getContext<() => SpaceView | null>("flightSpaceView");
+  const system = $derived($flight.status?.solarSystemID ?? null);
+  const security = $derived(system ? flow.systemSecurity(system) : null);
+  let now = $state(0);
+  let icons = $state.raw<ReadonlyMap<number, string | null>>(new Map());
+  const slots = $derived([...$panel.slots.values()].flat().filter((slot): slot is FighterAbilitySlot => !!slot));
+  const resources = $derived(slots.map(slot => [slot.displayNameID, slot.tooltipTextID, slot.iconID].join("/")).join(","));
+  const label = (id?: number | null) => id ? plainText($words.templates["#" + id] ?? "") : "";
+  $effect(() => {
+    if (!resources) return;
+    let current = true;
+    const entries = resources.split(",").map(ref => ref.split("/").map(Number));
+    flow.requestWords(entries.flatMap(([name, text]) => [name, text].filter(Boolean).map(id => "#" + id)));
+    const ids = [...new Set(entries.flatMap(([, , icon]) => icon ? [icon] : []))];
+    if (ids.length) void getDbuffCollections([], ids, flow.requestOptions()).then(result => {
+      if (current) icons = result.iconFiles;
+    }).catch(() => {});
+    return () => { current = false; };
+  });
+  const timing = $derived([...$panel.abilities.values()].some(row => row.cycle || cooldownRemaining(row, now) > 0));
+  $effect(() => {
+    if (!timing) return;
+    const tick = () => now = sim?.() ?? 0;
+    tick();
+    const timer = setInterval(tick, 200);
+    return () => clearInterval(timer);
+  });
   let stockID = $state<number | null>(null);
   const stock = $derived($panel.stock ?? []);
   const chosen = $derived(stock.find(row => row.itemID === stockID) ?? stock[0]);
@@ -22,6 +59,43 @@
     EMPTY: "Empty", READY: "Ready", INSPACE: "In space", RECALLING: "Returning", LANDING: "Landing", REFUELLING: "Refuelling",
   };
   const typeName = (id: number) => resolvedName($names.resolved, "type", id, "Fighter " + id);
+  function useSlot(itemID: number, slot: number, spec: FighterAbilitySlot, group: boolean) {
+    const current = controls, p = current.state.get();
+    const stop = !!p.abilities.get(slotKey(itemID, slot))?.cycle;
+    const ids = group && p.selected.has(itemID) ? p.tubes.flatMap(t => {
+      const squad = t.squadron;
+      if (t.task !== "INSPACE" || !squad || !p.selected.has(squad.itemID) ||
+          p.slots.get(squad.typeID)?.[slot]?.abilityID !== spec.abilityID) return [];
+      const state = p.abilities.get(slotKey(squad.itemID, slot));
+      return !state?.pending && !!state?.cycle === stop &&
+        (stop || state?.charges !== 0 && !cooldownRemaining(state, sim?.() ?? 0)) ? [squad.itemID] : [];
+    }) : [itemID];
+    if (stop || spec.targetMode === "untargeted") {
+      void current.ability(ids, slot, spec, stop, sim?.() ?? 0, security);
+    } else if (spec.targetMode === "itemTargeted") {
+      const target = activeTargetID.get();
+      if (!target || !store.targeting.get().lockedTargetIDs.includes(target)) {
+        const fighter = p.tubes.find(t => t.squadron?.itemID === itemID)?.squadron;
+        flow.sayDialog("CannotActivateAbilityRequiresTarget", { type: "dict", entries: [
+          ["fighterTypeID", fighter?.typeID ?? null], ["abilityNameID", spec.displayNameID ?? null],
+        ] }, "Select a locked target first.");
+        return;
+      }
+      const owner = store.space.get().snapshot?.entities.find(row => row.itemID === target)?.characterID;
+      if (system && system >= 30100032 && system <= 30100084 && owner) {
+        flow.sayDialog("CustomNotify", null, "You cannot attack another pilot in this starter system.");
+        return;
+      }
+      void current.ability(ids, slot, spec, false, sim?.() ?? 0, security, target);
+    } else if (spec.targetMode === "pointTargeted") {
+      const origin = system;
+      spaceView()?.aimFighterAbility(async point => {
+        const location = store.flight.get().status;
+        if (!location?.inSpace || location.shipID !== p.shipID || location.solarSystemID !== origin) return;
+        await current.ability(ids, slot, spec, false, sim?.() ?? 0, security, point);
+      });
+    }
+  }
 
   let sizes = $state.raw<Readonly<Record<number, Readonly<Record<number, number>>>>>({});
   const types = $derived([...new Set([...stock.map(s => s.typeID), ...$panel.tubes.flatMap(t => t.squadron ? [t.squadron.typeID] : [])])].sort().join(","));
@@ -95,6 +169,35 @@
         {/if}
       </div>
     </div>
+    {#if t.task === "INSPACE" && squad && $panel.inSpace}
+      <div class="abilities" data-fighter={squad.itemID}>
+        {#each $panel.slots.get(squad.typeID) ?? [] as spec, slot}
+          {#if spec?.targetMode}
+            {@const state = $panel.abilities.get(slotKey(squad.itemID, slot))}
+            {@const left = cooldownRemaining(state, now)}
+            {@const cycle = state?.cycle}
+            {@const title = label(spec.displayNameID) || "Ability " + (slot + 1)}
+            {@const icon = icons.get(spec.iconID ?? 0)}
+            {@const restricted = restrictedAbility(spec, security)}
+            {@const aim = spec.targetMode === "untargeted" ? "Self" : spec.targetMode === "pointTargeted"
+              ? "Click twice in space to aim. Right-click to cancel." : "Selected target · " + ($activeTargetName || "None")}
+            <button type="button" data-ability={slot} aria-label={title} aria-pressed={!!cycle} class:running={!!cycle}
+              title={[title, label(spec.tooltipTextID), restricted ? "Restricted in this system" : aim,
+                "Shift-click for matching selected squadrons"].filter(Boolean).join("\n")}
+              disabled={locked || !state || !!state.pending || !cycle && (restricted || left > 0 || state.charges === 0)}
+              onclick={event => useSlot(squad.itemID, slot, spec, event.shiftKey)}>
+              {#if icon}<img src={clientTexture(icon)} alt="" />{/if}
+              <span class="label">{title}</span>
+              {#if state?.charges != null}<b>{state.charges}</b>{/if}
+              {#if state?.pending}<em>…</em>
+              {:else if cycle}
+                <em>{now ? Math.max(0, Math.ceil((cycle.start + cycle.duration - now) / 1000)) + "s" : "On"}</em>
+              {:else if left}<em>{now ? Math.ceil(left / 1000) + "s" : "…"}</em>{/if}
+            </button>
+          {/if}
+        {:else}<span>Ability data unavailable.</span>{/each}
+      </div>
+    {/if}
   {/each}
   {#if $panel.inSpace}
     <div class="orders">
@@ -136,6 +239,12 @@
   .actions { justify-content: flex-end; min-width: 55px; }
   .actions button { padding: 2px 5px; }
   .orders { margin-top: 7px; }
+  .abilities { display: grid; grid-template-columns: minmax(0, .84fr) minmax(0, 1fr) minmax(0, 1.16fr); gap: 4px; margin: 0 0 5px 18px; }
+  .abilities > span { grid-column: 1/-1; font-size: 11px; color: #9cabb5; }
+  .abilities button { min-width: 0; display: flex; height: 26px; align-items: center; gap: 4px; padding: 2px 4px; font-size: 12px; }
+  .abilities button.running { border-color: #7cd4ab; background: #288c5a42; }
+  .abilities img { width: 17px; height: 17px; }
+  .abilities em { font-size: 11px; font-style: normal; margin-left: auto; font-variant-numeric: tabular-nums; }
   .orders button { flex: 1; }
   .hint, .warning { margin: 6px 0 2px; font-size: 12px; color: #aabcc2; }
   .warning { color: #ffcf99; }

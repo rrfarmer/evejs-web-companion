@@ -6849,6 +6849,15 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
   });
   const fighters = new FighterControls({
     ask: bridgeAsk, act: bridgeDo, dialog: sayDialog,
+    slots: async types => {
+      await ensureFighterAbilities(types);
+      const slots = new Map<number, readonly (FighterAbilitySlot | null)[]>();
+      for (const type of types) {
+        const row = fighterAbilitiesOf(type);
+        if (row) slots.set(type, row);
+      }
+      return slots;
+    },
     bay: async id => decodeShipBays((await api.getShipBays(id, callOptions, ["fighter"])).bays)
       .find(b => b.key === "fighter")?.items ?? null,
     refusal: error => {
@@ -8592,7 +8601,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     receivedAtMs: number,
     insideMultiEvent = false,
   ): void {
-    if (method && method.startsWith("OnFighter")) fighters.notice(method, args);
+    if (method && (method.startsWith("OnFighter") || method === "OnInSpaceSquadronSizeChanged")) fighters.notice(method, args);
     if (method && (method.startsWith("OnShipJumpClone") || method === "OnJumpCloneCacheInvalidated")) {
       shipClones.notice(method, args);
     }

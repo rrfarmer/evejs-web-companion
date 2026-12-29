@@ -57,6 +57,12 @@ const ABILITY_SLOT_SECONDARY = 2;
 /** A fighter type's ability slot (fighterAbilitiesByType): its ability. */
 export interface FighterAbilitySlot {
   readonly abilityID: number;
+  readonly targetMode?: "untargeted" | "itemTargeted" | "pointTargeted";
+  readonly displayNameID?: number | null;
+  readonly tooltipTextID?: number | null;
+  readonly iconID?: number | null;
+  readonly disallowInHighSec?: boolean;
+  readonly disallowInLowSec?: boolean;
   readonly cooldownSeconds: number | null;
   readonly chargeCount: number | null;
   readonly rearmTimeSeconds: number | null;

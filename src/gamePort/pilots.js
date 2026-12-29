@@ -2790,19 +2790,23 @@ function createGamePortPilots({
       return { service, method, result: wireToBridgeJson(result ?? null), notifications: drain(entry) };
     }
     assertAllowed(service, method, entry, args, kwargs);
-    if (service === "fighterMgr" && ["LoadFightersToTube", "UnloadTubeToFighterBay", "LaunchFightersFromTubes", "RecallFightersToTubes", "ExecuteMovementCommandOnFighters"].includes(method)) {
+    if (service === "fighterMgr" && ["LoadFightersToTube", "UnloadTubeToFighterBay", "LaunchFightersFromTubes",
+      "RecallFightersToTubes", "ExecuteMovementCommandOnFighters", "CmdActivateAbilitySlots", "CmdDeactivateAbilitySlots"].includes(method)) {
       const tube = (flag) => Number.isSafeInteger(flag) && flag >= 159 && flag <= 163;
       const item = (id) => Number.isSafeInteger(id) && id > 0;
       const batch = (check) => isAPythonList(args[0]) &&
         args[0].items.length > 0 && args[0].items.length <= 5 && args[0].items.every(check) &&
         new Set(args[0].items).size === args[0].items.length;
+      const point = value => Array.isArray(value) && value.length === 3 && value.every(Number.isFinite);
+      const ability = () => batch(item) && Number.isSafeInteger(args[1]) && args[1] >= 0 && args[1] <= 2 &&
+        (args.length === 2 || (method === "CmdActivateAbilitySlots" && args.length === 3 && (item(args[2]) || point(args[2]))));
       const movement = () => {
         if (!batch(item)) return false;
         switch (args[1]) {
           case "STOP": return args.length === 2;
           case "ORBIT":
           case "FOLLOW": return args.length === 4 && item(args[2]) && Number.isFinite(args[3]) && args[3] >= 0;
-          case "GOTO_POINT": return args.length === 3 && Array.isArray(args[2]) && args[2].length === 3 && args[2].every(Number.isFinite);
+          case "GOTO_POINT": return args.length === 3 && point(args[2]);
           default: return false;
         }
       };
@@ -2810,6 +2814,7 @@ function createGamePortPilots({
         method === "LoadFightersToTube" ? args.length === 2 && item(args[0]) && tube(args[1]) :
         method === "UnloadTubeToFighterBay" ? args.length === 1 && tube(args[0]) :
         method === "ExecuteMovementCommandOnFighters" ? movement() :
+        method === "CmdActivateAbilitySlots" || method === "CmdDeactivateAbilitySlots" ? ability() :
         args.length === 1 && batch(method === "LaunchFightersFromTubes" ? tube : item));
       if (!valid) throw fail("CALL_INVALID", "Fighter orders require an active ship and valid tube flags or squadron IDs.");
     }

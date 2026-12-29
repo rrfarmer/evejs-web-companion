@@ -8,6 +8,7 @@
 
 import { BridgeCallError, callMethod, refusalOfBody } from "../bridge/callMethod.ts";
 import type { Ask } from "../bridge/ask.ts";
+import type { FighterAbilitySlot } from "../bridge/dogma/fighters.ts";
 import type { AcademyCatalogue } from "../bridge/academyShips.ts";
 import type { ShipTreeCatalogue } from "../bridge/shipTree.ts";
 import type { AchievementCatalogue } from "../bridge/achievements.ts";
@@ -4296,10 +4297,10 @@ export async function getFighterAbilities(
   options: ApiOptions = {},
 ): Promise<{
   readonly available: boolean;
-  readonly types: Readonly<Record<number, readonly ({ readonly abilityID: number; readonly cooldownSeconds: number | null; readonly chargeCount: number | null; readonly rearmTimeSeconds: number | null } | null)[] | null>>;
+  readonly types: Readonly<Record<number, readonly (FighterAbilitySlot | null)[] | null>>;
 }> {
   const data = await getJson(`/api/client-data/fighter-abilities?typeIDs=${typeIDs.join(",")}`, options);
-  const types: Record<number, ({ readonly abilityID: number; readonly cooldownSeconds: number | null; readonly chargeCount: number | null; readonly rearmTimeSeconds: number | null } | null)[] | null> = {};
+  const types: Record<number, (FighterAbilitySlot | null)[] | null> = {};
   const record = typeof data.types === "object" && data.types !== null && !Array.isArray(data.types) ? (data.types as Record<string, JsonValue>) : {};
   const orNull = (value: JsonValue | undefined): number | null => (typeof value === "number" && Number.isFinite(value) ? value : null);
   for (const [key, value] of Object.entries(record)) {
@@ -4310,7 +4311,16 @@ export async function getFighterAbilities(
           if (typeof slot !== "object" || slot === null || Array.isArray(slot)) return null;
           const facts = slot as Record<string, JsonValue>;
           const abilityID = orNull(facts.abilityID);
-          return abilityID === null ? null : { abilityID, cooldownSeconds: orNull(facts.cooldownSeconds), chargeCount: orNull(facts.chargeCount), rearmTimeSeconds: orNull(facts.rearmTimeSeconds) };
+        if (!abilityID || !Number.isSafeInteger(abilityID) || abilityID < 0) return null;
+        const mode = facts.targetMode;
+        return {
+          abilityID, cooldownSeconds: orNull(facts.cooldownSeconds), chargeCount: orNull(facts.chargeCount),
+          rearmTimeSeconds: orNull(facts.rearmTimeSeconds),
+          ...(mode === "untargeted" || mode === "itemTargeted" || mode === "pointTargeted" ? {
+            targetMode: mode, displayNameID: orNull(facts.displayNameID), tooltipTextID: orNull(facts.tooltipTextID),
+            iconID: orNull(facts.iconID), disallowInHighSec: facts.disallowInHighSec === true, disallowInLowSec: facts.disallowInLowSec === true,
+          } : {}),
+        };
         })
       : null;
   }

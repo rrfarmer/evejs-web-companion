@@ -443,6 +443,10 @@ test("fighter orders keep tube flags and squadron IDs distinct and use confirmed
     ["UnloadTubeToFighterBay", [163], [[158], [164], [159, 160], ["159"]]],
     ["LaunchFightersFromTubes", [listOf(159, 161)], [[[159]], [listOf()], [listOf(164)], [listOf(159, 159)]]],
     ["RecallFightersToTubes", [listOf(1990000400)], [[[1990000400]], [listOf(false)], [listOf(1, 2, 3, 4, 5, 6)]]],
+    ["CmdActivateAbilitySlots", [listOf(1990000400), 1], [[listOf(), 0], [listOf(12), -1], [listOf(12), 3], [listOf(12), 0, null]]],
+    ["CmdActivateAbilitySlots", [listOf(1990000400), 0, 121], [[listOf(12), 0, 0], [listOf(12, 12), 2, 11]]],
+    ["CmdActivateAbilitySlots", [listOf(1990000400), 2, [1.1, 2.5, -3.5]], [[listOf(12), 2, [1, 2]], [listOf(12), 2, [1, NaN, 2]]]],
+    ["CmdDeactivateAbilitySlots", [listOf(1990000400), 2], [[listOf(12), 0, 11], [listOf(12), 0.5]]],
     ["ExecuteMovementCommandOnFighters", [listOf(1990000400), "ORBIT", SHIP, 1500],
       [[listOf(12), "STOP", 12], [listOf(12), "FOLLOW", SHIP, -1], [listOf(12), "GOTO_POINT", [0, 1]], [listOf(12), "unknown"]]],
   ];

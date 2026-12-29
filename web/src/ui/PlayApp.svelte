@@ -2196,7 +2196,7 @@
     const { w, h } = flightDesktopSize();
     const rect = keptPlace(id) ?? {
       x: Math.max(54, Math.round(w * (docked ? .45 : .38) - 190)), y: Math.min(68, Math.max(0, h - 310)),
-      w: Math.min(408, w - 54), h: Math.min(h, (docked ? 150 : 186) + 34 * Math.min(5, tubeCount)),
+      w: Math.min(docked ? 408 : 502, w - 54), h: Math.min(h, (docked ? 150 : 186) + (docked ? 34 : 65) * Math.min(5, tubeCount)),
     };
     fighterWin = { id, ...rect, z: 7, minimized: false };
   });

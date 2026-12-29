@@ -1,4 +1,7 @@
 import type { Ask } from "./ask.ts";
+import type { FighterAbilitySlot } from "./dogma/fighters.ts";
+import { abilityArgs, abilityUpdate, cooldownRemaining, readAbilityStates, restrictedAbility, slotKey,
+  type AbilityStates, type AimPoint, type FighterSlots } from "./fighterAbilities.ts";
 import { FIGHTER_TUBE_FLAGS } from "./dogma/fighters.ts";
 import { decodeShipFighters, squadronsByTube, type ShipSquadron } from "./shipFighters.ts";
 import { readDictEntry, readDictPairs, unwrapLong, type JsonValue } from "./wire.ts";
@@ -17,6 +20,8 @@ export interface FighterPanel {
   readonly tubes: readonly FighterTube[];
   readonly stock: readonly FighterStock[] | null;
   readonly selected: ReadonlySet<number>;
+  readonly slots: FighterSlots;
+  readonly abilities: AbilityStates;
   readonly shipSelected: boolean;
   readonly busy: boolean;
   readonly loading: boolean;
@@ -27,6 +32,7 @@ export interface FighterPorts {
   readonly ask: Ask;
   readonly act: Ask;
   readonly bay: (shipID: number) => Promise<readonly FighterStock[] | null>;
+  readonly slots?: (typeIDs: readonly number[]) => Promise<FighterSlots>;
   readonly dialog: (key: string, values: JsonValue, fallback: string) => void;
   readonly refusal: (cause: unknown) => string;
 }
@@ -39,6 +45,7 @@ export const fighterCommands = [
 
 const cleanState = (): FighterPanel => ({
   shipID: null, inSpace: false, tubes: [], stock: null, selected: new Set(), shipSelected: false,
+  abilities: new Map(), slots: new Map(),
   busy: false, loading: false, warning: null, error: null,
 });
 const positive = (value: number) => Number.isSafeInteger(value) && value > 0;
@@ -66,6 +73,7 @@ export class FighterControls {
   private generation = 0;
   private readVersion = 0;
   private refreshTimer: ReturnType<typeof setTimeout> | undefined;
+  private readonly confirmations = new Set<ReturnType<typeof setTimeout>>();
   private readonly tasks = new Map<number, TubeTask>();
 
   constructor(ports: FighterPorts) { this.ports = ports; }
@@ -79,6 +87,8 @@ export class FighterControls {
     ++this.generation;
     ++this.readVersion;
     clearTimeout(this.refreshTimer);
+    for (const timer of this.confirmations) clearTimeout(timer);
+    this.confirmations.clear();
     this.tasks.clear();
     const tubes = FIGHTER_TUBE_FLAGS.slice(0, count).map(flag => ({ flag, task: "EMPTY" as const, squadron: null }));
     this.panel.set({ ...cleanState(), shipID, inSpace, tubes });
@@ -101,6 +111,9 @@ export class FighterControls {
       const read = decodeShipFighters(answer);
       if (!read) throw new Error("Missing fighter data");
       const rows = squadronsByTube(read);
+      const types = [...new Set(rows.map(squad => squad.typeID))];
+      const slots = types.length ? await this.ports.slots?.(types).catch(() => null) : null;
+      if (version !== this.readVersion) return;
       const state = this.state.get();
       if (rows.length !== read.inSpace.length + read.inTubes.length ||
         new Set(rows.map(r => r.itemID)).size !== rows.length ||
@@ -114,7 +127,9 @@ export class FighterControls {
           : status === "REFUELLING" ? status : "READY";
         return { flag, task, squadron };
       });
-      this.update({ tubes, stock, selected: new Set(rows.map(r => r.itemID).filter(id => state.selected.has(id))), error: null });
+      const abilities = readAbilityStates(answer, read.inSpace, state.abilities);
+      this.update({ tubes, stock, slots: slots ?? state.slots, abilities,
+        selected: new Set(rows.map(r => r.itemID).filter(id => state.selected.has(id))), error: null });
     } catch {
       if (version === this.readVersion) this.update({ error: "Could not read squadron assignments. Refresh to try again." });
     } finally {
@@ -127,6 +142,26 @@ export class FighterControls {
   notice(method: string, args: readonly unknown[]) {
     const state = this.state.get();
     if (!state.shipID) return;
+    if (method === "OnFighterAbilitySlotActivated" || method === "OnFighterAbilitySlotDeactivated") {
+      const activated = method === "OnFighterAbilitySlotActivated";
+      const id = Number(unwrapLong(args[0]));
+      if (!state.inSpace || !state.loading && !state.tubes.some(t => t.squadron?.itemID === id)) return;
+      const abilities = abilityUpdate(state.abilities, activated, args);
+      if (abilities) this.update({ abilities });
+      // A manual stop restarts the cooldown at the stop time. The notice has no replacement timer.
+      const previous = state.abilities.get(slotKey(id, Number(unwrapLong(args[1]))));
+      if (abilities && !activated && previous?.pending?.kind === "stop" && previous.cooldown) this.invalidate();
+      if (!activated && args[2] != null) this.showError(args[2]);
+      return;
+    }
+    if (method === "OnInSpaceSquadronSizeChanged" && state.inSpace) {
+      const id = Number(unwrapLong(args[0])), squadronSize = Number(unwrapLong(args[1]));
+      if (!state.tubes.some(t => t.squadron?.itemID === id)) return;
+      if (!positive(squadronSize) || squadronSize > 12) return this.invalidate();
+      this.update({ tubes: state.tubes.map(t => t.squadron?.itemID === id
+        ? { ...t, squadron: { ...t.squadron, squadronSize } } : t) });
+      return;
+    }
     if (method === "OnFighterTubeTaskStatus") {
       const flag = Number(unwrapLong(args[0])), task = args[1];
       if (!validTask(task) || !state.tubes.some(t => t.flag === flag)) return;
@@ -257,6 +292,78 @@ export class FighterControls {
   private pick(selectedOnly: boolean, flag?: number) {
     const s = this.state.get();
     return s.tubes.filter(hasItem).filter(t => (flag === undefined || t.flag === flag) && (!selectedOnly || s.selected.has(t.squadron.itemID)));
+  }
+
+  /** Give an ability order to the deployed squadrons named at the time of the click.
+   * A positional command can be aimed long after the panel closed or the carrier changed. */
+  async ability(ids: readonly number[], slot: number, spec: FighterAbilitySlot, stop: boolean,
+    now: number, security: number | null, target?: number | AimPoint) {
+    const s = this.state.get();
+    if (!s.inSpace || !s.shipID || s.error || s.loading || s.busy || !spec.targetMode) return;
+    const rows = this.pick(false).filter(t => t.task === "INSPACE" && ids.includes(t.squadron.itemID));
+    if (rows.length !== ids.length || !rows.every(t => s.slots.get(t.squadron.typeID)?.[slot]?.abilityID === spec.abilityID)) return;
+    const targets = new Map(s.abilities);
+    const pending = { kind: stop ? "stop" as const : "start" as const };
+    if (!stop && restrictedAbility(spec, security)) {
+      this.update({ warning: "This ability cannot be used in the current security band." });
+      return;
+    }
+    for (const id of ids) {
+      const key = slotKey(id, slot), state = targets.get(key);
+      if (!state || state.pending || !!state.cycle !== stop) return;
+      if (!stop && (state.charges === 0 || cooldownRemaining(state, now) > 0)) return;
+      targets.set(key, { ...state, pending });
+    }
+    const args = abilityArgs(stop ? { ...spec, targetMode: "untargeted" } : spec, slot, ids, target);
+    if (!args) {
+      this.update({ warning: spec.targetMode === "itemTargeted" ? "Select a locked target first." : "Choose a point in space." });
+      return;
+    }
+    const generation = this.generation;
+    this.update({ abilities: targets, warning: null });
+    const clear = (id: number) => {
+      const key = slotKey(id, slot), current = this.state.get().abilities;
+      const state = current.get(key);
+      if (state?.pending !== pending) return false;
+      this.update({ abilities: new Map(current).set(key, { ...state, pending: null }) });
+      return true;
+    };
+    try {
+      const answer = await this.ports.act("fighterMgr", stop ? "CmdDeactivateAbilitySlots" : "CmdActivateAbilitySlots", args);
+      if (generation !== this.generation) return;
+      const replies = new Map(readDictPairs(answer).map(([k, v]) => [Number(unwrapLong(k)), v]));
+      for (const id of ids) {
+        const refusal = replies.get(id);
+        if (refusal === null) continue; // only the server's notice sets the active cycle
+        clear(id);
+        if (refusal === undefined) this.update({ warning: "No confirmation arrived for that squadron. Check its status." });
+        else this.showError(refusal);
+      }
+      // The action reply acknowledges the order. Only a separate notification starts a cycle.
+      // If it gets lost, recover from a single fresh roster (including the active cycle replay).
+      if (ids.some(id => this.state.get().abilities.get(slotKey(id, slot))?.pending === pending)) {
+        const timer = setTimeout(() => {
+          this.confirmations.delete(timer);
+          if (generation !== this.generation) return;
+          const abilities = new Map(this.state.get().abilities);
+          let delayed = false;
+          for (const id of ids) {
+            const key = slotKey(id, slot), state = abilities.get(key);
+            if (state?.pending !== pending) continue;
+            abilities.set(key, { ...state, cycle: null, pending: null });
+            delayed = true;
+          }
+          if (!delayed) return;
+          this.update({ abilities, warning: "Ability status was delayed. Checking squadron assignments." });
+          void this.refresh();
+        }, 5000);
+        this.confirmations.add(timer);
+      }
+    } catch (cause) {
+      if (generation !== this.generation) return;
+      for (const id of ids) clear(id);
+      this.update({ warning: this.ports.refusal(cause) });
+    }
   }
 
   /** GetSelectedShipAndFighters always includes the hull when no deployed squadron is selected. */

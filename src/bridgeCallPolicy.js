@@ -982,6 +982,7 @@ const PAGE_WRITE_PAIR_KEYS = Object.freeze([
   "fighterMgr.LaunchFightersFromTubes",
   "fighterMgr.RecallFightersToTubes",
   "fighterMgr.ExecuteMovementCommandOnFighters",
+  "fighterMgr.CmdActivateAbilitySlots", "fighterMgr.CmdDeactivateAbilitySlots",
   ...FLEET_PARTICIPATION_CALLS,
   ...FLEET_CONFIGURATION_WRITES,
   ...FLEET_BOSS_WRITES,

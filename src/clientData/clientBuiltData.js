@@ -251,6 +251,7 @@ const CLONE_GRADES = "res:/staticdata/clonegrades.static";
 // 'fighters/abilitiesByType', cache='fighterAbilitiesByType.static')): the same kind of cache, a record by type, each
 // slot {abilityID, cooldownSeconds, charges: {chargeCount, rearmTimeSeconds}}.
 const FIGHTER_ABILITIES_BY_TYPE = "res:/staticdata/fighterabilitiesbytype.static";
+const FIGHTER_ABILITIES = "res:/staticdata/fighterabilities.static";
 
 /** Runs the client's loader on a data file and answers what it printed. */
 function runLoader({ python, binFolder, loader, dataFile, attribute = null, keys = null, timeoutMs = LOAD_TIMEOUT_MS }) {
@@ -607,7 +608,7 @@ function createClientBuiltData({
   }
 
   // The fighters' ability slots, once (FIGHTER_ABILITIES_BY_TYPE): {typeID: [slot0, slot1, slot2]}, each slot
-  // {abilityID, cooldownSeconds, chargeCount, rearmTimeSeconds} or null; null where they cannot be read.
+  // Join each slot to its local ability definition. A partial installation can still supply fitting data.
   let fighterAbilitiesRead = null;
   function fighterAbilitiesByType() {
     if (!available()) return Promise.resolve(null);
@@ -617,12 +618,31 @@ function createClientBuiltData({
         const relative = index.get(FIGHTER_ABILITIES_BY_TYPE);
         if (!relative) throw new Error(`The client's index has no ${FIGHTER_ABILITIES_BY_TYPE}.`);
         const { DatabaseSync } = require("node:sqlite");
+        const definitions = new Map();
+        const abilityFile = index.get(FIGHTER_ABILITIES);
+        if (abilityFile) {
+          try {
+            const db = new DatabaseSync(path.join(clientRoot, "ResFiles", abilityFile), { readOnly: true });
+            try {
+              for (const row of db.prepare("SELECT key, value FROM cache").all()) {
+                const entry = JSON.parse(String(row.value));
+                if (["untargeted", "itemTargeted", "pointTargeted"].includes(entry?.targetMode)) {
+                  definitions.set(Number(row.key), {
+                    targetMode: entry.targetMode, displayNameID: entry.displayNameID, tooltipTextID: entry.tooltipTextID,
+                    iconID: entry.iconID, disallowInHighSec: entry.disallowInHighSec === true, disallowInLowSec: entry.disallowInLowSec === true,
+                  });
+                }
+              }
+            } finally { db.close(); }
+          } catch (cause) { onError(cause); }
+        }
         const database = new DatabaseSync(path.join(clientRoot, "ResFiles", relative), { readOnly: true });
         try {
           const number = (value) => (Number.isFinite(Number(value)) && value !== null && value !== undefined ? Number(value) : null);
           const slot = (value) => (value && typeof value === "object" && Number(value.abilityID) > 0
             ? {
                 abilityID: Number(value.abilityID),
+                ...definitions.get(Number(value.abilityID)),
                 cooldownSeconds: number(value.cooldownSeconds),
                 chargeCount: number(value.charges && value.charges.chargeCount),
                 rearmTimeSeconds: number(value.charges && value.charges.rearmTimeSeconds),

@@ -4330,7 +4330,7 @@ export class SpaceView {
 
   private unloadCombat(): void {
     // _CmdApproacItemUnloadCallback: the move command dropped unless its first point is set
-    if (this.moveCmd && this.moveCmd.state === 0) this.abortMoveCommand();
+    if (this.moveCmd && this.moveCmd.state === 0 && !this.moveCmd.aim) this.abortMoveCommand();
     // _UnloadCombatCommand: sm.ScatterEvent('OnUnfreezeOverviewWindows')
     if (this.combat) for (const o of [this.overview, ...this.extraOverviews]) o.setFrozen(false);
     this.combat = null;
@@ -4347,12 +4347,19 @@ export class SpaceView {
    * through the point (STRONG), the dotted line along the plane and the dotted arc down to it, the faint (0.1) upright
    * line, the distance in km at the middle (ALPHA_SOLID, 20 px).
    */
-  private moveCmd: { state: 0 | 1; planar: THREE.Vector3; dest: THREE.Vector3; group: THREE.LineSegments; label: HTMLElement } | null = null;
+  private moveCmd: { state: 0 | 1; planar: THREE.Vector3; dest: THREE.Vector3; group: THREE.LineSegments; label: HTMLElement;
+    aim?: (point: readonly [number, number, number]) => Promise<void> } | null = null;
   private movePointer: { x: number; y: number } | null = null;
   /** When the last move command was given (its PendingMoveIndication lasts 3 s). */
   private pendingMoveAt = -Infinity;
 
-  private startMoveCommand(): void {
+  /** PositionalControl.StartFighterAbilityTargeting uses the same horizontal and vertical picks as Move. */
+  aimFighterAbility(aim: (point: readonly [number, number, number]) => Promise<void>): void {
+    this.abortMoveCommand();
+    this.startMoveCommand(aim);
+  }
+
+  private startMoveCommand(aim?: (point: readonly [number, number, number]) => Promise<void>): void {
     if (this.moveCmd || !this.snapshot?.ship) return;
     const group = new THREE.LineSegments(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false, depthTest: false }));
     group.frustumCulled = false;
@@ -4361,7 +4368,7 @@ export class SpaceView {
     const label = document.createElement("span");
     label.className = "move-command-label";
     this.brackets.append(label);
-    this.moveCmd = { state: 0, planar: new THREE.Vector3(), dest: new THREE.Vector3(), group, label };
+    this.moveCmd = { state: 0, planar: new THREE.Vector3(), dest: new THREE.Vector3(), group, label, aim };
   }
 
   private abortMoveCommand(): void {
@@ -4372,7 +4379,7 @@ export class SpaceView {
     this.moveCmd = null;
   }
 
-  /** PositionalControl.AddPoint: the next point fixed; with the second, the ship sent there. */
+  /** The second pick completes either movement or an aimed ability. */
   private addMovePoint(): void {
     const m = this.moveCmd;
     if (!m) return;
@@ -4384,6 +4391,8 @@ export class SpaceView {
     if (!ship) return;
     // _ConvertPositionToGlobalSpace: the point plus the ship's place
     const at: [number, number, number] = [ship.position.x + d.x, ship.position.y + d.y, ship.position.z - d.z];
+    const aim = m.aim;
+    if (aim) { void this.act("Fighter ability", () => aim(at)); return; }
     // tacticalNavigation.IndicateMoveCommand: the pending move shown for 3 s (PendingMoveIndication._DelayedDestroy)
     this.pendingMoveAt = performance.now();
     void this.act("Move", () => this.actions.goToPoint?.(at) ?? Promise.resolve());
@@ -4453,7 +4462,7 @@ export class SpaceView {
     m.group.geometry.setAttribute("color", new THREE.Float32BufferAttribute(cols, 4));
     m.group.geometry.computeBoundingSphere();
     // _UpdateDistanceText: int(distance / 1000 + 0.5) at the middle of the path
-    m.label.textContent = String(Math.max(0, Math.floor(r / 1000 + 0.5)));
+    m.label.textContent = (m.aim ? "Aim · " : "") + String(Math.max(0, Math.floor(r / 1000 + 0.5))) + (m.aim ? " km" : "");
     const v = m.dest.clone().multiplyScalar(0.5).project(this.screenCam);
     const shown = v.z < 1;
     m.label.style.display = shown ? "" : "none";
