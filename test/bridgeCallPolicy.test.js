@@ -135,6 +135,11 @@ test("the writes the page makes itself are writes, each named once", () => {
     "fighterMgr.ExecuteMovementCommandOnFighters", "fighterMgr.CmdActivateAbilitySlots",
     "fighterMgr.CmdDeactivateAbilitySlots", "jumpCloneSvc.OfferShipCloneInstallation",
     "jumpCloneSvc.AcceptShipCloneInstallation", "jumpCloneSvc.CancelShipCloneInstallation",
+    "dogmaIM.InjectImplant", "dogmaIM.DestroyImplant", "industryManager.CompleteManyJobs",
+    "crimewatch.StartDuelChallenge", "crimewatch.RespondToDuelChallenge",
+    "fleetMgr.AddToWatchlist", "fleetMgr.RemoveFromWatchlist", "fleetMgr.RegisterForDamageUpdates",
+    "structureControl.TakeControl", "structureControl.ReleaseControl",
+    "structureControl.BoardStructure", "structureControl.EjectFromStructure",
   ];
   for (const pair of flightWrites) assert.ok(PAGE_WRITE_PAIR_KEYS.includes(pair), pair);
   assert.ok(others.length + flightWrites.length > 100);
@@ -242,8 +247,11 @@ test("the page's writes that swap the pilot's ship are made under the BFF's watc
   for (const pair of PAGE_FOLLOW_CALLS) assert.equal(PAGE_WRITE_PAIR_KEYS.includes(pair), true, pair);
   // station.CreateNewbieShip: the pilot in a corvette from then on.
   assert.equal(swapsThePilotsShip("dogmaIM", "CreateNewbieShip"), true);
-  // The ship's other swaps have their routes; and a write that swaps nothing is none.
-  for (const [service, method] of [["ship", "Eject"], ["ship", "BoardStoredShip"], ["dogmaIM", "Activate"], ["dogmaIM", "LeaveShip"], ["ship", "CreateNewbieShip"], ["skillHandler", "SaveNewQueue"], ["ship", ""], [["ship"], "LeaveShip"], ["ship", ["LeaveShip"]], [null, undefined]]) {
+  for (const [service, method] of [["ship", "Eject"], ["ship", "Board"], ["structureControl", "TakeControl"], ["structureControl", "ReleaseControl"]]) {
+    assert.equal(swapsThePilotsShip(service, method), true, `${service}.${method}`);
+    assert.equal(PAGE_WRITE_PAIR_KEYS.includes(`${service}.${method}`), true);
+  }
+  for (const [service, method] of [["ship", "BoardStoredShip"], ["dogmaIM", "Activate"], ["dogmaIM", "LeaveShip"], ["ship", "CreateNewbieShip"], ["skillHandler", "SaveNewQueue"], ["ship", ""], [["ship"], "LeaveShip"], ["ship", ["LeaveShip"]], [null, undefined]]) {
     assert.equal(swapsThePilotsShip(service, method), false, `${service}.${method}`);
   }
   assert.deepEqual([PAGE_WRITE_PAIR_KEYS.includes("ship.LeaveShip"), PAGE_WRITE_PAIR_KEYS.includes("dogmaIM.CreateNewbieShip")], [true, true]);

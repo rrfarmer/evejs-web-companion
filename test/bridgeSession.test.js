@@ -1307,14 +1307,38 @@ test("a module overloaded and cooled, its repair begun and ended, the weapons li
     const sent = gateway.calls.call.at(-1);
     assert.deepEqual([sent.service, sent.method, sent.args, sent.kwargs, sent.bridgeSessionID, sent.sessionFields], ["dogmaIM", method, args, null, BRIDGE_SESSION_ID, { userid: 4 }]);
   }
-  // The dogma service's other writes are their routes' alone, whatever is said.
   const before = gateway.calls.call.length;
-  // (SetModuleOnline, TakeModuleOffline and Activate are page writes, bridgeCallPolicy PAGE_WRITE_PAIR_KEYS, and go as sent.)
-  for (const method of ["InjectImplant", "UseBooster"]) {
-    const refused = await apiRequest(baseUrl, "/api/bridge/call", { method: "POST", body: { service: "dogmaIM", method, args: [], kwargs: null, pilot: true, confirm: true } });
-    assert.deepEqual([refused.response.status, refused.payload.error], [403, "BRIDGE_WRITE_REFUSED"], method);
-  }
+  const refused = await apiRequest(baseUrl, "/api/bridge/call", { method: "POST", body: {
+    service: "dogmaIM", method: "UseBooster", args: [], kwargs: null, pilot: true, confirm: true,
+  } });
+  assert.deepEqual([refused.response.status, refused.payload.error], [403, "BRIDGE_WRITE_REFUSED"]);
   assert.equal(gateway.calls.call.length, before);
+});
+
+test("each implant change requires a confirmed pilot and exactly one item ID", async () => {
+  const gateway = fakeGateway();
+  const { baseUrl } = await startTestServer({ gateway });
+  await apiRequest(baseUrl, "/api/bridge/select", { method: "POST", body: { characterID: 7 } });
+  for (const method of ["InjectImplant", "DestroyImplant"]) {
+    const before = gateway.calls.call.length;
+    const request = (args, extra = {}) => apiRequest(baseUrl, "/api/bridge/call", { method: "POST", body: {
+      service: "dogmaIM", method, args, kwargs: null, pilot: true, confirm: true, ...extra,
+    } });
+    for (const [args, extra] of [[[]], [[0]], [[501, 502]], [["501"]], [[501], { kwargs: { qty: 2 } }]]) {
+      const refused = await request(args, extra);
+      assert.deepEqual([refused.response.status, refused.payload.error], [400, "INVALID_IMPLANT"], method);
+    }
+    for (const extra of [{ pilot: false }, { confirm: false }]) {
+      const refused = await request([501], extra);
+      assert.deepEqual([refused.response.status, refused.payload.error], [403, "BRIDGE_WRITE_REFUSED"], method);
+    }
+    assert.equal(gateway.calls.call.length, before);
+    const made = await request([501]);
+    assert.equal(made.response.status, 200, method);
+    const sent = gateway.calls.call.at(-1);
+    assert.deepEqual([sent.service, sent.method, sent.args, sent.kwargs], ["dogmaIM", method, [501], null]);
+    assert.equal(gateway.calls.call.length, before + 1);
+  }
 });
 
 test("ammunition loaded and unloaded are writes of the page's own, asked of the dogma service by its name: each goes as it was sent, the ship and the place with it", async () => {

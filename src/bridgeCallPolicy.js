@@ -23,8 +23,8 @@ function freezeMethodMap(methodsByService) {
 const PLUMBING_SWEEP_WRITE_METHODS = freezeMethodMap({
   beyonce: ["CmdGotoPoint", "CmdGotoBookmark", "CmdAbandonLoot", "CmdFleetTagTarget", "CmdJumpThroughFleet", "BookmarkLocation", "BookmarkScanResult"],
   marketProxy: ["PlacePlexSellOrder", "ModifyPlexCharOrder", "BuyMultipleItems"],
-  mailMgr: ["MarkAsRead", "MarkAsUnread", "MoveToTrash", "MoveFromTrash", "MoveAllToTrash", "MarkAllAsRead", "DeleteMail", "EmptyTrash", "MarkAsReadByLabel", "MoveToTrashByLabel", "MoveAllFromTrash", "CreateLabel", "EditLabel", "DeleteLabel", "AssignLabels", "RemoveLabels", "MarkAsReadByList", "MoveToTrashByList"],
-  mailingListsMgr: ["Create", "Join", "Leave", "Delete", "SetMembersClear", "SetMembersMuted", "SetMembersOperator", "KickMembers", "SetDefaultAccess", "SetEntitiesAccess", "ClearEntityAccess", "SaveWelcomeMail", "SendWelcomeMail", "ClearWelcomeMail"],
+  mailMgr: ["MarkAsRead", "MarkAsUnread", "MoveToTrash", "MoveFromTrash", "MoveAllToTrash", "MarkAllAsRead", "DeleteMail", "EmptyTrash", "CreateLabel", "EditLabel", "DeleteLabel", "AssignLabels", "RemoveLabels"],
+  mailingListsMgr: ["Create", "Join", "Leave"],
   contractProxy: ["CreateContract", "AcceptContract", "CompleteContract", "DeleteContract", "DeleteMultipleContracts", "PlaceBid", "FinishAuction", "SplitStack", "DeleteNotification", "DeleteContractNotification", "GM_ExpireContract"],
   charFittingMgr: ["SaveManyFittings", "DeleteFitting", "DeleteManyFittings", "UpdateNameAndDescription"],
   corpFittingMgr: ["SaveManyFittings"],
@@ -37,52 +37,33 @@ const PLUMBING_SWEEP_WRITE_METHODS = freezeMethodMap({
   industryManager: ["CompleteManyJobs"],
   planetMgr: ["DeleteLaunch", "UserUpdateNetwork", "UserLaunchCommodities", "UserTransferCommodities", "UserAbandonPlanet"],
   structureDirectory: ["SetStructureDescription"],
-  storeManager: ["buy_offer"],
-  planetOrbitalRegistryBroker: ["UpdateSettings"],
-  structureDeployment: ["Unanchor", "CancelUnanchor", "RenameStructure"],
-  structureVulnerability: ["UpdateReinforceTimesFromClient"],
-  structureProfiles: ["ChangeProfiles", "CreateProfile", "UpdateProfile", "DuplicateProfile", "DeleteProfile", "SetDefaultProfile", "SaveProfileSettings"],
   structureAssetSafety: ["MovePersonalAssetsToSafety", "MoveCorpAssetsToSafety", "MoveSafetyWrapToStructure"],
-  fleetObjectHandler: ["CreateFleet", "CreateWing", "CreateSquad", "MoveMember", "KickMember", "MakeLeader", "LeaveFleet", "DisbandFleet", "SetOptions", "SetFleetMaxSize", "SetMotdEx", "UpdateMemberInfo", "SetTakesFleetWarp", "SetAcceptsConduitJumpsValue", "SetAcceptsRegroupValue", "SendBroadcast", "Invite", "MassInvite", "AcceptInvite", "RejectInvite", "RejectJoinRequest", "ChangeWingName", "ChangeSquadName", "SetAutoJoinSquadID", "LoadFleetSetup", "Reconnect"],
+  fleetObjectHandler: ["CreateFleet", "CreateWing", "CreateSquad", "MoveMember", "KickMember", "MakeLeader", "LeaveFleet", "DisbandFleet", "SetOptions", "SetMotdEx", "UpdateMemberInfo", "SendBroadcast", "Invite", "MassInvite", "AcceptInvite", "RejectInvite", "Reconnect"],
   fleetProxy: ["ApplyToJoinFleet", "AddFleetFinderAdvert", "RemoveFleetFinderAdvert", "UpdateAdvertInfo"],
   fleetMgr: ["ForceLeaveFleet", "AddToWatchlist", "RemoveFromWatchlist", "RegisterForDamageUpdates", "BroadcastToBubble", "BroadcastToSystem"],
   entity: ["CmdReturnHome", "CmdSalvage", "CmdAbandonDrone", "CmdReconnectToDrones"],
   dogmaIM: ["RemoveTargets", "ClearTargets", "Overload", "OverloadRack", "StopOverload", "StopOverloadRack", "InitiateModuleRepair", "InitiateModuleRepairMany", "StopModuleRepair", "LinkWeapons", "MergeModuleGroups", "PeelAndLink", "UnlinkModule", "LinkAllWeapons", "UnlinkAllModules", "DestroyWeaponBank", "LaunchProbes", "ChangeDroneSettings", "InjectSkillIntoBrain", "InjectImplant", "DestroyImplant", "UseBooster"],
   invbroker: ["SetLabel", "StripFitting", "FitFitting", "AssembleCargoContainer", "BreakPlasticWrap", "DeliverToCorpHangar", "DeliverToCorpMember"],
-  hackingMgr: ["StartNewGameInstance", "ClickedOnTile", "UsedUtilityElement", "UsedUtilityElementOnVirus", "QuitHackingAttempt"],
   scanMgr: ["SignalTrackerRegister", "SetProbeDestination", "SetProbeRangeStep", "ConeScan", "RequestScans", "ReconnectToLostProbes", "DestroyProbe", "RecoverProbes", "SetActivityState"],
   notificationMgr: ["MarkGroupAsProcessed", "MarkAllAsProcessed", "MarkAsProcessed", "DeleteGroupNotifications", "DeleteAllNotifications", "DeleteNotifications", "LogNotificationInteraction"],
-  calendarMgr: ["CreatePersonalEvent", "CreateCorporationEvent", "CreateAllianceEvent", "EditPersonalEvent", "EditCorporationEvent", "EditAllianceEvent", "DeleteEvent", "SendEventResponse", "UpdateEventParticipants"],
-  seasonManager: ["select_season", "claim_challenge_rewards", "claim_goal_reward"],
+  calendarMgr: ["CreatePersonalEvent", "CreateCorporationEvent", "CreateAllianceEvent", "EditPersonalEvent", "DeleteEvent", "SendEventResponse", "UpdateEventParticipants"],
   accessGroupBookmarkMgr: ["AddFolder", "UpdateFolder", "DeleteFolder", "BookmarkStaticLocation", "UpdateBookmark", "DeleteBookmarks", "MoveBookmarksToFolderAndSubfolder"],
-  charMgr: ["SetCharacterDescription", "SetActivityStatus", "LogSettings", "AddContact", "EditContact", "DeleteContacts", "EditContactsRelationshipID", "BlockOwners", "UnblockOwners", "CreateLabel", "EditLabel", "DeleteLabel", "AssignLabels", "RemoveLabels", "SetNote", "AddOwnerNote", "EditOwnerNote", "RemoveOwnerNote"],
+  charMgr: ["SetCharacterDescription", "SetActivityStatus", "LogSettings", "AddContact", "DeleteContacts", "EditContactsRelationshipID", "BlockOwners", "UnblockOwners", "SetNote", "AddOwnerNote", "EditOwnerNote", "RemoveOwnerNote"],
   charUnboundMgr: ["CancelCharacterDeletePrepare", "ToggleValidation", "CreateCharacterWithDoll", "UpdateCharacterGender", "UpdateCharacterBloodline"],
   LSC: ["SendMessage"],
   account: ["SetContactCost", "GiveCash", "GiveCashFromCorpAccount"],
-  billMgr: ["PayCorporationBill", "SendAutomaticPaySettings"],
   LPSvc: ["ExchangeConcordLP", "TransferLPFromMyWalletToOtherCorp", "TransferLPFromMyCorpWalletToOtherCorp"],
   LPStoreMgr: ["TakeOfferForCharacter", "TakeOfferForCorporation"],
   insuranceSvc: ["InsureShip", "UnInsureShip"],
   bountyProxy: ["AddToBounty", "SellKillRight", "CancelSellKillRight"],
   killRightMgr: ["ActivateKillRight", "BuyKillRight"],
-  ship: ["Eject", "LeaveShip", "BoardStoredShip", "StoreVessel", "AssembleShip", "FitShips", "ConfigureShip", "Scoop", "ScoopToFleetHangar", "ScoopToMobileDepotHold", "Jettison", "LaunchFromShip", "LaunchFromContainer", "Drop", "SafeLogoff", "AbortSafeLogoff", "SelfDestruct", "AbortSelfDestruct", "SetShipPassword"],
+  ship: ["Eject", "LeaveShip", "BoardStoredShip", "StoreVessel", "AssembleShip", "FitShips", "ConfigureShip", "Scoop", "ScoopToMobileDepotHold", "Jettison", "LaunchFromShip", "LaunchFromContainer", "Drop", "SafeLogoff"],
   fighterMgr: ["LoadFightersToTube", "UnloadTubeToFighterBay", "LaunchFightersFromTubes", "RecallFightersToTubes", "ExecuteMovementCommandOnFighters", "CmdActivateAbilitySlots", "CmdDeactivateAbilitySlots", "CmdAbandonFighter", "CmdScoopAbandonedFighterFromSpace"],
-  skillHandler: ["CharStartTrainingSkill", "AbortTraining", "ApplyFreeSkillPoints", "ApplyFreeSkillPointsToSkills", "ApplyFreeSkillPointsToQueue", "ExtractSkills", "InjectSkillpoints", "SplitSkillInjector", "CombineSkillInjector", "InjectSkillIntoBrain"],
+  skillHandler: ["CharStartTrainingSkill", "AbortTraining", "ApplyFreeSkillPoints", "ExtractSkills", "InjectSkillpoints", "SplitSkillInjector", "CombineSkillInjector", "InjectSkillIntoBrain"],
   jumpCloneSvc: ["InstallCloneInStation", "InstallCloneInStructure", "CloneJump", "DestroyInstalledClone", "SetJumpCloneName", "OfferShipCloneInstallation", "AcceptShipCloneInstallation", "CancelShipCloneInstallation"],
-  home_station: ["set_home_station", "reset_remote_change_time", "self_destruct_clone"],
-  crimewatch: ["SetSafetyLevel", "StartDuelChallenge", "RespondToDuelChallenge", "ApplyTagsForSecStatus"],
-  paperDollServer: ["UpdateExistingCharacterLimited", "UpdateExistingCharacterFull"],
-  photoUploadSvc: ["Upload"],
+  crimewatch: ["SetSafetyLevel"],
   corpRegistry: ["AddBulletin", "UpdateBulletin", "UpdateBulletinOrder", "DeleteBulletin", "CreateLabel", "EditLabel", "DeleteLabel", "AssignLabels", "RemoveLabels", "AddCorporateContact", "EditCorporateContact", "RemoveCorporateContacts", "EditContactsRelationshipID", "UpdateTitle", "UpdateTitles", "UpdateMember", "UpdateMembers", "UpdateCorporation", "UpdateCorporationAbilities", "UpdateLogo", "UpdateDivisionNames", "SetAccountKey", "SetCorpWelcomeMail", "SetStructureReinforceDefault", "RegisterNewAggressionSettings", "RegisterNewAcceptStructureSettings", "RegisterNewCorpMailRestrictionSettings", "DeleteTitle", "ExecuteActions", "MoveCompanyShares", "MovePrivateShares", "PayoutDividend", "KickOutMember", "KickOutMembers", "ResignFromCEO", "InsertApplication", "InsertInvitation", "UpdateApplicationOffer", "AddCorporation", "CreateAlliance", "ApplyToJoinAlliance", "DeleteAllianceApplication", "DeclareWarAgainst"],
-  // The recruitment proxy's ad writes (base_corporation CreateRecruitmentAd / UpdateRecruitmentAd / DeleteRecruitmentAd).
-  corpRecProxy: ["CreateRecruitmentAd", "UpdateRecruitmentAd", "DeleteRecruitmentAd"],
-  // CorporationVotes.InsertVote (a vote cast) and CreateVote (InsertVoteCase: Run For CEO, Propose Vote).
-  voteManager: ["InsertVote", "InsertVoteCase", "ActivateSanctionedAction"],
-  // Direct Enlistment's Apply (fwEnlistmentSvc.SetCorpAllowedEnlistmentFactions).
-  fwCharacterEnlistmentMgr: ["SetMyCorpAllowedEnlistmentFactions"],
-  // A mutual war's invitation (mutualWarInvites.SendInvite / WithdrawInvite).
-  mutualWarInviteMgr: ["SendInviteByPlayer", "WithdrawInviteByPlayer", "RespondToInviteByPlayer", "SetInvitesBlockedByPlayer"],
-  allianceRegistry: ["SetRelationship", "DeleteRelationship", "AddAllianceContact", "AddBulletin", "UpdateApplication", "PayBill", "SetPrimeHour", "SetCapitalSystem", "CancelCapitalSystemTransition", "DeclareExecutorSupport", "UpdateAlliance", "DeleteMember", "DeleteBulletin", "UpdateBulletinOrder"],
+  allianceRegistry: ["SetRelationship", "DeleteRelationship", "AddAllianceContact", "AddBulletin", "UpdateApplication", "PayBill", "SetPrimeHour", "SetCapitalSystem", "DeclareExecutorSupport", "UpdateAlliance"],
   warRegistry: ["CreateWarAllyOffer", "RetractWarAllyOffer", "CreateSurrenderNegotiation", "AcceptAllyNegotiation", "DeclineAllyOffer", "AcceptSurrender", "DeclineSurrender", "RetractMutualWar", "SetOpenForAllies"],
   corpStationMgr: ["MoveCorpHQHere"],
 });
@@ -130,7 +111,7 @@ const FEATURE_WRITE_METHODS = freezeMethodMap({
   monolithTaskTrackerMgr: ["UpdateClientAchievmentsAndCounters"],
   // facWarSvc and fwEnlistmentSvc send the pilot's own enlistment changes.
   facWarMgr: ["JoinFactionAsCharacter", ...ORGANIZATION_ENLISTMENT_METHODS],
-  fwCharacterEnlistmentMgr: ["CreateMyDirectEnlistment", "RemoveMyDirectEnlistment"],
+  fwCharacterEnlistmentMgr: ["CreateMyDirectEnlistment", "RemoveMyDirectEnlistment", "SetMyCorpAllowedEnlistmentFactions"],
   // Original invCache596-605: local client cache mutation, never a server RPC.
   invCache: ["InvalidateLocationCache"],
   // pvptradesvc.StartTradeSession38, invControllers.AddItems489 and pvptradewnd67-164.
@@ -140,7 +121,7 @@ const FEATURE_WRITE_METHODS = freezeMethodMap({
   // xmppchatsvc.py 1197-1208 / 1257-1261: native private conversations and elevated invitations.
   XmppChatMgr: ["CreatePrivateChannel", "CreatePlayerOwnedChannel", "AddCharacterToChannel"],
   // all_cso.py 250-278: alliance contacts and their separately scoped labels.
-  allianceRegistry: ["EditAllianceContact", "RemoveAllianceContacts", "EditContactsRelationshipID", "CreateLabel", "EditLabel", "DeleteLabel", "AssignLabels", "RemoveLabels"],
+  allianceRegistry: ["EditAllianceContact", "RemoveAllianceContacts", "EditContactsRelationshipID", "CreateLabel", "EditLabel", "DeleteLabel", "AssignLabels", "RemoveLabels", "CancelCapitalSystemTransition", "DeleteMember", "DeleteBulletin", "UpdateBulletinOrder"],
   // RepairItems is the server's own name for a repair, which the gateway's list has. The other two are the
   // client's, on the shop's Moniker (base_repairshop.py 65 to 70).
   repairSvc: ["RepairItems", "RepairItemsInStation", "RepairItemsInStructure"],
@@ -157,10 +138,10 @@ const FEATURE_WRITE_METHODS = freezeMethodMap({
   // books window; a page's write since 2026-10-16 (the Factory route it was kept for went with Pilot Training).
   // SaveNewQueue is the client's own saving of a queue, on its skill handler (skillQueueSvc.py 153). The game
   // port carries it; the web gateway's list has skillMgr's and not this.
-  skillHandler: ["PurchaseSkills", "SaveNewQueue", "RespecCharacter"],
+  skillHandler: ["PurchaseSkills", "SaveNewQueue", "RespecCharacter", "ApplyFreeSkillPointsToSkills", "ApplyFreeSkillPointsToQueue"],
   // A character setting saved and deleted at the server, by the client's character settings service
   // (characterSettingsSvc.py 44 to 58). The game port carries both; the web gateway's list has neither.
-  charMgr: ["SaveCharacterSetting", "DeleteCharacterSetting"],
+  charMgr: ["SaveCharacterSetting", "DeleteCharacterSetting", "EditContact", "CreateLabel", "EditLabel", "DeleteLabel", "AssignLabels", "RemoveLabels"],
   sharedSettingsMgr: ["StoreSettingLinkAndGetID"],
   // An overview profile stored at the server as its link is dropped into a chat (eveEditPlainText.py 158).
   overviewPresetMgr: ["StoreLinkAndGetID"],
@@ -203,6 +184,29 @@ const FEATURE_WRITE_METHODS = freezeMethodMap({
   // The day's claim of the account's seasonal login campaign (seasonalLoginCampaignService.py 84): redeem tokens in
   // the account's queue. The game port carries it; the web gateway's list has nothing of the seasonal campaign's.
   seasonalLoginCampaignManager: ["claim_reward"],
+  mailMgr: ["MarkAsReadByLabel", "MoveToTrashByLabel", "MoveAllFromTrash", "MarkAsReadByList", "MoveToTrashByList"],
+  mailingListsMgr: ["Delete", "SetMembersClear", "SetMembersMuted", "SetMembersOperator", "KickMembers", "SetDefaultAccess", "SetEntitiesAccess", "ClearEntityAccess", "SaveWelcomeMail", "SendWelcomeMail", "ClearWelcomeMail"],
+  storeManager: ["buy_offer"],
+  planetOrbitalRegistryBroker: ["UpdateSettings"],
+  structureDeployment: ["Unanchor", "CancelUnanchor", "RenameStructure"],
+  structureVulnerability: ["UpdateReinforceTimesFromClient"],
+  structureProfiles: ["ChangeProfiles", "CreateProfile", "UpdateProfile", "DuplicateProfile", "DeleteProfile", "SetDefaultProfile", "SaveProfileSettings"],
+  fleetObjectHandler: ["SetFleetMaxSize", "SetTakesFleetWarp", "SetAcceptsConduitJumpsValue", "SetAcceptsRegroupValue", "RejectJoinRequest", "ChangeWingName", "ChangeSquadName", "SetAutoJoinSquadID", "LoadFleetSetup"],
+  hackingMgr: ["StartNewGameInstance", "ClickedOnTile", "UsedUtilityElement", "UsedUtilityElementOnVirus", "QuitHackingAttempt"],
+  calendarMgr: ["EditCorporationEvent", "EditAllianceEvent"],
+  seasonManager: ["select_season", "claim_challenge_rewards", "claim_goal_reward"],
+  billMgr: ["PayCorporationBill", "SendAutomaticPaySettings"],
+  ship: ["ScoopToFleetHangar", "AbortSafeLogoff", "SelfDestruct", "AbortSelfDestruct", "SetShipPassword"],
+  home_station: ["set_home_station", "reset_remote_change_time", "self_destruct_clone"],
+  crimewatch: ["StartDuelChallenge", "RespondToDuelChallenge", "ApplyTagsForSecStatus"],
+  paperDollServer: ["UpdateExistingCharacterLimited", "UpdateExistingCharacterFull"],
+  photoUploadSvc: ["Upload"],
+  // The recruitment proxy's ad writes (base_corporation CreateRecruitmentAd / UpdateRecruitmentAd / DeleteRecruitmentAd).
+  corpRecProxy: ["CreateRecruitmentAd", "UpdateRecruitmentAd", "DeleteRecruitmentAd"],
+  // CorporationVotes.InsertVote (a vote cast) and CreateVote (InsertVoteCase: Run For CEO, Propose Vote).
+  voteManager: ["InsertVote", "InsertVoteCase", "ActivateSanctionedAction"],
+  // A mutual war's invitation (mutualWarInvites.SendInvite / WithdrawInvite).
+  mutualWarInviteMgr: ["SendInviteByPlayer", "WithdrawInviteByPlayer", "RespondToInviteByPlayer", "SetInvitesBlockedByPlayer"],
 });
 
 function flattenMethodMap(methodsByService) {
