@@ -32,12 +32,13 @@ test("a type's volume is asked of the BFF's static data by a GET, with the types
     588: 15800, 34: 0.01, 7001: null, 7002: 0, 7003: -5, 7004: "12", 7005: true,
     // Keys that are no type's number are nobody's volume.
     junk: 4, 0: 4, "-3": 4, "1.5": 4,
-  } }));
-  const { volumes } = await loadTypeVolumes([588, 34, 7001, 7002, 7003, 7004, 7005, 9999], { fetch, token: "t" });
+  }, packaged: { 588: 2500, 7001: 0, 7002: null, 7003: -5 } }));
+  const { volumes, packaged } = await loadTypeVolumes([588, 34, 7001, 7002, 7003, 7004, 7005, 9999], { fetch, token: "t" });
   assert.deepEqual(paths, ["GET /api/types/volumes"]);
   assert.deepEqual(asked, [[588, 34, 7001, 7002, 7003, 7004, 7005, 9999]]);
-  // A volume is a number above nought, or none. A type the answer has nothing for is not in what is read.
-  assert.deepEqual(volumes, { 588: 15800, 34: 0.01, 7001: null, 7002: null, 7003: null, 7004: null, 7005: null });
+  // Zero is explicit. Unknown measurements are null and absent types have no entry.
+  assert.deepEqual(volumes, { 588: 15800, 34: 0.01, 7001: null, 7002: 0, 7003: null, 7004: null, 7005: null });
+  assert.deepEqual(packaged, { 588: 2500, 7001: 0, 7002: null, 7003: null });
   assert.equal(Object.hasOwn(volumes, 9999), false);
 });
 

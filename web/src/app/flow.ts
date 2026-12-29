@@ -11191,11 +11191,9 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     await loadFlightStatus().catch(() => {});
   }
 
-  // Run a mutation and report what the SERVER says actually happened. The BFF
-  // re-reads after every call because invbroker declines silently, so `applied`
-  // here is a real observation, not an echo of the request.
-  // A refusal is put up as the client puts up a UserError (sayInventoryRefusal), save those of `kept`. An action that
-  // answers null did nothing and has nothing to say (the client's quantity question cancelled): nothing is read again.
+  // Each mutation refreshes the open inventories before checking the resulting
+  // quantities. A silent refusal looks like success on the wire, so keep that
+  // observation for both the panel and the outcome. A null outcome has no report.
   async function runInventoryAction(
     action: () => Promise<{ applied: boolean; declinedSilently: boolean; message: string } | null>,
     kept: ReadonlySet<string> = NONE_SILENT,
@@ -11221,7 +11219,6 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     }
     store.apply({ type: "inventory/outcome", outcome });
     store.apply({ type: "inventory/selection", itemIDs: [] });
-    await refreshOpenPlaces();
   }
 
   let containerReadGeneration = 0;
@@ -43999,7 +43996,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
         }
         const split = await inventoryMoves.act("invbroker", "Add", [itemID, source.liesIn], { qty: quantity, flag }, source.inventory);
         const splitID = Number(unwrapLong(split));
-        await reload();
+        await refreshOpenPlaces();
         current();
         const added = rowsAt(place)?.find(after => after.itemID === splitID);
         const applied = splitID > 0 && splitID !== itemID && sourceRow()?.quantity === stack.quantity - quantity &&

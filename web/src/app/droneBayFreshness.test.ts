@@ -164,7 +164,12 @@ function itemsChangedFrame(sequence: number, method = "OnItemsChanged", args: un
  * the player is looking at.
  */
 function makeWorld() {
-  const state = { droneReads: 0, bayLoaded: false };
+  const state = { droneReads: 0, bayLoaded: false, cargoLoaded: false, writes: [] as unknown[] };
+  const dronesAt = (locationID: number, flagID: number) => ({
+    type: "packedrow",
+    fields: { itemID: 101, ownerID: CHARACTER_ID, locationID, flagID, typeID: HOBGOBLIN_TYPE,
+      groupID: 100, categoryID: 18, quantity: 5, singleton: 0 },
+  });
   const fetchImpl = (async (input: unknown, init?: { body?: unknown }) => {
     const path = String(input);
     const asked = init && typeof init.body === "string" ? JSON.parse(init.body) : {};
@@ -200,22 +205,29 @@ function makeWorld() {
         activeShipID: DRONE_BOAT,
         // The drones lie in the hangar until the move.
         hangar: {
-          list: state.bayLoaded ? [] : [{ type: "packedrow", fields: { itemID: 101, typeID: HOBGOBLIN_TYPE, groupID: 100, categoryID: 18, flagID: 4, quantity: 5, singleton: 0 } }],
+          list: { type: "list", items: state.bayLoaded || state.cargoLoaded ? [] : [dronesAt(60003760, 4)] },
           capacity: null,
           error: null,
         },
-        cargo: { list: [], capacity: null, error: null },
+        cargo: { list: { type: "list", items: state.cargoLoaded ? [dronesAt(DRONE_BOAT, 5)] : [] }, capacity: null, error: null },
         volumes: {},
       };
     } else if (path === "/api/bridge/call" && asked.service === "itemLocking") {
       // Original invCache.Add1009-1016 reads persistent locks before backing type and acquisition.
       body = { ok: true, service: asked.service, method: asked.method, result: { type: "dict", entries: [] }, notifications: [] };
+    } else if (path === "/api/bridge/call" && asked.method === "GetStationItemBits") {
+      body = { ok: true, service: asked.service, method: asked.method, result: [1, 60003760, 26, 1529], notifications: [] };
+    } else if (path === "/api/bridge/call" && asked.method === "GetGuests") {
+      body = { ok: true, service: asked.service, method: asked.method, result: { type: "list", items: [] }, notifications: [] };
     } else if (path === "/api/bridge/call" && asked.service === "invbroker" && asked.method === "GetSelfInvItem") {
       // Supplied Tristan self metadata; this read does not load the bay.
       body = { ok: true, service: asked.service, method: asked.method, result: { type: "packedrow", fields: { itemID: DRONE_BOAT, typeID: 593 } }, notifications: [] };
-    } else if (path === "/api/bridge/call" && asked.service === "invbroker") {
-      // The move itself, the page's own call since 2026-10-14, is what put the drones in the bay.
-      state.bayLoaded = true;
+    } else if (path === "/api/bridge/call" && asked.service === "invbroker" && asked.method === "List") {
+      body = { ok: true, service: asked.service, method: asked.method, result: { type: "list", items: [] }, notifications: [] };
+    } else if (path === "/api/bridge/call" && asked.service === "invbroker" && asked.method === "Add") {
+      state.writes.push(asked);
+      state.bayLoaded = asked.kwargs?.flag === 87;
+      state.cargoLoaded = asked.kwargs?.flag === 5;
       body = { ok: true, service: asked.service, method: asked.method, result: null, notifications: [] };
     }
     return { ok: true, status: 200, async json() { return body; } };
@@ -250,22 +262,31 @@ test("drones moved INTO the bay show up in the window that launches them", async
   await flow.loadDrones();
   assert.deepEqual(store.get().drones.bay, [], "precondition: the window read an empty bay");
   await flow.loadInventory();
+  const before = state.droneReads;
+  assert.equal(state.bayLoaded, false);
 
   await flow.transferItems([101], { kind: "hangar" }, { kind: "shipBay", bay: "drone" });
 
+  assert.equal(store.inventory.get().actionError, null);
   assert.equal(store.get().drones.bay?.length, 1, "the drones just loaded are not on screen");
-  assert.equal(state.droneReads > 1, true, "the bay was never re-read");
+  assert.deepEqual(state.writes, [{ service: "invbroker", method: "Add", args: [101, 60003760],
+    kwargs: { qty: 5, flag: 87 }, of: DRONE_BOAT, pilot: true, confirm: true }]);
+  assert.equal(state.droneReads - before, 1, "one bay refresh verifies the move");
 });
 
 test("a session that never opened the Drones window pays for no drone read", async () => {
   // The cost control. One drones read is three calls on the BFF, and
   // OnItemsChanged fires on every ore grant of every mining cycle.
-  const { flow, state } = await onlineFlow();
+  const { store, flow, state } = await onlineFlow();
   assert.equal(state.droneReads, 0, "precondition: nothing has asked for drones");
   await flow.loadInventory();
 
   await flow.transferItems([101], { kind: "hangar" }, { kind: "cargo" });
 
+  assert.equal(state.writes.length, 1);
+  assert.equal(store.inventory.get().lastOutcome?.applied, true);
+  assert.equal(store.inventory.get().cargo.rows[0]?.itemID, 101);
+  assert.equal(state.bayLoaded, false);
   assert.equal(state.droneReads, 0, "an unopened window must cost nothing");
 });
 

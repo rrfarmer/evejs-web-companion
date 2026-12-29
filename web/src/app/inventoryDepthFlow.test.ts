@@ -94,6 +94,8 @@ interface Recorded {
   readonly body: Record<string, unknown>;
 }
 
+const safetyRead = { service: "invbroker", method: "List", args: [], kwargs: { flag: 36 }, of: "hangar", pilot: true };
+
 function makeFakeFetch(
   responder: (path: string, method: string, body: Record<string, unknown>) => { status: number; body: unknown },
 ): { fetch: typeof fetch; requests: Recorded[] } {
@@ -103,7 +105,9 @@ function makeFakeFetch(
     const method = (init && init.method) || "GET";
     const body = init && typeof init.body === "string" ? JSON.parse(init.body) : {};
     requests.push({ path, method, body });
-    const outcome = responder(path, method, body);
+    const outcome = path === "/api/bridge/call" && body.service === "invbroker" && body.method === "List" && body.of === "hangar"
+      ? { status: 200, body: { ok: true, service: "invbroker", method: "List", result: { type: "list", items: [] }, notifications: [] } }
+      : responder(path, method, body);
     return {
       ok: outcome.status >= 200 && outcome.status < 300,
       status: outcome.status,
@@ -118,9 +122,9 @@ function makeFakeFetch(
 // The standard responder: panel + corp reads succeed, and mutations are
 // answered by `mutation` (default: everything applied).
 function standardFetch(
-  mutation: (path: string, body: Record<string, unknown>) => { status: number; body: unknown } = () => ({
+  mutation: (path: string, body: Record<string, unknown>) => { status: number; body: unknown } = (_path, call) => ({
     status: 200,
-    body: { ok: true, applied: true, moved: [], declined: [], declinedSilently: false, notFound: [] },
+    body: { ok: true, service: call.service, method: call.method, result: null, notifications: [] },
   }),
   containerItems: unknown[] = [],
 ) {
@@ -189,7 +193,7 @@ function hangarMoving(afterMove: (rows: { fields: { itemID: number; quantity: nu
       // Original invCache.Add1016 evaluates lazy typeID before taking the shared broker lock.
       // This supplies metadata only; it must not mark the fixture as moved.
       if (body.service === "invbroker" && body.method === "GetSelfInvItem") return { status: 200, body: { ok: true, service: body.service, method: body.method, result: packedRow({ itemID: body.of === "hangar" ? 60003760 : body.of, typeID: body.of === "hangar" ? 52678 : 588 }), notifications: [] } };
-      moved = true;
+      if (body.method === "Add" || body.method === "MultiAdd") moved = true;
       return { status: 200, body: { ok: true, service: body.service, method: body.method, result: null, notifications: [] } };
     }
     if (path === "/api/bridge/inventory") {
@@ -217,8 +221,10 @@ test("many things moved from the hangar to the hold are the client's one MultiAd
   // flagCargo. invCache.MultiAdd1027-1063 first checks the cached station lock dictionary,
   // then traverses a NEW acquired-minus-charges Python set (these two IDs retain order).
   assert.deepEqual(requests.filter((r) => r.path === "/api/bridge/call").map((r) => r.body), [
+    safetyRead,
     { service: "itemLocking", method: "GetItemsByLocation", args: [60003760], kwargs: null, pilot: true },
     { service: "invbroker", method: "MultiAdd", args: [[100, 101], 60003760], kwargs: { flag: 5 }, pilot: true, confirm: true, of: 9001 },
+    safetyRead,
   ]);
   assert.equal(requests.some((r) => r.path === "/api/bridge/inventory/transfer"), false);
   assert.equal(store.inventory.get().lastOutcome?.applied, true);
@@ -240,9 +246,11 @@ test("a split is the client's Add with the number asked, and is reported as a sp
 
   // __AddItem213 -> invCache.Add998-1025: persistent guard, lazy destination type, then numeric Add.
   assert.deepEqual(requests.filter((r) => r.path === "/api/bridge/call").map((r) => r.body), [
+    safetyRead,
     { service: "itemLocking", method: "GetItemsByLocation", args: [60003760], kwargs: null, pilot: true },
     { service: "invbroker", method: "GetSelfInvItem", args: [], kwargs: null, pilot: true, of: 9001 },
     { service: "invbroker", method: "Add", args: [100, 60003760], kwargs: { qty: 300, flag: 5 }, pilot: true, confirm: true, of: 9001 },
+    safetyRead,
   ]);
   assert.equal(store.inventory.get().lastOutcome?.applied, true);
   assert.match(String(store.inventory.get().lastOutcome?.message), /Split 300/);
@@ -445,10 +453,12 @@ test("a stack dropped on a stack in the hangar is the client's MultiMerge on the
 
   const calls = requests.filter((r) => r.path === "/api/bridge/call").map((r) => r.body);
   assert.deepEqual(calls, [
+    safetyRead,
     // Original compiled invCache.MultiMerge1100-1128: itemID then persistent source lock before RPC.
     { service: "invbroker", method: "GetSelfInvItem", args: [], kwargs: null, pilot: true, of: "hangar" },
     { service: "itemLocking", method: "GetItemsByLocation", args: [60003760], kwargs: null, pilot: true },
     { service: "invbroker", method: "MultiMerge", args: [[[101, 100, 500]], 60003760], kwargs: null, pilot: true, confirm: true, of: "hangar" },
+    safetyRead,
   ]);
   assert.equal(requests.some((r) => r.path === "/api/bridge/inventory/merge"), false);
   assert.match(String(store.inventory.get().lastOutcome?.message), /Merged 500/);
@@ -479,7 +489,7 @@ function hangarTrashing(gone: readonly number[]) {
   let trashed = false;
   return makeFakeFetch((path, _method, body) => {
     if (path === "/api/bridge/call") {
-      trashed = true;
+      if (body.method === "TrashItems") trashed = true;
       return { status: 200, body: { ok: true, service: body.service, method: body.method, result: null, notifications: [] } };
     }
     if (path === "/api/bridge/inventory") {
@@ -502,7 +512,7 @@ test("items are trashed as the client trashes them: TrashItems on the inventory 
   await flow.trashItems([100, 101], { kind: "hangar" });
 
   const calls = requests.filter((r) => r.path === "/api/bridge/call").map((r) => r.body);
-  assert.deepEqual(calls, [{ service: "invbroker", method: "TrashItems", args: [[100, 101], 60003760], kwargs: null, pilot: true, confirm: true }]);
+  assert.deepEqual(calls, [safetyRead, { service: "invbroker", method: "TrashItems", args: [[100, 101], 60003760], kwargs: null, pilot: true, confirm: true }, safetyRead]);
   assert.equal(requests.some((r) => r.path === "/api/bridge/inventory/trash"), false);
   assert.match(String(store.inventory.get().lastOutcome?.message), /Destroyed 2 items/);
 });
@@ -525,6 +535,7 @@ test("trash reports items the server left alongside those it destroyed", async (
 
 test("loadCorpHangar decodes every division with its NAME and rows", async () => {
   const store = createClientStore();
+  dockedAtJita(store);
   const flow = createAppFlow(store, { fetch: standardFetch().fetch });
 
   await flow.loadCorpHangar();
@@ -546,6 +557,7 @@ test("loadCorpHangar decodes every division with its NAME and rows", async () =>
 
 test("no corp office is an ordinary unavailable state, not an error", async () => {
   const store = createClientStore();
+  dockedAtJita(store);
   const { fetch } = makeFakeFetch((path) => {
     if (path === "/api/bridge/inventory/corp") {
       return {
@@ -568,6 +580,7 @@ test("no corp office is an ordinary unavailable state, not an error", async () =
 
 test("selectCorpDivision switches the shown division and clears the selection", async () => {
   const store = createClientStore();
+  dockedAtJita(store);
   const flow = createAppFlow(store, { fetch: standardFetch().fetch });
 
   await flow.loadCorpHangar();
@@ -606,8 +619,63 @@ test("an ordinary hangar move asks the client's one-way question before moving, 
   assert.equal(store.inventory.get().actionError, null, "Cancel is no failure");
 });
 
-test("after a mutation every open place is re-read, not just the hangar", async () => {
+test("splitting a hangar stack checks it before writing and verifies both resulting stacks with one fresh read", async () => {
+  for (const scenario of ["split", "declined", "changed", "cancel"] as const) {
+    const store = createClientStore();
+    dockedAtJita(store);
+    let reads = 0;
+    let split = false;
+    const stack = (itemID: number, quantity: number) => packedRow({
+      itemID, quantity, typeID: 34, groupID: 18, categoryID: 4, flagID: 4,
+      locationID: 60003760, ownerID: 90000001, singleton: 0,
+    });
+    const { fetch, requests } = makeFakeFetch((path, _method, call) => {
+      if (path === "/api/bridge/inventory") {
+        reads++;
+        const panel = inventoryPanel();
+        panel.hangar.list.items = split
+          ? [stack(100, 450), stack(109, 300)]
+          : [stack(100, scenario === "changed" && reads > 1 ? 700 : 750)];
+        return { status: 200, body: panel };
+      }
+      let result: unknown = null;
+      if (call.method === "GetItemsByLocation") result = { type: "dict", entries: [] };
+      if (call.method === "GetSelfInvItem") result = packedRow({ itemID: 60003760, typeID: 1529 });
+      if (call.method === "Add") {
+        split = scenario === "split";
+        if (split) result = { type: "long", value: "109" };
+      }
+      return { status: 200, body: { ok: true, service: call.service, method: call.method, result, notifications: [] } };
+    });
+    const flow = createAppFlow(store, { fetch });
+    await flow.loadInventory();
+    const pending = flow.splitInventoryStack(100, "hangar");
+    for (let i = 0; i < 10 && !flow.quantityAsked.get(); i++) await new Promise(resolve => setImmediate(resolve));
+    const question = flow.quantityAsked.get();
+    assert.ok(question);
+    assert.equal(question.max, 750);
+    flow.answerQuantity(question.n, scenario === "cancel" ? null : 300);
+    await pending;
+    const tried = scenario === "split" || scenario === "declined";
+    const writes = requests.filter(r => r.body.confirm === true).map(r => r.body);
+    assert.deepEqual(writes, tried ? [{ service: "invbroker", method: "Add", args: [100, 60003760],
+      kwargs: { qty: 300, flag: 4 }, of: "hangar", pilot: true, confirm: true }] : [], scenario);
+    assert.equal(reads, tried ? 3 : scenario === "changed" ? 2 : 1, scenario);
+    const inventory = store.inventory.get();
+    if (tried) {
+      assert.equal(inventory.lastOutcome?.applied, scenario === "split");
+      assert.equal(inventory.lastOutcome?.declinedSilently, scenario === "declined");
+    } else {
+      assert.equal(inventory.lastOutcome, null);
+      if (scenario === "changed") assert.match(inventory.actionError ?? "", /stack changed/i);
+      else assert.equal(inventory.actionError, null);
+    }
+  }
+});
+
+test("one refresh verifies a move across all open inventories", async () => {
   const store = createClientStore();
+  dockedAtJita(store);
   const { fetch, requests } = standardFetch();
   const flow = createAppFlow(store, { fetch });
 
@@ -618,12 +686,11 @@ test("after a mutation every open place is re-read, not just the hangar", async 
 
   await flow.transferItems([100], { kind: "hangar" }, { kind: "cargo" });
 
+  assert.equal(store.inventory.get().actionError, null);
   const after = requests.slice(before);
-  // A move out of the hangar into cargo can change what a container or a
-  // division shows too, so every open view is refreshed rather than guessed at.
-  assert.ok(after.some((r) => r.path === "/api/bridge/inventory"));
-  assert.ok(after.some((r) => r.path === `/api/bridge/inventory/container/${CONTAINER_ID}?typeID=3297`));
-  assert.ok(after.some((r) => r.path === "/api/bridge/inventory/corp"));
+  for (const path of ["/api/bridge/inventory", `/api/bridge/inventory/container/${CONTAINER_ID}?typeID=3297`, "/api/bridge/inventory/corp"]) {
+    assert.equal(after.filter(r => r.path === path).length, 1, path);
+  }
 });
 
 test("a container that is in no list the page holds is opened by its ID alone, and one open already keeps its type", async () => {
