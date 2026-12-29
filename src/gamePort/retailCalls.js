@@ -3835,7 +3835,7 @@ const RETAIL_CALLS = Object.freeze({
   ),
   "insuranceSvc.InsureShip": judged(
     "eve/client/script/ui/station/insurance/base_insurance.py:519",
-    () => ({ moniker: true }),
+    ([shipID, premium, corporate]) => ({ args: [shipID, asFloat(premium), corporate], moniker: true }),
     "InsureShip takes the hull ID, confirmed premium, and corporate flag on the docked insurance manager.",
   ),
   "insuranceSvc.UnInsureShip": judged(

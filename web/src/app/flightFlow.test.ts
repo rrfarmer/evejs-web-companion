@@ -69,6 +69,151 @@ test("loadFlightStatus reads the current status into the store", async () => {
 /** What the page asked by the generic call, in order. */
 const calls = (requests: Recorded[]) => requests.filter((request) => request.path === "/api/bridge/call").map((request) => request.body);
 
+function countdownFixture(types: readonly number[], capsule = true, pricesAvailable = true) {
+  const store = createClientStore();
+  store.apply({ type: "character/online", station: null, character: {
+    characterID: 140000001, characterName: "Pilot", stationID: null, structureID: null,
+    solarSystemID: IN_SPACE.solarSystemID, corporationID: 98000000,
+  } });
+  const kv = (key: string, value: number) => ({
+    type: "object", name: "utillib.KeyVal", args: { type: "dict", entries: [[key, value]] },
+  });
+  const status = { ...IN_SPACE, shipMode: "STOP", shipIsCapsule: capsule, shipGroupID: capsule ? 29 : 25, shipTypeID: capsule ? 670 : 603 };
+  store.apply({ type: "flight/status", status });
+  const { fetch, requests } = makeFakeFetch((path, _method, body) => {
+    if (path === "/api/types/dogma") return { status: 200, body: { ok: true, attributes: { 103: { 1890: 1 }, 102: { 1890: 0 } } } };
+    if (path === "/api/words") return { status: 200, body: { ok: true, available: true, words: {
+      "UI/Inflight/ImplantsLostOnSelfDestruct": "Value <b>{[numeric]iskValue.isk, useGrouping}</b>",
+      "UI/Util/FmtIsk": "{[numeric]amount, useGrouping, decimalPlaces=2} ISK",
+    } } };
+    if (path === "/api/bridge/call") {
+      if (!pricesAvailable && body.method === "GetAverageMarketPrices") return { status: 502, body: { ok: false, error: "NO_DATA" } };
+      const result = body.method === "GetImplants" ?
+        { type: "dict", entries: types.map((id, index) => [index + 1, kv("typeID", id)]) } :
+        body.method === "GetAverageMarketPrices" ? { type: "dict", entries: [
+          [101, kv("averagePrice", 1200.5)], [102, kv("averagePrice", 30.75)], [103, kv("averagePrice", 90000)],
+        ] } : null;
+      return { status: 200, body: { ok: true, service: body.service, method: body.method, result, notifications: [] } };
+    }
+    return { status: 200, body: { ok: true } };
+  });
+  const flow = createAppFlow(store, { fetch });
+  async function answer(yes: boolean) {
+    await waitFor(() => flow.dialogsSaid.get().length > 0);
+    const prompt = flow.dialogsSaid.get()[0];
+    assert.ok(prompt);
+    flow.answerDialog(prompt.n, yes);
+    return prompt;
+  }
+  return { store, flow, status, answer, requests, steps: () => calls(requests).map(call => call.method) };
+}
+
+test("a capsule confirmation prices only destructible worn implants with a known average", async () => {
+  const { flow, answer, steps, requests } = countdownFixture([101, 102, 103, 104]);
+  const action = flow.selfDestructShip(9001, false); // even when the menu lacks the slim item's group
+  const prompt = await answer(false);
+  await action;
+  assert.equal(prompt.dialog, "ConfirmSelfDestructCapsule");
+  assert.deepEqual(prompt.values, { type: "dict", entries: [["implantsText", "Value 1,231.25 ISK"]] });
+  assert.deepEqual(requests.find(r => r.path === "/api/types/dogma")?.body, { typeIDs: [101, 102, 103, 104], attributeIDs: [1890] });
+  assert.deepEqual(steps(), ["GetImplants", "GetAverageMarketPrices"]);
+});
+
+test("an empty or indestructible implant set still asks about the capsule and skips the market", async () => {
+  for (const worn of [[], [103]]) {
+    const { flow, answer, steps } = countdownFixture(worn);
+    const action = flow.selfDestructShip(9001, true);
+    const prompt = await answer(false);
+    await action;
+    assert.deepEqual(prompt.values, { type: "dict", entries: [["implantsText", ""]] });
+    assert.deepEqual(steps(), ["GetImplants"]);
+  }
+});
+
+test("a missing price service never bypasses confirmation", async () => {
+  const { flow, answer, steps } = countdownFixture([101], true, false);
+  const action = flow.selfDestructShip(9001, true);
+  const prompt = await answer(false);
+  await action;
+  assert.equal(prompt.dialog, "ConfirmSelfDestructCapsule");
+  assert.deepEqual(prompt.values, { type: "dict", entries: [["implantsText", ""]] });
+  assert.deepEqual(steps(), ["GetImplants", "GetAverageMarketPrices"]);
+});
+
+test("a ship countdown and abort each require approval and send just the current hull", async () => {
+  const { flow, answer, requests } = countdownFixture([], false);
+  const start = flow.selfDestructShip(9001, false);
+  assert.equal((await answer(true)).dialog, "ConfirmSelfDestruct");
+  await start;
+  const abort = flow.abortSelfDestructShip(9001);
+  assert.equal((await answer(true)).dialog, "ConfirmAbortSelfDestruct");
+  await abort;
+  assert.deepEqual(calls(requests).map(c => [c.service, c.method, c.args]), [
+    ["ship", "SelfDestruct", [9001]], ["ship", "AbortSelfDestruct", [9001]],
+  ]);
+});
+
+test("docking, switching ships or losing the session invalidates a pending countdown action", async () => {
+  const { flow, answer, steps, store, status } = countdownFixture([], false);
+  await flow.selfDestructShip(9002, false);
+  assert.equal(flow.dialogsSaid.get().length, 0);
+  const start = flow.selfDestructShip(9001, false);
+  store.apply({ type: "flight/status", status: { ...status, shipID: 9002 } });
+  await answer(true);
+  await start;
+  const stop = flow.abortSelfDestructShip(9002);
+  store.apply({ type: "flight/status", status: { ...status, ...DOCKED, shipID: 9002 } });
+  await answer(true);
+  await stop;
+  await flow.selfDestructShip(9002, false);
+  assert.equal(flow.dialogsSaid.get().length, 0);
+  store.apply({ type: "flight/status", status });
+  const pod = flow.selfDestructShip(9001, true);
+  store.apply({ type: "character/offline" });
+  await pod;
+  assert.equal(flow.dialogsSaid.get().length, 0);
+  assert.ok(steps().every(step => step === "GetImplants"));
+});
+
+test("a live capsule handoff retires a late cargo read and refreshes only once", async () => {
+  const store = createClientStore();
+  const ship = { ...IN_SPACE, shipMode: "STOP", shipIsCapsule: false, shipTypeID: 603, shipGroupID: 25 };
+  const pod = { ...ship, shipID: 9002, shipTypeID: 670, shipIsCapsule: true, shipGroupID: 29 };
+  store.apply({ type: "flight/status", status: ship });
+  let releaseOld!: () => void;
+  const delayed = new Promise<void>(resolve => { releaseOld = resolve; });
+  let reads = 0;
+  const flow = createAppFlow(store, { fetch: async input => {
+    if (String(input) === "/api/bridge/flight/status") return Response.json({ ok: true, flight: pod, notifications: [] });
+    if (String(input) !== "/api/bridge/inventory") return Response.json({ ok: true });
+    const request = ++reads;
+    if (request === 2) await delayed;
+    const activeShipID = request > 2 ? pod.shipID : ship.shipID;
+    const empty = { list: { type: "list", items: [] }, capacity: null, error: null };
+    return Response.json({ ok: true, stationID: null, activeShipID, hangar: empty,
+      cargo: { ...empty, shipID: activeShipID, list: { type: "list", items: activeShipID === ship.shipID ? [
+        { type: "packedrow", fields: { itemID: 1234, typeID: 34, flagID: 5, quantity: 4, singleton: 0 } },
+      ] : [] } } });
+  } });
+  await flow.loadInventory();
+  assert.equal(store.inventory.get().cargo.rows.length, 1);
+  const late = flow.loadInventory();
+  await waitFor(() => reads === 2);
+  store.apply({ type: "targeting/targets", targetIDs: [500], targeterIDs: [] });
+  await flow.loadFlightStatus();
+  assert.equal(store.inventory.get().activeShipID, 9002);
+  assert.equal(store.inventory.get().cargo.rows.length, 0);
+  assert.deepEqual(store.targeting.get().lockedTargetIDs, []);
+  await waitFor(() => store.inventory.get().loaded);
+  await flow.loadFlightStatus();
+  releaseOld();
+  await late;
+  assert.equal(reads, 3);
+  assert.equal(store.inventory.get().loaded, true);
+  assert.equal(store.inventory.get().activeShipID, 9002);
+  assert.equal(store.inventory.get().cargo.rows.length, 0);
+});
+
 test("a definite Academy undock refusal shows the notice even without a live stream", async () => {
   const store = createClientStore();
   const { fetch, requests } = makeFakeFetch((path) => {

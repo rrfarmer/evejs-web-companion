@@ -3,7 +3,7 @@
   import type { AppFlow } from "../app/flow.ts";
   import { panelErrorWords } from "../bridge/refusals.ts";
   import { insuranceTarget } from "./insuranceTarget.ts";
-  import { INSURANCE_PACKAGES, insuranceTerms, type InsurancePackage, type StationInsuranceShip } from "../bridge/stationInsurance.ts";
+  import { canViewCorporationInsurance, INSURANCE_PACKAGES, insuranceTerms, type InsurancePackage, type StationInsuranceShip } from "../bridge/stationInsurance.ts";
   import type { ClientStore } from "../store/clientStore.ts";
   import { nameKey, resolvedName } from "../store/names.ts";
   import { formatTemplate, plainText } from "../bridge/clientWords.ts";
@@ -13,6 +13,9 @@
 
   let { store, flow, placeID }: { store: ClientStore; flow: AppFlow; placeID: number } = $props();
   const names = $derived(store.names);
+  const station = $derived(store.station);
+  const split = $derived(canViewCorporationInsurance($station.online?.corpRole));
+  const sections = $derived(split ? [false, true] : [false]);
   let ships = $state<readonly StationInsuranceShip[]>([]);
   let selected = $state<number | null>(null);
   let tier = $state<InsurancePackage>("Basic");
@@ -25,7 +28,6 @@
   const terms = $derived(chosen ? insuranceTerms(chosen.insuredValue, tier) : null);
   const name = (typeID: number) => resolvedName($names.resolved, "type", typeID, "Ship");
   const isk = (amount: number) => amount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + " ISK";
-  const date = (time: number | null) => time === null ? "—" : new Date(time).toLocaleDateString();
   const packageOf = (fraction: number) => INSURANCE_PACKAGES[Math.round(fraction * 10) - 5] ?? `${Math.round(fraction * 100)}% payout`;
   /**
    * InsuranceWindow (station/insurance/base_insurance.py 223 to 400): one scroll of the pilot's ships (the corporation's
@@ -38,6 +40,7 @@
   const words = store.words;
   const WORDS = ["UI/Common/Type", "UI/Common/DateWords/FromDate", "UI/Common/DateWords/ToDate", "UI/Insurance/InsuranceWindow/Level",
     "UI/Insurance/InsuranceWindow/Name", "UI/Insurance/InsuranceWindow/Commands/Insure", "UI/Insurance/InsuranceWindow/Commands/CancelInsurance",
+    "UI/Insurance/InsuranceWindow/MyShips", "UI/Insurance/InsuranceWindow/CorpShips",
     "UI/Insurance/InsuranceWindow/NothingToInsure", "UI/Commands/ShowInfo", ...INSURANCE_PACKAGES.map((p) => `UI/Insurance/QuoteWindow/${p}`),
     "UI/Insurance/QuoteWindow/Title", "UI/Insurance/QuoteWindow/SelectInsuranceLevel", "UI/Insurance/QuoteWindow/Line", "UI/Common/Cost",
     "UI/Insurance/QuoteWindow/EstimatedPayout", "UI/Insurance/QuoteWindow/CurrentLevel", "UI/Common/Buttons/Cancel"];
@@ -137,10 +140,13 @@
     void run(async () => {
       if (what === "buy") {
         if (!quote) return;
-        await flow.buyStationInsurance(placeID, ship.itemID, tier, quote.premium, ship.contract?.id ?? null);
+        if (!await flow.buyStationInsurance(placeID, ship, tier)) {
+          await refresh();
+          return;
+        }
       } else {
         if (!ship.contract) return;
-        await flow.cancelStationInsurance(placeID, ship.itemID, ship.contract.id);
+        await flow.cancelStationInsurance(placeID, ship);
       }
       await refresh();
       const updated = ships.find(row => row.itemID === ship.itemID);
@@ -153,29 +159,37 @@
 </script>
 
 <div class="insurance" data-window="insurance" aria-busy={busy}>
-  <table class="hulls">
-    <thead><tr><th>{word("UI/Common/Type", "Type")}</th><th>{word("UI/Common/DateWords/FromDate", "From Date")}</th>
-      <th>{word("UI/Common/DateWords/ToDate", "To Date")}</th><th>{word("UI/Insurance/InsuranceWindow/Level", "Level")}</th>
-      <th>{word("UI/Insurance/InsuranceWindow/Name", "Name")}</th></tr></thead>
-    <tbody>
-      {#each ships as ship (ship.itemID)}
-        <tr class:sel={selected === ship.itemID} data-insurance-row={ship.itemID} oncontextmenu={(event) => openRowMenu(event, ship)}
-          ondblclick={() => void startInsure(ship)}>
-          <td>
-            <button type="button" class="hull" aria-pressed={selected === ship.itemID} disabled={busy} onclick={() => pick(ship.itemID)}>
-              <TypeIcon typeID={ship.typeID} name={name(ship.typeID)} size="sm" />
-              {name(ship.typeID)}
-            </button>
-          </td>
-          <td>{ship.contract ? dateLs(ship.contract.startsAt) : "-"}</td>
-          <td>{ship.contract ? dateLs(ship.contract.expiresAt) : "-"}</td>
-          <td>{ship.contract ? levelOf(ship.contract.fraction) : "-"}</td>
-          <td>{shipName(ship.itemID)}</td>
-        </tr>
-      {/each}
-    </tbody>
-  </table>
-  {#if !ships.length && !busy && !error}<p>{word("UI/Insurance/InsuranceWindow/NothingToInsure", "You have nothing to insure.")}</p>{/if}
+  {#each sections as corporate}
+    {@const rows = ships.filter(ship => ship.corporate === corporate)}
+    <section data-insurance-owner={corporate ? "corporation" : "pilot"}>
+      {#if split}
+        <h3>{corporate ? word("UI/Insurance/InsuranceWindow/CorpShips", "Corporation Ships") : word("UI/Insurance/InsuranceWindow/MyShips", "My Ships")}</h3>
+      {/if}
+      <table class="hulls">
+        <thead><tr><th>{word("UI/Common/Type", "Type")}</th><th>{word("UI/Common/DateWords/FromDate", "From Date")}</th>
+          <th>{word("UI/Common/DateWords/ToDate", "To Date")}</th><th>{word("UI/Insurance/InsuranceWindow/Level", "Level")}</th>
+          <th>{word("UI/Insurance/InsuranceWindow/Name", "Name")}</th></tr></thead>
+        <tbody>
+          {#each rows as ship (ship.itemID)}
+            <tr class:sel={selected === ship.itemID} data-insurance-row={ship.itemID} oncontextmenu={(event) => openRowMenu(event, ship)}
+              ondblclick={() => void startInsure(ship)}>
+              <td>
+                <button type="button" class="hull" aria-pressed={selected === ship.itemID} disabled={busy} onclick={() => pick(ship.itemID)}>
+                  <TypeIcon typeID={ship.typeID} name={name(ship.typeID)} size="sm" />
+                  {name(ship.typeID)}
+                </button>
+              </td>
+              <td>{ship.contract ? dateLs(ship.contract.startsAt) : "-"}</td>
+              <td>{ship.contract ? dateLs(ship.contract.expiresAt) : "-"}</td>
+              <td>{ship.contract ? levelOf(ship.contract.fraction) : "-"}</td>
+              <td>{shipName(ship.itemID)}</td>
+            </tr>
+          {/each}
+        </tbody>
+      </table>
+      {#if !rows.length && !busy && !error}<p>{word("UI/Insurance/InsuranceWindow/NothingToInsure", "You have nothing to insure.")}</p>{/if}
+    </section>
+  {/each}
   {#if error || status}<p role="status">{error || status}</p>{/if}
   {#if chosen && action === "buy"}
     <fieldset class="terms-window" disabled={busy} data-insurance-terms>

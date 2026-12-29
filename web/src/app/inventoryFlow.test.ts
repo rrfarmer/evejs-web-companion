@@ -133,11 +133,11 @@ test("Stack All is the client's StackAll on the hangar's own inventory with the 
   let panel: unknown = inventoryPanel();
   const { fetch, requests } = makeFakeFetch((path, _method, body) => {
     if (path !== "/api/bridge/call") return { status: 200, body: panel };
-    if (body.method === "GetSelfInvItem") return { status: 200, body: { ok: true, result: packedRow({ itemID: 60003760, typeID: 1531 }), notifications: [] } };
+    if (body.method === "GetSelfInvItem") return { status: 200, body: { ok: true, service: body.service, method: body.method, result: packedRow({ itemID: 60003760, typeID: 1531 }), notifications: [] } };
     if (body.method === "List") {
       // Original compiled StackAll1065-1098 reads native quantities/owners, not display singleton booleans.
-      const items = (panel as ReturnType<typeof inventoryPanel>).hangar.list.items.map(row => ({ ...row as object, fields: { ...(row as { fields: object }).fields, ownerID: 90000001, locationID: 60003760, ...((row as { fields: { singleton: number } }).fields.singleton ? { quantity: -1 } : {}) } }));
-      return { status: 200, body: { ok: true, result: { type: "list", items }, notifications: [] } };
+      const items = (body.kwargs as { flag?: number } | null)?.flag === 36 ? [] : (panel as ReturnType<typeof inventoryPanel>).hangar.list.items.map(row => ({ ...row as object, fields: { ...(row as { fields: object }).fields, ownerID: 90000001, locationID: 60003760, ...((row as { fields: { singleton: number } }).fields.singleton ? { quantity: -1 } : {}) } }));
+      return { status: 200, body: { ok: true, service: body.service, method: body.method, result: { type: "list", items }, notifications: [] } };
     }
     return ANSWERED(body);
   });
@@ -152,12 +152,17 @@ test("Stack All is the client's StackAll on the hangar's own inventory with the 
   await flow.loadInventory();
   await flow.stackContainer("hangar");
   // invControllers.StackAll (382 to 388): the container's own StackAll(self.locationFlag), flagHangar for the hangar.
-  assert.deepEqual(requests.filter((r) => r.path === "/api/bridge/call").map((r) => r.body), [
+  const safety = { service: "invbroker", method: "List", args: [], kwargs: { flag: 36 }, pilot: true, of: "hangar" };
+  assert.equal(store.inventory.get().actionError, null);
+  assert.deepEqual(callsOf(requests), [
+    safety,
     { service: "invbroker", method: "GetSelfInvItem", args: [], kwargs: null, pilot: true, of: "hangar" },
     { service: "invbroker", method: "List", args: [4], kwargs: null, pilot: true, of: "hangar" },
+    safety, safety,
     { service: "invbroker", method: "GetSelfInvItem", args: [], kwargs: null, pilot: true, of: "hangar" },
     { service: "invbroker", method: "List", args: [4], kwargs: null, pilot: true, of: "hangar" },
     { service: "invbroker", method: "StackAll", args: [4], kwargs: null, pilot: true, confirm: true, of: "hangar" },
+    safety,
   ]);
   assert.equal(requests.some((r) => r.path === "/api/bridge/inventory/stack"), false);
 });
@@ -280,7 +285,9 @@ test("a pilot that is not docked boards nothing; one docked in a structure names
   const flying = createClientStore();
   const inSpace = swapsBff({ inSpace: true, docked: false, stationID: null, structureID: null });
   await createAppFlow(flying, { fetch: inSpace.fetch }).boardCorvette(pilotSays(true).sure);
-  assert.deepEqual(callsOf(inSpace.requests), []);
+  assert.deepEqual(callsOf(inSpace.requests), [
+    { service: "keeper", method: "GetCurrentDungeonForCharacter", args: [], kwargs: null, pilot: true },
+  ]);
   assert.match(flying.inventory.get().actionError ?? "", /docked/);
 
   // session.stationid or session.structureid (598). And the ship is godma's own, which the flight says: the

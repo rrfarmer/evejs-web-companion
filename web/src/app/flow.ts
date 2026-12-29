@@ -528,7 +528,7 @@ import { decodeRecipeBook } from "../bridge/piRecipes.ts";
 import { decodeRecipeClosure } from "../../../plugins/industry-manager/lib/industryRecipes.ts";
 import { repairTargets, type RepairQuotePart, type RepairQuoteRow } from "../bridge/repairQuotes.ts";
 import { isRepairableItem, payRepairShop, quoteRepairs, repairItemsAtShop, repairQuoted, stationOffersRepair } from "../bridge/repairShop.ts";
-import { insurancePrices, insuranceTerms, stationInsuranceContracts, type InsurancePackage, type StationInsuranceShip } from "../bridge/stationInsurance.ts";
+import { canViewCorporationInsurance, sameInsuranceShip, insurancePrices, insuranceTerms, stationInsuranceContracts, type InsurancePackage, type StationInsuranceShip } from "../bridge/stationInsurance.ts";
 import { decodeStationLpOffers, npcStationLpIssuers, type StationLpOffer, type StationLpStore } from "../bridge/stationLpStore.ts";
 import { CONCORD_LP_ISSUER, decodeConcordLpRates } from "../bridge/concordLp.ts";
 import { allianceExecutor, allianceTenure, personalRecipients } from "../bridge/evermarkMembership.ts";
@@ -2535,8 +2535,8 @@ export interface AppFlow {
    */
   quoteShipRepair(): Promise<readonly RepairQuoteRow[] | null>;
   loadStationInsurance(placeID: number): Promise<readonly StationInsuranceShip[]>;
-  buyStationInsurance(placeID: number, itemID: number, tier: InsurancePackage, premium: number, replacing: number | null): Promise<void>;
-  cancelStationInsurance(placeID: number, itemID: number, contractID: number): Promise<void>;
+  buyStationInsurance(placeID: number, quote: StationInsuranceShip, tier: InsurancePackage): Promise<boolean>;
+  cancelStationInsurance(placeID: number, quote: StationInsuranceShip): Promise<void>;
   resolveNpcStationLpIssuers(stationID: number): Promise<readonly number[]>;
   loadStationLpStore(stationID: number, issuerID: number): Promise<StationLpStore>;
   concordLpExchangeRates(): Promise<ReadonlyMap<number, number>>;
@@ -10230,12 +10230,15 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     }
   }
 
+  let hullGeneration = 0;
   async function loadInventory(): Promise<void> {
+    const generation = hullGeneration;
     const cacheGeneration = safetyCacheGeneration;
     let panel: Awaited<ReturnType<typeof api.loadInventory>>;
     try {
       panel = await api.loadInventory(callOptions);
     } catch (error) {
+      if (generation !== hullGeneration) return;
       if (isSessionLost(error)) {
         // The live session ended out from under the inventory tab: unwind to
         // the character list like refreshStationPanel/runMutation, so the page
@@ -10245,6 +10248,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       }
       throw error;
     }
+    if (generation !== hullGeneration) return;
     const reprocessableTypes = new Set(panel.reprocessableTypeIDs);
     store.apply({
       type: "inventory/loaded",
@@ -10751,45 +10755,87 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
   }
 
   async function loadStationInsurance(placeID: number): Promise<readonly StationInsuranceShip[]> {
-    const pilotID = store.station.get().online?.characterID;
-    const stillHere = () => dockedNow() === placeID && store.station.get().online?.characterID === pilotID;
-    if (pilotID == null || !stillHere()) throw new Error("The pilot is no longer at this insurance office.");
+    const online = store.station.get().online;
+    const pilotID = online?.characterID;
+    const stillHere = () => dockedNow() === placeID && store.station.get().online?.characterID === pilotID &&
+      store.station.get().online?.corporationID === online?.corporationID && store.station.get().online?.corpRole === online?.corpRole;
+    if (!online || !pilotID || !stillHere()) throw new Error("The pilot is no longer at this insurance office.");
     await loadInventory();
     const inventory = store.inventory.get();
     if (!stillHere() || (inventory.structureID ?? inventory.stationID) !== placeID || inventory.hangar.error) {
       throw new Error("The local ship hangar could not be read.");
     }
-    const ships = inventory.hangar.rows.filter(row => row.categoryID === 6 && row.singleton && row.ownerID === pilotID &&
+    const personal = inventory.hangar.rows.filter(row => row.categoryID === 6 && row.singleton && row.ownerID === pilotID &&
       row.locationID === placeID && row.flagID === 4);
+    const ships = personal.map(row => ({ itemID: row.itemID, typeID: row.typeID, ownerID: pilotID, corporate: false }));
+    const policies = new Map(stationInsuranceContracts(await bridgeAsk("insuranceSvc", "GetContracts", [])));
+    // base_insurance.GetContracts includes junior accountants, whereas
+    // InsuranceWindow.ShouldShowCorpSection requires the Accountant bit.
+    const corpID = online.corporationID;
+    if (corpID && canViewCorporateJournal(online.corpRole) && stillHere()) {
+      const corporate = stationInsuranceContracts(await bridgeAsk("insuranceSvc", "GetContracts", [1]));
+      if (canViewCorporationInsurance(online.corpRole) && stillHere()) {
+        const officeID = await officeAt(bridgeAsk, placeID);
+        if (officeID !== null && stillHere()) {
+          const rows = decodeInventoryRowsChecked(await bridgeAsk("invbroker", "List", [], null, officeID));
+          if (!rows) throw new Error("The corporation hangar could not be read.");
+          for (const row of rows) {
+            if (row.categoryID !== 6 || !row.singleton || row.ownerID !== corpID || row.locationID !== officeID) continue;
+            ships.push({ itemID: row.itemID, typeID: row.typeID, ownerID: corpID, corporate: true });
+            const policy = corporate.get(row.itemID);
+            if (policy) policies.set(row.itemID, policy);
+          }
+        }
+      }
+    }
+    if (!stillHere()) throw new Error("The pilot is no longer at this insurance office.");
     if (!ships.length) return [];
     const types = [...new Set(ships.map(row => row.typeID))];
-    const [prices, contracts] = await Promise.all([
-      bridgeAsk("insuranceSvc", "GetInsurancePrices", [types]).then(insurancePrices),
-      bridgeAsk("insuranceSvc", "GetContracts", []).then(stationInsuranceContracts),
-    ]);
+    const prices = insurancePrices(await bridgeAsk("insuranceSvc", "GetInsurancePrices", [{ type: "list", items: types }]));
     if (!stillHere()) throw new Error("The pilot is no longer at this insurance office.");
     requestNames(types.map(id => ({ kind: "type" as const, id })));
     return ships.flatMap(ship => {
       const insuredValue = prices.get(ship.typeID);
-      return insuredValue === undefined ? [] : [{ itemID: ship.itemID, typeID: ship.typeID, insuredValue, contract: contracts.get(ship.itemID) ?? null }];
+      return insuredValue === undefined ? [] : [{ ...ship, insuredValue, contract: policies.get(ship.itemID) ?? null }];
     });
   }
 
-  async function buyStationInsurance(placeID: number, itemID: number, tier: InsurancePackage, premium: number, replacing: number | null): Promise<void> {
-    const ship = (await loadStationInsurance(placeID)).find(row => row.itemID === itemID);
-    const terms = ship ? insuranceTerms(ship.insuredValue, tier) : null;
-    if (!ship || !terms || terms.premium !== premium || (ship.contract?.id ?? null) !== replacing) {
-      throw new Error("The quote or contract changed. Refresh the list and review the new terms.");
+  async function buyStationInsurance(placeID: number, quote: StationInsuranceShip, tier: InsurancePackage): Promise<boolean> {
+    const pilotID = store.station.get().online?.characterID;
+    const terms = insuranceTerms(quote.insuredValue, tier);
+    if (!terms) throw new Error("There is no valid insurance quote for that ship.");
+    const verify = async () => {
+      const ship = (await loadStationInsurance(placeID)).find(row => row.itemID === quote.itemID);
+      if (!ship || !sameInsuranceShip(ship, quote) || ship.insuredValue !== quote.insuredValue ||
+          dockedNow() !== placeID || store.station.get().online?.characterID !== pilotID) {
+        throw new Error("The quote or contract changed. Refresh the list and review the new terms.");
+      }
+    };
+    await verify();
+    const args: JsonValue[] = [quote.itemID, terms.premium, quote.corporate];
+    try {
+      await bridgeDo("insuranceSvc", "InsureShip", args);
+    } catch (error) {
+      const refusal = error instanceof BridgeCallError ? error.refusal : null;
+      if (refusal?.key !== "InsureShipFailedSingleContract") throw error;
+      const owner = Number(unwrapLong(readDictEntry(refusal.values, "ownerName")));
+      if (!Number.isSafeInteger(owner) || owner <= 0) throw error;
+      await resolveNamesNow([{ kind: "owner", id: owner }]).catch(() => {});
+      if (dockedNow() !== placeID || store.station.get().online?.characterID !== pilotID) return false;
+      const ownerName = nameCache.get(nameKey("owner", owner)) ?? "Owner " + owner;
+      if (!await askDialog("InsureShipAlreadyInsured", { type: "dict", entries: [["ownerName", ownerName]] },
+          `This ship is insured by ${ownerName}. Replace the existing policy?`)) return false;
+      await verify();
+      await bridgeDo("insuranceSvc", "InsureShip", args, { voidOld: true });
     }
-    if (dockedNow() !== placeID) throw new Error("The pilot is no longer at this insurance office.");
-    await bridgeDo("insuranceSvc", "InsureShip", [itemID, terms.premium, false], replacing === null ? undefined : { voidOld: true });
+    return true;
   }
 
-  async function cancelStationInsurance(placeID: number, itemID: number, contractID: number): Promise<void> {
-    const ship = (await loadStationInsurance(placeID)).find(row => row.itemID === itemID);
-    if (!ship || ship.contract?.id !== contractID) throw new Error("The insurance contract changed.");
+  async function cancelStationInsurance(placeID: number, quote: StationInsuranceShip): Promise<void> {
+    const ship = (await loadStationInsurance(placeID)).find(row => row.itemID === quote.itemID);
+    if (!ship?.contract || !sameInsuranceShip(ship, quote)) throw new Error("The insurance contract changed.");
     if (dockedNow() !== placeID) throw new Error("The pilot is no longer at this insurance office.");
-    await bridgeDo("insuranceSvc", "UnInsureShip", [itemID]);
+    await bridgeDo("insuranceSvc", "UnInsureShip", [ship.itemID]);
   }
 
   /**
@@ -11674,16 +11720,19 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
   // read still shows the fit (and vice versa). A lost session unwinds to
   // select, exactly as loadInventory does.
   async function loadFitting(): Promise<void> {
+    const generation = hullGeneration;
     let reads: Awaited<ReturnType<typeof api.loadFitting>>;
     try {
       reads = await api.loadFitting(callOptions);
     } catch (error) {
+      if (generation !== hullGeneration) return;
       if (isSessionLost(error)) {
         stopLiveStream();
         store.apply({ type: "character/offline" });
       }
       throw error;
     }
+    if (generation !== hullGeneration) return;
     const slots = buildSlots(reads.slots, reads.shipInfo, reads.online);
     store.apply({
       type: "fitting/loaded",
@@ -11736,10 +11785,12 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
    * it — a fit that loaded must still render even when its module stats do not.
    */
   async function loadDogma(): Promise<void> {
+    const generation = hullGeneration;
     let decoded: Awaited<ReturnType<typeof api.boundDogma>>;
     try {
       decoded = await api.boundDogma(callOptions);
     } catch (error) {
+      if (generation !== hullGeneration) return;
       if (isSessionLost(error)) {
         stopLiveStream();
         store.apply({ type: "character/offline" });
@@ -11750,6 +11801,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     }
     // The snapshot rides on GetAllInfo; carry that read's own error through so a
     // partial refusal is stated rather than shown as an empty ship.
+    if (generation !== hullGeneration) return;
     store.apply({
       type: "dogma/loaded",
       allInfo: decoded.allInfo.value,
@@ -15620,8 +15672,10 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
   // answer; true on Yes. With uiconst.OKCANCEL (answers "okcancel"): OK and Cancel, true on OK.
   const dialogAnswers = new Map<number, (yes: boolean) => void>();
   function askDialog(dialog: string, values: JsonValue | null, fallback: string, answers: "yesno" | "okcancel" = "yesno", prompt: Pick<SaidDialog, "defaultAnswer" | "suppressAnswer" | "bodyMarkup" | "pilotInControl"> = {}): Promise<boolean> {
-    // An installation offer has a particular host, ship and price. Always ask the guest.
-    const kept = prompt.pilotInControl || dialog === "JumpCloneInstallationOffered" ? null : dialogAnswerKept(dialog);
+    // Each offer and self-destruct prompt applies only to the ship and session that raised it.
+    const alwaysAsk = prompt.pilotInControl || dialog === "JumpCloneInstallationOffered" ||
+      dialog === "InsureShipAlreadyInsured" || dialog === "ConfirmSelfDestruct" || dialog === "ConfirmSelfDestructCapsule" || dialog === "ConfirmAbortSelfDestruct";
+    const kept = alwaysAsk ? null : dialogAnswerKept(dialog);
     // A question's kept answer: Yes, or OK where the question is OK and Cancel (suppress=uiconst.ID_OK).
     // dialog_handler59-64: an explicit suppress argument overrides the saved result.
     if (kept !== null) return Promise.resolve(prompt.suppressAnswer !== undefined || kept === "yes" || kept === "ok");
@@ -18471,6 +18525,40 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       }
     }
     return cfgPricesHeld;
+  }
+
+  // uix.GetImplantsCostForCharacter and menuFunctions.SelfDestructShip. The
+  // current clone is the only one at risk. The market table is session data.
+  async function implantLossWarning(): Promise<string> {
+    const label = "UI/Inflight/ImplantsLostOnSelfDestruct";
+    const nonDestructible = 1890;
+    try {
+      const worn = decodeImplants(await bridgeAsk("skillHandler", "GetImplants", []))
+        .map(row => Number(row.fields.typeID)).filter(id => Number.isSafeInteger(id) && id > 0);
+      if (!worn.length) return "";
+      const attributes = await api.fetchTypeDogma([...new Set(worn)], [nonDestructible], callOptions);
+      const lost = worn.filter(id => !attributes[id]?.[nonDestructible]);
+      if (!lost.length) return "";
+      const prices = await cfgAveragePrices();
+      const cost = lost.reduce((sum, id) => sum + Math.max(0, prices?.get(id) ?? 0), 0);
+      if (!Number.isFinite(cost) || cost <= 0) return "";
+      await wordsNow([label, "UI/Util/FmtIsk", "UI/Util/FmtIskNoDecimal"]);
+      const templates = store.words.get().templates;
+      const writeIsk = (amount: number, places: number) => iskWords(amount, places, templates, () => "")
+        ?? `${amount.toLocaleString("en-US", { minimumFractionDigits: places, maximumFractionDigits: places })} ISK`;
+      const template = templates[label];
+      return template ? plainText(formatTemplate(template, { iskValue: cost }, { nameOf: () => "", writeIsk }))
+        : `Your current clone has implants worth ${writeIsk(cost, 2)}.`;
+    } catch {
+      // An unavailable estimate must still leave the capsule confirmation in place.
+      return "";
+    }
+  }
+
+  function flyingShip(shipID: number, pilot: number | undefined): boolean {
+    const flight = store.flight.get().status;
+    return !!pilot && store.station.get().online?.characterID === pilot &&
+      !!flight?.inSpace && !flight.docked && flight.shipID === shipID;
   }
 
   /** globalConfig/const.py SHOW_COMMUNITY_FITTINGS_CONFIG, and its default ('1'). */
@@ -31692,7 +31780,20 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
   // manual step can await the refresh; the autopilot tick voids it (the loop must
   // not block on a panel refresh). Name resolution is always fire-and-forget.
   function observeFlightStatus(status: FlightStatus): Promise<void> {
-    const previousSystemID = store.flight.get().status?.solarSystemID ?? null;
+    const previous = store.flight.get().status;
+    const previousSystemID = previous?.solarSystemID ?? null;
+    const changedHull = previous?.inSpace && status.inSpace && previous.shipID && status.shipID && previous.shipID !== status.shipID;
+    const refresh = changedHull ? {
+      inventory: store.inventory.get().loaded && store.inventory.get().activeShipID !== status.shipID,
+      fitting: store.fitting.get().loaded && store.fitting.get().activeShipID !== status.shipID,
+      dogma: store.dogma.get().loaded,
+      holds: store.mining.get().holdsLoaded,
+      drones: store.drones.get().loaded,
+    } : null;
+    if (changedHull) {
+      hullGeneration++;
+      droneBayShipID = null;
+    }
     trackerOnPlaceChange(store.flight.get().status, status);
     const scannerBefore = store.scanner.get();
     const flightSystemChanged =
@@ -31711,6 +31812,13 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       scannerLoadGeneration += 1;
     }
     store.apply({ type: "flight/status", status });
+    if (refresh) {
+      if (refresh.inventory) void loadInventory().catch(() => {});
+      if (refresh.fitting) void loadFitting().catch(() => {});
+      if (refresh.dogma) void loadDogma().catch(() => {});
+      if (refresh.holds) void loadMiningHolds().catch(() => {});
+      if (refresh.drones) void loadDrones().catch(() => {});
+    }
     // The pocket's timer where the page finds its pilot already in a pocket (a browser drawing it afresh): the
     // client keeps it from the pocket's entry, so the BFF is asked what the pilot was last told, once for the system.
     askPocketTimer(status.solarSystemID);
@@ -32034,10 +32142,12 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
 
   /** Read the locked-target list. Also used by the overview poll. */
   async function loadTargets(): Promise<void> {
+    const generation = hullGeneration;
     let result;
     try {
       result = await api.getTargets(callOptions);
     } catch (error) {
+      if (generation !== hullGeneration) return;
       if (isSessionLost(error)) {
         stopLiveStream();
         store.apply({ type: "character/offline" });
@@ -32056,6 +32166,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       }
       return;
     }
+    if (generation !== hullGeneration) return;
     store.apply({
       type: "targeting/targets",
       targetIDs: decodeTargetIDs(result.targetIDs),
@@ -32211,10 +32322,12 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
 
   /** Read the ship's mining holds (ore / gas / ice, falling back to cargo). */
   async function loadMiningHolds(): Promise<void> {
+    const generation = hullGeneration;
     let result;
     try {
       result = await api.getMiningHolds(callOptions);
     } catch (error) {
+      if (generation !== hullGeneration) return;
       if (isSessionLost(error)) {
         stopLiveStream();
         store.apply({ type: "character/offline" });
@@ -32226,6 +32339,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       });
       return;
     }
+    if (generation !== hullGeneration) return;
     store.apply({ type: "mining/holds", holds: decodeMiningHolds(result.holds) });
   }
 
@@ -34491,10 +34605,12 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
 
   /** Read the bay, what is in space, and the limits — one BFF round trip. */
   async function loadDrones(): Promise<void> {
+    const generation = hullGeneration;
     let result;
     try {
       result = await api.getDrones(callOptions);
     } catch (error) {
+      if (generation !== hullGeneration) return;
       if (isSessionLost(error)) {
         stopLiveStream();
         store.apply({ type: "character/offline" });
@@ -34506,6 +34622,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       });
       return;
     }
+    if (generation !== hullGeneration) return;
     droneBayShipID = typeof result.activeShipID === "number" ? result.activeShipID : null;
     store.apply({
       type: "drones/loaded",
@@ -42924,16 +43041,22 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     },
 
     async selfDestructShip(shipID, capsule) {
-      // (the capsule's implantsText - UI/Inflight/ImplantsLostOnSelfDestruct of the implants' cost - not reckoned here)
-      const dialog = capsule ? "ConfirmSelfDestructCapsule" : "ConfirmSelfDestruct";
-      const values = capsule ? { type: "dict", entries: [["implantsText", ""]] } as JsonValue : null;
-      if (!(await askDialog(dialog, values, "Are you sure you want to self-destruct?"))) return;
-      await runMutation(() => selfDestructShipCall(bridgeDo, shipID));
+      const pilot = store.station.get().online?.characterID;
+      if (!flyingShip(shipID, pilot)) return;
+      const flight = store.flight.get().status;
+      const pod = capsule || flight?.shipIsCapsule || flight?.shipGroupID === 29;
+      const dialog = pod ? "ConfirmSelfDestructCapsule" : "ConfirmSelfDestruct";
+      const warning = pod ? await implantLossWarning() : "";
+      const values: JsonValue = pod ? { type: "dict", entries: [["implantsText", warning]] } : null;
+      const question = `Are you sure you want to self-destruct your ${pod ? "capsule" : "ship"}?`;
+      if (!flyingShip(shipID, pilot) || !await askDialog(dialog, values, [warning, question].filter(Boolean).join(" "))) return;
+      if (flyingShip(shipID, pilot)) await runMutation(() => selfDestructShipCall(bridgeDo, shipID));
     },
 
     async abortSelfDestructShip(shipID) {
-      if (!(await askDialog("ConfirmAbortSelfDestruct", null, "Are you sure you want to abort the self-destruct?"))) return;
-      await runMutation(() => abortSelfDestructShipCall(bridgeDo, shipID));
+      const pilot = store.station.get().online?.characterID;
+      if (!flyingShip(shipID, pilot) || !await askDialog("ConfirmAbortSelfDestruct", null, "Are you sure you want to abort the self-destruct?")) return;
+      if (flyingShip(shipID, pilot)) await runMutation(() => abortSelfDestructShipCall(bridgeDo, shipID));
     },
 
     async ejectFromShip() {

@@ -1327,11 +1327,12 @@ app.post("/api/bridge/call", requireAuth, async (req, res, next) => {
     const [shipID, premium, isCorp] = args;
     const replacing = body.kwargs == null ||
       (body.kwargs.voidOld === true && Object.keys(body.kwargs).length === 1);
+    const validOwner = isCorp === false || (isCorp === true && isGamePortHandle(bridgeSessions.get(req.webSessionID)?.bridgeSessionID));
     const valid = body.of == null && Number.isSafeInteger(shipID) && shipID > 0 && (body.method === "InsureShip"
-      ? args.length === 3 && typeof premium === "number" && Number.isFinite(premium) && premium > 0 && isCorp === false && replacing
+      ? args.length === 3 && typeof premium === "number" && Number.isFinite(premium) && premium > 0 && validOwner && replacing
       : args.length === 1 && body.kwargs == null);
     if (!valid) {
-      res.status(400).json({ ok: false, error: "INVALID_SHIP_INSURANCE", message: "Choose a ship from your personal hangar and review the insurance terms." });
+      res.status(400).json({ ok: false, error: "INVALID_SHIP_INSURANCE", message: "Choose a ship from an eligible hangar and review the insurance terms." });
       return;
     }
   }

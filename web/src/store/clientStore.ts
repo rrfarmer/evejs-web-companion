@@ -2204,12 +2204,23 @@ export function createClientStore(): ClientStore {
         characterSheet.set(INITIAL_CHARACTER_SHEET);
         break;
       case "flight/status": {
-        // Preserve a resolved name only while its ID is unchanged; on any ID
-        // change drop the stale name (the UI falls back to the raw ID) until the
-        // flow resolves the new one (goal R7a).
         const prev = flight.get();
         const prevStatus = prev.status;
         const next = event.status;
+        // An ejection, loss or boarding in space can arrive independently of
+        // inventory. Never display the previous hull's cargo or modules on it.
+        if (prevStatus?.inSpace && next.inSpace && prevStatus.shipID && next.shipID && next.shipID !== prevStatus.shipID) {
+          if (inventory.get().activeShipID !== next.shipID) {
+            inventory.set({ ...INITIAL_INVENTORY, activeShipID: next.shipID });
+          }
+          if (fitting.get().activeShipID !== next.shipID) {
+            fitting.set(INITIAL_FITTING);
+            dogma.set(INITIAL_DOGMA);
+          }
+          drones.set(INITIAL_DRONES);
+          mining.set(INITIAL_MINING);
+          targeting.set({ ...INITIAL_TARGETING, damageLog: targeting.get().damageLog });
+        }
         if (targeting.get().moduleStops && (!next.inSpace || next.shipID !== prevStatus?.shipID || next.solarSystemID !== prevStatus?.solarSystemID)) {
           targeting.set({ ...targeting.get(), moduleStops: {} });
         }

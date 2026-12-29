@@ -376,6 +376,16 @@ test("everything of ship, dogmaIM, corpRegistry and the skill handler is made on
   }
 });
 
+test("the insurance manager receives a floating-point premium and only a confirmed replacement keyword", () => {
+  const station = { stationID: 60003760 };
+  const initial = retailForm("insuranceSvc", "InsureShip", [45, 76800, false], null, station);
+  assert.deepEqual(initial.args, [45, { type: "real", value: 76800 }, false]);
+  assert.equal(initial.kwargs, null);
+  const renewal = retailForm("insuranceSvc", "InsureShip", [82, 13570.5, true], { voidOld: true }, station);
+  assert.deepEqual(renewal.args, [82, 13570.5, true]);
+  assert.deepEqual(renewal.kwargs, { voidOld: true });
+});
+
 test("insurance reads bind in an NPC station while purchases and cancellations use the docked manager in either location", () => {
   const station = { stationID: 60003760, dockedAt: 60003760 };
   const structure = { stationID: null, dockedAt: 1020000000001 };

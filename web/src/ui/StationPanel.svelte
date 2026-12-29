@@ -569,6 +569,7 @@
     x: number;
     y: number;
     contextAnchor?: HTMLElement;
+    anchorScrollTop?: number;
     ship?: boolean;
     repackageItems?: readonly PersonalAssetSelection[];
     marketDetails?: boolean;
@@ -1755,6 +1756,12 @@
     }
   }
 
+  function closeMenuOnScroll(): void {
+    // A right-click can follow a scroll before the browser dispatches its event.
+    // Close only if the content has moved since the context menu was placed.
+    if (menu && (!menu.contextAnchor || menu.anchorScrollTop !== contentEl?.scrollTop)) menu = null;
+  }
+
   function openRowContextMenu(
     event: MouseEvent | KeyboardEvent, row: InventoryItemRow, place: InventoryPlace,
     targets: readonly MoveDestination[], ship = false,
@@ -1771,7 +1778,7 @@
     targetMenuOpen = false;
     // the client builds the whole menu before it shows it (contextMenu.ShowMenu: GetMenu, then CreateMenuView): the menu is laid
     // out hidden until its late reads below settle (at most 2 s), then shown and focused
-    menu = { row, place, targets, x, y, contextAnchor, ship, building: true };
+    menu = { row, place, targets, x, y, contextAnchor, anchorScrollTop: contentEl?.scrollTop, ship, building: true };
     const opened = menu;
     const alignPopover = (focus: boolean) => {
       if (menu !== opened || !panelEl) return;
@@ -2406,7 +2413,7 @@
   {/if}
 
   <!-- ============================================================= content -->
-  <div class="stn-content" class:scrolls={contentScrolls} bind:this={contentEl} onscroll={() => (menu = null)}>
+  <div class="stn-content" class:scrolls={contentScrolls} bind:this={contentEl} onscroll={closeMenuOnScroll}>
     {#if view === "plexVault"}
       <section class="stn-view" id="{panelID}-view-plexVault" role="tabpanel" aria-labelledby="{panelID}-tab-plexVault"
         ondragover={overPlexVault} ondrop={dropInPlexVault}>
