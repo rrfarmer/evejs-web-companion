@@ -29,6 +29,7 @@ import { failureCode, type Ask } from "./ask.ts";
 import { deferredStop, observeDeferredShutdown, type ModuleStop } from "./moduleShutdown.ts";
 import { isTransportTransient } from "./refusals.ts";
 import type { FlightNow } from "./movementWrites.ts";
+import { hasSpaceView } from "./flight.ts";
 import type { JsonValue } from "./wire.ts";
 
 /** A module overloaded (`on`) or cooled, with the ID of its own overload effect. Fails as the call fails. */
@@ -453,10 +454,10 @@ async function effectFor(deps: ModuleDeps, effect: string | undefined, typeID: n
   return (await deps.effects.of(typeID)) ?? "";
 }
 
-/** The ship the pilot is flying, in space. Fails before any call for a pilot docked. */
-async function shipInSpace(deps: ModuleDeps): Promise<number> {
+/** A controlled structure has a combat grid while its gunner remains docked. */
+async function activeHull(deps: ModuleDeps): Promise<number> {
   const now = await deps.flightNow();
-  if (!now.inSpace || now.shipID === null) throw new Error("The ship is not in space; undock first.");
+  if (!hasSpaceView(now) || now.shipID === null) throw new Error("The ship is not in space; undock first.");
   return now.shipID;
 }
 
@@ -470,7 +471,7 @@ const ACTIVATION_LOOK_MS = 250;
 
 /**
  * Switches a module on: its default effect named, at the target where one is said, until it is stopped (-1) or
- * for one cycle (0). Fails as the call fails, and before it for a ship not in space.
+ * for one cycle (0). Fails as the call fails, and before it when the pilot has no active grid.
  *
  * The module's state is read until it shows as running, for a moment: the server answers the call before the ship's
  * state says so. Read once, a module that had started was reported as refused (seen live 2026-11-06: four salvagers
@@ -485,7 +486,7 @@ export async function activateModule(
 ): Promise<ModuleActionResult> {
   const now = clock.now ?? Date.now;
   const sleep = clock.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
-  const shipID = await shipInSpace(deps);
+  const shipID = await activeHull(deps);
   const effect = await effectFor(deps, opts.effect, opts.typeID);
   const targetID = opts.targetID && opts.targetID > 0 ? opts.targetID : null;
   // -1 is "as the effect allows": the game port sends the client's 1000 for an effect that can repeat and 0 for one
@@ -528,7 +529,7 @@ export async function deactivateModule(
   clock: { now?: () => number; sleep?: (ms: number) => Promise<void> } = {},
 ): Promise<ModuleActionResult> {
   const now = clock.now ?? Date.now;
-  const shipID = await shipInSpace(deps);
+  const shipID = await activeHull(deps);
   const effect = await effectFor(deps, opts.effect, opts.typeID);
   try {
     await act("dogmaIM", "Deactivate", [itemID, effect]);

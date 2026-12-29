@@ -81,13 +81,15 @@ function transitionOrUndefined(value: JsonValue | undefined): FlightTransition |
   };
 }
 
+type ActiveHull = Pick<FlightStatus, "inSpace" | "shipID"> & Partial<Pick<FlightStatus, "structureID">>;
+
 /** A docked gunner keeps the berth and receives space updates for the structure.
  * A FLEX pilot is already in space. Only an actual control seat locks structure safety. */
-export function controllingStructure(status: FlightStatus | null | undefined): boolean {
+export function controllingStructure(status: ActiveHull | null | undefined): boolean {
   return !!status?.structureID && status.shipID === status.structureID;
 }
 
-export function hasSpaceView(status: FlightStatus | null | undefined): boolean {
+export function hasSpaceView(status: ActiveHull | null | undefined): boolean {
   return !!status?.inSpace || controllingStructure(status);
 }
 

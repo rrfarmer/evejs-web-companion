@@ -252,6 +252,44 @@ const clockOf = (counts: { slept: number }) => {
   return { now: () => now, sleep: async (ms: number) => { now += ms; counts.slept += ms; } };
 };
 const accepted = async () => null as never;
+
+test("a docked gunner starts and stops a Standup launcher on its structure's grid", async () => {
+  const structureID = 1990000004;
+  const actions: unknown[] = [];
+  let stopped = false;
+  const deps = {
+    flightNow: async () => ({ inSpace: false, shipID: structureID, structureID, solarSystemID: 30000142 }),
+    effects: { of: async (typeID: number) => typeID === 35922 ? "useMissiles" : null },
+    state: async (itemID: number, shipID: number) => {
+      assert.equal(shipID, structureID);
+      return { itemID, shipID, stopped, activeModuleIDs: stopped ? [] : [itemID] };
+    },
+  };
+  const send = async (service: string, method: string, args: readonly unknown[]) => {
+    actions.push([service, method, args]);
+    stopped = method === "Deactivate";
+    return null;
+  };
+  assert.equal((await activateModule(send, deps, 7, { typeID: 35922, targetID: 98, repeat: 0 })).active, true);
+  assert.equal((await deactivateModule(send, deps, 7, { typeID: 35922 })).stopped, true);
+  assert.deepEqual(actions, [
+    ["dogmaIM", "Activate", [7, "useMissiles", 98, 0]],
+    ["dogmaIM", "Deactivate", [7, "useMissiles"]],
+  ]);
+});
+
+test("a docked ship cannot use a structure's weapons without taking the control seat", async () => {
+  for (const structureID of [null, 1990000004]) {
+    const deps = {
+      flightNow: async () => ({ inSpace: false, shipID: 9, structureID, solarSystemID: 30000142 }),
+      effects: { of: async () => assert.fail("read an effect while parked") },
+      state: async () => assert.fail("read a module while parked"),
+    };
+    const send = async () => assert.fail("sent a command while parked");
+    await assert.rejects(activateModule(send, deps, 7, { typeID: 35922 }), /undock first/);
+    await assert.rejects(deactivateModule(send, deps, 7, { typeID: 35922 }), /undock first/);
+  }
+});
 test("ON: a module that shows as running only after the call's answer is active, and nothing heard meanwhile is lost", async () => {
   const { deps, counts } = fakeModule([true, true, false]);
   const result = await activateModule(accepted, deps, 7, { effect: "salvaging" }, clockOf(counts));
