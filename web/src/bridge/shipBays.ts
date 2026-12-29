@@ -113,10 +113,8 @@ function decodeBayCapacity(value: JsonValue | undefined): CapacityInfo | null {
   const raw = asObject(value);
   const capacity = numberOrNull(raw.capacity);
   const used = numberOrNull(raw.used);
-  if (capacity === null && used === null) {
-    return null;
-  }
-  return { capacity: capacity ?? 0, used: used ?? 0 };
+  // Free space is only known if both measurements are known.
+  return capacity === null || used === null ? null : { capacity, used };
 }
 
 /**

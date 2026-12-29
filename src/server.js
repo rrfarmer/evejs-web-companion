@@ -186,6 +186,8 @@ if (!["evesharper", "evejs"].includes(config.eveBackend)) {
   throw new Error(`EVE_BACKEND is "${config.eveBackend}": it is evesharper (the default) or evejs.`);
 }
 const noGateway = config.eveBackend === "evesharper" && !options.eveStore && !options.eveGatewayClient;
+  // invCache.GetCapacity is a client calculation. EveSharper has no such inventory RPC.
+  const localCapacity = config.localFlight || noGateway;
 app.locals.noGateway = noGateway;
 // The passwords of this BFF's web sessions, in memory only (src/heldCredentials.js).
 const credentials = options.heldCredentials || createHeldCredentials();
@@ -1207,7 +1209,8 @@ app.use((req, res, next) => {
 registerProvisioningRoutes({ app, requireAuth, requireHeld: requireHeldBridgeSession, engine: replenishment, store, gateway, data: staticData,
   flight: readHeldFlight, currentHeld: assertCurrentHeldSession, inventoryLocation: inventoryLocationID,
   resolvePlace, boundCall, cargoBindSpec, inventoryManagerBindSpec, slots: () => ALL_SLOT_FLAGS, shipBays: () => SHIP_BAYS,
-  capacity: decodeCapacityReading, heldCall: heldTopLevelCall, mutationFence,
+  capacity: decodeCapacityReading, readBayCapacity: localCapacity ? readLocalBayCapacity : undefined,
+  heldCall: heldTopLevelCall, mutationFence,
   pendingRecovery: held => hasPendingRecovery(held, held.characterID),
   boardShip: async (held, sessionID, shipID, revalidate) => {
     const response = { status() { return this; }, json(value) { throw Object.assign(new Error(value.message || value.error), { code: value.error, statusCode: 409 }); } };
@@ -3117,9 +3120,7 @@ function reckonedCapacity(settledList, flag, capacity, packaged) {
 // has the client's own figure for a place with no limit, the cargo has the
 // ship's capacity as godma holds it, and what is used of each is summed from
 // its List by the client's own rule with the client's own packaged volumes.
-// Where that cannot be followed (no client to read the volumes from, godma not
-// knowing the ship, a thing whose volume is not known), and on the gateway,
-// GetCapacity is asked as before.
+// Unknown measurements stay unknown on EveSharper. The older gateway has a separate capacity call.
 app.get("/api/bridge/inventory", requireAuth, async (req, res, next) => {
   const held = requireHeldBridgeSession(req, res);
   if (!held) {
@@ -3145,7 +3146,7 @@ app.get("/api/bridge/inventory", requireAuth, async (req, res, next) => {
     let hangarCap;
     let cargoList;
     let cargoCap;
-    if (!packaged) {
+    if (!packaged && !localCapacity) {
       [hangarList, hangarCap, cargoList, cargoCap] = await Promise.allSettled([
         listOf(hangarSpec, ITEM_FLAG_HANGAR),
         askedOf(hangarSpec, ITEM_FLAG_HANGAR),
@@ -3157,16 +3158,20 @@ app.get("/api/bridge/inventory", requireAuth, async (req, res, next) => {
         listOf(hangarSpec, ITEM_FLAG_HANGAR),
         listOf(cargoSpec, ITEM_FLAG_CARGO_HOLD),
       ]);
-      const shipCapacity = cargoSpec && typeof gamePortPilots.shipAttribute === "function"
+      let shipCapacity = cargoSpec && typeof gamePortPilots?.shipAttribute === "function"
         ? await gamePortPilots.shipAttribute(ATTRIBUTE_CAPACITY, { userid: held.accountID }, held.bridgeSessionID)
         : null;
+      if (localCapacity && cargoSpec && shipCapacity == null) {
+        const holds = await shipHoldsAsTheClient(held, req.webSessionID, Number(shipID), [{ flag: ITEM_FLAG_CARGO_HOLD }]);
+        shipCapacity = localBaySize(holds, ITEM_FLAG_CARGO_HOLD);
+      }
       // (A structure's hangar has no limit either, and the client shows none for it: its controllers have no
       // capacity, invControllers.py 1796 to 1822. It is said here as a station's is.)
-      const hangarOwn = reckonedCapacity(hangarList, ITEM_FLAG_HANGAR, STATION_CAPACITY, packaged);
-      const cargoOwn = shipCapacity === null ? null : reckonedCapacity(cargoList, ITEM_FLAG_CARGO_HOLD, shipCapacity, packaged);
+      const hangarOwn = packaged && reckonedCapacity(hangarList, ITEM_FLAG_HANGAR, STATION_CAPACITY, packaged);
+      const cargoOwn = !packaged || shipCapacity == null ? null : reckonedCapacity(cargoList, ITEM_FLAG_CARGO_HOLD, shipCapacity, packaged);
       [hangarCap, cargoCap] = await Promise.allSettled([
-        hangarOwn ? Promise.resolve({ result: hangarOwn }) : askedOf(hangarSpec, ITEM_FLAG_HANGAR),
-        cargoOwn ? Promise.resolve({ result: cargoOwn }) : askedOf(cargoSpec, ITEM_FLAG_CARGO_HOLD),
+        hangarOwn || localCapacity ? { result: hangarOwn } : askedOf(hangarSpec, ITEM_FLAG_HANGAR),
+        cargoOwn || localCapacity ? { result: cargoOwn } : askedOf(cargoSpec, ITEM_FLAG_CARGO_HOLD),
       ]);
     }
 
@@ -3790,7 +3795,9 @@ function inventoryListItems(result, unreadable = []) {
  * Never a sum that leaves something out.
  */
 function usedOfListed(result, flag, packaged) {
-  const rows = inventoryListItems(result).map((item) => (item && item.type === "packedrow" && item.fields ? item.fields : null));
+  const items = inventoryListItems(result, null);
+  if (items == null) return null;
+  const rows = items.map((item) => (item && item.type === "packedrow" && item.fields ? item.fields : null));
   return rows.includes(null) ? null : usedVolume(rows, flag, staticTypeVolume, packaged);
 }
 
@@ -4030,7 +4037,10 @@ function reckonedContainerCapacity(listResult, typeID, packaged) {
   const capacity = type && type.capacity !== null && type.capacity !== undefined ? Number(type.capacity) : NaN;
   if (!Number.isFinite(capacity)) return null;
   let used = 0;
-  for (const flag of new Set(inventoryListItems(listResult).map((item) => Number(item && item.fields && item.fields.flagID)))) {
+  const items = inventoryListItems(listResult, null);
+  if (!items) return null;
+  for (const flag of new Set(items.map((item) => Number(item?.fields?.flagID)))) {
+    if (!Number.isSafeInteger(flag)) return null;
     const inFlag = usedOfListed(listResult, flag, packaged);
     if (inFlag === null) return null;
     used += inFlag;
@@ -4108,10 +4118,16 @@ async function moonMaterialBay(req, res, next) {
     const webSessionID = req.webSessionID;
     const activeShipID = await moonMaterialShip(held, webSessionID, structureID, notifications);
     const readBay = () => readMoonMaterialInventory(held, webSessionID, spec, MOON_MATERIAL_BAY_FLAG, notifications);
-    const readCapacity = () => moonMaterialBayCapacity(held, webSessionID, spec, notifications);
+    const readCapacity = async list => {
+      if (!localCapacity) return moonMaterialBayCapacity(held, webSessionID, spec, notifications);
+      const capacity = staticData.getTypeDogmaAttribute?.(METENOX_TYPE_ID, 5693, null); // outputMoonMaterialBayCapacity
+      const packaged = await packagedTablesOrNull();
+      const used = packaged && usedOfListed(list, MOON_MATERIAL_BAY_FLAG, packaged);
+      return !Number.isFinite(capacity) || used == null ? null : capacityAnswer(capacity, used);
+    };
     if (!retrieve) {
       const list = await readBay();
-      const capacity = await readCapacity();
+      const capacity = await readCapacity(list);
       res.json({ ok: true, structureID, shipID: activeShipID, list, capacity, notifications });
       return;
     }
@@ -4141,7 +4157,7 @@ async function moonMaterialBay(req, res, next) {
     if (stack.quantity - remaining !== quantity || typeQuantityInCargo(after) - typeQuantityInCargo(before) !== quantity) {
       throw new Error("The native source and destination quantities did not confirm the retrieval.");
     }
-    const capacity = await readCapacity();
+    const capacity = await readCapacity(list);
     res.json({ ok: true, structureID, shipID, list, capacity, notifications });
   } catch (error) {
     if (dispatched) {
@@ -4178,7 +4194,7 @@ app.get("/api/bridge/inventory/container/:itemID", requireAuth, async (req, res,
   // (reckonedContainerCapacity). On the game port this route does the same for
   // a caller that says the type, and for one that does not (a bot after the
   // contents) reckons nothing and asks nothing: the capacity is null. Where it
-  // cannot be reckoned, and on the gateway, GetCapacity is asked as before.
+  // cannot be reckoned, only the older gateway can supply a fallback.
   const containerTypeID = nonNegativeIntQuery(req.query.typeID, 0);
   const onGamePort = Boolean(gamePortPilots) && isGamePortHandle(held.bridgeSessionID);
   // menusvc._OpenCargo: a wreck (const.groupWreck, 186) is opened as an ItemWreck, which has no capacity
@@ -4187,7 +4203,7 @@ app.get("/api/bridge/inventory/container/:itemID", requireAuth, async (req, res,
   const containerType = containerTypeID > 0 && typeof staticData.getType === "function" ? staticData.getType(containerTypeID) : null;
   const wreck = Boolean(containerType) && Number(containerType.groupID) === GROUP_WRECK;
   try {
-    const asked = () => boundCall(held, req.webSessionID, spec, "GetCapacity", [], null);
+    const asked = () => localCapacity ? { result: null } : boundCall(held, req.webSessionID, spec, "GetCapacity", [], null);
     const listed = boundCall(held, req.webSessionID, spec, "List", [], null);
     const reckoned = async () => {
       const packaged = await packagedTablesOrNull();
@@ -7403,7 +7419,7 @@ function readTypeVolumes(result, packaged = null) {
 /** A flight world can use the matching export when no local constants are available. */
 async function packagedTablesOrNull() {
   const installed = await clientConstants.packagedVolumes().catch(() => null);
-  return installed ?? (config.localFlight ? staticData.exportPackagedVolumes() : null);
+  return installed ?? (config.localFlight ? staticData.exportPackagedVolumes?.() ?? null : null);
 }
 
 /**
@@ -11057,6 +11073,12 @@ app.get("/api/bridge/ship/ore-hold", requireAuth, async (req, res, next) => {
       return staticData.getTypeDogmaAttribute?.(typeID, hold.attributeID, null) ?? null;
     };
     const capacityOf = async (hold, listed) => {
+      if (localCapacity) {
+        const size = localBaySize(own, hold.flag) ?? catalogSize(hold);
+        if (size == null) return null;
+        const used = own?.packaged ? usedOfListed((await listed).result, hold.flag, own.packaged) : null;
+        return { capacity: size, used };
+      }
       const size = own?.capacity(hold.flag);
       if (size != null && own?.packaged) {
         const answer = await listed.catch(() => null);
@@ -11398,40 +11420,9 @@ app.post("/api/bridge/ship/ore-hold/unload", requireAuth, async (req, res, next)
   }
 });
 
-// --- R40 ship bays ---------------------------------------------------------
-//
-// EVERY bay a hull can have, by NAME. A "bay" is nothing but an inventory FLAG
-// on the ship's own inventory — exactly the mechanism R12 fitting uses for slot
-// flags — so enumerating a hull's bays is one GetCapacity per candidate flag.
-//
-// WHY THIS ROUTE EXISTS AT ALL (the client-first rule). Bound-object calls are
-// BFF-only: /api/bridge/call is a TOP-LEVEL proxy and cannot dispatch on a
-// bound handle, so the browser physically cannot run the bind-then-List
-// two-step. The existing routes each read a fixed slice and none of them
-// answers "what bays does THIS ship have": /ship/ore-hold covers the four
-// mining holds plus cargo and only for the ACTIVE ship; /drones covers the
-// drone bay, again active-ship only; /inventory/container/:itemID binds an
-// arbitrary itemID but calls List/GetCapacity with NO flag, which answers for
-// one unnamed default hold and can never enumerate the rest. A ship sitting in
-// the hangar that the player has not boarded is unreadable today.
-//
-// It adds NO eve.js allowlist pairs. GetInventoryFromId (the bind), ListByFlags
-// and GetCapacity are all ALREADY allowlisted (evejsWebGatewayRuntime.js) and
-// already driven from this file — GetInventoryFromId by containerBindSpec,
-// GetCapacity by /api/bridge/inventory, ListByFlags by /api/bridge/drones. So
-// no gateway restart is required and no new server surface is exposed.
-//
-// WHICH FLAGS. Only the flags eve.js actually MAPS to a hull attribute are
-// asked about. That is not fussiness: _calculateCapacity initialises capacity
-// to 1000000.0 and returns it untouched when no branch matches, so asking about
-// an unmapped flag (151 specialized material bay, for instance) yields a
-// phantom 1,000,000 m³ bay on every hull in the game. Asking only about mapped
-// flags means a capacity of 0 always means "this hull has no such bay".
-//
-// The browser is handed a key and a LABEL per bay by the routes, never a flag
-// (R7d/R9a). Since 2026-10-14 the page holds the same values itself, the
-// client's own read from its compiled constants, for its own calls that move a
-// thing into a bay (web/src/bridge/inventoryWrites.ts, BAY_FLAGS).
+// Ship bay keys are shared with inventoryWrites.ts. Match each flag to the
+// client's hold attribute first, then issue one ListByFlags for the bays
+// carried by this hull. Unknown measurements must never look like free space.
 const SHIP_BAYS = Object.freeze([
   Object.freeze({ key: "cargo", flag: ITEM_FLAG_CARGO_HOLD, label: "Cargo hold" }),
   // The same flag ITEM_FLAG_DRONE_BAY names for /api/bridge/drones; spelled out
@@ -11514,6 +11505,25 @@ async function shipHoldsAsTheClient(held, webSessionID, shipID, bays) {
   };
 }
 
+function localBaySize(holds, flag) {
+  if (!holds) return null;
+  const fitted = holds.capacity(flag);
+  if (fitted != null) return fitted;
+  if (holds.has(flag) === false) return 0;
+  const base = holds.catalogCapacity(flag);
+  return Number.isFinite(base) && base >= 0 ? base : null;
+}
+
+async function readLocalBayCapacity(held, sessionID, shipID, bay) {
+  const holds = await shipHoldsAsTheClient(held, sessionID, shipID, [bay]);
+  const capacity = localBaySize(holds, bay.flag);
+  if (capacity === 0) return { capacity, used: 0 };
+  if (capacity == null || !holds?.packaged) return null;
+  const listed = await boundCall(held, sessionID, cargoBindSpec(held, shipID), "List", [bay.flag], null);
+  const used = usedOfListed(listed.result, bay.flag, holds.packaged);
+  return used === null ? null : { capacity, used };
+}
+
 // Which bays a ship has, what each one holds, and how full it is.
 //
 // ABSENT IS NOT EMPTY, AND NEITHER IS UNKNOWN. Three states cross the wire,
@@ -11534,8 +11544,6 @@ app.get("/api/bridge/ship/:shipID/bays", requireAuth, async (req, res, next) => 
   }
   // ?keys=ore,mineral — read only these bays.
   //
-  // A client with known bays can skip absent ones. Where that information is
-  // unavailable, a full read can still ask GetCapacity for all 27 candidates.
   // Callers that need only a few bays should name those keys.
   const requestedKeys = String(req.query.keys || "")
     .split(",")
@@ -11556,6 +11564,11 @@ app.get("/api/bridge/ship/:shipID/bays", requireAuth, async (req, res, next) => 
     // independent: a hull that refuses one bay must not blank the others.
     const own = await shipHoldsAsTheClient(held, req.webSessionID, shipID, wanted);
     const asked = async (bay, effectiveSize = null) => {
+      if (localCapacity) {
+        const size = localBaySize(own, bay.flag);
+        if (size == null) return { bay, capacity: null, present: null, error: "NO_CAPACITY_REPORTED" };
+        return { bay, capacity: { capacity: size, used: size === 0 ? 0 : null }, present: size > 0, error: null };
+      }
       let outcome;
       try {
         outcome = await boundCall(held, req.webSessionID, spec, "GetCapacity", [bay.flag], null);
@@ -11608,7 +11621,7 @@ app.get("/api/bridge/ship/:shipID/bays", requireAuth, async (req, res, next) => 
           if (!entry.present || entry.capacity.used != null || !own?.packaged) return;
           const used = usedOfListed(listed.result, entry.bay.flag, own.packaged);
           if (used != null) entry.capacity.used = used;
-          else if (entry.reckoned) readings[index] = await asked(entry.bay, own.capacity(entry.bay.flag));
+        else if (!localCapacity && entry.reckoned) readings[index] = await asked(entry.bay, own.capacity(entry.bay.flag));
         }));
         byFlag = new Map(presentReadings.map((entry) => [entry.bay.flag, []]));
         // Each stack's unit volume as the client's GetItemVolume has it (packaged where it is not assembled), as the

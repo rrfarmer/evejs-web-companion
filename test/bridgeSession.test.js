@@ -39,6 +39,7 @@ const STATION_STATIC = {
   stationID: 60003760,
   stationName: "Jita IV - Moon 4 - Caldari Navy Assembly Plant",
   solarSystemName: "Jita",
+  solarSystemID: SELECT_SESSION_ECHO.solarSystemID,
   regionName: "The Forge",
   stationTypeID: 1529,
   operationID: 26,
@@ -132,6 +133,11 @@ function fakeStore(overrides = {}) {
 
 function fakeStaticData() {
   return {
+    buildJsonlIndex(table) {
+      return table === "stationOperations.jsonl" ? new Map([[26, { services: [10] }]]) : new Map();
+    },
+    getSolarSystem() { return null; },
+    getCorporation() { return null; },
     getStation(stationID) {
       return Number(stationID) === STATION_STATIC.stationID
         ? { ...STATION_STATIC }
@@ -327,7 +333,7 @@ test("select pins identity, keeps the bridgeSessionID server-side, and returns c
     body: { characterID: 7 },
   });
 
-  assert.equal(response.status, 200);
+  assert.equal(response.status, 200, JSON.stringify(payload));
   assert.equal(payload.ok, true);
   // The opaque gateway handle must never reach browser JS.
   assert.equal(JSON.stringify(payload).includes(BRIDGE_SESSION_ID), false);
@@ -341,8 +347,13 @@ test("select pins identity, keeps the bridgeSessionID server-side, and returns c
     // A transport that does not say the session's alliance and roles (the gateway's): none handed on.
     allianceID: null,
     corpRole: null,
+    corpAccountKey: null,
+    raceID: null,
+    role: null,
   });
   assert.equal(payload.station.stationName, STATION_STATIC.stationName);
+  assert.deepEqual(payload.station.serviceIDs, [10]);
+  assert.equal(payload.station.solarSystemID, SELECT_SESSION_ECHO.solarSystemID);
   assert.equal(payload.station.stationTypeName, "Caldari Administrative Station");
   assert.deepEqual(payload.notifications, []);
   // Identity is pinned to the signed login session.
@@ -1783,7 +1794,7 @@ test("on the gateway the Inventory panel's holds are asked of the server, as the
 // ── A ship's bays (GET /api/bridge/ship/:shipID/bays) ────────────────────────
 
 // The flags of every bay the route knows, each with a made-up attribute for its capacity: 3800 and the flag.
-const BAY_FLAGS = [5, 87, 90, 133, 134, 135, 136, 137, 138, 139, 140, 141, 142, 143, 148, 149, 154, 155, 158, 174, 176, 177, 181, 182, 183, 185, 188];
+const BAY_FLAGS = [5, 87, 90, 133, 134, 135, 136, 137, 138, 139, 140, 141, 142, 143, 148, 149, 154, 155, 158, 174, 176, 177, 179, 181, 182, 183, 185, 188];
 const bayHolds = (flags = BAY_FLAGS) => ({
   byFlag: new Map(flags.map((flag) => [flag, 3800 + flag])),
   hasShipMaintenanceBay: 3701, hasFleetHangars: 3702, strategicCruiserGroupID: 963001, cargoFlag: 5, droneBayFlag: 87, shipHangarFlag: 90, fleetHangarFlag: 155,
@@ -1892,6 +1903,41 @@ test("on the game port the bays of the ship being flown are known as the client 
   assert.deepEqual([asked.ship, asked.attributes.sort()], [1, [3805, 3887, 3890, 3934, 3955]]);
 });
 
+test("local ThreeJS reads capacities without a gateway RPC, including missing Dogma, volumes and flags", async (t) => {
+  const config = require("../src/config");
+  const flight = config.localFlight;
+  t.after(() => { config.localFlight = flight; });
+  config.localFlight = true;
+  const mixed = await baysOnGamePort("?keys=cargo,drone,ore", { godma: { 3805: 410, 3934: 0 } });
+  assert.deepEqual(mixed.calls.map(call => call.method), ["ListByFlags"]);
+  assert.deepEqual(mixed.bays.cargo.capacity, { capacity: 410, used: 3 });
+  assert.deepEqual(mixed.bays.drone.capacity, { capacity: 25, used: 0 });
+  assert.equal(mixed.bays.ore.present, false);
+
+  const unknownVolume = holdRow({ itemID: 9199, flagID: 134, typeID: 77999 });
+  const partial = await baysOnGamePort("?keys=cargo,ore", { contents: [...SHIP_ROWS, unknownVolume] });
+  assert.deepEqual(partial.capacityCalls, []);
+  assert.equal(partial.bays.ore.present, true);
+  assert.deepEqual(partial.bays.ore.capacity, { capacity: 5000, used: null });
+  assert.equal(partial.bays.ore.items.length, 3);
+  const missing = await baysOnGamePort("?keys=cargo", {
+    constants: { packagedVolumes: async () => null, holdAttributes: async () => null },
+  });
+  assert.deepEqual(missing.capacityCalls, []);
+  assert.equal(missing.bays.cargo.present, null);
+
+  const mining = await miningHoldsOnGamePort({ godma: {}, contents: [...SHIP_ROWS, unknownVolume] });
+  assert.deepEqual(mining.capacities, []);
+  assert.deepEqual(mining.holds.cargo.capacity, { capacity: 400, used: 3 });
+  assert.deepEqual(mining.holds.ore.capacity, { capacity: 5000, used: null });
+  const container = await containerOnGamePort("?typeID=77998");
+  assert.deepEqual(container.methods, ["List"]);
+  assert.equal(container.capacity, null);
+  const inventory = await inventoryOnGamePort({ constants: holdConstants(null), cargo: [], hangar: [] });
+  assert.deepEqual(inventory.calls.map(c => c.method), ["List", "List"]);
+  assert.equal(inventory.payload.cargo.capacity, null);
+});
+
 test("targeted bays use effective capacity and GetCapacity before the hull catalog", async () => {
   const { bays, capacityCalls } = await baysOnGamePort("?keys=cargo,drone,ore,fleet", {
     godma: { 3805: 410, 3934: 0, 3955: 30000 },
@@ -1905,7 +1951,8 @@ test("targeted bays use effective capacity and GetCapacity before the hull catal
 
 test("every bay of the route is in the client's own table, and a whole reading asks the server for the contents and nothing else", async () => {
   const { bays, calls } = await baysOnGamePort("");
-  assert.equal(Object.keys(bays).length, 27);
+  assert.equal(Object.keys(bays).length, BAY_FLAGS.length);
+  assert.equal(bays.frigateEscape.present, false);
   assert.deepEqual(calls.map((call) => call.method), ["ListByFlags"]);
   assert.deepEqual(Object.keys(bays).filter((key) => bays[key].present), ["cargo", "drone", "ore"]);
   assert.equal(Object.values(bays).every((bay) => bay.present === true || (bay.present === false && bay.capacity.capacity === 0)), true);
@@ -2122,7 +2169,7 @@ test("on the game port a container's capacity is its type's, and what is in it i
   const { payload, calls, capacity } = await containerOnGamePort("?typeID=77020");
   assert.deepEqual(calls, [["List", [], "GetInventoryFromId:9200"]]);
   assert.deepEqual(capacity, { capacity: 1200, used: 10 + 80 + 5000 + 5 });
-  assert.deepEqual([payload.containerID, payload.list.items.length, payload.volumes], [9200, 4, { 77002: 16500, 77010: 0.01, 77011: 2 }]);
+  assert.deepEqual([payload.containerID, payload.list.items.length, payload.volumes], [9200, 4, { 77002: 16500, p77002: 2500, 77010: 0.01, 77011: 2 }]);
   // A plastic wrap is as big as what is in it.
   assert.deepEqual((await containerOnGamePort("?typeID=77099")).capacity, { capacity: 5095, used: 5095 });
   // The type is read as this file reads every whole number of a query: its leading digits.

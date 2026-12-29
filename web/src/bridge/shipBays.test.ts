@@ -150,6 +150,12 @@ test("⚠ a truthy-but-not-true `present` is not treated as present", () => {
   assert.equal(bays[1]?.present, null);
 });
 
+test("an unknown used volume cannot turn a present bay into free space", () => {
+  const [bay] = decodeShipBays([{ key: "ore", present: true, capacity: { capacity: 5000, used: null }, items: [] }]);
+  assert.equal(bay?.present, true);
+  assert.equal(bay?.capacity, null);
+});
+
 test("unreadableBays names exactly the bays nobody managed to check", () => {
   assert.deepEqual(
     unreadableBays(decodeShipBays(REFUSED_BAYS)).map((bay) => bay.label),

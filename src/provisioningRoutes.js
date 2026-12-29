@@ -257,8 +257,9 @@ function registerProvisioningRoutes(d) {
           shipBays().find(bay => bay.flag === flag)).filter(Boolean);
         const bays = [];
         for (const bay of keys) {
-          const raw = await boundCall(held, sessionID, cargoBindSpec(held, current.context.shipID), "GetCapacity", [bay.flag], null);
-          const cap = capacity(raw.result);
+          const cap = d.readBayCapacity
+            ? await d.readBayCapacity(held, sessionID, current.context.shipID, bay)
+            : capacity((await boundCall(held, sessionID, cargoBindSpec(held, current.context.shipID), "GetCapacity", [bay.flag], null)).result);
           if (!cap || !Number.isFinite(cap.capacity) || !Number.isFinite(cap.used)) fail("BAY_CAPACITY_UNKNOWN");
           bays.push({ key: bay.key, label: bay.label, present: cap.capacity > 0, capacity: cap, items: [], error: null });
         }

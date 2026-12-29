@@ -42,9 +42,10 @@ function itemVolume(item, typeVolume, tables) {
   } else {
     volume = packagedVolume(typeID, Number(item.groupID), typeVolume, tables);
   }
-  if (volume === null || volume === undefined) return null;
+  if (!Number.isFinite(volume)) return null;
   if (volume === -1) return volume;
   const stack = Number(item.stacksize);
+  if (!Number.isSafeInteger(stack) || item.stacksize == null) return null;
   return volume * (stack < 0 ? 1 : stack);
 }
 
@@ -52,6 +53,7 @@ function itemVolume(item, typeVolume, tables) {
 function usedVolume(rows, flag, typeVolume, tables) {
   let used = 0;
   for (const row of rows) {
+    if (row.flagID == null || !Number.isSafeInteger(Number(row.flagID))) return null;
     if (Number(row.flagID) !== flag) continue;
     const volume = itemVolume(row, typeVolume, tables);
     if (volume === null) return null;

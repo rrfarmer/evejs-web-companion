@@ -53,6 +53,9 @@ test("what is used of a hold is what its own flag holds, each above nought", () 
   assert.equal(usedVolume(rows, 87, typeVolume, TABLES), 5000);
   assert.equal(usedVolume(rows, 134, typeVolume, TABLES), 0);
   assert.equal(usedVolume([], 5, typeVolume, TABLES), 0);
+  assert.equal(usedVolume([item({ stacksize: null })], 5, typeVolume, TABLES), null);
+  assert.equal(usedVolume([item({ stacksize: undefined })], 5, typeVolume, TABLES), null);
+  assert.equal(usedVolume([item({ flagID: null })], 5, typeVolume, TABLES), null);
   // One thing of this flag whose volume is not known, and the sum is not known: never a sum that leaves it out.
   assert.equal(usedVolume([...rows, item({ itemID: 6, typeID: 77020 })], 5, typeVolume, TABLES), null);
   // Of another flag, it does not matter.
