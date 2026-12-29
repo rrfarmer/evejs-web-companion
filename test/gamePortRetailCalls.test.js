@@ -173,17 +173,20 @@ test("the report lists each pair under the worst status it was seen with, and co
   ledger.note("invbroker", "List", form("invbroker.List", [5]));
   ledger.note("someService", "SomeMethod", retailForm("someService", "SomeMethod", [], null));
   ledger.note("someService", "SomeMethod", retailForm("someService", "SomeMethod", [], null));
+  // Only two calls were sent. Requests answered locally still count under Asked.
+  ledger.sent("someService", "SomeMethod");
+  ledger.sent("someService", "SomeMethod");
   const text = report(ledger.rows(), { what: "a test", generatedOn: "2026-10-08" });
   assert.match(text, /^# Game-port call ledger\n/);
   assert.match(text, /on 2026-10-08, from a test\./);
-  assert.match(text, /\| web-only \| 1 \| 3 \|/);
-  assert.match(text, /\| differs \| 1 \| 2 \|/);
-  assert.match(text, /\| unchecked \| 1 \| 2 \|/);
-  assert.match(text, /\| reshaped \| 1 \| 1 \|/);
-  assert.match(text, /\| same \| 0 \| 0 \|/);
-  assert.match(text, /\| \*\*total\*\* \| \*\*4\*\* \| \*\*8\*\* \|/);
+  assert.match(text, /\| web-only \| 1 \| 0 \| 3 \|/);
+  assert.match(text, /\| differs \| 1 \| 0 \| 2 \|/);
+  assert.match(text, /\| unchecked \| 1 \| 2 \| 2 \|/);
+  assert.match(text, /\| reshaped \| 1 \| 0 \| 1 \|/);
+  assert.match(text, /\| same \| 0 \| 0 \| 0 \|/);
+  assert.match(text, /\| \*\*total\*\* \| \*\*4\*\* \| \*\*2\*\* \| \*\*8\*\* \|/);
   assert.match(text, /## unchecked \(1\)\n\n`someService\.SomeMethod` ×2\n/);
-  assert.match(text, /\| `invbroker\.Add` \| 2 \| `eve\/client\/script\/environment\/invControllers\.py:213` \| The client always sends qty/);
+  assert.match(text, /\| `invbroker\.Add` \| 0 \| 2 \| `eve\/client\/script\/environment\/invControllers\.py:213` \| The client always sends qty/);
   assert.equal(text.includes("## same"), false, "an empty group has no section");
 });
 
@@ -350,6 +353,7 @@ test("everything of ship, dogmaIM, corpRegistry and the skill handler is made on
     // Nor the repair shop: each use makes a moniker for where the session is docked and calls it.
     repairSvc: [],
     reprocessingSvc: [],
+    jumpCloneSvc: [],
     // Nor the war registry: the war service keeps a moniker for the session's alliance or corporation and asks
     // everything of it (war_cso.py 57 to 67; nothing in the client asks the registry by its name).
     warRegistry: [],
@@ -367,7 +371,21 @@ test("everything of ship, dogmaIM, corpRegistry and the skill handler is made on
     const [service, method] = pair.split(".");
     // On the moniker for every pair of those services but the ones the client asks by the service's name. (For a
     // pilot in an alliance: one in none has no moniker for an alliance's registry.)
-    assert.equal(retailForm(service, method, [], null, { allianceID: 99000001, solarSystemID: 30002780, dockedAt: 60003760 }).moniker, Object.hasOwn(MONIKER_SERVICES, service) && !MONIKER_SERVICES[service].has(method), pair);
+    const insuranceWrite = pair === "insuranceSvc.InsureShip" || pair === "insuranceSvc.UnInsureShip";
+    assert.equal(retailForm(service, method, [], null, { allianceID: 99000001, solarSystemID: 30002780, dockedAt: 60003760 }).moniker, insuranceWrite || (Object.hasOwn(MONIKER_SERVICES, service) && !MONIKER_SERVICES[service].has(method)), pair);
+  }
+});
+
+test("insurance reads bind in an NPC station while purchases and cancellations use the docked manager in either location", () => {
+  const station = { stationID: 60003760, dockedAt: 60003760 };
+  const structure = { stationID: null, dockedAt: 1020000000001 };
+  const delivery = (method, args, where) => retailForm("insuranceSvc", method, args, null, where).moniker;
+  for (const where of [station, structure]) {
+    assert.equal(delivery("GetContracts", [], where), where === station);
+    assert.equal(delivery("GetContracts", [1], where), where === station);
+    assert.equal(delivery("GetInsurancePrices", [{ type: "list", items: [601] }], where), where === station);
+    assert.equal(delivery("InsureShip", [45, 53000, false], where), true);
+    assert.equal(delivery("UnInsureShip", [45], where), true);
   }
 });
 
@@ -378,7 +396,7 @@ test("the alliance's registry is asked on the moniker for the session's alliance
   assert.deepEqual([form("GetRelationships", [], IN), form("SetRelationship", [5, 99000002], IN)], [["same", [], true], ["unchecked", [5, 99000002], true]]);
   assert.equal(retailForm("allianceRegistry", "GetRelationships", [], null, IN).source, "eve/client/script/ui/services/alliances/all_cso_relationships.py:25");
   // What is asked about any alliance is asked by name, in an alliance or out of one.
-  assert.deepEqual([form("GetRankedAlliances", [100], IN), form("GetRankedAlliances", [100], {}), form("GetAlliancePublicInfo", [99000002], {})], [["same", [100], false], ["same", [100], false], ["unchecked", [99000002], false]]);
+  assert.deepEqual([form("GetRankedAlliances", [100], IN), form("GetRankedAlliances", [100], {}), form("GetAlliancePublicInfo", [99000002], {})], [["same", [100], false], ["same", [100], false], ["same", [99000002], false]]);
   // all_cso_alliance.GetAlliance: the session's own alliance of the moniker, with nothing, however the BFF named it; another's by name, by its ID.
   assert.deepEqual([form("GetAlliance", [], IN), form("GetAlliance", [99000001], IN), form("GetAlliance", [99000002], IN)], [["same", [], true], ["reshaped", [], true], ["same", [99000002], false]]);
   // With no alliance the client cannot make the moniker (eveMoniker.py 171) and asks nothing of it: what the BFF asks
@@ -392,7 +410,7 @@ test("the alliance's registry is asked on the moniker for the session's alliance
   assert.deepEqual([retailForm("corpRegistry", "GetCorporation", [], null, {}).moniker, retailForm("ship", "Undock", [], null, {}).moniker], [true, true]);
 });
 
-test("an approach, an orbit, a stop and a GM's command are the client's calls as they stand", () => {
+test("approach, orbit and stop preserve the arguments and GM commands use a Unicode line", () => {
   for (const [pair, args, where, moniker] of [
     ["beyonce.CmdFollowBall", [9001, 50], /movementFunctions\.py:302$/, false],
     ["beyonce.CmdOrbit", [9001, 5000], /movementFunctions\.py:260$/, false],
@@ -400,7 +418,9 @@ test("an approach, an orbit, a stop and a GM's command are the client's calls as
     ["slash.SlashCmd", ["/giveskill me 3386 3"], /menusvc\.py:834$/, false],
   ]) {
     const answer = form(pair, args);
-    assert.deepEqual([answer.args, answer.kwargs, answer.status, answer.moniker], [args, null, "same", moniker], pair);
+    const unicode = pair === "slash.SlashCmd";
+    const sent = unicode ? [{ type: "wstring", value: args[0] }] : args;
+    assert.deepEqual([answer.args, answer.kwargs, answer.status, answer.moniker], [sent, null, unicode ? "reshaped" : "same", moniker], pair);
     assert.match(answer.source, where, pair);
   }
   // Where the client sends none, and that the game port's routes send none there either, is said beside it.
@@ -472,7 +492,7 @@ test("a GM's command is the client's call with its one line of text, and nothing
   const ask = (args, kwargs = null) => retailForm("slash", "SlashCmd", args, kwargs, {});
   for (const line of ["/giveskill me 3386 3", "/", ".container1"]) {
     const made = ask([line]);
-    assert.deepEqual([made.status, made.args, made.kwargs, made.moniker], ["same", [line], null, false], line);
+    assert.deepEqual([made.status, made.args, made.kwargs, made.moniker], ["reshaped", [{ type: "wstring", value: line }], null, false], line);
   }
   for (const [args, kwargs, why] of [
     [[], null, "no line"],
@@ -484,7 +504,8 @@ test("a GM's command is the client's call with its one line of text, and nothing
     [["/heal"], { channelID: 1 }, "a keyword"],
   ]) {
     const odd = ask(args, kwargs);
-    assert.deepEqual([odd.status, odd.args, odd.kwargs], ["differs", args, kwargs], why);
+    const sent = args.map((v, i) => i === 0 && typeof v === "string" && v !== "" ? { type: "wstring", value: v } : v);
+    assert.deepEqual([odd.status, odd.args, odd.kwargs], ["differs", sent, kwargs], why);
     assert.match(odd.note, /one line of text/, why);
   }
 });
@@ -2618,16 +2639,17 @@ test("a place bookmarked is the client's on the park, with the subfolder by keyw
   // bookmarkSvc.py 617: bp.BookmarkLocation(itemID, folderID, name, comment, expiry, subfolderID=subfolderID).
   const bookmark = (args, kwargs = null) => retailForm("beyonce", "BookmarkLocation", args, kwargs, {});
   const plain = [1000000012345, 7000001, "A spot", "a note", 2];
+  const wire = [plain[0], plain[1], { type: "wstring", value: plain[2] }, { type: "wstring", value: plain[3] }, plain[4]];
   for (const kwargs of [{ subfolderID: null }, { subfolderID: 8000001 }]) {
     const made = bookmark(plain, kwargs);
-    assert.deepEqual([made.status, made.args, made.kwargs], ["same", plain, kwargs], JSON.stringify(kwargs));
+    assert.deepEqual([made.status, made.args, made.kwargs], ["reshaped", wire, kwargs], JSON.stringify(kwargs));
     assert.match(made.source, /bookmarkSvc\.py:617$/);
   }
   // No subfolder said: the client says None by keyword, and so it goes.
   const bare = bookmark(plain);
-  assert.deepEqual([bare.status, bare.args, bare.kwargs], ["reshaped", plain, { subfolderID: null }]);
+  assert.deepEqual([bare.status, bare.args, bare.kwargs], ["reshaped", wire, { subfolderID: null }]);
   // An empty comment, and each of the four times a bookmark is kept for (bookmarkConst).
-  for (const expiry of [0, 1, 2, 3]) assert.equal(bookmark([1000000012345, 7000001, "A spot", "", expiry], { subfolderID: null }).status, "same", String(expiry));
+  for (const expiry of [0, 1, 2, 3]) assert.equal(bookmark([1000000012345, 7000001, "A spot", "", expiry], { subfolderID: null }).status, "reshaped", String(expiry));
   // What is not the client's form goes as it came, and is counted as not the client's.
   for (const [args, kwargs, why] of [
     [[1000000012345, 7000001, "A spot", "a note"], null, "no time said"],
@@ -2646,7 +2668,8 @@ test("a place bookmarked is the client's on the park, with the subfolder by keyw
     [plain, { folder: 7000001 }, "another keyword in its place"],
   ]) {
     const odd = bookmark(args, kwargs);
-    assert.deepEqual([odd.status, odd.args, odd.kwargs], ["differs", args, kwargs], why);
+    const sent = args.map((v, i) => (i === 2 || i === 3) && typeof v === "string" && v !== "" ? { type: "wstring", value: v } : v);
+    assert.deepEqual([odd.status, odd.args, odd.kwargs], ["differs", sent, kwargs], why);
     assert.match(odd.note, /a thing, a folder, a name/, why);
   }
   // 611 to 613: a region, a constellation, a system or a station is asked of accessGroupBookmarkMgr, not of the park.
@@ -2655,7 +2678,7 @@ test("a place bookmarked is the client's on the park, with the subfolder by keyw
     assert.equal(still.status, "differs", String(place));
     assert.match(still.note, /BookmarkStaticLocation/, String(place));
   }
-  for (const thing of [9999999, 40000000, 59999999, 64000000]) assert.equal(bookmark([thing, 7000001, "A thing", "", 0], { subfolderID: null }).status, "same", String(thing));
+  for (const thing of [9999999, 40000000, 59999999, 64000000]) assert.equal(bookmark([thing, 7000001, "A thing", "", 0], { subfolderID: null }).status, "reshaped", String(thing));
 });
 
 test("a lock, a letting go and a lock called off are the client's with the target alone; and are held to what the ship has locked, where that is known", () => {
