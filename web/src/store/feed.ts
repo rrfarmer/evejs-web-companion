@@ -841,6 +841,7 @@ export type FeedEvent =
   // One `OnTarget` push about a ship locking this one (`otheradd`) or letting it go (`otherlost`): the client's
   // targetedBy, kept from the push as the client keeps it.
   | { readonly type: "targeting/targeter-event"; readonly event: TargeterEvent }
+  | { readonly type: "targeting/module-stop"; readonly moduleID: number; readonly stop: import("../bridge/moduleShutdown.ts").ModuleStop }
   // R24 slice C — the BASE cycle length for a module type (attribute 73, off
   // static reference data). Applied to every fitted module of that type that
   // has no better figure; a server-sourced duration is never overwritten by it.

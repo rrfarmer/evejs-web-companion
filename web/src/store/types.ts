@@ -2585,6 +2585,8 @@ export interface TargetingState {
    * as "instant" and must never render as one.
    */
   readonly moduleCycles: Readonly<Record<number, ModuleCycle>>;
+  /** Only server-reported holds, cleared with the effect or the pilot. */
+  readonly moduleStops?: Readonly<Record<number, import("../bridge/moduleShutdown.ts").ModuleStop>>;
   /**
    * R29 — THE SHOTS, newest last, as they were pushed.
    *

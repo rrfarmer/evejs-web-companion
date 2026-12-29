@@ -531,6 +531,7 @@ import { createSpacePoller, targetsReadIsDue, type SpacePoller } from "./spacePo
 import type { RequestPriority } from "./transport.ts";
 import type { CorpOfficesResult, DronesResult, FlightStepResult } from "./api.ts";
 import { BridgeCallError } from "../bridge/callMethod.ts";
+import { currentStop } from "../bridge/moduleShutdown.ts";
 import { argumentsOf, createBotPresses, decodeQuestion, dialogOfKey, keptQuestionAnswer, questionKeeping, iskWords } from "../bridge/questions.ts";
 import { classifyDistributionAgentConversation, selectDistributionAgent } from "../nav/distributionAgentSelection.ts";
 import { refusalWords as sayRefusalWords } from "../bridge/refusals.ts";
@@ -35271,10 +35272,13 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
   }
 
   async function deactivateModule(itemID: number, opts: { effect?: string; typeID?: number } = {}): Promise<void> {
+    const stop = store.targeting.get().moduleStops?.[itemID];
+    if (currentStop(stop, store.flight.get().status?.shipID, Date.now())) return;
     await runTargetingAction(
       "Switch off",
       () => switchModuleOff(itemID, opts, callOptions),
       async (result) => {
+        if (result.windingDown) store.apply({ type: "targeting/module-stop", moduleID: itemID, stop: result.windingDown });
         await loadSpaceSnapshot().catch(() => {});
         if (result.stopped === false) {
           // Refine the label the action step just recorded, so whatever shows

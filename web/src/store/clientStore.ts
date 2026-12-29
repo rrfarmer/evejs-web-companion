@@ -2203,6 +2203,9 @@ export function createClientStore(): ClientStore {
         const prev = flight.get();
         const prevStatus = prev.status;
         const next = event.status;
+        if (targeting.get().moduleStops && (!next.inSpace || next.shipID !== prevStatus?.shipID || next.solarSystemID !== prevStatus?.solarSystemID)) {
+          targeting.set({ ...targeting.get(), moduleStops: {} });
+        }
         flight.set({
           ...prev,
           status: next,
@@ -2274,6 +2277,18 @@ export function createClientStore(): ClientStore {
         const previous = space.get();
         const before = previous.snapshot;
         const next = event.snapshot;
+        // A module can finish while the notification feed is reconnecting.
+        // A missing read says nothing, an explicit active-effect list does.
+        const held = targeting.get().moduleStops;
+        const active = next.ship?.activeModuleIDs;
+        if (held && active && next.inSpace && !isSceneBlind(true, next) && next.shipID === flight.get().status?.shipID) {
+          const finished = Object.keys(held).filter(id => !active.includes(Number(id)));
+          if (finished.length) {
+            const moduleStops = { ...held };
+            for (const id of finished) delete moduleStops[Number(id)];
+            targeting.set({ ...targeting.get(), moduleStops });
+          }
+        }
         const warp = next.ship?.warp;
         const scan = mining.get();
         if (scan.surveyAtMs !== null && before) {
@@ -2432,6 +2447,12 @@ export function createClientStore(): ClientStore {
         break;
       }
       // --- R24 slice C: module cycle times ---------------------------------
+      case "targeting/module-stop": {
+        const prev = targeting.get();
+        if (flight.get().status?.shipID !== event.stop.shipID) break;
+        targeting.set({ ...prev, moduleStops: { ...prev.moduleStops, [event.moduleID]: event.stop } });
+        break;
+      }
       case "targeting/base-cycles": {
         // The base figure NEVER displaces one the server gave us. Attribute 73
         // is the type's starting point; an `OnGodmaShipEffect` duration is the
@@ -2458,7 +2479,12 @@ export function createClientStore(): ClientStore {
         break;
       }
       case "targeting/cycle": {
-        const prev = targeting.get();
+        let prev = targeting.get();
+        if (!event.running && prev.moduleStops?.[event.moduleID]) {
+          const moduleStops = { ...prev.moduleStops };
+          delete moduleStops[event.moduleID];
+          prev = { ...prev, moduleStops };
+        }
         const existing = prev.moduleCycles[event.moduleID] ?? null;
         // A stop event tells us nothing new about the LENGTH, so keep whatever
         // we had; it only ends the running cycle.
@@ -2467,6 +2493,7 @@ export function createClientStore(): ClientStore {
             ? event.durationMs
             : (existing?.durationMs ?? 0);
         if (!(durationMs > 0)) {
+          if (prev !== targeting.get()) targeting.set(prev);
           break;
         }
         targeting.set({

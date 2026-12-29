@@ -26,7 +26,7 @@
 // (src/server.js); nothing of the page's asks them now.
 
 import { failureCode, type Ask } from "./ask.ts";
-import { observeDeferredShutdown } from "./moduleShutdown.ts";
+import { deferredStop, observeDeferredShutdown, type ModuleStop } from "./moduleShutdown.ts";
 import { isTransportTransient } from "./refusals.ts";
 import type { FlightNow } from "./movementWrites.ts";
 import type { JsonValue } from "./wire.ts";
@@ -392,6 +392,7 @@ export async function setModuleOnline(act: Ask, shipID: number, moduleID: number
 
 /** What a module's switching on or off came to, as the running modules say after it. */
 export interface ModuleActionResult {
+  readonly windingDown?: ModuleStop;
   readonly itemID: number;
   /** The module is running after an Activate; null where the reading could not say. */
   readonly active: boolean | null;
@@ -529,7 +530,14 @@ export async function deactivateModule(
   const now = clock.now ?? Date.now;
   const shipID = await shipInSpace(deps);
   const effect = await effectFor(deps, opts.effect, opts.typeID);
-  await act("dogmaIM", "Deactivate", [itemID, effect]);
+  try {
+    await act("dogmaIM", "Deactivate", [itemID, effect]);
+  } catch (error) {
+    const windingDown = deferredStop(error, shipID, opts.typeID, now());
+    if (!windingDown) throw error;
+    deps.current?.();
+    return { itemID, active: null, stopped: false, windingDown, activeModuleIDs: null, notifications: [] };
+  }
   const startedAt = now();
   // The stop was accepted: a gateway timing out on this read ends nothing, and the watch goes on with the cycle unread.
   const first = await deps.state(itemID, shipID, true).catch((reason: unknown): Record<string, JsonValue> => {

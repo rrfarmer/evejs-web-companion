@@ -1,11 +1,76 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { observeDeferredShutdown } from "./moduleShutdown.ts";
+import { observeDeferredShutdown, currentStop } from "./moduleShutdown.ts";
+import { createClientStore } from "../store/clientStore.ts";
+import { decodeFlightStatus } from "./flight.ts";
+import { decodeSpaceSnapshot } from "./space.ts";
 import { requireModuleOutcome } from "../nav/moduleOutcome.ts";
 import { activateModule, deactivateModule } from "./dogmaWrites.ts";
+import { BridgeCallError } from "./callMethod.ts";
 import type { JsonValue } from "./wire.ts";
 
 const initial = { itemID: 7, shipID: 9, stopped: false, remainingMs: 75680 };
+
+test("an active module hold expires at its deadline and clears on a stop or ship change", () => {
+  const store = createClientStore();
+  const setShip = (id: number) => store.apply({ type: "flight/status", status: decodeFlightStatus({ inSpace: true, shipID: id, solarSystemID: 30000142 }) });
+  const stop = { shipID: 9, startedAtMs: 100, durationMs: 3000 };
+  const request = () => store.apply({ type: "targeting/module-stop", moduleID: 7, stop });
+  const get = () => store.targeting.get().moduleStops?.[7];
+  setShip(9);
+  request();
+  const sample = (ids: number[] | null) => store.apply({ type: "space/snapshot", snapshot: decodeSpaceSnapshot({
+    inSpace: true, shipID: 9, solarSystemID: 30000142, ship: { itemID: 9, activeModuleIDs: ids },
+  }) });
+  sample([7]);
+  assert.ok(get());
+  sample(null);
+  assert.ok(get());
+  sample([]);
+  assert.equal(get(), undefined);
+  request();
+  assert.deepEqual(currentStop(get(), 9, 3099), stop);
+  assert.equal(currentStop(get(), 10, 200), null);
+  assert.equal(currentStop(get(), 9, 3100), null);
+  store.apply({ type: "targeting/cycle", moduleID: 7, durationMs: null, running: false, repeating: false, observedAtMs: 3011 });
+  assert.equal(get(), undefined);
+  request();
+  assert.ok(get());
+  setShip(11);
+  assert.equal(get(), undefined);
+  request();
+  assert.equal(get(), undefined);
+});
+
+test("EffectStillActive reports the remaining server cycle without retrying or claiming the module has stopped", async () => {
+  const response = (key: string, time: string, type = 23735) =>
+    new BridgeCallError("CALL_REFUSED", "refused", 409, null, null, { key, values: { type: "dict", entries: [
+      ["moduleTypeID", type], ["timeLeft", { type: "long", value: time }],
+      ["duration", { type: "long", value: "3000000000" }],
+    ] } });
+  const deps = {
+    flightNow: async () => ({ inSpace: true, shipID: 9, solarSystemID: 30000142 }),
+    effects: { of: async () => "cloneJumpAccepting" },
+    state: async (): Promise<never> => { throw Error("No polling while the cycle is winding down"); },
+  };
+  const refused = response("EffectStillActive", "2676549999");
+  let attempts = 0;
+  const result = await deactivateModule(async (service, method, args) => {
+    attempts++;
+    assert.deepEqual([service, method, args], ["dogmaIM", "Deactivate", [7, "cloneJumpAccepting"]]);
+    throw refused;
+  }, deps, 7, { typeID: 23735 }, { now: () => 5000 });
+  assert.equal(attempts, 1);
+  assert.equal(result.stopped, false);
+  assert.deepEqual(result.windingDown, { shipID: 9, startedAtMs: 5000, durationMs: 267654 });
+  for (const error of [response("EffectAlreadyActive2", "10000000"), response("EffectStillActive", "-1"),
+    response("EffectStillActive", "bad"), response("EffectStillActive", "10000000", 10)]) {
+    await assert.rejects(deactivateModule(async () => { throw error; }, deps, 7, { typeID: 23735 }), e => e === error);
+  }
+  const retired = new BridgeCallError("SESSION_REQUEST_RETIRED", "changed pilot", 0);
+  await assert.rejects(deactivateModule(async () => { throw refused; },
+    { ...deps, current: () => { throw retired; } }, 7, { typeID: 23735 }), e => e === retired);
+});
 const outcome = (r: Record<string, unknown>) => ({ itemID: Number(r.itemID), active: null,
   stopped: typeof r.stopped === "boolean" ? r.stopped : null });
 test("accepted long-cycle OFF survives old 15s budget and confirms the exact module before derived deadline", async () => {

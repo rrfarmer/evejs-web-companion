@@ -131,6 +131,7 @@
   import FpsMonitor from "./FpsMonitor.svelte";
   import CapitalNavigation from "./CapitalNavigation.svelte";
   import ShipConfiguration from "./ShipConfiguration.svelte";
+  import { currentStop } from "../bridge/moduleShutdown.ts";
   import { cloneFacility } from "../bridge/shipClones.ts";
   import { jumpDrive } from "../bridge/capitalNavigation.ts";
   import { availableInSystem } from "../play/systemLocations.ts";
@@ -6720,7 +6721,8 @@
           const damage = s.store.space.get().snapshot?.ship?.moduleDamage ?? {};
           const banks = s.store.space.get().snapshot?.ship?.weaponBanks ?? {};
           const damageOf = (id: number) => Math.max(damage[id] ?? 0, ...((banks[id] ?? []) as readonly number[]).map((slave) => damage[slave] ?? 0));
-          const cycles = s.store.targeting.get().moduleCycles ?? {};
+          const { moduleCycles: cycles, moduleStops } = s.store.targeting.get();
+          const shipID = s.store.flight.get().status?.shipID;
           const now = Date.now();
           const out: HudModule[] = [];
           for (const slot of s.store.fitting.get().slots ?? []) {
@@ -6738,9 +6740,10 @@
             // stop was asked in; the cycles start where the running one was seen to, one length after another.
             const running = active.has(m.itemID);
             factsOf(m.typeID); // asked now, so its tooltip has them when it opens
-            if (!running) stopAskedAt.delete(m.itemID);
+            const stop = currentStop(moduleStops?.[m.itemID], shipID, now);
+            if (!running || stop) stopAskedAt.delete(m.itemID);
             const asked = stopAskedAt.get(m.itemID);
-            let windingDown: HudModule["windingDown"] = null;
+            let windingDown: HudModule["windingDown"] = running ? stop : null;
             if (running && asked !== undefined && cycle && cycle.startedAtMs !== null && cycle.durationMs > 0) {
               const cycleStart = cycle.startedAtMs + Math.max(0, Math.floor((asked - cycle.startedAtMs) / cycle.durationMs)) * cycle.durationMs;
               if (now < cycleStart + cycle.durationMs) windingDown = { startedAtMs: cycleStart, durationMs: cycle.durationMs };

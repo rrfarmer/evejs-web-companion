@@ -1,5 +1,30 @@
 import { isTransportTransient } from "./refusals.ts";
-import type { JsonValue } from "./wire.ts";
+import { BridgeCallError } from "./callMethod.ts";
+import { readDictEntry, unwrapLong, type JsonValue } from "./wire.ts";
+
+export interface ModuleStop {
+  readonly shipID: number;
+  readonly startedAtMs: number;
+  readonly durationMs: number;
+}
+
+/** moduleController._HoldStopUntilCycleEnds. timeLeft is a duration in
+ * 100 ns ticks. A running effect is not confirmation of a completed stop. */
+export function deferredStop(error: unknown, shipID: number, typeID: number | undefined, receivedAt: number): ModuleStop | null {
+  if (!(error instanceof BridgeCallError) || error.code !== "CALL_REFUSED" || error.refusal?.key !== "EffectStillActive") return null;
+  const values = error.refusal.values;
+  const type = readDictEntry(values, "moduleTypeID");
+  if (typeID !== undefined && type !== undefined && Number(unwrapLong(type)) !== typeID) return null;
+  const ticks = unwrapLong(readDictEntry(values, "timeLeft"));
+  if (ticks === null || ticks < 10000n) return null;
+  const durationMs = Number(ticks / 10000n);
+  if (!Number.isSafeInteger(durationMs) || !Number.isSafeInteger(receivedAt + durationMs)) return null;
+  return { shipID, startedAtMs: receivedAt, durationMs };
+}
+
+export function currentStop(stop: ModuleStop | undefined, shipID: number | null | undefined, now: number): ModuleStop | null {
+  return stop && stop.shipID === shipID && now >= stop.startedAtMs && now < stop.startedAtMs + stop.durationMs ? stop : null;
+}
 
 type Evidence = Record<string, JsonValue>;
 interface ObservationDeps {

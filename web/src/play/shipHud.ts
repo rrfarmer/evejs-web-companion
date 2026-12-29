@@ -297,6 +297,7 @@ const CSS = `
   -webkit-mask: var(--glow) center / 100% 100% no-repeat; mask: var(--glow) center / 100% 100% no-repeat;
   animation: ship-hud-slot-blink 1s cubic-bezier(0.3333, 0, 0.6667, 1) infinite alternate; }
 @keyframes ship-hud-slot-blink { from { opacity: 0.75; } to { opacity: 0.15; } }
+.ship-hud-root .slot-glow.winding-down { background-color: rgb(239, 114, 57); }
 .ship-hud-root .slot-glow.repairing { background-color: rgb(255, 255, 255); animation: ship-hud-repair-glow 2500ms linear infinite; }
 @keyframes ship-hud-repair-glow { 0% { opacity: 0.9; } 50% { opacity: 0; } 100% { opacity: 0.9; } }
 .ship-hud-root .slot-target-blink { animation: ship-hud-target-blink 500ms step-end infinite; }
@@ -716,7 +717,10 @@ export class ShipHud {
     for (const m of modules) {
       this.slotIcons.get(m.itemID)?.classList.toggle("slot-target-blink", !!m.waitingForTarget);
       const g = this.glows.get(m.itemID);
-      if (g) g.style.display = m.active || m.repair ? "" : "none";
+      if (g) {
+        g.style.display = m.active || m.repair ? "" : "none";
+        g.classList.toggle("winding-down", !!m.windingDown);
+      }
       // The cycle, as the client's ramps sweep round a running module (ShipModuleButtonRamps): a share of the ring.
       const sw = this.sweeps.get(m.itemID);
       if (sw) {
