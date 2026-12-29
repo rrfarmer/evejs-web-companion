@@ -417,6 +417,7 @@ export interface SpaceActions {
   setName?(itemID: number, current: string): void;
   /** fleetSvc.GetCurrentFleetBroadcasts' things (the overview's Move entries with broadcasts to top). */
   currentBroadcasts?(): ReadonlySet<number>;
+  effectsByShip?(): import("./overviewEffects.ts").OverviewEffects;
   /**
    * fleetSvc.GetCurrentFleetBroadcastOnItem: the broadcast on a thing now (its icon path under ui/texture and the
    * hint, fleetbr.GetBroadcastName), or null.
@@ -1936,6 +1937,8 @@ export class SpaceView {
       hover: (id) => this.setHovered(id),
       followLink: (url, text) => this.actions.followLink?.(url, text),
       currentBroadcasts: () => this.actions.currentBroadcasts?.() ?? new Set(),
+      currentBroadcastOn: itemID => this.actions.currentBroadcastOn?.(itemID) ?? null,
+      effectsByShip: this.actions.effectsByShip,
       bracketOverride: () => this.bracketOverride,
       setBracketOverride: (value) => { this.bracketOverride = value; },
       otherWindows: (from) => [this.overview, ...this.extraOverviews].filter((o) => o !== from),

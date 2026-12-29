@@ -2,6 +2,7 @@
   import type { NewEdenStoreRequest } from "../bridge/newEdenStore.ts";
   import { BROADCAST_ICONS, BROADCAST_NAME_LABELS, FleetBroadcastStates } from "../bridge/fleetBroadcasts.ts";
   import { weaponTray } from "../play/weaponTray.ts";
+  import { overviewEffects } from "../play/overviewEffects.ts";
   /** fleetSvc's broadcast state, fed from the history the store keeps (one per session). */
   const broadcastStates = new WeakMap<object, FleetBroadcastStates>();
   function fedBroadcasts(sess: { store: { fleet: { get(): import("../store/types.ts").FleetCenterState } } }): FleetBroadcastStates {
@@ -6354,6 +6355,7 @@
       },
       // BroadcastState: each broadcast on a thing holds for FLEETBROADCASTTIMEOUT (15 s) from when it was heard
       currentBroadcasts: () => fedBroadcasts(s).items(Date.now()),
+      effectsByShip: overviewEffects(() => s.flow.buffBar.get()),
       currentBroadcastOn: (itemID) => {
         // NearIDFleetBroadcast (EnemySpotted, NeedBackup, InPosition, HoldPosition) shows one only while its sender's
         // ship is in the ballpark

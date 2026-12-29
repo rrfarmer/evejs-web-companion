@@ -521,8 +521,8 @@ button { font: inherit; color: inherit; }
 .pw.pw-small > .pw-body.ov .ov-add-tab { box-sizing: border-box; width: 24px; height: 24px; margin-left: 0; }
 /* the overview scroll (read through gridcheck): BasicDynamicScroll 530 wide to the content's edge, its 8 px Scrollbar at the
    right, the entries 514 (8 short of the bar), clipping the columns past it; here the thin scrollbar (10) at the edge and the rows clipped at it */
-.pw.pw-small > .pw-body.ov > .ov-scroll { margin-left: 0; margin-right: 0; overflow-x: hidden; scrollbar-width: auto; scrollbar-color: auto;
-  mask-image: linear-gradient(to right, #000 calc(100% - 16px), transparent 0 calc(100% - 8px), #000 0); -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 16px), transparent 0 calc(100% - 8px), #000 0); }
+.pw.pw-small > .pw-body.ov > .ov-scroll { --ov-gutter: 16px; margin-left: 0; margin-right: 0; overflow-x: hidden; scrollbar-width: auto; scrollbar-color: auto;
+  mask-image: linear-gradient(to right, #000 calc(100% - var(--ov-gutter)), transparent 0 calc(100% - 8px), #000 0); -webkit-mask-image: linear-gradient(to right, #000 calc(100% - var(--ov-gutter)), transparent 0 calc(100% - 8px), #000 0); }
 /* every in-space window's scroll as the client's Scrollbar (carbonui scrollbar.py, read through gridcheck): 8 px wide, no
    track, the ScrollHandle a 2 px line inset 3 (its Fill padding) in TextColor.DISABLED (white 0.25), THEME_FOCUSDARK at 0.6
    while the scroll is hovered, and widened to 4 (the expanded fill) in the highlight colour under the mouse. Chrome draws
@@ -544,6 +544,15 @@ button { font: inherit; color: inherit; }
 .ov .ov-tab.active { color: rgba(255, 255, 255, 0.9); background: none; border: 0; box-shadow: inset 0 -1px 0 #fff; }
 .ov .ov-scroll { margin: 8px 0 0 2px; scrollbar-width: thin; scrollbar-color: rgba(255, 255, 255, 0.25) transparent; }
 .ov .ov-table { table-layout: fixed; font-size: 14px; font-family: "EVE Sans Neue", "Barlow Semi Condensed", sans-serif; }
+/* Right-aligned 16px indicators share the row with the existing columns. */
+.ov .ov-table tr.ov-status { position: relative; }
+.ov .ov-table td.ov-indicators {
+  position: absolute; display: flex; flex-direction: row-reverse; align-items: center;
+  top: 50%; left: var(--ov-edge, 100%); transform: translate(-100%, -50%);
+  padding: 0; height: 16px; width: max-content; z-index: 1;
+}
+.ov-indicators img { width: 16px; height: 16px; display: block; }
+.ov-fleet-call { pointer-events: none; }
 .ov .ov-table th.ov-dist { text-align: left; }
 .ov .ov-table th[data-col] { position: relative; }
 .ov .ov-table th .ov-scaler { position: absolute; top: 0; right: 0; width: 4px; height: 100%; cursor: ew-resize; z-index: 1; }

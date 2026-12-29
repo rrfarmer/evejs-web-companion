@@ -4,6 +4,7 @@
 // selects as a bracket click does. Double-click invokes the selected entity's activation.
 
 import { PlayWindow, WINDOW_ACTION_WORDS, clientTexture } from "./window.ts";
+import { OVERVIEW_EFFECT_WORDS, type OverviewEffects } from "./overviewEffects.ts";
 import type { Entity } from "./spaceView.ts";
 import { fmtDist } from "../space/overview.ts";
 import { playUiEvent } from "./uiAudio.ts";
@@ -214,7 +215,7 @@ const NOTHING_FOUND = "UI/Common/NothingFound";
 const HACKED_HINT = "Tooltips/Overview/ScatterContainerHacked";
 /** homestation.text.bracket_hint. */
 const HOME_STATION_HINT = "UI/HomeStation/BracketHint";
-export const OVERVIEW_WORDS = [SORT_ENABLED, SORT_HINT, SORT_DISABLED, NOTHING_FOUND, HACKED_HINT, HOME_STATION_HINT, "Tooltips/Overview/HostileNPC", "Tooltips/Overview/EmptyWreck", "Tooltips/Overview/ContainsLoot", "Tooltips/Overview/NeutralNPC", "Tooltips/Overview/AbandonedContainer", "Tooltips/Overview/RestrictedContainer", "Tooltips/Overview/StargateOnRoute", "Tooltips/Overview/HostileAction", "Tooltips/Overview/TargetLock", "UI/Shared/EstimatedPricePerSquareMeter", "UI/Tactical/OverviewCaption", ...OVERVIEW_COLUMN_WORDS,
+export const OVERVIEW_WORDS = [...OVERVIEW_EFFECT_WORDS, SORT_ENABLED, SORT_HINT, SORT_DISABLED, NOTHING_FOUND, HACKED_HINT, HOME_STATION_HINT, "Tooltips/Overview/HostileNPC", "Tooltips/Overview/EmptyWreck", "Tooltips/Overview/ContainsLoot", "Tooltips/Overview/NeutralNPC", "Tooltips/Overview/AbandonedContainer", "Tooltips/Overview/RestrictedContainer", "Tooltips/Overview/StargateOnRoute", "Tooltips/Overview/HostileAction", "Tooltips/Overview/TargetLock", "UI/Shared/EstimatedPricePerSquareMeter", "UI/Tactical/OverviewCaption", ...OVERVIEW_COLUMN_WORDS,
   ...WINDOW_ACTION_WORDS, "UI/Overview/AddTab", "/Carbon/UI/Controls/Window/EnableCompactMode", "/Carbon/UI/Controls/Window/DisableCompactMode", "UI/Commands/OpenOverviewSettings", "UI/Overview/BracketVisibility", "UI/Overview/UseSelectedTabBracketPreset",
   "UI/Overview/ShowAll", "UI/Overview/HideAll", "UI/Overview/AddTabInstructions", "UI/Overview/TypeInLabel", "UI/Overview/Filter",
   "UI/Overview/ChooseOverviewPreset", "UI/Overview/BracketFilter", "UI/Overview/ChooseBracketPreset", "UI/Overview/ShowAllBrackets",
@@ -287,6 +288,8 @@ export function typeNames() {
 export interface OverviewHooks {
   /** fleetSvc.GetCurrentFleetBroadcasts: the things a fleet broadcast is on now (BroadcastState, FLEETBROADCASTTIMEOUT 15 s). */
   currentBroadcasts?(): ReadonlySet<number>;
+  currentBroadcastOn?(itemID: number): { icon: string; hint: string } | null;
+  effectsByShip?(): OverviewEffects;
   /** The overview window this is (overviewWindowUtil's windowInstanceID): 0 the first, others made by Move Tab To. */
   instanceID?: number;
   /** presetSvc.MoveTab(tabID, windowInstanceID): the tab moved to that window, or to a new one where null. */
@@ -333,6 +336,7 @@ export class Overview {
   readonly instanceID: number;
   private readonly table = document.createElement("table");
   private readonly tbody = document.createElement("tbody");
+  private refreshEdge?: () => void;
   /** Scroll.ShowHint's noResultsContainer: UpdateEntryOrder's CheckShowNoContentHint, UI/Common/NothingFound with no rows. */
   private readonly noResults = document.createElement("div");
   private types: Record<string, [string | null, number | null]> = {};
@@ -431,16 +435,22 @@ export class Overview {
     // OverviewLabel.UpdateFade's global fade: the column the window's right edge cuts (globalMaxWidth - left < columnWidth)
     // has its labels faded out over COLUMNFADESIZE (20) up to that edge; the others are only limited to their column
     const fadeAtEdge = () => {
-      const edge = scroller.scrollLeft + scroller.clientWidth;
+      // The compact frame masks the eight pixels next to its scrollbar. Align
+      // the indicators and the last column with the same visible right edge.
+      const gap = parseFloat(getComputedStyle(scroller).getPropertyValue("--ov-gutter")) || 0;
+      const edge = scroller.scrollLeft + Math.min(scroller.clientWidth, scroller.offsetWidth - gap);
       let left = 0, col = 0, at = 0;
-      for (const [i, th] of [...this.table.querySelectorAll<HTMLElement>("thead th")].entries()) {
-        const w = th.offsetWidth;
-        if (left < edge && edge < left + w) { col = i + 1; at = edge - left; break; }
+      const widths = [...this.table.querySelectorAll<HTMLElement>("thead th")].map(th => th.offsetWidth);
+      for (const [i, w] of widths.entries()) {
+        if (left < edge && edge < left + w) { col = i + 1; at = edge - left; }
         left += w;
+        this.table.style.setProperty(`--ov-end-${i + 1}`, `${left}px`);
       }
+      this.table.style.setProperty("--ov-edge", `${Math.min(left, edge)}px`);
       if (col) { this.table.dataset.fadeCol = String(col); this.table.style.setProperty("--ov-fade-at", `${at}px`); }
       else delete this.table.dataset.fadeCol;
     };
+    this.refreshEdge = fadeAtEdge;
     new ResizeObserver(fadeAtEdge).observe(scroller);
     new ResizeObserver(fadeAtEdge).observe(this.table);
     scroller.addEventListener("scroll", fadeAtEdge, { passive: true });
@@ -449,6 +459,11 @@ export class Overview {
       style.id = "ov-fade-rules";
       style.textContent = Array.from({ length: 24 }, (_, i) => `.ov-table[data-fade-col="${i + 1}"] td:nth-child(${i + 1})`).join(", ") +
         " { -webkit-mask-image: linear-gradient(to right, #000 calc(var(--ov-fade-at) - 20px), transparent var(--ov-fade-at)); mask-image: linear-gradient(to right, #000 calc(var(--ov-fade-at) - 20px), transparent var(--ov-fade-at)); }";
+      // OverviewScrollEntry.SetGlobalMaxWidth clips only the entries with status
+      // icons. Their right edge follows the viewport even after a horizontal scroll.
+      style.textContent += Array.from({ length: 24 }, (_, i) =>
+        `.ov-table .ov-status td:not(.ov-indicators):nth-child(${i + 1}) { clip-path: inset(0 max(0px, calc(var(--ov-end-${i + 1}) - var(--ov-edge) + var(--ov-reserved))) 0 0); }`
+      ).join("\n");
       document.head.appendChild(style);
     }
     // OverviewScrollEntry.OnMouseEnter / OnMouseExit: stateSvc.SetState(itemID, mouseOver, 1 / 0)
@@ -751,6 +766,7 @@ export class Overview {
     lockAt?.appendChild(this.lockIcon);
     this.markSort();
     this.drawnRows = "";
+    this.refreshEdge?.();
     this.lastDraw = 0;
   }
 
@@ -2118,7 +2134,9 @@ export class Overview {
     const key = this.sort.column;
     // GetSortValueWhenBroadcastGoToTop (Move entries with broadcasts to top): those a broadcast is on before the rest,
     // whichever way the column runs
-    const broadcasts = overviewMisc().broadcastsToTop ? this.hooks.currentBroadcasts?.() ?? null : null;
+    const effects = this.hooks.effectsByShip?.();
+    const broadcastItems = this.hooks.currentBroadcasts?.();
+    const broadcasts = overviewMisc().broadcastsToTop ? broadcastItems : null;
     // the Icon column (overviewWindow sortValue[sortIconIndex]): [iconFlag, colorSortValue, backgroundFlag, categoryID,
     // groupID, typeID], a structure's icon flag its colour's sort value where it has one
     const iconKey = (e: Entity): number[] => {
@@ -2223,7 +2241,22 @@ export class Overview {
       const typeName = typeColumn(e);
       // OverviewScrollEntry.UpdateFlagAndBackground: the icon's flag and the row's background (alpha x 0.5, structures 0.125)
       const flags = iconAndBackgroundFlags(e, this.groupOf(e), relations);
-      const bg = flags.background ? ` style="--flag-bg:${rgba(flags.background.backgroundColor, (flags.background.backgroundColor[3] ?? 1) * (e.categoryID === 65 || e.categoryID === 40 ? 0.125 : 0.5))}"` : "";
+      const icons: string[] = [];
+      if (broadcastItems?.has(e.itemID)) {
+        const b = this.hooks.currentBroadcastOn?.(e.itemID);
+        if (b) {
+          const path = clientTexture(`res:/UI/Texture/${b.icon}`);
+          icons.push(`<img class="ov-fleet-call" src="${esc(path)}" alt="${esc(b.hint)}" title="${esc(b.hint)}" draggable="false">`);
+        }
+      }
+      for (const effect of effects?.get(e.itemID) ?? []) {
+        const name = esc(this.hooks.word?.(effect.label) || effect.fallback);
+        icons.push(`<img data-ov-effect="${esc(effect.slot)}" src="${esc(clientTexture(effect.icon))}" alt="${name}" title="${name}" draggable="false">`);
+      }
+      const strip = icons.length ? `<td class="ov-indicators">${icons.join("")}</td>` : "";
+      const color = flags.background ? `--flag-bg:${rgba(flags.background.backgroundColor, (flags.background.backgroundColor[3] ?? 1) * (e.categoryID === 65 || e.categoryID === 40 ? 0.125 : 0.5))};` : "";
+      const inset = icons.length ? `--ov-reserved:${16 * icons.length + 6}px` : "";
+      const style = color || inset ? ` style="${color}${inset}"` : "";
       const cell = (c: ColumnDef): string => {
         switch (c.id) {
           case "ICON": return `<td class="ov-icon"><span class="ov-icon-wrap">${this.hooks.glyph(e)}${targetMarkup(this.hooks.targetState?.(e.itemID))}${flagMarkup(flags.icon).replace(/ title="[^"]*"/, "")}</span></td>`;
@@ -2247,7 +2280,7 @@ export class Overview {
           default: return `<td>${esc(words(e, c.id.toLowerCase() as keyof OverviewAffiliation))}</td>`;
         }
       };
-      html.push(`<tr data-id="${e.itemID}" class="${this.leaving.has(e.itemID) ? "ov-leaving " : ""}${e.itemID === this.selected ? "sel" : ""}${e.itemID === this.hovered ? " hover" : ""}${e.itemID === this.radialMarked ? " radial-marked" : ""}${flags.background ? ` flagged${flags.background.backgroundBlink ? " flag-blink" : ""}` : ""}"${bg}>${cols.map(cell).join("")}</tr>`);
+      html.push(`<tr data-id="${e.itemID}" class="${strip ? "ov-status " : ""}${this.leaving.has(e.itemID) ? "ov-leaving " : ""}${e.itemID === this.selected ? "sel" : ""}${e.itemID === this.hovered ? " hover" : ""}${e.itemID === this.radialMarked ? " radial-marked" : ""}${flags.background ? ` flagged${flags.background.backgroundBlink ? " flag-blink" : ""}` : ""}"${style}>${cols.map(cell).join("")}${strip}</tr>`);
     }
     // CheckShowNoContentHint: with no nodes, ShowHint('<center>' + UI/Common/NothingFound + '</center>') - its container
     // faded in (0 -> 1, 0.3 s) when the text is new; with nodes, hidden

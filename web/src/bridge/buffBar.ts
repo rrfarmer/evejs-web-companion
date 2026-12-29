@@ -70,6 +70,7 @@ export interface ActiveJamCycle {
 /** One timer on a button (ModuleEffectTimer), its jammer (source, module, target) and its run, on the browser's clock. */
 export interface JamTimer {
   readonly key: string;
+  readonly sourceID: number;
   readonly startMs: number;
   readonly endMs: number;
 }
@@ -361,11 +362,18 @@ export function ewarNoticed(state: BuffBarState, notice: EwarNotice, ownShipID: 
     jammers.set(notice.jammingType, [...of, { sourceID: notice.sourceID, moduleID: notice.moduleID }]);
     return { ...state, jammers };
   }
-  jammers.set(notice.jammingType, of.filter((each) => !same(each)));
+  if (notice.targetID !== ownShipID) return state;
+  const kept = of.filter(each => !same(each));
+  if (kept.length) jammers.set(notice.jammingType, kept);
+  else jammers.delete(notice.jammingType);
   const key = jammerKey(notice.sourceID, notice.moduleID, notice.targetID);
   const jamTimers = new Map(state.jamTimers);
-  jamTimers.set(notice.jammingType, (jamTimers.get(notice.jammingType) ?? []).filter((timer) => timer.key !== key));
-  return { ...state, jammers, jamTimers };
+  const timers = (jamTimers.get(notice.jammingType) ?? []).filter(timer => timer.key !== key);
+  if (timers.length) jamTimers.set(notice.jammingType, timers);
+  else jamTimers.delete(notice.jammingType);
+  const activeJams = state.activeJams.filter(jam => jam.jammingType !== notice.jammingType ||
+    jam.targetID !== notice.targetID || !same(jam));
+  return { ...state, jammers, jamTimers, activeJams };
 }
 
 /** One OnJamStart or OnJamEnd, as godma and shipUI take it (the page's decode, bridge/jamNotifications.ts). */
@@ -396,26 +404,35 @@ export function jamNoticed(state: BuffBarState, notice: JamNotice, ownShipID: nu
   const jamTimers = new Map(state.jamTimers);
   jamTimers.set(notice.jammingType, [
     ...(jamTimers.get(notice.jammingType) ?? []).filter((timer) => timer.key !== key && timer.endMs > notice.receivedAtMs),
-    { key, startMs: notice.receivedAtMs, endMs },
+    { key, sourceID: notice.sourceID, startMs: notice.receivedAtMs, endMs },
   ]);
   return { ...state, activeJams, jamTimers };
 }
 
 /** tactical.ResetJammers, at another station, system or ship; and the bar made anew with its timers (shipUI). */
 export function jammersReset(state: BuffBarState): BuffBarState {
-  return { ...state, jammers: new Map(), jamTimers: new Map() };
+  return { ...state, jammers: new Map(), activeJams: [], jamTimers: new Map() };
 }
 
-/** tactical.RemoveBallFromJammers: what the balls that left space were doing is let go (`present` false for one that left). */
+// A ship which left the grid must lose both source icons and timers. Otherwise
+// another ship using the same effect can inherit the departed ship's countdown.
 export function jammersWithout(state: BuffBarState, present: (ballID: number) => boolean): BuffBarState {
   let changed = false;
   const jammers = new Map<string, readonly EwarJammer[]>();
   for (const [type, list] of state.jammers) {
-    const kept = list.filter((each) => present(each.sourceID));
+    const kept = list.filter(each => present(each.sourceID));
     if (kept.length !== list.length) changed = true;
-    jammers.set(type, kept);
+    if (kept.length) jammers.set(type, kept);
   }
-  return changed ? { ...state, jammers } : state;
+  const activeJams = state.activeJams.filter(jam => present(jam.sourceID) && present(jam.targetID));
+  if (activeJams.length !== state.activeJams.length) changed = true;
+  const jamTimers = new Map<string, readonly JamTimer[]>();
+  for (const [type, timers] of state.jamTimers) {
+    const kept = timers.filter(timer => present(timer.sourceID));
+    if (kept.length !== timers.length) changed = true;
+    if (kept.length) jamTimers.set(type, kept);
+  }
+  return changed ? { ...state, jammers, activeJams, jamTimers } : state;
 }
 
 /**
