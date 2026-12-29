@@ -11,8 +11,7 @@
 //   facility.modifiers       industryCommon.Facility (378): each of the facility's time modifiers for the
 //                            activity that is for the blueprint's product
 //
-// The server holds a time that is not nought against its own, to the second (eve.js industryRuntimeState.js,
-// MISMATCH_TIME). No Tranquility recording has an install, so the numbers below are made up and worked by hand.
+// The fixtures use hand-calculated durations, rounded to whole seconds.
 
 const assert = require("node:assert/strict");
 const test = require("node:test");

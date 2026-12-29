@@ -4363,8 +4363,8 @@ test("a job delivered and a job stopped are writes of the page's own, asked of t
   const gateway = fakeGateway();
   const { baseUrl } = await startTestServer({ gateway });
   await apiRequest(baseUrl, "/api/bridge/select", { method: "POST", body: { characterID: 7 } });
-  const args = [4200001, 30000144];
-  for (const method of ["CompleteJob", "CancelJob"]) {
+  for (const method of ["CompleteJob", "CancelJob", "CompleteManyJobs"]) {
+    const args = method === "CompleteManyJobs" ? [[[4200001, 30000144], [4200002, 30000145]]] : [4200001, 30000144];
     const call = (more) => apiRequest(baseUrl, "/api/bridge/call", { method: "POST", body: { service: "industryManager", method, args, kwargs: null, ...more } });
     const before = gateway.calls.call.length;
     for (const more of [{}, { pilot: true }, { confirm: true }]) {
@@ -4382,9 +4382,10 @@ test("a job delivered and a job stopped are writes of the page's own, asked of t
   }
   // A job installed, and many delivered at once, are their routes' alone, whatever is said.
   const after = gateway.calls.call.length;
-  for (const method of ["InstallJob", "CompleteManyJobs"]) {
-    const refused = await apiRequest(baseUrl, "/api/bridge/call", { method: "POST", body: { service: "industryManager", method, args: [], kwargs: null, pilot: true, confirm: true } });
-    assert.deepEqual([refused.response.status, refused.payload.error], [403, "BRIDGE_WRITE_REFUSED"], method);
+  for (const [method, args] of [["InstallJob", []], ["CompleteManyJobs", []], ["CompleteManyJobs", [[[2, 60000001]]]]]) {
+    const refused = await apiRequest(baseUrl, "/api/bridge/call", { method: "POST",
+      body: { service: "industryManager", method, args, kwargs: null, pilot: true, confirm: true } });
+    assert.deepEqual([refused.response.status, refused.payload.error], [400, "INVALID_REQUEST"], method);
   }
   assert.equal(gateway.calls.call.length, after);
 });

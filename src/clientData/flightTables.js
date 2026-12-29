@@ -40,6 +40,27 @@ function createFlightTables({ buildJsonlIndex, getLocalizedReferenceName, NPC_ST
         });
         return { types };
       }
+      case "industryBlueprints": {
+        const types = buildJsonlIndex("types.jsonl");
+        const blueprintDefinitions = [];
+        for (const [blueprintTypeID, data] of buildJsonlIndex("blueprints.jsonl")) {
+          const activities = data.activities;
+          if (!activities || typeof activities !== "object" || Array.isArray(activities)) continue;
+          // Invention creates copies. Only manufacturing and reactions produce the item itself.
+          const products = (activities.manufacturing ?? activities.reaction)?.products;
+          const productTypeID = products?.length === 1 ? products[0]?.typeID ?? null : null;
+          blueprintDefinitions.push({
+            blueprintTypeID,
+            published: types.get(blueprintTypeID)?.published === true,
+            blueprintName: types.get(blueprintTypeID)?.name?.en ?? null,
+            productTypeID,
+            productName: types.get(productTypeID)?.name?.en ?? null,
+            maxProductionLimit: data.maxProductionLimit ?? null,
+            activities,
+          });
+        }
+        return { blueprintDefinitions };
+      }
       case "skillTypes":
         return { skills: read("itemTypes").types.filter(row => row.categoryID === 16) };
       case "characters": {

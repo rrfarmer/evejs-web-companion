@@ -57,9 +57,17 @@ test("a job answered as it was, another job's row, or nothing, is no change", as
   // The row of another job says nothing of this one.
   const other = await deliverIndustryJob(recording(jobRow(101, 4_200_002)).act, JOB);
   assert.deepEqual([other.applied, other.job], [false, null]);
-  for (const said of [null, {}, [], "ok", jobRow(101, 0)] as JsonValue[]) {
+  for (const said of [{}, [], "ok", jobRow(101, 0)] as JsonValue[]) {
     assert.deepEqual(await deliverIndustryJob(recording(said).act, JOB), { applied: false, job: null }, JSON.stringify(said));
     assert.deepEqual(await cancelIndustryJob(recording(said).act, JOB), { applied: false, job: null }, JSON.stringify(said));
+  }
+});
+
+test("successful EveSharper delivery and cancellation return None before the status notice", async () => {
+  for (const call of [deliverIndustryJob, cancelIndustryJob]) {
+    const { act, asked } = recording(null);
+    assert.deepEqual(await call(act, JOB), { applied: true, job: null });
+    assert.equal(asked.length, 1);
   }
 });
 
@@ -77,7 +85,7 @@ test("nothing is asked for what is no job, nor for a job whose solar system is n
   }
   assert.equal(asked, 0);
   for (const solarSystemID of [30_000_000, 31_000_005, 39_999_999]) {
-    assert.deepEqual(await deliverIndustryJob(act, { jobID: 1, solarSystemID }), { applied: false, job: null });
+    assert.deepEqual(await deliverIndustryJob(act, { jobID: 1, solarSystemID }), { applied: true, job: null });
   }
   assert.equal(asked, 3);
 });

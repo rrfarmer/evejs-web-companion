@@ -1,13 +1,7 @@
 "use strict";
 
-// R109 slice 1, BFF half: the industry recipe book seen from the product side.
-// Same two-layer shape as test/piSchematics.test.js:
-//   1. The pure index against hand-written rows (deterministic) and against the
-//      REAL `industryBlueprints` table (skipped when the data is not on this
-//      machine). The real-table cases are where the reaction trap is proved:
-//      the file's own reverse index misses every reaction, this one must not.
-//   2. The two routes against an injected fake staticData: auth, wire shape,
-//      no gateway call, input caps.
+// Exercise recipe lookup on fixtures, the configured local export and authenticated routes.
+process.env.EVE_LOCAL_FLIGHT = "1";
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
@@ -24,9 +18,8 @@ const {
   searchIndustryBlueprints,
 } = require("../src/industryRecipes");
 
-const BLUEPRINTS_FILE = path.join(config.gamestoreDataDir, "industryBlueprints", "data.json");
-const HAS_REAL_DATA = fs.existsSync(BLUEPRINTS_FILE);
-const SKIP_REAL = HAS_REAL_DATA ? false : "gameStore industryBlueprints data.json not present";
+const BLUEPRINTS_FILE = path.join(config.sdeDir, "blueprints.jsonl");
+const SKIP_REAL = fs.existsSync(BLUEPRINTS_FILE) ? false : "Local blueprint export not installed";
 
 // --- hand-written rows ------------------------------------------------------
 
@@ -196,27 +189,24 @@ test("search ranks a name that starts with the words first, and needs two letter
 
 // --- the real table ---------------------------------------------------------
 
-test("real table: every published reaction product is indexed, though the file's own index has none", { skip: SKIP_REAL }, () => {
-  const raw = JSON.parse(fs.readFileSync(BLUEPRINTS_FILE, "utf8"));
-  const index = buildIndustryRecipeIndex(staticData.getAllIndustryBlueprints());
+test("local export includes every published reaction product in the recipe index", { skip: SKIP_REAL }, () => {
+  const rows = staticData.getAllIndustryBlueprints();
+  const index = buildIndustryRecipeIndex(rows);
+  const published = new Set(rows.filter(row => row.published).map(row => row.blueprintTypeID));
+  const source = fs.readFileSync(BLUEPRINTS_FILE, "utf8").trim().split(/\r?\n/).map(line => JSON.parse(line));
+  assert.equal(rows.length, source.length);
   let reactions = 0;
-  let inFileIndex = 0;
-  for (const row of raw.blueprintDefinitions) {
-    if (row.published === false || !row.activities.reaction) {
-      continue;
-    }
-    for (const product of row.activities.reaction.products || []) {
-      reactions += 1;
-      assert.equal(index.byProduct.get(product.typeID).activity, "reaction", row.blueprintName);
-      if (raw.blueprintTypeIDsByProductTypeID[product.typeID]) {
-        inFileIndex += 1;
-      }
+  for (const row of source) {
+    if (!published.has(row._key)) continue;
+    for (const product of row.activities.reaction?.products ?? []) {
+      reactions++;
+      const recipe = index.byProduct.get(product.typeID);
+      assert.equal(recipe?.activity, "reaction");
+      assert.equal(recipe?.blueprintTypeID, row._key);
+      assert.equal(recipe?.quantityPerRun, product.quantity);
     }
   }
-  assert.ok(reactions > 100, "the real table carries over a hundred formulas");
-  // The trap this module exists to step around. If upstream ever fixes the
-  // file, this fails and the comment at the top of industryRecipes.js is stale.
-  assert.equal(inFileIndex, 0);
+  assert.ok(reactions > 100);
 });
 
 test("real table: no unpublished blueprint makes anything in the index", { skip: SKIP_REAL }, () => {
@@ -330,7 +320,7 @@ async function startTestServer() {
 async function call(baseUrl, route, options = {}) {
   const headers = { "content-type": "application/json" };
   if (options.authenticated !== false) {
-    headers.cookie = `evejs_web_poc=${COOKIE_TOKEN}`;
+    headers.cookie = `${config.sessionCookieName}=${COOKIE_TOKEN}`;
   }
   const response = await ORIGINAL_FETCH(`${baseUrl}${route}`, {
     method: options.body ? "POST" : "GET",

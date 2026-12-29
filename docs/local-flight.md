@@ -14,7 +14,7 @@ Run these from the Web Companion root in PowerShell.
 | `.\ThreeJS.cmd login -Wing` | Show the second login in this terminal. Keep the output private. |
 | `.\ThreeJS.cmd status` | Check the database, loopback listeners, game port and built page. |
 | `.\ThreeJS.cmd doctor` | Check the resource folder, generated indexes, export version and game port greeting. |
-| `.\ThreeJS.cmd test` | Run the flight, station, transport, clock and offline profile tests. |
+| `.\ThreeJS.cmd test` | Run the flight, station, industry, transport, clock and offline profile tests. |
 | `.\ThreeJS.cmd audit -ClientSource 'D:\SSDSync\EVE-RE\3724492\python'` | Compare menu IDs, shortcuts and RPC names with your local source and assembly. See the [parity review](threejs-evesharper-parity.md). |
 | `.\ThreeJS.cmd dev` | Start Vite in this terminal while the bridge runs. Press Ctrl+C to stop Vite. |
 | `.\ThreeJS.cmd build` | Type-check and rebuild the served files. Reload the browser when it finishes. |

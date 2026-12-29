@@ -139,12 +139,13 @@ import {
   decodeFacilities,
   decodeJobs,
   decodeSlotUsage,
+  industryJobNotice,
   industryRefusalMessage,
   isActiveJob,
 } from "../bridge/industry.ts";
 import { decodeInventionTerms, type DecryptorTerms } from "../bridge/industryInvention.ts";
 import { decodeIndustryMaterials } from "../bridge/industryMaterials.ts";
-import { cancelIndustryJob as cancelIndustryJobCall, deliverIndustryJob as deliverIndustryJobCall, type JobAsked } from "../bridge/industryWrites.ts";
+import { cancelIndustryJob as cancelIndustryJobCall, deliverIndustryJob as deliverIndustryJobCall, deliverIndustryJobs as deliverIndustryJobsCall, type JobAsked } from "../bridge/industryWrites.ts";
 import {
   averagePriceOf,
   bestAskInRange,
@@ -2065,15 +2066,14 @@ export interface IndustryJobsSummary {
 /**
  * industryCommon CHARACTER_MODIFIERS' slot attributes, the skills industryTooltips lists (typeMassProduction 3387,
  * typeAdvancedMassProduction 24625; typeLaboratoryOperation 3406, typeAdvancedLaboratoryOperation 24624;
- * typeMassReactions 45748, typeAdvancedMassReactions 45749), their per-level slot bonus attribute
- * (manufacturingSlotBonus 450, laboratorySlotsBonus 471, reactionSlotBonus 2661) and the distance skill
+ * typeMassReactions 45748, typeAdvancedMassReactions 45749) and the distance skill
  * (industry DISTANCE_SKILL_FOR_ACTIVITY: Supply Chain Management 24268, Scientific Networking 24270, Remote
  * Reactions 45750).
  */
-export const INDUSTRY_SUMMARY_SKILLS: readonly { readonly kind: IndustrySummaryKind; readonly limitAttribute: number; readonly bonusAttribute: number; readonly slots: readonly number[]; readonly range: number }[] = [
-  { kind: "manufacturing", limitAttribute: 196, bonusAttribute: 450, slots: [3387, 24625], range: 24268 },
-  { kind: "science", limitAttribute: 467, bonusAttribute: 471, slots: [3406, 24624], range: 24270 },
-  { kind: "reaction", limitAttribute: 2664, bonusAttribute: 2661, slots: [45748, 45749], range: 45750 },
+export const INDUSTRY_SUMMARY_SKILLS: readonly { readonly kind: IndustrySummaryKind; readonly limitAttribute: number; readonly slots: readonly number[]; readonly range: number }[] = [
+  { kind: "manufacturing", limitAttribute: 196, slots: [3387, 24625], range: 24268 },
+  { kind: "science", limitAttribute: 467, slots: [3406, 24624], range: 24270 },
+  { kind: "reaction", limitAttribute: 2664, slots: [45748, 45749], range: 45750 },
 ];
 /** industry/const.py DISTANCE_PER_LEVEL. */
 const DISTANCE_PER_LEVEL: Readonly<Record<number, number>> = { 0: 0, 1: 5, 2: 10, 3: 15, 4: 20, 5: 25 };
@@ -2976,7 +2976,7 @@ export interface AppFlow {
   industryJobLetGo(): Promise<void>;
   /** DELIVER a finished job (the retail CompleteJob). */
   deliverIndustryJob(jobID: number): Promise<void>;
-  /** DELIVER several, one after another, the window's jobs read again once at the end. A refusal stops the rest. */
+  /** Deliver the Jobs browser's ready selection in one CompleteManyJobs request. */
   deliverIndustryJobs(jobIDs: readonly number[]): Promise<void>;
   /**
    * CANCEL a job. Returns the blueprint but NOT the materials or the fee, so
@@ -5975,9 +5975,8 @@ export interface AppFlow {
    * The Industry window's jobs summaries (jobsStrip.py AllJobsSummary and JobsSummary, industryTooltips.py
    * AllJobsSummaryTooltipPanel and JobsSummaryTooltipPanel): by activity type the pilot's slot limit (the character's
    * attributeManufactureSlotLimit 196, attributeMaxLaborotorySlots 467 or attributeReactionSlotLimit 2664, as
-   * GetIndustryCharacterModifiers reads them: the character's value with its skills' effects, each skill's per-level
-   * bonus 450 / 471 / 2661 times its level) and control range (Job.max_distance: DISTANCE_PER_LEVEL of the
-   * activity's distance skill), and the skill bar (SkillEntry without a level) of each skill the panels list. Null
+   * GetIndustryCharacterModifiers reads them with skill effects already applied), the control range of the
+   * activity's distance skill and the skill bar of each skill. Null
    * where they could not be read.
    */
   industryJobsSummary(): Promise<IndustryJobsSummary | null>;
@@ -7854,7 +7853,12 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
         characterID,
         reckoner: createJobReckoner({
           ask: bridgeAsk,
-          characterID,
+          pilotAttribute: (id) => {
+            if (store.station.get().online?.characterID !== characterID) return null;
+            const info = store.dogma.get().allInfo;
+            return dogmaNumber(info?.shipModifiedCharAttributes ?? null, id)
+              ?? dogmaNumber(info?.character ?? null, id);
+          },
           definitions: (typeIDs) => api.loadIndustryDefinitions(typeIDs, callOptions),
           typeFacts: async (typeID) => {
             if (industryTypeFactsKept.has(typeID)) return industryTypeFactsKept.get(typeID) ?? null;
@@ -7942,7 +7946,8 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       facilityID: request.facilityID,
       characterID: online.characterID,
       corporationID: online.corporationID ?? 0,
-      solarSystemID: online.solarSystemID ?? 0,
+      solarSystemID: store.get().industry.facilities.find((f) => f.facilityID === request.facilityID)?.solarSystemID
+        || places.input?.solarSystemID || online.solarSystemID || 0,
       runs: request.runs,
       licensedRuns: own?.licensedRuns ?? request.licensedRuns ?? 1,
       cost: own?.cost ?? null,
@@ -9711,9 +9716,17 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       return;
     }
     if (method === "OnIndustryJob") {
-      // industrySvc.OnIndustryJob (jobID, ownerID, blueprintID, installerID, status, successfulRuns) scatters
-      // OnIndustryJobClient; PlayerRelevanceProfile adds career_path_industrialist when the status is STATUS_INSTALLED (1)
-      if (Number(args[4]) === 1) addRelevanceScores(store.station.get().online?.characterID ?? null, [{ id: "career_path_industrialist", type: "career_path" }]);
+      const notice = industryJobNotice(args);
+      const pilot = store.station.get().online?.characterID;
+      if (!notice || !pilot) return;
+      if (notice.installerID === pilot && notice.status === "running") addRelevanceScores(store.station.get().online?.characterID ?? null, [{ id: "career_path_industrialist", type: "career_path" }]);
+      const state = store.industry.get();
+      const rows = notice.ownerID === pilot ? state.jobs : state.corporation?.ownerID === notice.ownerID ? state.corporation.jobs : null;
+      if (!state.loaded || state.ownerID !== pilot || (!rows && notice.installerID !== pilot)) return;
+      // Foreground writes already refresh the jobs and slots as a group.
+      if (industryActions === 0 && !rows?.some(job => job.jobID === notice.jobID && job.status === notice.status)) {
+        refreshIndustryAfterNotice(pilot);
+      }
       return;
     }
     if (method === "OnIndustryMaterials") {
@@ -13145,20 +13158,34 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
 
   // --- R15 Industry --------------------------------------------------------
 
-  /**
-   * Load the Industry panel.
-   *
-   * Two round-trips, and the ORDER matters: the live read has to answer first
-   * because it is what names the blueprint types the static recipes are then
-   * fetched for. The live read is five INDEPENDENT calls on the BFF, so a
-   * player whose region answers no facilities still sees their blueprints and
-   * jobs — each read keeps its own error.
-   *
-   * The recipe fetch is deliberately NOT awaited into the same failure path:
-   * it is static reference data, so a failure there costs the install preview
-   * its material list but must never blank the panel.
-   */
-  async function loadIndustry(): Promise<void> {
+  async function ownerBlueprints(result: Parameters<typeof decodeBlueprints>[0]) {
+    const rows = decodeBlueprints(result);
+    const types = [...new Set(rows.filter((row) => row.original).map((row) => row.typeID))];
+    if (!types.length) return rows;
+    const facts = await typeFacts(types).catch(() => null);
+    // inventorycommon.const.categoryAncientRelic, industryCommon.BlueprintInstance.
+    return rows.map((row) => row.original && facts?.get(row.typeID)?.categoryID === 34
+      ? { ...row, original: false }
+      : row);
+  }
+
+  // Keep partial owner reads usable and retire stale replies after another read or a pilot change.
+  let industryActions = 0;
+  let industryRead = 0;
+  let industryChanged: ReturnType<typeof setTimeout> | null = null;
+  function refreshIndustryAfterNotice(pilot: number): void {
+    if (industryChanged !== null) clearTimeout(industryChanged);
+    industryChanged = setTimeout(() => {
+      industryChanged = null;
+      if (!industryActions && store.station.get().online?.characterID === pilot && store.industry.get().loaded) {
+        void loadIndustry().catch(() => {});
+      }
+    }, 150);
+  }
+
+  async function loadIndustry(includeFinishedCorporation = false): Promise<void> {
+    const pilot = store.station.get().online;
+    const readID = ++industryRead;
     let reads: Awaited<ReturnType<typeof api.loadIndustry>>;
     try {
       reads = await api.loadIndustry(callOptions);
@@ -13169,7 +13196,10 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       }
       throw error;
     }
-    const blueprints = decodeBlueprints(reads.blueprints.result);
+    const blueprints = await ownerBlueprints(reads.blueprints.result);
+    const current = store.station.get().online;
+    if (readID !== industryRead || current?.characterID !== pilot?.characterID || current?.solarSystemID !== pilot?.solarSystemID ||
+        (current && current.characterID !== reads.ownerID)) return;
     const jobs = decodeJobs(reads.jobs.result);
     const facilities = decodeFacilities(reads.facilities.result);
     store.apply({
@@ -13219,7 +13249,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     }
     await Promise.all([
       loadIndustryBlueprintDefinitions([...typeIDs]),
-      store.get().industry.corporation ? loadCorporationIndustry() : undefined,
+      store.get().industry.corporation ? loadCorporationIndustry(includeFinishedCorporation) : undefined,
     ]);
   }
 
@@ -13241,7 +13271,8 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     current();
     const failure = (read: PromiseSettledResult<unknown>): string | null => read.status === "fulfilled" ? null
       : read.reason instanceof Error ? read.reason.message : "The server did not answer.";
-    const blueprints = blueprintsRead.status === "fulfilled" ? decodeBlueprints(blueprintsRead.value) : [];
+    const blueprints = blueprintsRead.status === "fulfilled" ? await ownerBlueprints(blueprintsRead.value) : [];
+    current();
     const read = jobsRead.status === "fulfilled" ? decodeJobs(jobsRead.value) : [];
     // A corporation's history can be thousands of jobs, and a finished job does not change: without `finished`, those
     // already held stay. A job that was running and is not answered any more is finished with its end not known here.
@@ -13341,43 +13372,28 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
 
   async function deliverIndustryJobs(jobIDs: readonly number[]): Promise<void> {
     if (!jobIDs.length) return;
-    let refusal: { readonly error: unknown } | null = null;
     await runIndustryAction(async () => {
-      for (const [index, job] of jobIDs.map(jobAsRead).entries()) {
-        try {
-          const change = await deliverIndustryJobCall(bridgeDo, job);
-          corporationJobAnswered(change.job);
-          if (!change.applied) return change;
-        } catch (error) {
-          if (index === 0 || isSessionLost(error)) throw error;
-          // What was delivered before it is read again first, and the refusal is said after.
-          refusal = { error };
-          break;
-        }
-      }
+      await deliverIndustryJobsCall(bridgeDo, jobIDs.map(jobAsRead));
       return { applied: true };
-    });
-    if (refusal !== null) await runIndustryAction(() => Promise.reject((refusal as { readonly error: unknown }).error));
+    }, jobIDs, true);
   }
 
-  /**
-   * Run an industry mutation, then reload the panel so it shows SERVER truth.
-   *
-   * The same two refusal shapes R12 and R14 established, and they are not the
-   * same thing:
-   *  - a THROWN refusal carries the handler's own reason. For deliver and
-   *    cancel that is prose ("That industry job is not ready yet."); for
-   *    install it is a structured list of the server's OWN error names, which
-   *    `industryRefusalMessage` turns into a sentence without inventing a
-   *    cause the server did not give.
-   *  - a SILENT decline returns success while nothing happened. The BFF
-   *    re-reads the job (an install), or the page reads the job the call
-   *    answered (a delivery, a stop: bridge/industryWrites.ts), and reports
-   *    `applied: false`; saying only that the server declined is honest,
-   *    where naming a cause would be a guess.
-   */
+  // Writes are followed by one owner read. Notifications during a batch need no competing refresh.
   async function runIndustryAction(
-    action: () => Promise<{ readonly applied: boolean }>,
+    action: () => Promise<{ readonly applied: boolean }>, jobIDs: readonly number[] = [], batch = false,
+  ): Promise<void> {
+    const ids = new Set(jobIDs);
+    const corporate = store.industry.get().corporation?.jobs.some(job => ids.has(job.jobID)) ?? false;
+    industryActions++;
+    try {
+      await performIndustryAction(action, corporate, batch);
+    } finally {
+      industryActions--;
+    }
+  }
+
+  async function performIndustryAction(
+    action: () => Promise<{ readonly applied: boolean }>, corporate: boolean, batch: boolean,
   ): Promise<void> {
     let declined = false;
     try {
@@ -13394,12 +13410,14 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       // handler (industrySvc.py 139 to 162). IndustryValidationError's dialog says only that the job was not
       // submitted, and the client shows its reasons in the submit button's tooltip (submitButton.py 223 to 225): the
       // window's line, the page's words for those reasons, stays for it.
+      // CompleteManyJobs can settle the other rows and then reject a single job.
+      if (batch) await loadIndustry(corporate);
       const message = industryRefusalMessage(error);
       const said = sayRefusalDialog(error, message) && refusalDialogOf(error)?.dialog !== "IndustryValidationError";
       store.apply({ type: "industry/action-error", message, said });
       return;
     }
-    await loadIndustry();
+    await loadIndustry(corporate);
     // loadIndustry clears the action error on success, so a silent decline is
     // recorded AFTER the reload or it would be wiped by its own refresh.
     if (declined) {
@@ -17750,9 +17768,9 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
   async function industryJobsSummary(): Promise<IndustryJobsSummary | null> {
     try {
       const skills = INDUSTRY_SUMMARY_SKILLS.flatMap((kind) => [...kind.slots, kind.range]);
-      const [skillsAnswer, allSkillsAnswer, read] = await Promise.all([
+      const [skillsAnswer, allSkillsAnswer] = await Promise.all([
         bridgeAsk("skillHandler", "GetSkills", []), bridgeAsk("skillHandler", "GetAllSkills", []),
-        api.getTypeAttributes(INDUSTRY_SUMMARY_SKILLS.flatMap((kind) => kind.slots), callOptions)]);
+      ]);
       requestNames(skills.map((id) => ({ kind: "type" as const, id })));
       const facts = await pilotTrainingFacts(skills, skillsAnswer, allSkillsAnswer);
       const required = (await requiredSkillsFor(skills)) ?? {};
@@ -17761,12 +17779,8 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       const limits = {} as Record<IndustrySummaryKind, number | null>;
       const ranges = {} as Record<IndustrySummaryKind, number>;
       for (const kind of INDUSTRY_SUMMARY_SKILLS) {
-        const base = dogmaNumber(character, kind.limitAttribute);
-        let limit = base;
-        for (const skill of kind.slots) {
-          const bonus = read.available ? read.types.get(skill)?.attributes.find(([attributeID]) => attributeID === kind.bonusAttribute)?.[1] ?? null : null;
-          if (limit !== null && bonus !== null) limit += bonus * level(skill);
-        }
+        // EveSharper reports the effective character attribute, including both slot skills.
+        const limit = dogmaNumber(character, kind.limitAttribute);
         limits[kind.kind] = limit === null ? null : Math.trunc(limit);
         ranges[kind.kind] = DISTANCE_PER_LEVEL[level(kind.range)] ?? 0;
       }
@@ -44283,7 +44297,11 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
 
     // The page's own calls (bridge/industryWrites.ts), each judged by the job the server answers.
     async deliverIndustryJob(jobID) {
-      await deliverIndustryJobs([jobID]);
+      await runIndustryAction(async () => {
+        const change = await deliverIndustryJobCall(bridgeDo, jobAsRead(jobID));
+        corporationJobAnswered(change.job);
+        return change;
+      }, [jobID]);
     },
 
     deliverIndustryJobs,
@@ -44293,7 +44311,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
         const change = await cancelIndustryJobCall(bridgeDo, jobAsRead(jobID));
         corporationJobAnswered(change.job);
         return change;
-      });
+      }, [jobID]);
     },
     loadMarket,
     loadMarketOrders,

@@ -974,6 +974,7 @@ const FLEET_CONFIGURATION_WRITES = ["fleetObjectHandler.SetFleetMaxSize", "fleet
 const FLEET_BOSS_WRITES = ["fleetObjectHandler.RejectJoinRequest", "fleetObjectHandler.DisbandFleet"];
 const FLEET_HIERARCHY_WRITES = ["ChangeWingName", "ChangeSquadName", "SetAutoJoinSquadID", "LoadFleetSetup"].map(method => `fleetObjectHandler.${method}`);
 const PAGE_WRITE_PAIR_KEYS = Object.freeze([
+  "industryManager.CompleteManyJobs",
   "structureCynoBeaconMgr.CmdJumpToStructureBeacon",
   "structureCynoBeaconMgr.CmdBridgeToStructureBeacon",
   "shipStanceMgr.SetShipStance",

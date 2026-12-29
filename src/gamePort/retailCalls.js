@@ -1554,6 +1554,16 @@ const aFacilityAndAnOwner = (args, kwargs) => (args.length === 2 && args.every((
 const aJobAndItsSystem = (args, kwargs) => (args.length === 2 && Number.isSafeInteger(args[0]) && args[0] > 0 && Number.isSafeInteger(args[1]) && args[1] >= 30000000 && args[1] <= 39999999
   && Object.keys(kwargs).length === 0 ? {} : { status: "differs", note: "The client sends the job and its own solar system, and nothing else." });
 
+// BrowserJobs.DeliverJobs passes one Python list of (jobID, solarSystemID) tuples.
+const jobsAndTheirSystems = (args, kwargs) => {
+  const [pairs] = args;
+  if (args.length !== 1 || !Array.isArray(pairs) || pairs.length === 0 ||
+      !pairs.every(pair => Array.isArray(pair) && !aJobAndItsSystem(pair, kwargs).status)) {
+    return { args, kwargs, status: "differs", note: "Expected a list of job and solar system pairs." };
+  }
+  return { args: [list(pairs)], kwargs };
+};
+
 /** droneFunctions.py: an order to drones names them as a list, as every recorded one does. */
 const dronesListed = ([drones, ...rest], kwargs) => ({ args: [list(drones), ...rest], kwargs });
 /** droneFunctions.Assist / Guard (118, 140): the pilot first, then the drones a list. */
@@ -2085,29 +2095,14 @@ const text = (value) => (Buffer.isBuffer(value) ? value.toString("utf8") : typeo
 
 /** industry/job.py 624 to 640: the seventeen names of a job's dump, in the order the client's own Python iterates its dict (scripts/py27-oracle.py). */
 const JOB_DUMP_NAMES = Object.freeze(["productTypeID", "outputLocation", "facilityID", "corporationID", "runs", "tax", "account", "materials", "activityID", "cost", "blueprintTypeID", "time", "blueprintID", "solarSystemID", "inputLocation", "characterID", "licensedRuns"]);
-/** The seven fields the server gives each place of a facility's (GetFacilityLocations), in the order the client's Python iterates a dict of them. */
-const JOB_PLACE_NAMES = Object.freeze(["itemID", "typeID", "flagID", "canTake", "ownerID", "solarSystemID", "canView"]);
+/** The six fields on industry.job.Location. The system is a field of the job. */
+const JOB_PLACE_NAMES = Object.freeze(["itemID", "typeID", "flagID", "canTake", "ownerID", "canView"]);
 /** An object of the BFF's own, and no list. (A value in the codec's form is one too: it is told from a job by its names.) */
 const heldPlainly = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 const withJustTheNames = (value, names) => heldPlainly(value) && Object.keys(value).length === names.length && names.every((name) => Object.hasOwn(value, name));
 /**
- * industrySvc.InstallJob (141) and ConnectJob (307): the one argument is job.dump(), a dict of seventeen names.
- * Its materials are a dict of type to quantity, its time a float (timedelta.total_seconds()), its account a
- * pair or None, and each of its two places an industry.job.Location, the client's own object, or None: written
- * by the client's marshal as the class in a tuple and then the state, which is how the server's own test of a
- * request has it (eve.js, server/tests/industryPayloads.test.js). No Tranquility recording has anything of
- * industry.
- *
- * The BFF's routes hold the job as a plain object of the seventeen names, which the gateway takes as it is and
- * no marshal can write. Here it is made the client's dict. A job's time, its cost, its tax and its materials are
- * the client's own reckoning where the routes could make it (web/src/bridge/industryReckonings.mjs), and nought and an empty map
- * where they could not: the server reckons each itself, and checks only a number that is not nought and a map
- * that is not empty. (The materials go in the order of their types, where the client's dict has its Python's
- * order for one filled in the blueprint's: the value read is the same.)
- *
- * An invention's materials have the place of its optional material, the decryptor, whether one is in it or not:
- * with none, the client's dict has the place under None (industryCommon.GetDecryptors, 458 to 482; job.py 637),
- * and the routes' job has it under the name web/src/bridge/industryReckonings.mjs gives it, which is written here as that None.
+ * industrySvc.InstallJob and ConnectJob both pass job.dump(). Locations are
+ * industry.job.Location instances. An unfilled decryptor slot has a None key.
  */
 const jobDumped = (args, kwargs) => {
   const [job] = args;
@@ -2840,6 +2835,7 @@ const RETAIL_CALLS = Object.freeze({
   "industryManager.GetJobsByOwner": same(`${INDUSTRY}/industrySvc.py:73`, "RemoteSvc('industryManager').GetJobsByOwner(ownerID, includeCompleted)"),
   "industryManager.GetJobCounts": same(`${INDUSTRY}/industrySvc.py:243`, "RemoteSvc('industryManager').GetJobCounts(session.charid)"),
   "industryManager.CompleteJob": judged(`${INDUSTRY}/industrySvc.py:150`, aJobAndItsSystem, "RemoteSvc('industryManager').CompleteJob(int(jobID), solarSystemID), the system the job's own, from a ready job's button. No recording has one."),
+  "industryManager.CompleteManyJobs": reshaped(`${INDUSTRY}/industrySvc.py:155`, jobsAndTheirSystems, "CompleteJobs submits the ready selection as one list of job and solar system pairs."),
   "industryManager.CancelJob": judged(`${INDUSTRY}/industrySvc.py:160`, aJobAndItsSystem, "RemoteSvc('industryManager').CancelJob(int(jobID), solarSystemID), the system the job's own, from a running job's button, pressed twice. No recording has one."),
   "industryManager.InstallJob": reshaped(`${INDUSTRY}/industrySvc.py:141`, jobDumped, "RemoteSvc('industryManager').InstallJob(job.dump()): the job's dump, a dict of seventeen names (industry/job.py 624 to 640). The route's plain object is made that dict, its places the client's own objects. A manufacturing job's time, its cost and its tax are the client's own reckoning (industry/job.py 460 to 468, 310 to 320 and 450 to 458); any other job's go as nought. No recording has one."),
   "industryMonitor.ConnectJob": reshaped(`${INDUSTRY}/industrySvc.py:307`, jobDumped, "RemoteSvc('industryMonitor').ConnectJob(job.dump()), once the job has a place to take its materials from: the same dump, made the same dict."),

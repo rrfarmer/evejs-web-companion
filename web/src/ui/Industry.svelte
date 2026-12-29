@@ -582,14 +582,21 @@
   // (CompleteJob, ind_jobDelivered), blinking. viewJobID: the job the view shows (showJobInView), none for a new job.
   let viewJobID = $state<number | null>(null);
   let stopPending = $state(false);
-  const viewJob = $derived(viewJobID === null ? null : knownJobs.find((job) => job.jobID === viewJobID && isActiveJob(job.status)) ?? null);
-  /** What the viewed job cost: still shown once it is delivered, as the client keeps the job in the view. */
-  const viewJobCost = $derived(viewJobID === null ? null : knownJobs.find((job) => job.jobID === viewJobID)?.cost ?? null);
+  const viewedRow = $derived(viewJobID === null ? null : knownJobs.find(job => job.jobID === viewJobID) ?? null);
+  const viewJob = $derived(viewedRow && isActiveJob(viewedRow.status) ? viewedRow : null);
+  const viewJobCost = $derived(viewedRow?.cost ?? null);
+
+  $effect(() => {
+    // industryWnd.OnIndustryJobClient clears a stopped job. A delivered result stays on screen.
+    if (viewJobID !== null && (!viewedRow || viewedRow.status === "cancelled" || viewedRow.status === "reverted")) {
+      closeStartJob();
+    }
+  });
   onMount(() => { if (retail) flow.requestWords(["UI/Industry/Stop", "UI/Industry/Deliver", "UI/Common/Confirm"]); });
   function pressJobButton(): void {
     const job = viewJob;
     if (!job) return;
-    if (shownStatus(job) === "ready") { deliverAll([job.jobID]); return; }
+    if (shownStatus(job) === "ready") { deliver(job.jobID); return; }
     if (!stopPending) { stopPending = true; return; }
     stopPending = false;
     cancelJob(job.jobID);
@@ -924,6 +931,8 @@
   }
 
   function closeStartJob(): void {
+    viewJobID = null;
+    stopPending = false;
     efficiencyPreview = {};
     startingBlueprint = null;
     chosenActivity = null;
@@ -1061,8 +1070,7 @@
     });
   }
 
-  // BrowserJobs.DeliverJobs: every ready job in one CompleteManyJobs, then ind_jobDelivered once. Here each job's
-  // CompleteJob in turn, and the jobs read again once after the last; a refusal stops the rest and plays nothing.
+  // BrowserJobs.DeliverJobs submits the selected ready jobs in one request.
   function deliverAll(jobIDs: readonly number[]): void {
     void run(async () => {
       await flow.deliverIndustryJobs(jobIDs);
@@ -2237,7 +2245,7 @@
     ];
     jobMenu.open(x, y, entries);
   }
-  const inventoryState = store.inventory;
+  const inventoryState = $derived(store.inventory);
   async function trashBlueprint(blueprint: IndustryBlueprintRow): Promise<void> {
     const held = $inventoryState.hangar.rows.find((row) => row.itemID === blueprint.itemID && row.flagID === 4);
     if (!held) return;
@@ -2849,6 +2857,13 @@
     }
     return techLevelIcon(outcomeMeta.get(typeID));
   });
+  function activateItem(event: KeyboardEvent, activate: () => void): void {
+    if (event.key !== "Enter" && event.key !== " ") return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (!event.repeat) activate();
+  }
+
   function clickOutcome(): void {
     if (!outcome || outcome.typeID === null || chosenActivity === "research_material" || chosenActivity === "research_time") return;
     // GetBpData: a blueprint product's copy (copying and invention make copies), passed as abstractinfo.
@@ -3047,9 +3062,13 @@
   const ACTIVITY_LARGE: Readonly<Record<string, string>> = { manufacturing: "manufacturing", copying: "copying",
     research_material: "researchmaterial", research_time: "researchtime", invention: "invention", reaction: "reaction" };
   const ACTIVITY_DIM: Readonly<Record<string, string>> = { manufacturing: "#804d00", reaction: "#097365" };
-  function jobsOf(kind: "manufacturing" | "science" | "reaction"): number {
-    return Object.entries($industry.slotsUsed).reduce((sum, [activity, used]) =>
-      sum + ((kind === "manufacturing" ? activity === "manufacturing" : kind === "reaction" ? activity === "reaction" : activity !== "manufacturing" && activity !== "reaction") ? used ?? 0 : 0), 0);
+  function jobsOf(kind: IndustrySummaryKind): number {
+    // jobsStrip.py uses the selected activity, or Research Time for the science summary.
+    // EveSharper returns the shared science count under each of the four activity IDs.
+    const activity = kind === "science"
+      ? (chosenActivity && chosenActivity !== "manufacturing" && chosenActivity !== "reaction" ? chosenActivity : "research_time")
+      : kind;
+    return $industry.slotsUsed[activity] ?? 0;
   }
   const stripKind = $derived(chosenActivity === "manufacturing" ? "manufacturing" : chosenActivity === "reaction" ? "reaction" : "science");
   const STRIP_WORDS = ["UI/Industry/ManufacturingJobs", "UI/Industry/ScienceJobs", "UI/Industry/ReactionJobs", "UI/Industry/ControlRange", "UI/Industry/Start"];
@@ -3309,7 +3328,7 @@
    * sounds SOUND_BUTTON_HOVER (ui_button_soft1_play) on the pointer coming. Not here: the omega line of a skill level an
    * alpha clone cannot train (OmegaTooltipPanelCell, UI/CloneState/RequiresOmegaClone).
    */
-  const pilotSkills = store.skills;
+  const pilotSkills = $derived(store.skills);
   onMount(() => { if (retail && $pilotSkills.skills === null && !$pilotSkills.error) void flow.loadSkills().catch(() => {}); });
   onMount(() => { if (retail) flow.requestWords(["UI/Industry/NoSkillRequirements", "UI/Industry/RequiredSkills", "UI/InfoWindow/RequiredSkillNameAndLevel",
     "UI/SkillQueue/SkillBookMissing", "UI/InfoWindow/SkillNotTrainedToRequiredLevel", "UI/CloneState/RequiresOmegaClone"]); });
@@ -3778,20 +3797,28 @@
   <div class="ind-layout" class:retail class:view-collapsed={retail && viewCollapsed} class:browser-collapsed={retail && browserCollapsed} data-tab={retail ? browserTab : undefined}
     role="presentation" ondragover={retail ? industryDragOver : undefined} ondrop={retail ? (event) => void industryDrop(event) : undefined}>
   {#if retail}<span class="ind-history"><button type="button" class="ind-history-back" data-industry-back data-window-history="back" disabled={viewHistoryAt <= 0} title={industryWord("UI/Control/EveWindow/Previous") || "Previous"} onclick={() => stepHistory(-1)}><img alt="" src={clientTexture("res:/UI/Texture/icons/38_16_223.png")} width="16" height="16" /></button><button type="button" class="ind-history-forward" data-industry-forward data-window-history="forward" disabled={viewHistoryAt >= viewHistory.length - 1} title={industryWord("UI/Control/EveWindow/Next") || "Next"} onclick={() => stepHistory(1)}><img alt="" src={clientTexture("res:/UI/Texture/icons/38_16_224.png")} width="16" height="16" /></button></span>{/if}
-  {#if retail && !browserCollapsed}<button type="button" class="ind-expand-view" class:up={!viewCollapsed} data-industry-expand-view aria-label="" onclick={() => setViewCollapsed(!viewCollapsed)}><img alt="" src={clientTexture("res:/UI/Texture/classes/Neocom/arrowDown.png")} width="7" height="7" /></button>{/if}
+  {#if retail && !browserCollapsed}<button type="button" class="ind-expand-view" class:up={!viewCollapsed} data-industry-expand-view aria-label={viewCollapsed ? "Show job details" : "Hide job details"} aria-expanded={!viewCollapsed} onclick={() => setViewCollapsed(!viewCollapsed)}><img alt="" src={clientTexture("res:/UI/Texture/classes/Neocom/arrowDown.png")} width="7" height="7" /></button>{/if}
   {#if retail}
     <!-- industryWnd.Industry's browser tabs (TabGroup 26 high, labels padded 12): Blueprints, Facilities, Jobs,
          Research - one browser shown at a time; the job's view (Start a job) stays above them -->
     <div class="ind-cv" role="presentation" class:job={startingBlueprint !== null} class:preview={startingBlueprint !== null && startingBlueprint.itemID === null} style={`--job: ${viewColor}`} onwheel={viewWheel} onclick={viewClick}>
       <!-- BaseView.UpdateState: topContLabel is the blueprint's name alone (jobData.blueprint.GetName()); a preview is
            shown in the BlueprintCenter (IsPreview: no blueprint item), not in this line. -->
-      <button type="button" class="ind-cv-cog" data-view-settings aria-label="" onclick={openViewSettings}><img alt="" src={clientTexture("res:/UI/Texture/SettingsCogwheel.png")} width="18" height="18" /></button>
+      <button type="button" class="ind-cv-cog" data-view-settings aria-label="Job view settings" onclick={openViewSettings}><img alt="" src={clientTexture("res:/UI/Texture/SettingsCogwheel.png")} width="18" height="18" /></button>
       <div class="ind-cv-top" data-blueprint-item={startingBlueprint?.itemID}>{startingBlueprint ? typeName(startingBlueprint.typeID) : ""}</div>
       <div class="ind-cv-main" bind:clientWidth={cvMainWidth}>
         <div class="ind-cv-circle"><span class="border"></span></div>
         <div class="ind-cv-inputs" style={`--bg: url(/client-res/ui/texture/classes/industry/input/${inputGroups.background}.png)`}>
           {#if inputGroups.groups.length === 0}
-            <div class="ind-cv-noitems">{startingBlueprint ? industryWord("UI/Industry/NoInputItemsRequired") || "No input items required" : industryWord("UI/Industry/NoBlueprintSelectedCaption") || "No blueprint selected"}</div>
+            <div class="ind-cv-noitems">
+              {#if !startingBlueprint}
+                {industryWord("UI/Industry/NoBlueprintSelectedCaption") || "No blueprint selected"}
+              {:else if !$industry.definitions[startingBlueprint.typeID]}
+                Recipe unavailable
+              {:else}
+                {industryWord("UI/Industry/NoInputItemsRequired") || "No input items required"}
+              {/if}
+            </div>
           {/if}
           {#each inputGroups.groups as g (g.id)}
             <div class="ind-cv-group" style={`top: ${g.top}px; height: ${g.height}px`}>
@@ -3808,7 +3835,8 @@
                 </button>
                 {:else}
                 <div class={`ind-cv-mat ${ready ? "ready" : "short"}`} style={`left: ${38 + (i % g.perRow) * 48}px; top: ${g.contTop + 66 * Math.floor(i / g.perRow)}px`}
-                  role="group" data-job-material={m.typeID} draggable="true" ondragstart={(e) => dragType(e, m.typeID)} onmouseenter={(e) => { void playUiEvent("ui_button_soft1_play"); openMaterialTip(e, m); }} onmouseleave={() => (materialTip = null)} oncontextmenu={(e) => void openMaterialMenu(e, m)} onclick={() => void clickMaterial(m.typeID)}>
+                  role="button" tabindex="0" aria-label={typeName(m.typeID)} onkeydown={(event) => activateItem(event, () => void clickMaterial(m.typeID))}
+                  data-job-material={m.typeID} draggable="true" ondragstart={(e) => dragType(e, m.typeID)} onmouseenter={(e) => { void playUiEvent("ui_button_soft1_play"); openMaterialTip(e, m); }} onmouseleave={() => (materialTip = null)} oncontextmenu={(e) => void openMaterialMenu(e, m)} onclick={() => void clickMaterial(m.typeID)}>
                   <span class="glow"></span><span class="pic"><TypeIcon typeID={m.typeID} name={typeName(m.typeID)} size="md" /></span>
                   <span class="gauge"><span style={`width: ${m.have === null ? 100 : Math.min(1, m.have / Math.max(1, m.need)) * 100}%`}></span></span>
                   <small>{materialAmount(materialShown(m))}</small>
@@ -3948,7 +3976,10 @@
               <span class="probgrad right" data-probability-gradient style:width={`${inventionOdds.chance * 160}px`} style:--tint={viewColor}></span>
             {/if}
             {#if outcomePreviewShip !== null}{#key outcomePreviewShip}<div class="preview3d" role="group" data-job-outcome data-outcome-preview onmouseenter={(e) => openOutcomeTip(e)} onmouseleave={leaveOutcomeTip} oncontextmenu={(e) => void openOutcomeMenu(e)}><ShipInfoPreview typeID={outcomePreviewShip} factionID={null} active expanded /></div>{/key}
-            {:else if outcome?.typeID != null}<span class="pic" role="group" data-job-outcome draggable="true" ondragstart={(e) => dragType(e, outcome.typeID)} onmouseenter={(e) => { void playUiEvent("ui_button_soft1_play"); openOutcomeTip(e); }} onmouseleave={leaveOutcomeTip} onclick={clickOutcome} oncontextmenu={(e) => void openOutcomeMenu(e)}>{#if chosenActivity === "research_material" || chosenActivity === "research_time"}<img class="research" data-outcome-research-icon alt="" src={`/client-res/ui/texture/classes/industry/${chosenActivity === "research_material" ? "iconme" : "iconte"}.png`} style:width={chosenActivity === "research_material" ? "17px" : "16px"} style:height={chosenActivity === "research_material" ? "17px" : "16px"} />{:else if chosenActivity === "copying" || chosenActivity === "invention"}<span data-outcome-bpc><BlueprintIcon typeID={outcome.typeID} name={outcome.label} size="lg" style="copy" /></span>{#if outcomeTech}<img class="techlvl" data-outcome-tech alt="" title={outcomeTech.hint} src={clientTexture(outcomeTech.path)} />{/if}{:else}<TypeIcon typeID={outcome.typeID} name={outcome.label} size="lg" />{#if outcomeTech}<img class="techlvl" data-outcome-tech alt="" title={outcomeTech.hint} src={clientTexture(outcomeTech.path)} />{/if}{/if}</span>{/if}
+            {:else if outcome?.typeID != null}<span class="pic" role="button" aria-label={outcome.label}
+              aria-disabled={chosenActivity === "research_material" || chosenActivity === "research_time"}
+              tabindex={chosenActivity === "research_material" || chosenActivity === "research_time" ? -1 : 0}
+              onkeydown={(event) => activateItem(event, clickOutcome)} data-job-outcome draggable="true" ondragstart={(e) => dragType(e, outcome.typeID)} onmouseenter={(e) => { void playUiEvent("ui_button_soft1_play"); openOutcomeTip(e); }} onmouseleave={leaveOutcomeTip} onclick={clickOutcome} oncontextmenu={(e) => void openOutcomeMenu(e)}>{#if chosenActivity === "research_material" || chosenActivity === "research_time"}<img class="research" data-outcome-research-icon alt="" src={`/client-res/ui/texture/classes/industry/${chosenActivity === "research_material" ? "iconme" : "iconte"}.png`} style:width={chosenActivity === "research_material" ? "17px" : "16px"} style:height={chosenActivity === "research_material" ? "17px" : "16px"} />{:else if chosenActivity === "copying" || chosenActivity === "invention"}<span data-outcome-bpc><BlueprintIcon typeID={outcome.typeID} name={outcome.label} size="lg" style="copy" /></span>{#if outcomeTech}<img class="techlvl" data-outcome-tech alt="" title={outcomeTech.hint} src={clientTexture(outcomeTech.path)} />{/if}{:else}<TypeIcon typeID={outcome.typeID} name={outcome.label} size="lg" />{#if outcomeTech}<img class="techlvl" data-outcome-tech alt="" title={outcomeTech.hint} src={clientTexture(outcomeTech.path)} />{/if}{/if}</span>{/if}
             {#if outcome?.typeID == null && productSelectable}<span class="pic" role="group" data-job-outcome data-outcome-empty onmouseenter={(e) => { void playUiEvent("ui_button_soft1_play"); openOutcomeTip(e); }} onmouseleave={leaveOutcomeTip}></span>{/if}
             {#if outcomeTip && (productSelectable || outcome?.typeID != null)}
               <div class="ind-summary-tip ind-mat-tip" role="tooltip" use:portal style:top={`${outcomeTip.top}px`} style:left={`${outcomeTip.left}px`} data-job-outcome-tip
@@ -3987,7 +4018,7 @@
                  installed job; else UI/Industry/JobDuration and the job's time - both GetJobTimeLeftLabel's FormatTimeInterval;
                  SOUND_BUTTON_HOVER on entering. CostContainer (164 to 252) the same sound; its wallet combo (173 to 194, the icon
                  alone, 48 wide) shows only with more than one account to pay from. -->
-            <div role="group" data-job-duration onmouseenter={(e) => { void playUiEvent("ui_button_soft1_play"); keepTip("time"); openTimeTip(e); }} onmouseleave={() => leaveTip("time")}><small>{viewJob ? industryWord("UI/Industry/TimeLeft") || "Time Left" : industryWord("UI/Industry/JobDuration") || "Job Duration"}</small><span>{#if viewJob}<LabelText markup={jobTimeMarkup(viewJob)} />{:else if startingBlueprint}<LabelText markup={intervalMarkup(duration)} />{/if}</span></div>
+            <div role="group" data-job-duration onmouseenter={(e) => { void playUiEvent("ui_button_soft1_play"); keepTip("time"); openTimeTip(e); }} onmouseleave={() => leaveTip("time")}><small>{viewJob ? industryWord("UI/Industry/TimeLeft") || "Time Left" : industryWord("UI/Industry/JobDuration") || "Job Duration"}</small><span>{#if viewJob}<LabelText markup={jobTimeMarkup(viewJob)} />{:else if viewedRow}<LabelText markup={intervalMarkup(viewedRow.timeSeconds)} />{:else if startingBlueprint}<LabelText markup={intervalMarkup(duration)} />{/if}</span></div>
             {#if timeTip && startingBlueprint && (shownTimeModifiers?.length || shownTimeSkills?.length)}
               <div class="ind-summary-tip ind-time-tip" role="tooltip" use:portal style:top={`${timeTip.top}px`} style:left={`${timeTip.left}px`} data-job-time-tip
                 style:pointer-events="auto" onmouseenter={() => keepTip("time")} onmouseleave={() => leaveTip("time")}>
@@ -4009,7 +4040,7 @@
                 {/if}
               </div>
             {/if}
-            <div role="group" data-job-cost onmouseenter={(e) => { void playUiEvent("ui_button_soft1_play"); keepTip("cost"); openCostTip(e); }} onmouseleave={() => leaveTip("cost")}><small>{industryWord("UI/Industry/JobCost") || "Job Cost"}</small>{#if startingBlueprint && corporationAccount && viewJobID === null}<span class="ind-combo wallet" title={paidByCorporation ? walletName : industryWord("UI/Industry/PersonalWallet") || "Personal wallet"}><img alt="" src={clientTexture(`res:/UI/Texture/Classes/Industry/${paidByCorporation ? "iconCorp" : "iconPersonal"}.png`)} width="16" height="16" /><select class="client-combo" data-job-wallet aria-label="Wallet" value={paidByCorporation ? "corporation" : "personal"} onchange={chooseAccount}><option value="personal">{industryWord("UI/Industry/PersonalWallet") || "Personal wallet"}</option><option value="corporation">{walletName}</option></select></span>{/if}<span class="amount">{viewJobCost !== null ? formatIsk(String(Math.round(viewJobCost))) : startingBlueprint ? (reckonedFee !== null ? formatIsk(String(Math.round(reckonedFee.total))) : "-") : ""}</span></div>
+            <div role="group" data-job-cost onmouseenter={(e) => { void playUiEvent("ui_button_soft1_play"); if (viewJobCost === null) { keepTip("cost"); openCostTip(e); } }} onmouseleave={() => leaveTip("cost")}><small>{viewJobCost !== null ? "Installation fee" : industryWord("UI/Industry/JobCost") || "Job Cost"}</small>{#if startingBlueprint && corporationAccount && viewJobID === null}<span class="ind-combo wallet" title={paidByCorporation ? walletName : industryWord("UI/Industry/PersonalWallet") || "Personal wallet"}><img alt="" src={clientTexture(`res:/UI/Texture/Classes/Industry/${paidByCorporation ? "iconCorp" : "iconPersonal"}.png`)} width="16" height="16" /><select class="client-combo" data-job-wallet aria-label="Wallet" value={paidByCorporation ? "corporation" : "personal"} onchange={chooseAccount}><option value="personal">{industryWord("UI/Industry/PersonalWallet") || "Personal wallet"}</option><option value="corporation">{walletName}</option></select></span>{/if}<span class="amount">{viewJobCost !== null ? formatIsk(String(Math.round(viewJobCost))) : startingBlueprint ? (reckonedFee !== null ? formatIsk(String(Math.round(reckonedFee.total))) : "-") : ""}</span></div>
             {#if costTip && costLines.length}
               <div class="ind-summary-tip ind-cost-tip" role="tooltip" use:portal style:top={`${costTip.top}px`} style:left={`${costTip.left}px`} data-job-cost-tip
                 style:pointer-events="auto" onmouseenter={() => keepTip("cost")} onmouseleave={() => leaveTip("cost")}>
@@ -4183,13 +4214,17 @@
       {#if startingBlueprint}
         <!-- The errors' tooltip (SubmitButton.LoadTooltipPanel) over the button only while the job has errors: then the
              button is disabled and takes no pointer; else the button itself takes the pointer (its click and sounds). -->
-        {#if jobErrors.length > 0 && !viewJob}<span class="ind-js-submit-hover" role="group" data-job-submit onmouseenter={openSubmitTip} onmouseleave={() => (submitTip = null)}></span>{/if}
+        {#if jobErrors.length > 0 && viewJobID === null}<span class="ind-js-submit-hover" role="group" data-job-submit onmouseenter={openSubmitTip} onmouseleave={() => (submitTip = null)}></span>{/if}
         {#if submitTip && jobErrors.length}
           <div class="ind-summary-tip ind-submit-tip" role="tooltip" use:portal style:top={`${submitTip.top}px`} style:left={`${submitTip.left}px`} data-job-errors-tip>
             {#each jobErrors as [label, own, args] (label)}<p class="ind-error-row" data-job-error={label}>{summaryWord(label, args ?? {}, own)}</p>{/each}
           </div>
         {/if}
-        {#if viewJob}
+        {#if viewedRow && !viewJob}
+        <button type="button" class="ind-js-submit client-btn" data-job-state={viewedRow.status} disabled>
+          {STATUS_LABELS[viewedRow.status]}
+        </button>
+      {:else if viewJob}
         <button type="button" class="ind-js-submit client-btn" class:ready={shownStatus(viewJob) === "ready"} data-job-state={shownStatus(viewJob)} style={`--job: ${viewColor}`} disabled={busy}
           onmouseenter={(event) => { if (!event.currentTarget.disabled) void playUiEvent("ui_button_soft1_play"); }}
           onclick={() => { void playUiEvent("ui_button_soft4_play"); pressJobButton(); }}>{shownStatus(viewJob) === "ready" ? industryWord("UI/Industry/Deliver") || "Deliver" : stopPending ? industryWord("UI/Common/Confirm") || "Confirm" : industryWord("UI/Industry/Stop") || "Stop"}</button>
@@ -4201,7 +4236,7 @@
         {/if}
       {/if}
     </div>
-    {#if !viewCollapsed}<button type="button" class="ind-expand-bottom" class:up={!browserCollapsed} data-industry-expand-browser aria-label="" onclick={() => setBrowserCollapsed(!browserCollapsed)}><img alt="" src={clientTexture("res:/UI/Texture/classes/Neocom/arrowDown.png")} width="7" height="7" /></button>{/if}
+    {#if !viewCollapsed}<button type="button" class="ind-expand-bottom" class:up={!browserCollapsed} data-industry-expand-browser aria-label={browserCollapsed ? "Show industry browser" : "Hide industry browser"} aria-expanded={!browserCollapsed} onclick={() => setBrowserCollapsed(!browserCollapsed)}><img alt="" src={clientTexture("res:/UI/Texture/classes/Neocom/arrowDown.png")} width="7" height="7" /></button>{/if}
     <nav class="ind-tabs client-tabs">
       {#each INDUSTRY_TABS as t (t.id)}
         {#key t.id === "jobs" ? jobsTabBlink : 0}
@@ -4212,7 +4247,7 @@
     {#if browserTab === "research"}<IndustryResearch {store} {flow} {showAgents} />{/if}
   {/if}
   {#snippet boxOpenButton(kind: "input" | "output" | null)}
-    <button type="button" class="ind-box-open" data-box-open={kind ?? "facility"} aria-label="" onclick={(event) => { event.stopPropagation(); if (kind) openPlace(kind); }}><img alt="" src={clientTexture("res:/UI/Texture/Vgs/Search_icon.png")} width="16" height="16" /></button>
+    <button type="button" class="ind-box-open" data-box-open={kind ?? "facility"} aria-label={kind === "input" ? "Open input location" : kind === "output" ? "Open output location" : "Facility"} disabled={!kind || !chosenPlaceOf(kind)} onclick={(event) => { event.stopPropagation(); if (kind) openPlace(kind); }}><img alt="" src={clientTexture("res:/UI/Texture/Vgs/Search_icon.png")} width="16" height="16" /></button>
   {/snippet}
   {#snippet placeCombo(kind: "input" | "output", chosen: string | null)}
     {#if startingBlueprint && viewJobID === null}
@@ -5115,6 +5150,10 @@
       & .ind-cv-outputs:not(.on) > :not(.bgflip) { opacity: 0; pointer-events: none; }
       & .ind-cv-noitems { left: 0; right: auto; width: 282px; padding: 0; font-family: "EVE Sans Neue Condensed", "EVE Sans Neue", sans-serif; font-size: 18.7px; line-height: 26px; opacity: 1; }
       & .ind-cv-group { left: -6px; }
+      & [data-job-material]:focus-visible, & [data-job-outcome]:focus-visible {
+        outline: 2px solid currentColor;
+        outline-offset: 2px;
+      }
       & .ind-cv-mat small { bottom: 0; font-family: var(--font-small); font-size: 10.5px; line-height: 13px; color: rgba(255, 255, 255, 0.75); }
       /* MaterialBase: the count sits on the plate's dark foot, the gauge over it. */
       & .ind-cv-mat .gauge { top: 44px; bottom: auto; }

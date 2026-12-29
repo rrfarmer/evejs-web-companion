@@ -9,6 +9,7 @@ const { createPublicGateway, publicGatewayUrl } = require("../src/gamePort/publi
 const { gameEndpoint } = require("../src/gamePort/tcp");
 const { pilotTransportSetting } = require("../src/pilotTransport");
 const { createFlightTables } = require("../src/clientData/flightTables");
+const { blueprintRenders } = require("../src/clientData/clientTextures");
 const { overviewFilters, compressionPairs } = require("../scripts/flight-assets");
 
 test("inventory compression includes only pairs present in the local export, sorted by source", () => {
@@ -119,6 +120,41 @@ test("local flight reads trade lists, applies category, group and item exception
     env: { ...process.env, EVE_LOCAL_FLIGHT: "1", EVESHARPER_ROOT: root },
   });
   assert.deepEqual(JSON.parse(out), [[[142], [36, 142], [], [36], [], null], [2, 4], [], null, null]);
+});
+
+test("local blueprint pictures advertise only installed variants, leaving layered icons for the rest", () => {
+  const catalog = {
+    getAllIndustryBlueprints: () => [2, 3, 4].map(blueprintTypeID => ({ blueprintTypeID })),
+    getTypePictureResPaths: (type, size, style) => type === 4 ? [] : [`${type}-${size}-${style}`],
+  };
+  const textures = { fileFor: path => path === "3-64-bp" ? null : path };
+  assert.deepEqual(blueprintRenders(catalog, textures, file => file !== "2-64-bpc"), { bp: [2], bpc: [3] });
+});
+
+test("local industry indexes manufacturing, reactions and invention with distinct product semantics", () => {
+  const manufacturing = { time: 33, materials: [{ typeID: 9, quantity: 2 }], products: [{ typeID: 14, quantity: 7 }] };
+  const invention = { products: [{ typeID: 83, quantity: 4, probability: 0.32 }] };
+  const tables = {
+    "types.jsonl": new Map([[8, { name: { en: "Test print" }, published: true }], [14, { name: { en: "Test output" } }]]),
+    "blueprints.jsonl": new Map([
+      [8, { activities: { manufacturing, invention }, maxProductionLimit: 100 }],
+      [9, { activities: { reaction: { products: [{ typeID: 24, quantity: 1 }] } } }],
+      [10, { activities: { invention } }],
+      [11, {}],
+    ]),
+  };
+  const read = createFlightTables({ buildJsonlIndex: name => tables[name], NPC_STATION_NAME_LABELS: {} });
+  const rows = read("industryBlueprints").blueprintDefinitions;
+  assert.equal(rows.length, 3);
+  assert.deepEqual(rows[0], {
+    blueprintTypeID: 8, published: true, blueprintName: "Test print", productTypeID: 14, productName: "Test output",
+    maxProductionLimit: 100, activities: { manufacturing, invention },
+  });
+  assert.equal(rows[1].productTypeID, 24);
+  assert.equal(rows[1].published, false);
+  assert.equal(rows[2].productTypeID, null);
+  assert.equal(rows[2].activities.invention, invention);
+  assert.equal(read("industryBlueprints").blueprintDefinitions, rows);
 });
 
 test("the flight indexes join a local export and reuse the projected type rows", () => {

@@ -103,7 +103,7 @@ test("a blueprint is said to be for the kinds of work that are for it as it is: 
   });
   // (The rendering's own markers, which are comments, are taken out of the cell first.)
   const usedFor = (body: string): readonly string[] =>
-    [...body.replace(/<!--.*?-->/g, "").matchAll(/data-label="Can be used for">([^<]*)</g)].map((found) => found[1]!.replace(/\s+/g, " ").trim());
+    [...body.replace(/<!--.*?-->/g, "").matchAll(/data-label="Can be used for"[^>]*>([^<]*)</g)].map((found) => found[1]!.replace(/\s+/g, " ").trim());
   assert.deepEqual(usedFor(windowOf([blueprint(1, true), blueprint(2, false)], definitions)), [
     "Manufacturing, Copying, Material research, Time research",
     "Manufacturing, Invention",
@@ -123,10 +123,10 @@ test("choosing a blueprint makes its job at the blueprint's own facility and ask
   assert.match(SOURCE, /<button type="button" disabled=\{busy\} onclick=\{\(\) => chooseBlueprint\(blueprint\)\}>\s*Start a job…/);
   assert.doesNotMatch(SOURCE, /onclick=\{\(\) => startJobFor\(blueprint\)\}/);
   // The job's work and place are the client's choice for the blueprint, out of the facilities the page has.
-  assert.match(SOURCE, /const chosen = jobAsChosen\(blueprintActivities\(blueprint\), blueprint\.facilityID, \$industry\.facilities\);\n\s*chosenActivity = chosen\.activity;\n\s*chosenFacilityID = chosen\.facilityID;/);
+  assert.match(SOURCE, /const chosen = jobAsChosen\(blueprintActivities\(blueprint\), blueprint\.facilityID, \$industry\.facilities, lastUsedActivity\(\)\);\n\s*chosenActivity = chosen\.activity;\n\s*chosenFacilityID = chosen\.facilityID;/);
   // And what it will take is asked at once, where nothing is wanting for the asking.
-  assert.match(SOURCE, /function chooseBlueprint\(blueprint: IndustryBlueprintRow\): void \{\n\s*startJobFor\(blueprint\);\n\s*if \(!cannotAsk\) \{\n\s*askToConfirm\(\);\n\s*\}\n\s*\}/);
+  assert.match(SOURCE, /function chooseBlueprint\(blueprint: IndustryBlueprintRow\): void \{\n\s*if \(viewCollapsed\) setViewCollapsed\(false\);\n\s*startJobFor\(blueprint\);\n\s*if \(!cannotAsk\) \{\n\s*askToConfirm\(\);\n\s*\}\n\s*\}/);
   // The same wants keep the button from being pressed: the bridge's rule, asked of what is chosen now.
   assert.match(SOURCE, /disabled=\{busy \|\| cannotAsk\}\s*onclick=\{askToConfirm\}/);
-  assert.match(SOURCE, /const cannotAsk = \$derived\(\s*startingBlueprint === null \|\|\s*jobCannotBeAsked\(\{\s*activity: chosenActivity,\s*facilityID: chosenFacilityID,\s*runs: chosenRuns,\s*researchFinished: research !== null && research\.finished,\s*productUnchosen,\s*licensedRuns: chosenLicensedRuns,\s*mostLicensedRuns: mostLicensedRuns\(startingBlueprint\),\s*\}\),\s*\);/);
+  assert.match(SOURCE, /const cannotAsk = \$derived\(\s*startingBlueprint\?\.itemID == null \|\|\s*startingBlueprint\.offeredInTrade === true \|\|\s*jobCannotBeAsked\(\{\s*activity: chosenActivity,\s*facilityID: chosenFacilityID,\s*runs: chosenRuns,\s*researchFinished: research !== null && research\.finished,\s*productUnchosen,\s*licensedRuns: chosenLicensedRuns,\s*mostLicensedRuns: mostLicensedRuns\(startingBlueprint\),\s*\}\),\s*\);/);
 });

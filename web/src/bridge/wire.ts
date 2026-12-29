@@ -303,6 +303,16 @@ function tokenText(value: unknown): string {
   return "";
 }
 
+/** A marshaled Python set carries its initializer as the first constructor argument. */
+export function readPythonSetItems(value: unknown): readonly JsonValue[] | null {
+  if (!value || typeof value !== "object") return null;
+  const { type, header } = value as { type?: unknown; header?: unknown };
+  if (type !== "objectex1" || !Array.isArray(header) || tokenText(header[0]) !== "__builtin__.set") return null;
+  if (header.length === 1 || (Array.isArray(header[1]) && header[1].length === 0)) return [];
+  const members = Array.isArray(header[1]) ? header[1][0] : undefined;
+  return isListValue(members) ? members.items : null;
+}
+
 /** CharacterSkillEntry has two wire forms. EveSharper sends named instance
  * state. Positional constructor arguments also occur in saved sessions.
  * Preserve null trained levels for virtual skills and exact SP values. */

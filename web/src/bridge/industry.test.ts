@@ -30,6 +30,7 @@ import {
   decodeFacilityLocations,
   decodeJob,
   decodeJobs,
+  industryJobNotice,
   decodeSlotUsage,
   formatDuration,
   hangarDivisionOf,
@@ -97,6 +98,66 @@ function locationObject(fields: Record<string, JsonValue>): JsonValue {
     dict: [],
   } as unknown as JsonValue;
 }
+
+test("EveSharper blueprint rows use quantity for copies, numeric impound and the owner slot", () => {
+  const print = (quantity: number, isImpounded: number): JsonValue => ({
+    type: "packedrow", fields: { itemID: long("7100000001"), typeID: 37, ownerID: 7, flagID: 4,
+      facilityID: 17, locationID: 17, locationFlagID: 4, quantity, runs: quantity === -2 ? 5 : -1, isImpounded },
+  });
+  const [original, copy] = decodeBlueprints([list([print(1, 0), print(-2, 1)]), dict([[17, 2]])]);
+  assert.equal(original!.itemID, 7_100_000_001);
+  assert.equal(original!.original, true);
+  assert.equal(original!.isImpounded, false);
+  assert.equal(copy!.original, false);
+  assert.equal(copy!.isImpounded, true);
+  assert.equal(copy!.runs, 5);
+  assert.equal(copy!.ownerID, 7);
+});
+
+test("job notices require all four identities and a published lifecycle state", () => {
+  assert.deepEqual(industryJobNotice([4, 11, long("7100000001"), 7, 3, null]), {
+    jobID: 4, ownerID: 11, blueprintID: 7100000001, installerID: 7, status: "ready",
+  });
+  assert.equal(industryJobNotice([4, 11, null, 7, 3, null]), null);
+  assert.equal(industryJobNotice([4, 11, 15, 7, 777]), null);
+  assert.equal(industryJobNotice([4]), null);
+});
+
+test("a packed job in a CRowset is the same job as a single GetJob result", () => {
+  const packed: JsonValue = { type: "packedrow", fields: { jobID: 17, activityID: 1, status: 1, blueprintID: 44,
+    blueprintTypeID: 37, facilityID: 18, productTypeID: 38, startDate: long("134420000000000999"), timeInSeconds: 204, runs: 1 } };
+  const answer = (name: string): JsonValue => ({
+    type: "objectex2", header: [[{ type: "token", value: name }], dict([])], list: [packed], dict: [],
+  });
+  const jobs = decodeJobs(answer("carbon.common.script.sys.crowset.CRowset"));
+  assert.equal(jobs[0]!.status, "running");
+  assert.equal(jobs[0]!.startDate, 134420000000000999n);
+  assert.equal(jobs[0]!.timeSeconds, 204);
+  assert.deepEqual(jobs, [decodeJob(packed)]);
+  assert.deepEqual(decodeJobs(answer("unknown.Class")), []);
+});
+
+test("facility dictionaries carry Python product sets, global indexes and integer availability", () => {
+  const set = (members: number[]): JsonValue => ({ type: "objectex1", header: [{ type: "token", value: "__builtin__.set" }, [list(members)]] });
+  const print = dict([
+    ["facilityID", 19], ["online", 1], ["tax", 0.0025],
+    ["globalModifiers", dict([["system", dict([[1, 0.0014]])]])],
+    ["activities", dict([[1, [list([]), list([]), list([]), set([4, 7]), set([8]), set([3])]]])],
+  ]);
+  const [site, offline] = decodeFacilities(list([print, dict([["facilityID", 20], ["online", 0]])]));
+  assert.deepEqual(site!.products?.manufacturing, { categories: [4, 7], groups: [8], types: [3] });
+  assert.equal(site!.online, true);
+  assert.equal(site!.systemCostIndexes?.manufacturing, 0.0014);
+  assert.equal(offline!.online, false);
+});
+
+test("industry.job.Location state comes from the named class and preserves hangar permissions", () => {
+  const state = dict([["itemID", 17], ["typeID", 32], ["ownerID", 7], ["flagID", 4], ["canView", true], ["canTake", false]]);
+  const place = (name: string): JsonValue => ({ type: "objectex2", header: [[{ type: "token", value: name }], state], list: [], dict: [] });
+  assert.deepEqual(decodeFacilityLocations(list([place("industry.job.Location"), place("another.class")])), [
+    { itemID: 17, typeID: 32, ownerID: 7, flagID: 4, canView: true, canTake: false, solarSystemID: 0 },
+  ]);
+});
 
 const BLUEPRINT_ROW = keyVal({
   typeID: 681,
@@ -558,15 +619,15 @@ test("a facility keeps its own time and material modifiers per activity, as the 
   });
   const facility = decodeFacilities(list([row]))[0]!;
   assert.deepEqual(facility.modifiers.manufacturing, {
-    time: [{ value: 0.85, categoryID: null, groupID: null, typeID: null }],
+    time: [{ value: 0.85, reference: 7, categoryID: null, groupID: null, typeID: null }],
     material: [
-      { value: 0.99, categoryID: null, groupID: null, typeID: null },
-      { value: 0.976, categoryID: 18, groupID: null, typeID: null },
+      { value: 0.99, reference: 7, categoryID: null, groupID: null, typeID: null },
+      { value: 0.976, reference: 8, categoryID: 18, groupID: null, typeID: null },
     ],
   });
   // A 0 id reads as "any", the same as null (the server checks <= 0).
   // An NPC station's invention: time only, no material entry at all.
-  assert.deepEqual(facility.modifiers.invention, { time: [{ value: 0.98, categoryID: null, groupID: null, typeID: null }], material: [] });
+  assert.deepEqual(facility.modifiers.invention, { time: [{ value: 0.98, reference: 5, categoryID: null, groupID: null, typeID: null }], material: [] });
   // Listed with nothing to say: no entry.
   assert.equal(facility.modifiers.copying, undefined);
   assert.deepEqual(facility.activities, ["manufacturing", "copying", "invention"]);

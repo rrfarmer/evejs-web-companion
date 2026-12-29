@@ -87,4 +87,20 @@ function createClientTextures({ clientRoot = null, readFile = fs.readFileSync } 
   return { available: () => Boolean(clientRoot), fileFor, pngFor };
 }
 
-module.exports = { createClientTextures };
+// A missing pre-render is normal for e.g. ammunition. The browser draws those
+// from the item icon and the two blueprint layers without requesting a PNG.
+function blueprintRenders(staticData, textures, exists = fs.existsSync) {
+  const result = { bp: [], bpc: [] };
+  for (const { blueprintTypeID: id } of staticData.getAllIndustryBlueprints()) {
+    for (const variant of ["bp", "bpc"]) {
+      const found = staticData.getTypePictureResPaths(id, 64, variant).some(path => {
+        const file = textures.fileFor(path);
+        return file && exists(file);
+      });
+      if (found) result[variant].push(id);
+    }
+  }
+  return result;
+}
+
+module.exports = { createClientTextures, blueprintRenders };

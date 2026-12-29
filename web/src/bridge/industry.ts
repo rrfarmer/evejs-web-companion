@@ -23,7 +23,7 @@
 // authoritative for every number a job actually produced.
 
 import { isNpcCorporation } from "./ownerInfo.ts";
-import { isListValue, readKeyVal, unwrapLong, type JsonValue } from "./wire.ts";
+import { isListValue, readDictEntry, readKeyVal, readPythonSetItems, readRowField, readRowSequence, unwrapLong, type JsonValue } from "./wire.ts";
 import type {
   IndustryActivity,
   IndustryBlueprintRow,
@@ -239,6 +239,17 @@ const STATUS_BY_ID: Readonly<Record<number, IndustryJobStatus>> = {
   103: "reverted",
 };
 
+/** OnIndustryJob(jobID, ownerID, blueprintID, installerID, status, successfulRuns). */
+export function industryJobNotice(args: readonly unknown[]) {
+  const id = (index: number) => toNumber(args[index] as JsonValue);
+  const jobID = id(0), ownerID = id(1), blueprintID = id(2), installerID = id(3);
+  if (![jobID, ownerID, blueprintID, installerID].every(value => Number.isSafeInteger(value) && value > 0)) return null;
+  const status = STATUS_BY_ID[id(4)];
+  if (!status || status === "unsubmitted") return null;
+  return { jobID, ownerID, blueprintID, installerID, status };
+}
+
+
 /** Player-facing job status text (R9a: what it means, not what it is called). */
 export const STATUS_LABELS: Readonly<Record<IndustryJobStatus, string>> = {
   unsubmitted: "Not started",
@@ -295,28 +306,32 @@ function dictEntries(value: JsonValue | undefined): readonly (readonly JsonValue
 
 /** Decode the instance returned by blueprintManager.GetBlueprintData. */
 export function decodeBlueprint(row: JsonValue): IndustryBlueprintRow | null {
-  const itemID = toNumber(readKeyVal(row, "itemID"));
-  const typeID = toNumber(readKeyVal(row, "typeID"));
+  const itemID = toNumber(readRowField(row, "itemID"));
+  const typeID = toNumber(readRowField(row, "typeID"));
   if (itemID <= 0 || typeID <= 0) return null;
-  const jobID = toNumberOrNull(readKeyVal(row, "jobID"));
-  const facilityID = toNumberOrNull(readKeyVal(row, "facilityID"));
-  const systemID = toNumber(readKeyVal(row, "solarSystemID"));
+  const jobID = toNumberOrNull(readRowField(row, "jobID"));
+  const facilityID = toNumberOrNull(readRowField(row, "facilityID"));
+  const systemID = toNumber(readRowField(row, "solarSystemID"));
+  // industryCommon.BlueprintInstance uses the singleton flag for a copy.
+  // Ancient relics are identified by the type catalog after loading the rows.
+  const quantity = toNumberOrNull(readRowField(row, "quantity"));
+  const impounded = readRowField(row, "isImpounded");
   return {
     itemID,
     typeID,
-    materialEfficiency: toNumber(readKeyVal(row, "materialEfficiency")),
-    timeEfficiency: toNumber(readKeyVal(row, "timeEfficiency")),
-    runs: toNumber(readKeyVal(row, "runs")),
-    original: readKeyVal(row, "original") === true,
-    locationID: toNumber(readKeyVal(row, "locationID")),
+    materialEfficiency: toNumber(readRowField(row, "materialEfficiency")),
+    timeEfficiency: toNumber(readRowField(row, "timeEfficiency")),
+    runs: toNumber(readRowField(row, "runs")),
+    original: quantity === null ? readRowField(row, "original") === true : quantity !== -2,
+    locationID: toNumber(readRowField(row, "locationID")),
     facilityID: facilityID && facilityID > 0 ? facilityID : null,
     solarSystemID: systemID > 0 ? systemID : null,
     jobID: jobID && jobID > 0 ? jobID : null,
-    ownerID: toNumber(readKeyVal(row, "ownerID")),
-    flagID: toNumber(readKeyVal(row, "flagID")),
-    locationFlagID: toNumber(readKeyVal(row, "locationFlagID")),
-    locationTypeID: toNumber(readKeyVal(row, "locationTypeID")),
-    isImpounded: readKeyVal(row, "isImpounded") === true,
+    ownerID: toNumber(readRowField(row, "ownerID")),
+    flagID: toNumber(readRowField(row, "flagID")),
+    locationFlagID: toNumber(readRowField(row, "locationFlagID")),
+    locationTypeID: toNumber(readRowField(row, "locationTypeID")),
+    isImpounded: impounded === true || impounded === 1,
   };
 }
 
@@ -364,43 +379,43 @@ export function decodeBlueprints(result: JsonValue): readonly IndustryBlueprintR
 
 /** Decode industryManager.GetJobsByOwner (or a single GetJob row). */
 export function decodeJobs(result: JsonValue): readonly IndustryJobRow[] {
-  return listItems(result)
+  return (readRowSequence(result) ?? [])
     .map((row) => decodeJob(row))
     .filter((job): job is IndustryJobRow => job !== null);
 }
 
 /** Decode ONE job row — the shape GetJob answers and GetJobsByOwner repeats. */
-export function decodeJob(row: JsonValue): IndustryJobRow | null {
-  const jobID = toNumber(readKeyVal(row, "jobID"));
+export function decodeJob(row: unknown): IndustryJobRow | null {
+  const jobID = toNumber(readRowField(row, "jobID"));
   if (jobID <= 0) {
     return null;
   }
-  const statusID = toNumber(readKeyVal(row, "status"));
+  const statusID = toNumber(readRowField(row, "status"));
   return {
     jobID,
-    activity: activityOfID(toNumber(readKeyVal(row, "activityID"))),
+    activity: activityOfID(toNumber(readRowField(row, "activityID"))),
     // The SERVER's status, including its own "ready" derivation — the browser
     // never compares endDate to the clock to decide whether a job is done.
     status: STATUS_BY_ID[statusID] ?? "unsubmitted",
-    blueprintID: toNumber(readKeyVal(row, "blueprintID")),
-    blueprintTypeID: toNumber(readKeyVal(row, "blueprintTypeID")),
+    blueprintID: toNumber(readRowField(row, "blueprintID")),
+    blueprintTypeID: toNumber(readRowField(row, "blueprintTypeID")),
     // Whether the job's blueprint is a copy (the job row's blueprintCopy).
-    blueprintCopy: readKeyVal(row, "blueprintCopy") === true,
-    productTypeID: toNumber(readKeyVal(row, "productTypeID")),
-    facilityID: toNumber(readKeyVal(row, "facilityID")),
-    solarSystemID: toNumber(readKeyVal(row, "solarSystemID")),
-    runs: toNumber(readKeyVal(row, "runs")),
+    blueprintCopy: readRowField(row, "blueprintCopy") === true,
+    productTypeID: toNumber(readRowField(row, "productTypeID")),
+    facilityID: toNumber(readRowField(row, "facilityID")),
+    solarSystemID: toNumber(readRowField(row, "solarSystemID")),
+    runs: toNumber(readRowField(row, "runs")),
     // The runs each copy of a copying job gets (industry.Job licensedRuns), nought for the other activities.
-    licensedRuns: toNumber(readKeyVal(row, "licensedRuns")),
-    successfulRuns: toNumber(readKeyVal(row, "successfulRuns")),
-    ownerID: toNumber(readKeyVal(row, "ownerID")),
-    installerID: toNumber(readKeyVal(row, "installerID")),
-    outputLocationID: toNumber(readKeyVal(row, "outputLocationID")),
-    outputFlagID: toNumber(readKeyVal(row, "outputFlagID")),
-    cost: toNumber(readKeyVal(row, "cost")),
-    startDate: unwrapLong(readKeyVal(row, "startDate")),
-    endDate: unwrapLong(readKeyVal(row, "endDate")),
-    timeSeconds: toNumber(readKeyVal(row, "timeInSeconds")),
+    licensedRuns: toNumber(readRowField(row, "licensedRuns")),
+    successfulRuns: toNumber(readRowField(row, "successfulRuns")),
+    ownerID: toNumber(readRowField(row, "ownerID")),
+    installerID: toNumber(readRowField(row, "installerID")),
+    outputLocationID: toNumber(readRowField(row, "outputLocationID")),
+    outputFlagID: toNumber(readRowField(row, "outputFlagID")),
+    cost: toNumber(readRowField(row, "cost")),
+    startDate: unwrapLong(readRowField(row, "startDate")),
+    endDate: unwrapLong(readRowField(row, "endDate")),
+    timeSeconds: toNumber(readRowField(row, "timeInSeconds")),
   };
 }
 
@@ -422,7 +437,8 @@ export function decodeSlotUsage(result: JsonValue): IndustrySlotUsage {
 export function decodeFacilities(result: JsonValue): readonly IndustryFacilityRow[] {
   const facilities: IndustryFacilityRow[] = [];
   for (const row of listItems(result)) {
-    const facilityID = toNumber(readKeyVal(row, "facilityID"));
+    const field = (key: string) => readDictEntry(row, key) ?? readKeyVal(row, key);
+    const facilityID = toNumber(field("facilityID"));
     if (facilityID <= 0) {
       continue;
     }
@@ -430,7 +446,8 @@ export function decodeFacilities(result: JsonValue): readonly IndustryFacilityRo
     const modifiers: Partial<Record<IndustryActivity, IndustryFacilityModifiers>> = {};
     const systemCostIndexes: Partial<Record<IndustryActivity, number>> = {};
     const products: Partial<Record<IndustryActivity, { categories: number[]; groups: number[]; types: number[] }>> = {};
-    for (const entry of dictEntries(readKeyVal(row, "activities"))) {
+    const indexes = new Map(dictEntries(readDictEntry(field("globalModifiers"), "system")).map(([id, value]) => [toNumber(id), toNumberOrNull(value)]));
+    for (const entry of dictEntries(field("activities"))) {
       const activity = activityOfID(toNumber(entry[0]));
       if (activity && !activities.includes(activity)) {
         activities.push(activity);
@@ -445,22 +462,24 @@ export function decodeFacilities(result: JsonValue): readonly IndustryFacilityRo
           const index = toNumberOrNull(cost[0]);
           if (index !== null && Number.isFinite(index) && index >= 0) systemCostIndexes[activity] = index;
         }
+        const systemIndex = indexes.get(toNumber(entry[0]));
+        if (systemIndex != null && systemIndex >= 0) systemCostIndexes[activity] = systemIndex;
         if (time.length > 0 || material.length > 0) {
           modifiers[activity] = { time, material };
         }
-        const ids = (list: JsonValue | undefined): number[] => tupleItems(list).map((value) => toNumber(value)).filter((value) => Number.isSafeInteger(value) && value > 0);
+        const ids = (list: JsonValue | undefined): number[] => (readPythonSetItems(list) ?? tupleItems(list)).map(toNumber).filter((value) => Number.isSafeInteger(value) && value > 0);
         products[activity] = { categories: ids(lists[3]), groups: ids(lists[4]), types: ids(lists[5]) };
       }
     }
     facilities.push({
       facilityID,
-      solarSystemID: toNumber(readKeyVal(row, "solarSystemID")),
-      typeID: toNumber(readKeyVal(row, "typeID")),
-      ownerID: toNumber(readKeyVal(row, "ownerID")),
+      solarSystemID: toNumber(field("solarSystemID")),
+      typeID: toNumber(field("typeID")),
+      ownerID: toNumber(field("ownerID")),
       // A facility whose `online` flag is absent counts as online: the server
       // only ever sets it false deliberately.
-      online: readKeyVal(row, "online") !== false,
-      tax: toNumberOrNull(readKeyVal(row, "tax")),
+      online: field("online") !== false && field("online") !== 0,
+      tax: toNumberOrNull(field("tax")),
       activities: activities.sort(
         (left, right) => ACTIVITY_ORDER.indexOf(left) - ACTIVITY_ORDER.indexOf(right),
       ),
@@ -500,14 +519,8 @@ function decodeFacilityModifiers(value: JsonValue | undefined): IndustryFacility
 }
 
 /**
- * Decode facilityManager.GetFacilityLocations — the input/output hangar CHOICES
- * for an install.
- *
- * ⚠ SHAPE TRAP, pinned by the gateway suite. These arrive as `objectex1`
- * wrappers whose FIELDS live in `header[2]` as {type:"dict", entries:[...]}.
- * The top-level `dict` array is EMPTY and `header[1]` is the (empty) args list.
- * A decoder that reads `value.dict` finds nothing and silently leaves the
- * player with nowhere to draw materials from.
+ * Native industry.job.Location stores state at header[1]. The older
+ * industry.Location wrapper carries an argument list before its state.
  */
 export interface IndustryLocationChoice {
   readonly itemID: number;
@@ -519,18 +532,18 @@ export interface IndustryLocationChoice {
   readonly canTake: boolean;
 }
 
-export function decodeFacilityLocations(result: JsonValue): readonly IndustryLocationChoice[] {
+export function decodeFacilityLocations(result: JsonValue): IndustryLocationChoice[] {
   const choices: IndustryLocationChoice[] = [];
   for (const item of listItems(result)) {
     if (typeof item !== "object" || item === null || Array.isArray(item)) {
       continue;
     }
     const wrapper = item as { type?: unknown; header?: unknown };
-    if (wrapper.type !== "objectex1" || !Array.isArray(wrapper.header)) {
-      continue;
-    }
-    const header = wrapper.header as readonly JsonValue[];
-    const stateDict = header[2];
+    if (!Array.isArray(wrapper.header)) continue;
+    const [name, state, legacyState] = wrapper.header;
+    const location = wrapper.type === "objectex2" && Array.isArray(name) &&
+      name.length === 1 && name[0]?.type === "token" && name[0].value === "industry.job.Location";
+    const stateDict = location ? state : wrapper.type === "objectex1" ? legacyState : null;
     const fields: Record<string, JsonValue> = {};
     for (const entry of dictEntries(stateDict)) {
       if (typeof entry[0] === "string") {
@@ -547,8 +560,8 @@ export function decodeFacilityLocations(result: JsonValue): readonly IndustryLoc
       ownerID: toNumber(fields.ownerID),
       flagID: toNumber(fields.flagID),
       solarSystemID: toNumber(fields.solarSystemID),
-      canView: fields.canView !== false,
-      canTake: fields.canTake !== false,
+      canView: fields.canView !== false && fields.canView !== 0,
+      canTake: fields.canTake !== false && fields.canTake !== 0,
     });
   }
   return choices;

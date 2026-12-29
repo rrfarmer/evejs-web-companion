@@ -1,35 +1,9 @@
 "use strict";
 
-// The industry recipe book (goal R109 slice 1): which blueprint makes what, out
-// of what, as pure functions over the raw `industryBlueprints` rows.
-//
-// ---------------------------------------------------------------------------
-// THE FILE'S OWN REVERSE INDEX IS NOT USED, ON PURPOSE.
-//
-// `industryBlueprints/data.json` ships `blueprintTypeIDsByProductTypeID`, and it
-// looks like exactly the product -> blueprint lookup a build tree needs. It is
-// missing every reaction: reaction rows carry `productTypeID: 0` at top level and
-// name their product only inside `activities.reaction.products`, so all 119
-// published formulas are absent from it (measured 2026-10-01). A tree built on it
-// would stop at every composite and call it "buy". The index here is built from
-// the ACTIVITY products instead, which is where the server's own install path
-// reads the product from.
-//
-// ---------------------------------------------------------------------------
-// PUBLISHED ONLY.
-//
-// 905 of the 5081 rows are unpublished (test blueprints, retired items). A
-// player cannot hold or run one, so a tree that routed through one would plan
-// something impossible. They are dropped here, once, rather than filtered by
-// every reader.
-//
-// ---------------------------------------------------------------------------
-// NAMES ARE NOT THIS MODULE'S JOB.
-//
-// The index carries ids and the blueprint's own name (which the row has). Type
-// names, groups and categories are resolved by the route through static data,
-// the same way every other static route here names things (R7d: never a
-// stringified id).
+// Build the reverse recipe index from activity products. Manufacturing
+// and reactions yield items. Invention produces a blueprint copy.
+// Omit unpublished recipes from searches and dependency trees. The
+// original type and group names stay in the static catalog.
 
 /** The two activities that turn materials into a product a tree can use. */
 const BUILD_ACTIVITIES = Object.freeze(["manufacturing", "reaction"]);

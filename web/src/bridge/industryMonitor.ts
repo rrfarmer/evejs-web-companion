@@ -23,46 +23,11 @@ import type { JsonValue } from "./wire.ts";
 /** inventorycommon.const.accountingKeyCash: the wallet key of a character's own ISK. */
 const CASH_ACCOUNT_KEY = 1000;
 
-/** One place a job at a facility may take from or put to, as GetFacilityLocations answers it: its seven fields. */
-export interface FacilityPlace {
-  readonly itemID: number;
-  readonly typeID: number;
-  readonly ownerID: number;
-  readonly flagID: number;
-  readonly solarSystemID: number;
-  readonly canView: boolean;
-  readonly canTake: boolean;
-}
 
-/** The places of facilityManager.GetFacilityLocations' answer: each an industry.Location (objectex1) with an item. */
-export function decodeFacilityPlaces(result: JsonValue): FacilityPlace[] {
-  const items = result !== null && typeof result === "object" && !Array.isArray(result) && Array.isArray((result as { items?: unknown }).items)
-    ? ((result as { items: unknown[] }).items)
-    : [];
-  const places: FacilityPlace[] = [];
-  for (const item of items) {
-    const header = item !== null && typeof item === "object" && (item as { type?: unknown }).type === "objectex1" ? (item as { header?: unknown }).header : null;
-    const state = Array.isArray(header) ? (header[2] as { entries?: unknown } | null) : null;
-    const entries = state && Array.isArray(state.entries) ? (state.entries as unknown[]) : [];
-    const fields: Record<string, unknown> = {};
-    for (const entry of entries) {
-      if (Array.isArray(entry) && typeof entry[0] === "string") fields[entry[0]] = entry[1];
-    }
-    const itemID = Number(fields.itemID) || 0;
-    if (itemID > 0) {
-      places.push({
-        itemID,
-        typeID: Number(fields.typeID) || 0,
-        ownerID: Number(fields.ownerID) || 0,
-        flagID: Number(fields.flagID) || 0,
-        solarSystemID: Number(fields.solarSystemID) || 0,
-        canView: fields.canView !== false,
-        canTake: fields.canTake !== false,
-      });
-    }
-  }
-  return places;
-}
+// The monitor and install preview share one decoder for the six native fields.
+export { decodeFacilityLocations as decodeFacilityPlaces } from "./industry.ts";
+import type { IndustryLocationChoice as FacilityPlace } from "./industry.ts";
+export type { FacilityPlace };
 
 /** The job's two places, as the client's job has them where it was given none of its own: the first it may take from, and the first. */
 export function jobPlaces(places: readonly FacilityPlace[]): { readonly input: FacilityPlace | null; readonly output: FacilityPlace | null } {
@@ -110,13 +75,17 @@ export interface JobDumped {
  * another was chosen (industrySvc._UpdateAccounts), the job's reckonings, its places, and its product where one was chosen.
  */
 export function jobDump(job: JobDumped): Record<string, JsonValue> {
-  const place = (each: FacilityPlace | null): JsonValue => (each === null ? null : { ...each });
+  const place = (each: FacilityPlace | null): JsonValue => {
+    if (each === null) return null;
+    const { itemID, typeID, ownerID, flagID, canView, canTake } = each;
+    return { itemID, typeID, ownerID, flagID, canView, canTake };
+  };
   return {
     blueprintID: job.blueprintItemID,
     blueprintTypeID: job.blueprintTypeID || 0,
     activityID: job.activityID,
     facilityID: job.facilityID,
-    solarSystemID: (job.input && job.input.solarSystemID) || job.solarSystemID || 0,
+    solarSystemID: job.solarSystemID || job.input?.solarSystemID || 0,
     characterID: job.characterID,
     corporationID: job.corporationID || 0,
     account: job.account ? [job.account[0], job.account[1]] : [job.characterID, CASH_ACCOUNT_KEY],

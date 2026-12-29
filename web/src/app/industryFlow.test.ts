@@ -208,7 +208,6 @@ test("hypothetical manufacturing efficiency uses the job reckoner without monito
   const { fetch, requests } = makeFakeFetch(respondOk((path, _method, body) => {
     if (path !== "/api/bridge/call") return null;
     if (body.method === "GetFacilities") return called(body, list([keyVal({ facilityID: STATION_ID })]));
-    if (body.method === "QueryAttributeValue") return called(body, 1);
     return called(body, null);
   }));
   const flow = createAppFlow(store, { fetch });
@@ -219,15 +218,23 @@ test("hypothetical manufacturing efficiency uses the job reckoner without monito
     facilityID: STATION_ID,
     runs: 1,
   };
+  store.apply({ type: "dogma/loaded", allInfo: {
+    character: { attributes: [{ attributeID: 219, value: 1 }] }, shipModifiedCharAttributes: null,
+    ship: null, modules: [], charges: [],
+  }, error: null } as never);
   assert.deepEqual(await flow.estimateIndustryJob({ ...job, materialEfficiency: 3, timeEfficiency: 6 }), {
     timeSeconds: 564,
     materials: { 38: 84 },
+    timeSkills: [3380, 3388], requiredSkills: [], missingSkills: [],
+    timeModifiers: [{ amount: 0.94, reference: 1 }, { amount: 1, reference: 6 }],
   });
   assert.deepEqual(await flow.estimateIndustryJob({ ...job, materialEfficiency: 10, timeEfficiency: 20 }), {
     timeSeconds: 480,
     materials: { 38: 78 },
+    timeSkills: [3380, 3388], requiredSkills: [], missingSkills: [],
+    timeModifiers: [{ amount: 0.8, reference: 1 }, { amount: 1, reference: 6 }],
   });
-  assert.ok(requests.some(({ body }) => body.method === "QueryAttributeValue"));
+  assert.ok(requests.every(({ body }) => body.method !== "QueryAttributeValue"));
   assert.ok(requests.every(({ body }) => body.service !== "industryMonitor" && body.method !== "InstallJob"));
 });
 
@@ -478,6 +485,36 @@ test("deliver and cancel are the page's own calls, with the job's own solar syst
   assert.deepEqual(requests.filter((entry) => entry.path.startsWith("/api/bridge/industry/")), []);
 });
 
+test("a successful void action refreshes the rowset without showing a refusal", async () => {
+  for (const [method, expected, status] of [["CompleteJob", "delivered", 101], ["CancelJob", "cancelled", 102]] as const) {
+    const store = createClientStore();
+    let finished = false;
+    let reads = 0;
+    const { fetch } = makeFakeFetch(respondOk((path, _verb, body) => {
+      if (path === "/api/bridge/call" && body.method === method) {
+        assert.deepEqual(body.args, [JOB_ID, JOB_SOLAR_SYSTEM_ID]);
+        finished = true;
+        return called(body, null);
+      }
+      if (path !== "/api/bridge/industry") return null;
+      reads++;
+      const jobs = {
+        type: "objectex2", header: [[{ type: "token", value: "carbon.common.script.sys.crowset.CRowset" }], dict([])],
+        list: [{ type: "packedrow", fields: { jobID: JOB_ID, blueprintTypeID: 811, activityID: 1,
+          status: finished ? status : method === "CompleteJob" ? 3 : 1, solarSystemID: JOB_SOLAR_SYSTEM_ID } }],
+      };
+      return { status: 200, body: industryPanel({ jobs: { result: jobs, error: null } }) };
+    }));
+    const flow = createAppFlow(store, { fetch });
+    await flow.loadIndustry();
+    if (method === "CompleteJob") await flow.deliverIndustryJob(JOB_ID);
+    else await flow.cancelIndustryJob(JOB_ID);
+    assert.equal(reads, 2);
+    assert.equal(store.industry.get().jobs[0]?.status, expected);
+    assert.equal(store.industry.get().actionError, null);
+  }
+});
+
 test("a job the server answers as it was is told as a decline with no invented cause", async () => {
   for (const [act, status] of [["deliver", 3], ["cancel", 1]] as const) {
     const store = createClientStore();
@@ -596,6 +633,15 @@ function corporationJobs(statusByJob: Map<number, number>, refused: number | nul
     if (body.method === "GetJobsByOwner") {
       return called(body, list([...statusByJob].filter(([, status]) => args[1] || status < 100).map(([jobID, status]) => corporationJob(jobID, status))));
     }
+    if (body.method === "CompleteManyJobs") {
+      const [pairs] = body.args as [number[][]];
+      for (const [job, system] of pairs) {
+        assert.equal(system, SOLAR_SYSTEM_ID);
+        if (job !== refused) statusByJob.set(job!, 101);
+      }
+      return refused ? { status: 409, body: { ok: false, error: "CALL_REFUSED", message: "That industry job is not ready yet." } }
+        : called(body, null);
+    }
     if (body.method === "CompleteJob") {
       if (args[0] === refused) return { status: 409, body: { ok: false, error: "CALL_REFUSED", message: "That industry job is not ready yet." } };
       statusByJob.set(args[0]!, 101);
@@ -639,22 +685,25 @@ test("several jobs are delivered with one read of the jobs after the last, each 
   const before = requests.length;
   await flow.deliverIndustryJobs([12, 13]);
   const asked = requests.slice(before).map((entry) => (entry.path === "/api/bridge/call" ? entry.body.method : entry.path));
-  assert.equal(asked.filter((each) => each === "CompleteJob").length, 2);
+  assert.equal(asked.filter((each) => each === "CompleteManyJobs").length, 1);
+  assert.ok(!asked.includes("CompleteJob"));
+  assert.deepEqual(requests.find(entry => entry.body?.method === "CompleteManyJobs")?.body.args,
+    [[[12, SOLAR_SYSTEM_ID], [13, SOLAR_SYSTEM_ID]]]);
   assert.equal(asked.filter((each) => each === "/api/bridge/industry").length, 1);
   assert.equal(asked.filter((each) => each === "GetJobsByOwner").length, 1);
   assert.equal(store.get().industry.actionError, null);
   assert.deepEqual(statuses(store), [[12, "delivered"], [13, "delivered"], [14, "running"]]);
 });
 
-test("a refusal stops the rest of the deliveries, and is said with what was delivered before it shown", async () => {
+test("a partial refusal still refreshes the batch, including jobs after the refused row", async () => {
   const store = memberStore(CORPORATION_ID, "1024");
   const { fetch, requests } = corporationJobs(new Map([[12, 3], [13, 3], [14, 3]]), 13);
   const flow = createAppFlow(store, { fetch });
   await flow.loadCorporationIndustry();
   await flow.deliverIndustryJobs([12, 13, 14]);
-  assert.equal(requests.filter((entry) => entry.body?.method === "CompleteJob").length, 2);
+  assert.equal(requests.filter((entry) => entry.body?.method === "CompleteManyJobs").length, 1);
   assert.equal(store.get().industry.actionError, "That industry job is not ready yet.");
-  assert.deepEqual(statuses(store), [[12, "delivered"], [13, "ready"], [14, "ready"]]);
+  assert.deepEqual(statuses(store), [[12, "delivered"], [13, "ready"], [14, "delivered"]]);
 });
 
 test("a pilot without one of the three roles asks for nothing of the corporation's", async () => {

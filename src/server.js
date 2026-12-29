@@ -21,7 +21,7 @@ const { createEffectiveCatalog } = require("./effectiveCatalog");
 const { createServerSiteNames } = require("./serverSiteNames");
 const { createClientWords } = require("./clientData/clientWords");
 const { readAchievementDefinitions, readCharacterTitleDefinitions, readPhasedFieldSystems, readSystemDesignations } = require("./clientData/achievementDefinitions");
-const { createClientTextures } = require("./clientData/clientTextures");
+const { createClientTextures, blueprintRenders } = require("./clientData/clientTextures");
 const { appearanceWithSkinTone, skinToneCatalog, skinToneLocations, complexionCatalog, skinToneID, appearanceWithColorSelection, portraitColorID } = require("./clientData/portraitSkinTones");
 const { portraitEyeCatalog } = require("./clientData/portraitEyes");
 const { portraitAugmentationCategories, portraitAugmentationChoices } = require("./clientData/portraitAugmentations");
@@ -1288,6 +1288,13 @@ app.post("/api/bridge/call", requireAuth, async (req, res, next) => {
         : `${body.service}.${body.method} is a write, and none of those the page makes: this call does not make it.`,
     });
     return;
+  }
+  if (write && body.service === "industryManager") {
+    const form = retailForm(body.service, body.method, body.args ?? [], body.kwargs ?? null, {});
+    if (form.status === "differs") {
+      res.status(400).json({ ok: false, error: "INVALID_REQUEST", message: form.note });
+      return;
+    }
   }
   if (body.service === "hackingMgr") {
     const args = Array.isArray(body.args) ? body.args : [];
@@ -17873,6 +17880,12 @@ app.post("/api/types/dogma", requireAuth, async (req, res, next) => {
  * EveJS. The player's OWN numbers — efficiencies, runs left, whether a
  * blueprint is busy — come from the live read instead.
  */
+let availableBlueprintRenders;
+app.get("/client-res/blueprint-renders.json", (_req, res) => {
+  availableBlueprintRenders ??= blueprintRenders(staticData, clientTextures);
+  res.set("Cache-Control", "private, max-age=300").json(availableBlueprintRenders);
+});
+
 const INDUSTRY_DEFINITIONS_MAX = 500;
 
 app.post("/api/industry/blueprints", requireAuth, async (req, res, next) => {
@@ -18018,16 +18031,11 @@ app.post("/api/industry/recipe-closure", requireAuth, async (req, res, next) => 
 });
 
 /**
- * R109 slice 6 -- what invention odds are made of, from static data.
- *
- * The server works an invention chance as (base) x (1 + sum over the activity's
- * skills of level x 1/30, or 1/40 for a skill in client type list 799) x (the
- * decryptor's multiplier), capped at 1
- * (server/src/services/industry/industryRuntimeState.js computeInventionProbability).
- * This route hands the browser the two facts it cannot derive: which skills are
- * on list 799, read from the same table the server matches against, and every
- * decryptor with the four attributes the server reads off it (1112 chance
- * multiplier, 1113 material efficiency, 1114 time efficiency, 1124 extra runs).
+ * The invention chance is the base probability times the skill and decryptor
+ * multipliers, capped at one. Skills on client type list 799 use level / 40,
+ * other skills use level / 30. Supply the list and the four decryptor
+ * attributes from the local data export (1112 probability, 1113 material
+ * efficiency, 1114 time efficiency, 1124 extra runs).
  */
 const DECRYPTOR_GROUP_ID = 1304;
 const LOWER_INVENTION_SKILL_TYPE_LIST_ID = 799;

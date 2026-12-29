@@ -2774,7 +2774,19 @@ test("a job delivered, and a job stopped, are the client's with the job and its 
 // seventeen names. The BFF's routes hold the job as a plain object of those names, which the gateway takes as it
 // is and no marshal can write; for the game port it is made the dict.
 
-const JOB_PLACE = (more = {}) => ({ itemID: 60003760, typeID: 52678, ownerID: 140000001, flagID: 4, solarSystemID: 30000142, canView: true, canTake: true, ...more });
+test("CompleteManyJobs writes a list of job and solar system tuples", () => {
+  const pairs = [[41, 30000142], [43, 30000144]];
+  const form = (args, kwargs = null) => retailForm("industryManager", "CompleteManyJobs", args, kwargs, {});
+  const made = form([pairs]);
+  assert.equal(made.status, "reshaped");
+  assert.deepEqual(made.args, [{ type: "list", items: pairs }]);
+  for (const args of [[], pairs, [[]], [[41, 30000142]], [[[1, 60000001]]], [[[-1, 30000142]]], [[[2, 30000142, 7]]]]) {
+    assert.equal(form(args).status, "differs");
+  }
+  assert.equal(form([pairs], { confirm: true }).status, "differs");
+});
+
+const JOB_PLACE = (more = {}) => ({ itemID: 60003760, typeID: 52678, ownerID: 140000001, flagID: 4, canView: true, canTake: true, ...more });
 const JOB_HELD = (more = {}) => ({
   blueprintID: 9988400109051, blueprintTypeID: 811, activityID: 1, facilityID: 60003760, solarSystemID: 30000142, characterID: 140000001, corporationID: 1000167,
   account: [140000001, 1000], runs: 3, licensedRuns: 1, cost: 0, tax: 0, time: 0, materials: {}, inputLocation: JOB_PLACE(), outputLocation: JOB_PLACE({ flagID: 62, canTake: false }), productTypeID: 0, ...more,
@@ -2782,7 +2794,7 @@ const JOB_HELD = (more = {}) => ({
 /** A place as the client's marshal writes one of its own: the class, and its state (the server's own test of a request has it so). */
 const JOB_PLACE_SENT = (place) => ({
   type: "objectex2",
-  header: [[{ type: "token", value: "industry.job.Location" }], { type: "dict", entries: ["itemID", "typeID", "flagID", "canTake", "ownerID", "solarSystemID", "canView"].map((name) => [name, place[name]]) }],
+  header: [[{ type: "token", value: "industry.job.Location" }], { type: "dict", entries: ["itemID", "typeID", "flagID", "canTake", "ownerID", "canView"].map((name) => [name, place[name]]) }],
   list: [],
   dict: [],
 });
@@ -2830,7 +2842,7 @@ test("a job's dump made for the game port can be written by the marshal, and rea
     assert.equal(place.type, "objectex2", method);
     assert.equal(word(place.header[0][0].value ?? place.header[0][0]), "industry.job.Location", method);
     assert.deepEqual(Object.fromEntries(place.header[1].entries.map(([name, value]) => [word(name), typeof value === "boolean" ? value : Number(value)])),
-      { itemID: 60003760, typeID: 52678, flagID: 4, canTake: true, ownerID: 140000001, solarSystemID: 30000142, canView: true }, method);
+      { itemID: 60003760, typeID: 52678, flagID: 4, canTake: true, ownerID: 140000001, canView: true }, method);
   }
 });
 

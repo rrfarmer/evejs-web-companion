@@ -2,7 +2,19 @@
   import { SvelteSet } from "svelte/reactivity";
 
   // The finished pictures the client has none of, for the page's life: each is asked for once.
-  const unfinished = new SvelteSet<string>();
+  const available = new SvelteSet<string>();
+  let reading: Promise<void> | undefined;
+  function readRenders() {
+    reading ??= fetch("/client-res/blueprint-renders.json").then(async (response) => {
+      if (!response.ok) return;
+      const renders = await response.json();
+      for (const variant of ["bp", "bpc"]) {
+        for (const id of renders[variant] ?? []) {
+          if (Number.isSafeInteger(id)) available.add(`/client-res/type-picture/${id}/64_${variant}.png`);
+        }
+      }
+    }).catch(() => { reading = undefined; });
+  }
 </script>
 
 <script lang="ts">
@@ -17,7 +29,9 @@
    * bpc_overlay.png - a reaction formula's is bpc_overlay too), each at the icon's size. The overlay is light added to
    * what is under it (its sprite's blendMode 2); drawn as a plain picture it hides the item.
    */
+  import { onMount } from "svelte";
   import TypeIcon from "./TypeIcon.svelte";
+  onMount(readRenders);
 
   type Props = {
     typeID: number;
@@ -41,8 +55,8 @@
   <img class="bp-layer" alt="" src={`/client-res/ui/texture/icons/${layers[0]}.png`} />
   <TypeIcon {typeID} {name} {size} />
   <img class="bp-layer over" alt="" src={`/client-res/ui/texture/icons/${layers[1]}.png`} />
-  {#if finished !== null && !unfinished.has(finished)}
-    <img class="bp-layer whole" alt="" src={finished} onload={() => { shown = finished; }} onerror={() => unfinished.add(finished)} />
+  {#if finished !== null && available.has(finished)}
+    <img class="bp-layer whole" alt="" src={finished} onload={() => { shown = finished; }} onerror={() => available.delete(finished)} />
   {/if}
 </span>
 

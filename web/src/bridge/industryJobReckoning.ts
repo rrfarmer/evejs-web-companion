@@ -11,7 +11,7 @@
 //   the blueprint's time and material research                       the blueprint, as the page read it
 //   the pilot's level in effect of each required skill                skillHandler.GetSkills, as the client's skill
 //   (a manufacturing job's alone)                                     service has it (industrySvc._UpdateSkills 224)
-//   the pilot's own time for the work (219, 387, 385, 398, 1959,      its own dogma location (QueryAttributeValue),
+//   the pilot's own time for the work (219, 387, 385, 398, 1959,      effective attributes from GetAllInfo,
 //   2662: industryCommon.CHARACTER_MODIFIERS, 19 to 43)               which on the game port godma answers with
 //                                                                     nothing asked of the server
 //   the facility's row                                                facilityManager.GetFacilities: the region's,
@@ -41,7 +41,7 @@
 
 import type { Ask } from "./ask.ts";
 import { effectiveSkillLevel } from "./skillSheet.ts";
-import type { JsonValue } from "./wire.ts";
+import { readDictEntry, readKeyVal, type JsonValue } from "./wire.ts";
 import {
   SERVICE_LABORATORY_COPYING,
   SERVICE_LABORATORY_INVENTION,
@@ -175,7 +175,7 @@ interface Activity {
 export interface JobReckoningReads {
   /** The page's own read of the server's (bridgeAsk). */
   readonly ask: Ask;
-  readonly characterID: number;
+  readonly pilotAttribute: (id: number) => number | null;
   /** Blueprints' industry by type, null for a type that is no blueprint (api.loadIndustryDefinitions). */
   definitions(typeIDs: readonly number[]): Promise<Readonly<Record<string, JsonValue>>>;
   /** A type's group and category, or null for a type the data has not. */
@@ -302,10 +302,8 @@ async function orNone<T>(read: () => Promise<T>): Promise<T | null> {
  * client's job then asks for afresh.
  */
 function hasRigModifiers(row: unknown): boolean {
-  const args = row !== null && typeof row === "object" ? (row as { args?: { entries?: unknown } }).args : undefined;
-  const entries = args && Array.isArray(args.entries) ? (args.entries as unknown[]) : [];
-  const field = entries.find((each) => Array.isArray(each) && each[0] === "rigModifiers") as unknown[] | undefined;
-  const rigs = field ? (field[1] as { items?: unknown; entries?: unknown } | null) : null;
+  const rigs = (readDictEntry(row, "rigModifiers") ?? readKeyVal(row, "rigModifiers")) as
+    { items?: unknown; entries?: unknown } | null | undefined;
   return Boolean(rigs) && ((Array.isArray(rigs?.items) && rigs.items.length > 0) || (Array.isArray(rigs?.entries) && rigs.entries.length > 0));
 }
 
@@ -335,10 +333,8 @@ function pricesOf(answered: JsonValue | null, field: "adjustedPrice" | "averageP
   for (const pair of dict.entries as unknown[]) {
     if (!Array.isArray(pair)) continue;
     const typeID = positive(pair[0]);
-    const row = pair[1] as { args?: { entries?: unknown } } | null;
-    const fields = row && row.args && Array.isArray(row.args.entries) ? (row.args.entries as unknown[]) : [];
-    const found = fields.find((each) => Array.isArray(each) && each[0] === field) as unknown[] | undefined;
-    if (typeID !== null) prices.set(typeID, found && typeof found[1] === "number" && Number.isFinite(found[1]) ? found[1] : null);
+    const price = readKeyVal(pair[1], field) ?? readDictEntry(pair[1], field);
+    if (typeID !== null) prices.set(typeID, typeof price === "number" && Number.isFinite(price) ? price : null);
   }
   return prices;
 }
@@ -574,11 +570,11 @@ export function createJobReckoner(reads: JobReckoningReads) {
       ? (activity.skills ?? []).map((skill) => positive(skill.typeID)).filter((typeID): typeID is number => typeID !== null)
       : [];
     const none: Readonly<Record<number, Readonly<Record<number, number>>>> = {};
-    const [perLevels, skills, character] = await Promise.all([
+    const [perLevels, skills] = await Promise.all([
       required.length === 0 ? none : orNone(() => reads.typeAttributes(required, [ATTRIBUTE_MANUFACTURE_TIME_PER_LEVEL])),
       required.length === 0 ? null : orNone(() => reads.ask("skillHandler", "GetSkills", [])),
-      orNone(() => reads.ask("dogmaIM", "QueryAttributeValue", [reads.characterID, kind.timeAttribute])),
     ]);
+    const character = reads.pilotAttribute(kind.timeAttribute);
     if (perLevels === null || (required.length > 0 && skills === null) || typeof character !== "number") return null;
     const timedBy = {
       activityTime,
