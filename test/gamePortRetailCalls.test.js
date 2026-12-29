@@ -3034,6 +3034,10 @@ test("what is at a station is asked of the pilot's own container with the statio
 // the table as the client does, and the page asks for it to list a station's agents.
 
 test("the table of agents is asked of the agent manager by name, with nothing", () => {
+  // agents.GetAgentByID is a lookup in the client's copy of the table.
+  const allowed = pilotCallSet();
+  assert.equal(allowed.has("agentMgr.GetAgentByID"), false);
+  assert.equal(allowed.has("agentMgr.GetAgents"), true);
   const asked = form("agentMgr.GetAgents", []);
   assert.deepEqual([asked.status, asked.args, asked.kwargs], ["same", [], null]);
   assert.match(asked.source, /agents\.py:92$/);

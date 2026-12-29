@@ -519,7 +519,7 @@ test("an agent's record is read whole, and is nothing without its agent", () => 
 
 test("decodeJournal keeps a mission's marked spots as the client's bookmark service takes them: each with its agent, its location's type and its number", () => {
   // bookmarkSvc.GetAgentBookmarks (121 to 136) takes them from the journal's missions (journal.py 314: mission[6]).
-  // The server's form of one is a KeyVal (eve.js agentMissionRuntime.js, buildMissionBookmarkPayload).
+  // Each marked location arrives as a util.KeyVal.
   const keyVal = (entries: readonly (readonly [string, JsonValue])[]): JsonValue => ({ type: "object", name: "util.KeyVal", args: { type: "dict", entries: entries.map(([key, value]) => [key, value]) } }) as JsonValue;
   // (Each field once: what the test says of a spot takes the place of the fixture's own.)
   const spot = (over: readonly (readonly [string, JsonValue])[]): JsonValue => keyVal([...new Map<string, JsonValue>([
@@ -541,10 +541,14 @@ test("decodeJournal keeps a mission's marked spots as the client's bookmark serv
     spot([["locationType", "objective"], ["isAgentBase", true], ["solarsystemID", 30000144]]),
     "no spot at all",
   ] })] }, { type: "list", items: [] }]);
+  const details = {
+    itemID: null, typeID: 5, locationID: 30000142, hint: "a spot", created: 134360000000000000n,
+    x: 1.5, y: 2.5, z: 3.5, deadspace: false, referringAgentID: null,
+  };
   assert.deepEqual(journal.active[0]!.bookmarks, [
-    { agentID: 3018920, locationType: "agenthomebase", locationNumber: -1, solarSystemID: 30000142, isAgentBase: true },
-    { agentID: 3018920, locationType: "dungeon", locationNumber: 0, solarSystemID: 30000142, isAgentBase: false },
-    { agentID: 3018920, locationType: "objective", locationNumber: 0, solarSystemID: 30000144, isAgentBase: true },
+    { ...details, agentID: 3018920, itemID: 60000004, locationID: 60000004, locationType: "agenthomebase", locationNumber: -1, solarSystemID: 30000142, isAgentBase: true },
+    { ...details, agentID: 3018920, locationType: "dungeon", locationNumber: 0, solarSystemID: 30000142, isAgentBase: false },
+    { ...details, agentID: 3018920, locationType: "objective", locationNumber: 0, solarSystemID: 30000144, isAgentBase: true },
   ]);
   // A mission with no list of them has none; so has the recorded courier's.
   assert.deepEqual(decodeJournal([{ type: "list", items: [row(null)] }, { type: "list", items: [] }]).active[0]!.bookmarks, []);

@@ -50,10 +50,10 @@ test("a courier's objectives, as the server sent them", () => {
     dungeons: [],
     locations: [30002780, 30002778],
     agentGift: [],
-    normalRewards: [{ typeID: TYPE_CREDITS, quantity: "13800", specificItem: false, blueprint: false }],
+    normalRewards: [{ typeID: TYPE_CREDITS, quantity: "13800", specificItem: false, blueprint: false, blueprintInfo: null }],
     loyaltyPoints: 49,
     researchPoints: 0,
-    bonusRewards: [{ typeID: TYPE_CREDITS, quantity: "17000", specificItem: false, blueprint: false, timeRemaining: 36_000_000_000n, timeBonusIntervalMin: 60 }],
+    bonusRewards: [{ typeID: TYPE_CREDITS, quantity: "17000", specificItem: false, blueprint: false, blueprintInfo: null, timeRemaining: 36_000_000_000n, timeBonusIntervalMin: 60 }],
     collateral: [],
     missionExtra: null,
   });
@@ -69,7 +69,13 @@ test("a fighting mission's objectives: a dungeon, with its own words, owner and 
     objectiveCompleted: null,
     briefingMessage: { messageID: 115502, label: null, parameters: null, text: null, contentID: 13735 },
     ownerID: 500021,
-    location: { locationID: 30002779, solarsystemID: 30002779, typeID: 5, locationType: "dungeon", shipTypeID: null },
+    location: {
+      locationID: 30002779, solarsystemID: 30002779, typeID: 5, locationType: "dungeon", shipTypeID: null,
+      bookmark: {
+        agentID: 3011895, referringAgentID: null,
+        coordinates: [-642924128046.5099, -65442118645, -501252459930.28894],
+      },
+    },
     shipRestrictions: null,
   }]);
   assert.deepEqual(read.locations, [30002779]);
@@ -77,8 +83,8 @@ test("a fighting mission's objectives: a dungeon, with its own words, owner and 
   assert.equal(read.contentID, 13735);
   assert.equal(read.missionState, 1);
   assert.equal(read.loyaltyPoints, 87);
-  assert.deepEqual(read.normalRewards, [{ typeID: TYPE_CREDITS, quantity: "65000", specificItem: false, blueprint: false }]);
-  assert.deepEqual(read.bonusRewards, [{ typeID: TYPE_CREDITS, quantity: "80000", specificItem: false, blueprint: false, timeRemaining: 72_000_000_000n, timeBonusIntervalMin: 120 }]);
+  assert.deepEqual(read.normalRewards, [{ typeID: TYPE_CREDITS, quantity: "65000", specificItem: false, blueprint: false, blueprintInfo: null }]);
+  assert.deepEqual(read.bonusRewards, [{ typeID: TYPE_CREDITS, quantity: "80000", specificItem: false, blueprint: false, blueprintInfo: null, timeRemaining: 72_000_000_000n, timeBonusIntervalMin: 120 }]);
 });
 
 test("accepted, the same mission says so, and its bonus time is running", () => {
@@ -173,15 +179,16 @@ test("what is handed over, paid and held: only what there is some of, and more I
     ["loyaltyPoints", 213],
     ["researchPoints", { type: "real", value: 12.5 }],
   ]);
-  assert.deepEqual(read.agentGift, [{ typeID: 2595, quantity: "1", specificItem: false, blueprint: false }, { typeID: 3008417, quantity: "1", specificItem: false, blueprint: false }]);
+  assert.deepEqual(read.agentGift, [{ typeID: 2595, quantity: "1", specificItem: false, blueprint: false, blueprintInfo: null }, { typeID: 3008417, quantity: "1", specificItem: false, blueprint: false, blueprintInfo: null }]);
   assert.deepEqual(read.normalRewards, [
-    { typeID: 29, quantity: "90071992547409930", specificItem: false, blueprint: false },
-    { typeID: 34, quantity: "500", specificItem: true, blueprint: false },
+    { typeID: 29, quantity: "90071992547409930", specificItem: false, blueprint: false, blueprintInfo: null },
+    { typeID: 34, quantity: "500", specificItem: true, blueprint: false, blueprintInfo: null },
   ]);
-  assert.deepEqual(read.collateral, [{ typeID: 29, quantity: "250000", specificItem: false, blueprint: false }]);
+  assert.deepEqual(read.collateral, [{ typeID: 29, quantity: "250000", specificItem: false, blueprint: false, blueprintInfo: null }]);
   assert.deepEqual(read.bonusRewards, [
-    { typeID: 29, quantity: "80000", specificItem: false, blueprint: false, timeRemaining: -600_000_000n, timeBonusIntervalMin: 120 },
-    { typeID: 687, quantity: "1", specificItem: false, blueprint: true, timeRemaining: 1n, timeBonusIntervalMin: null },
+    { typeID: 29, quantity: "80000", specificItem: false, blueprint: false, blueprintInfo: null, timeRemaining: -600_000_000n, timeBonusIntervalMin: 120 },
+    { typeID: 687, quantity: "1", specificItem: false, blueprint: true,
+      blueprintInfo: { runs: 0, copy: true, materialLevel: 0, productivityLevel: 0 }, timeRemaining: 1n, timeBonusIntervalMin: null },
   ]);
   assert.equal(read.loyaltyPoints, 213);
   assert.equal(read.researchPoints, 12.5);

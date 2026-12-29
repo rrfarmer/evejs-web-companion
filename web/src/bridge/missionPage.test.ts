@@ -11,7 +11,7 @@ import {
 import { decodeObjectives, type MissionObjectives } from "./missionObjectives.ts";
 import { COURIER_OFFERED_GATEWAY, ENCOUNTER_ACCEPTED_GATEWAY, ENCOUNTER_OFFERED_GATEWAY } from "./missionObjectives.fixtures.ts";
 import type { JsonValue } from "./wire.ts";
-import { INTERVAL_LABELS, SHORT_INTERVAL_WORD_LABELS } from "./timeInterval.ts";
+import { INTERVAL_LABELS, INTERVAL_WORD_LABELS, SHORT_INTERVAL_WORD_LABELS } from "./timeInterval.ts";
 
 const L = PAGE_LABELS;
 const TEMPLATES: Record<string, string> = {
@@ -109,11 +109,11 @@ const answer = (parts: Array<[string, unknown]>): MissionObjectives => {
 
 test("the client's record of a mission is read for its name and its messages, and for nothing it does not hold", () => {
   assert.deepEqual(decodeClientMission({ nameID: 900260, contentTemplate: "x", messages: { "messages.mission.briefing": 900954, odd: "text", none: 0, half: 1.5 } }), {
-    nameID: 900260,
+    nameID: 900260, contentTagIDs: ["feature_agent_missions"],
     messages: { "messages.mission.briefing": 900954 },
   });
-  assert.deepEqual(decodeClientMission({}), { nameID: null, messages: {} });
-  assert.deepEqual(decodeClientMission({ nameID: -1, messages: [1, 2] }), { nameID: null, messages: {} });
+  assert.deepEqual(decodeClientMission({}), { nameID: null, messages: {}, contentTagIDs: ["feature_agent_missions"] });
+  assert.deepEqual(decodeClientMission({ nameID: -1, messages: [1, 2] }), { nameID: null, messages: {}, contentTagIDs: ["feature_agent_missions"] });
   for (const nothing of [null, undefined, 3, "text", [1]]) {
     assert.equal(decodeClientMission(nothing), null);
   }
@@ -136,7 +136,7 @@ test("the messages the page words are the record's name, briefing, offer and ext
 
 test("every label the page uses is asked for", () => {
   // Its own, and those its time left is written with.
-  assert.deepEqual([...PAGE_WORD_LABELS].sort(), [...Object.values(L), ...SHORT_INTERVAL_WORD_LABELS, "UI/Agents/LocationWrapper", "UI/Agents/LowSecWarning", "UI/Agents/HighSecWarning"].sort());
+  assert.deepEqual([...PAGE_WORD_LABELS].sort(), [...Object.values(L), ...SHORT_INTERVAL_WORD_LABELS, ...INTERVAL_WORD_LABELS, "UI/Agents/LocationWrapper", "UI/Agents/LowSecWarning", "UI/Agents/HighSecWarning"].sort());
   assert.ok(PAGE_WORD_LABELS.includes("/Carbon/UI/Common/WrittenDateTimeQuantityShort/Hour"));
   assert.ok(PAGE_WORD_LABELS.includes("UI/Chat/StartConversationAgent"));
   assert.ok(PAGE_WORD_LABELS.includes("UI/Agents/AgentEntry/Level"));
@@ -187,6 +187,10 @@ test("text is tidied as the client tidies it before it is shown", () => {
 
 // ── the page ─────────────────────────────────────────────────────────────────
 
+const stationLink = (id: number) => [{
+  text: "station#" + id, link: { itemID: id, typeID: 1531, url: "showinfo:1531//" + id },
+}];
+
 test("an offered courier: the offer's words, cargo then pick-up then drop-off, and what it pays", () => {
   const page = missionPage(input({ expirationTime: NOW + 5n * HOUR, objectives: mission(COURIER_OFFERED_GATEWAY), record: RECORD }), context({ locationID: 60000004, stationID: 60000004, solarSystemID: 30002780 }));
   assert.deepEqual(page, {
@@ -198,16 +202,16 @@ test("an offered courier: the offer's words, cargo then pick-up then drop-off, a
     agent: null,
     corporation: null,
     // On offer, what the agent says on offering stands for the briefing.
-    briefing: { title: "What it is", text: "Message 900955" },
+    briefing: { title: "What it is", text: "Message 900955", markup: "Message <b>900955</b>" },
     objectives: {
       title: "To do",
       general: {
         briefing: "Carry these:",
         steps: [
-          { kind: "cargo", state: "open", title: "Load", where: null, text: "1 x type#2595 (0.1 m3)" },
+          { kind: "cargo", state: "open", title: "Load", where: null, text: "1 x type#2595 (0.1 m3)", cargoLink: { typeID: 2595, markup: "1 x type#2595 (0.1 m3)" } },
           // The pilot is docked where the package is.
-          { kind: "pickup", state: "done", title: "From", where: "Right here", text: "station#60000004" },
-          { kind: "dropoff", state: "open", title: "To", where: null, text: "station#60000019" },
+          { kind: "pickup", state: "done", title: "From", where: "Right here", text: "station#60000004", place: stationLink(60000004) },
+          { kind: "dropoff", state: "open", title: "To", where: null, text: "station#60000019", place: stationLink(60000019) },
         ],
       },
       extra: { briefing: null, steps: [] },
@@ -215,10 +219,10 @@ test("an offered courier: the offer's words, cargo then pick-up then drop-off, a
     collateral: null,
     granted: null,
     rewards: { title: "Pay", rewards: ["13,800.00 ISK", "49 pts"] },
-    bonusRewards: { title: "Extra", rewards: ["17,000.00 ISK"] },
+    bonusRewards: { title: "Extra", rewards: ["17,000.00 ISK"], hint: null, timer: null },
     // No agent is known here, so there is nowhere to be safe in.
     reducedRewards: null,
-    extra: { title: "Message 900956", text: "Message 900957" },
+    extra: { title: "Message 900956", text: "Message 900957", markup: "Message <b>900957</b>" },
     talk: "Talk",
   });
 });
@@ -231,14 +235,23 @@ test("an accepted mission to fight: the briefing itself, the dungeon in the agen
   assert.equal(page.expires, `Mission ends in ${HOUR}`);
   // With no name in the record, the journal's.
   assert.equal(page.title, "Name 57212");
-  assert.deepEqual(page.briefing, { title: "What it is", text: "Message 7" });
+  assert.deepEqual(page.briefing, { title: "What it is", text: "Message 7", markup: "Message <b>7</b>" });
   assert.deepEqual(page.objectives, {
     title: "To do",
     general: { briefing: null, steps: [] },
-    extra: { briefing: "Agent's 115502 of 13735", steps: [{ kind: "dungeon", state: "open", title: "Place", where: "In this system", text: "system#30002779" }] },
+    extra: {
+      briefing: "Agent's 115502 of 13735",
+      steps: [{
+        kind: "dungeon", state: "open", title: "Place", where: "In this system", text: "system#30002779",
+        place: [{ text: "system#30002779", link: {
+          itemID: 30002779, typeID: 5,
+          url: "showinfo:5//30002779//-642924128046.5099//-65442118645//-501252459930.28894//3011895//0//dungeon",
+        } }],
+      }],
+    },
   });
   assert.deepEqual(page.rewards, { title: "Pay", rewards: ["65,000.00 ISK", "87 pts"] });
-  assert.deepEqual(page.bonusRewards, { title: "Extra", rewards: ["80,000.00 ISK"] });
+  assert.deepEqual(page.bonusRewards, { title: "Extra", rewards: ["80,000.00 ISK"], hint: null, timer: null });
   assert.equal(page.extra, null);
 });
 
@@ -398,8 +411,8 @@ test("a thing to bring: the cargo and where to bring it, done there only with th
     briefing: "Bring these:",
     steps: [
       // Cargo of no size is the quantity and the item, and no more.
-      { kind: "cargo", state: "open", title: "Load", where: null, text: "3 x type#2595" },
-      { kind: "dropoff", state: "open", title: "To", where: null, text: "station#60000019" },
+      { kind: "cargo", state: "open", title: "Load", where: null, text: "3 x type#2595", cargoLink: { typeID: 2595, markup: "3 x type#2595" } },
+      { kind: "dropoff", state: "open", title: "To", where: null, text: "station#60000019", place: stationLink(60000019) },
     ],
   });
   assert.deepEqual(fetch(true, 60000019)?.steps.map((step) => step.state), ["done", "done"]);
@@ -418,7 +431,7 @@ test("an agent to see: where it is, and above it whom to report to", () => {
   assert.deepEqual(page.objectives?.general, {
     briefing: "See: owner#3009999",
     // A station that is not the pilot's stands for its system.
-    steps: [{ kind: "agent", state: "open", title: "Agent is at", where: "In this system", text: "station#60000019" }],
+    steps: [{ kind: "agent", state: "open", title: "Agent is at", where: "In this system", text: "station#60000019", place: stationLink(60000019) }],
   });
 });
 
@@ -431,7 +444,7 @@ test("the line above the first group is its last step's: a drop-off's by the kin
   assert.deepEqual(general(agent, transport)?.steps.map((step) => step.kind), ["agent", "cargo", "pickup", "dropoff"]);
   // An objective the client cannot read whole gives no steps, and the line stays the last step's.
   const noCargo = tuple("transport", tuple(1, place(60000004, 30002780), 1, place(60000019, 30002778), null));
-  assert.deepEqual(general(agent, noCargo), { briefing: "See: owner#3009999", steps: [{ kind: "agent", state: "open", title: "Agent is at", where: null, text: "station#60000019" }] });
+  assert.deepEqual(general(agent, noCargo), { briefing: "See: owner#3009999", steps: [{ kind: "agent", state: "open", title: "Agent is at", where: null, text: "station#60000019", place: stationLink(60000019) }] });
   // A drop-off left as the last step by an objective that gave none is worded by that objective's kind all the same.
   const bring = tuple("fetch", tuple(1, place(60000019, 30002778), cargo(false)));
   assert.equal(general(bring, noCargo)?.briefing, "Carry these:");
@@ -622,11 +635,11 @@ test("the names the page needs are those of its places, its cargo, its agents an
     ["agentGift", list(tuple(34, 1, null))], ["normalRewards", list(tuple(29, 1, null), tuple(3008416, 1, null))], ["bonusRewards", list(tuple("1", 35, 1, null, 1))], ["collateral", list(tuple(29, 1, null))],
   ]);
   assert.deepEqual(pageNameRefs(input({ objectives })).map((ref) => `${ref.kind}:${ref.id}`), [
-    "owner:3009999", "station:60000019", "station:60000004", "structure:1030000000001", "type:2595", "system:30002779", "type:2595", "system:30002779", "type:606", "type:34", "owner:3008416", "type:35",
+    "owner:3009999", "station:60000019", "localizedStation:60000019", "station:60000004", "localizedStation:60000004", "structure:1030000000001", "type:2595", "system:30002779", "localizedSystem:30002779", "type:2595", "system:30002779", "localizedSystem:30002779", "type:606", "type:34", "owner:3008416", "type:35",
   ]);
   assert.deepEqual(pageNameRefs(input({})), []);
   // The agent's cards need its own name, its corporation's and its faction's, whether or not anything is read of the mission.
   assert.deepEqual(pageNameRefs(input({ agent: AGENT })).map((ref) => `${ref.kind}:${ref.id}`), ["owner:3008416", "corporation:1000002", "faction:500001"]);
   assert.deepEqual(pageNameRefs(input({ agent: { ...AGENT, corporationID: null, factionID: null } })).map((ref) => `${ref.kind}:${ref.id}`), ["owner:3008416"]);
-  assert.deepEqual(pageNameRefs(input({ agent: AGENT, objectives })).length, 15);
+  assert.deepEqual(pageNameRefs(input({ agent: AGENT, objectives })).length, 19);
 });

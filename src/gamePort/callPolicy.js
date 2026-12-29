@@ -26,7 +26,7 @@ const services = {
     "GetWalletDivisionsInfo", "GiveCash", "GiveCashFromCorpAccount", "SetContactCost",
   ],
   agentMgr: [
-    "DoAction", "GetAgentByID", "GetAgentLocationWrap", "GetAgentStaticInfo", "GetAgents",
+    "DoAction", "GetAgentLocationWrap", "GetAgentStaticInfo", "GetAgents",
     "GetCompletedCareerAgentIDs", "GetDungeonShipRestrictions", "GetEntryPoint", "GetInfoServiceDetails",
     "GetMissionBriefingInfo", "GetMissionJournalInfo", "GetMissionKeywords", "GetMissionObjectiveInfo",
     "GetMyEpicArcStatus", "GetMyJournalDetails", "GetSolarSystemOfAgent", "GetStandingGainsForMission",

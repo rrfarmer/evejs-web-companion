@@ -107,11 +107,11 @@ export const PANE_LABELS = Object.freeze({
 });
 
 /** Every label the pane may need, for asking the words store: its own, and those a bonus's time left is written with. */
-export const PANE_WORD_LABELS: readonly string[] = [
+export const PANE_WORD_LABELS: readonly string[] = [...new Set([
   ...Object.values(PANE_LABELS).flatMap((label) => (typeof label === "string" ? [label] : Object.values(label))),
   ...INTERVAL_WORD_LABELS,
   ...LOCATION_WORD_LABELS,
-];
+])];
 
 /** The mark the client draws beside a row: its tick, its circle, or its cross. */
 export type PaneMark = "done" | "open" | "failed";

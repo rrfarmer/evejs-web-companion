@@ -248,8 +248,16 @@ test("without the client's words for the heading there is no pane; without a blo
 });
 
 test("the names and messages the pane needs, to be fetched before it is drawn", () => {
-  assert.deepEqual(paneNameRefs(mission(COURIER_OFFERED_GATEWAY)), [{ kind: "station", id: 60000004 }, { kind: "station", id: 60000019 }, { kind: "type", id: 2595 }]);
-  assert.deepEqual(paneNameRefs(mission(ENCOUNTER_OFFERED_GATEWAY)), [{ kind: "system", id: 30002779 }]);
+  const loyalty = [{ kind: "type", id: 29247 }, { kind: "type", id: 73277 }];
+  assert.deepEqual(paneNameRefs(mission(COURIER_OFFERED_GATEWAY)), [
+    { kind: "station", id: 60000004 }, { kind: "localizedStation", id: 60000004 },
+    { kind: "station", id: 60000019 }, { kind: "localizedStation", id: 60000019 },
+    { kind: "owner", id: 1000002 }, { kind: "owner", id: 1000002 },
+    { kind: "type", id: 2595 }, ...loyalty,
+  ]);
+  assert.deepEqual(paneNameRefs(mission(ENCOUNTER_OFFERED_GATEWAY)), [
+    { kind: "system", id: 30002779 }, { kind: "owner", id: 500021 }, ...loyalty,
+  ]);
   assert.deepEqual(paneMessageIDs(mission(ENCOUNTER_OFFERED_GATEWAY)), [57212]);
   assert.deepEqual(paneMessageIDs(madeUp([["missionTitleID", "A Plain Name"]])), []);
   const station = dict([["typeID", 1531], ["solarsystemID", 30002780], ["locationID", 60000004], ["shipTypeID", 606]]);
@@ -260,7 +268,7 @@ test("the names and messages the pane needs, to be fetched before it is drawn", 
     ["bonusRewards", list(tuple(1, 35, 5, null, 1))],
     ["collateral", list(tuple(36, 5, null))],
   ])), [
-    { kind: "owner", id: 3008417 }, { kind: "station", id: 60000004 }, { kind: "type", id: 606 },
+    { kind: "owner", id: 3008417 }, { kind: "station", id: 60000004 }, { kind: "localizedStation", id: 60000004 }, { kind: "type", id: 606 },
     { kind: "owner", id: 1000002 }, { kind: "type", id: 1230 },
     { kind: "owner", id: 3008418 }, { kind: "type", id: 34 }, { kind: "type", id: 35 }, { kind: "type", id: 36 },
   ]);
