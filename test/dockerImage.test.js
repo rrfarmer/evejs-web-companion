@@ -5,9 +5,8 @@
 // The Dockerfile's last stage copies a few trees and nothing else, and
 // .dockerignore keeps everything but a few trees out of the build context. A
 // module under src/ that requires a file outside those trees works on the host
-// and stops the container at start-up with "Cannot find module". That happened:
-// the game port's transport loads contracts/evejs-web-bridge-contract.json, the
-// server loads the transport as it starts, and the image had no contracts/.
+// and stops the container at start-up with "Cannot find module". The game port
+// now loads its call policy directly from the source tree.
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
@@ -82,5 +81,7 @@ test("everything a module under src/ requires is in the image", () => {
   const missing = requires.filter(([required]) => !under(required, copied) || !under(required, context.allowed) || /\.test(\.js)?$/.test(required));
   assert.deepEqual(missing, []);
   // The one that was missing is among those looked at.
-  assert.ok(requires.some(([required, by]) => required === "contracts/evejs-web-bridge-contract.json" && by === "src/gamePort/pilots.js"));
+  const pilotImports = requires.filter(([, by]) => by === "src/gamePort/pilots.js").map(([required]) => required);
+  assert.ok(pilotImports.includes("src/gamePort/callPolicy"));
+  assert.equal(pilotImports.includes("contracts/evejs-web-bridge-contract.json"), false);
 });

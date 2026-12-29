@@ -456,7 +456,7 @@ test("Distribution adds a pilot from another Hangar account and reopens the same
   type Name = keyof typeof characters;
   const known = Object.entries(characters).map(([accountName, c]) => ({accountName, characterID:c.characterID,
     characterName:c.name, shipName:null, skillPoints:null, balance:null, lastSeen:1}));
-  setKnownCharacterStorage({getItem:key=>key==="evejs-web-known-characters:v1"?JSON.stringify(known):null, setItem(){}});
+  setKnownCharacterStorage({getItem:key=>key==="companion-known-characters:v1"?JSON.stringify(known):null, setItem(){}});
   t.after(() => setKnownCharacterStorage(null));
   let operator: Name = "Alpha", data: unknown = null;
   const store = createDistributionStore(() => ({ read: () => structuredClone(data), write: v => { data=structuredClone(v); } }));

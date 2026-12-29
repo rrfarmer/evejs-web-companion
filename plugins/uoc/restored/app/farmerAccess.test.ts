@@ -155,7 +155,7 @@ test("a stale workspace session does not prevent opening operations through anot
 });
 
 test("standalone UOC lists saved pilots passively and authorizes only the chosen account", async () => {
-  const storage = new Map<string, string>([["evejs-web-known-characters:v1", JSON.stringify([
+  const storage = new Map<string, string>([["companion-known-characters:v1", JSON.stringify([
     {accountName:"SavedMiner",characterID:101,characterName:"Miner One",shipName:"Venture",skillPoints:null,balance:null,lastSeen:1},
     {accountName:"SavedCourier",characterID:102,characterName:"Courier One",shipName:"Magnate",skillPoints:null,balance:null,lastSeen:1},
   ])]]);
@@ -233,7 +233,7 @@ test("a saved account name does not grant access to the workspace roster", async
 test("a stale Hangar duplicate yields one picker row and resolves to the current owner before assignment", async t => {
   const cached = ["Old", "Current"].map((accountName,i) => ({accountName,characterID:23,characterName:"Pilot",
     shipName:null,skillPoints:null,balance:null,lastSeen:2-i}));
-  setKnownCharacterStorage({getItem:key=>key==="evejs-web-known-characters:v1"?JSON.stringify(cached):null,setItem(){}});
+  setKnownCharacterStorage({getItem:key=>key==="companion-known-characters:v1"?JSON.stringify(cached):null,setItem(){}});
   t.after(()=>{installPageContext({});setKnownCharacterStorage(null);});
   const reads:string[]=[];
   const fetcher:typeof fetch=async(input,init)=>{

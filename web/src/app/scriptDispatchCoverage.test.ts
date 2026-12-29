@@ -213,7 +213,8 @@ test("a pilot is invited by the page's own call wherever the page carries a bot'
 
 test("ordinary bookmarks still use the shared location read and write calls", () => {
   const flow = readFileSync(fileURLToPath(new URL("./flow.ts", import.meta.url)), "utf8");
-  assert.match(flow, /readLocations\(\) \{\s*return readMyActiveBookmarks\(bridgeAsk\);/);
+  assert.match(flow, /readLocations\(\) \{[^}]*if \(locationRead\) return locationRead;\s*const read = readMyActiveBookmarks\(bridgeAsk\)\.finally\(/);
+  assert.match(flow, /if \(locationRead === read\) locationRead = null; \}\);\s*locationRead = read;\s*return read;/);
   assert.match(flow, /bookmarkPlace\(place\) \{[^}]*const call = isPlace \? bookmarkStaticLocationCall : bookmarkLocationCall;\s*return call\(bridgeDo, place\.itemID, place\.folderID, place\.label, place\.note, place\.expiry, place\.subfolderID\);/);
   assert.equal(flow.includes("api.bookmarkMiningSiteLocation("), false);
   const api = readFileSync(fileURLToPath(new URL("./api.ts", import.meta.url)), "utf8");

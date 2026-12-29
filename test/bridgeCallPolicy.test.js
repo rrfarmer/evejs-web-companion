@@ -128,7 +128,17 @@ test("the writes the page makes itself are writes, each named once", () => {
   }
   // Every other write is its route's alone; a read is no write of anybody's; what is no pair is none.
   const others = BRIDGE_WRITE_PAIR_KEYS.filter((pair) => !PAGE_WRITE_PAIR_KEYS.includes(pair));
-  assert.ok(others.length > 100);
+  // The flight UI now owns the carrier and clone host writes that were once transport-only.
+  const flightWrites = [
+    "fighterMgr.LoadFightersToTube", "fighterMgr.UnloadTubeToFighterBay",
+    "fighterMgr.LaunchFightersFromTubes", "fighterMgr.RecallFightersToTubes",
+    "fighterMgr.ExecuteMovementCommandOnFighters", "fighterMgr.CmdActivateAbilitySlots",
+    "fighterMgr.CmdDeactivateAbilitySlots", "jumpCloneSvc.OfferShipCloneInstallation",
+    "jumpCloneSvc.AcceptShipCloneInstallation", "jumpCloneSvc.CancelShipCloneInstallation",
+  ];
+  for (const pair of flightWrites) assert.ok(PAGE_WRITE_PAIR_KEYS.includes(pair), pair);
+  assert.ok(others.length + flightWrites.length > 100);
+  assert.ok(others.includes("skillMgr.SaveNewQueue"));
   for (const pair of others) assert.equal(isPageWritePair(...pair.split(".")), false, pair);
   for (const [service, method] of [["skillHandler", "GetSkills"], ["skillHandler", "abortTraining"], ["skillMgr", "AbortTraining"], [null, "AbortTraining"], ["skillHandler", undefined], ["skillHandler.AbortTraining", ""]]) {
     assert.equal(isPageWritePair(service, method), false, String([service, method]));

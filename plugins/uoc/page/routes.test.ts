@@ -308,7 +308,7 @@ test("Training lists saved HR candidates before a trainee or account is opened",
   const { setKnownCharacterStorage } = await import("../../../web/src/app/knownCharacters.ts");
   const { installPageContext } = await import("../restored/app/context.ts");
   const { default: Training } = await import("../restored/ui/GoblinFactory.svelte");
-  const key = "evejs-web-known-characters:v1";
+  const key = "companion-known-characters:v1";
   setKnownCharacterStorage({
     getItem: (name) =>
       name === key

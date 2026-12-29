@@ -109,7 +109,7 @@ function renderSeeded(): string {
   setHangarPrefsStorage(shared);
   setPiRosterStorage(shared);
   shared.setItem(
-    "evejs-web-known-characters:v1",
+    "companion-known-characters:v1",
     JSON.stringify([
       knownPilot(FARMER, "Ada Farmer"),
       knownPilot(NEWBIE, "Cy Newbie"),
