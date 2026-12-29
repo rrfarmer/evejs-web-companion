@@ -221,7 +221,7 @@
       { label: "Orbit", icon: g(21), disabled: true },
       { label: "More", icon: "", more: [
         { label: "Look At", icon: g(20), disabled: true },
-        { label: "Set Interest", icon: icon("res:/UI/Texture/classes/RadialMenuActions/setInterest.png"), disabled: true },
+        { label: "Set Interest", icon: icon("res:/UI/Texture/Icons/44_32_65.png"), disabled: true },
         { label: say(MENU_WORDS.orbit), icon: g(3), run: () => void run(() => flow.returnDronesAndOrbit(ids)) },
         { label: "Scoop to Cargo Hold", icon: icon("res:/UI/Texture/Icons/scoopcargo.png"), disabled: true },
         { label: say(MENU_WORDS.bay), icon: g(1), run: () => void run(() => flow.recallDrones(ids)) },

@@ -443,7 +443,8 @@ export async function stopShip(act: Ask, flightNow: () => Promise<FlightNow>): P
  *
  * ⚠ THE CALL COMING BACK IS AN ORDER TAKEN, NEVER AN ARRIVAL. A ship already in warp is answered the same.
  */
-export async function warpToScanResult(act: Ask, flightNow: () => Promise<FlightNow>, kept: SitesReadIn | null, readSites: () => Promise<SitesKnown>, label: string, minRange: number | null = null): Promise<void> {
+export async function warpToScanResult(act: Ask, flightNow: () => Promise<FlightNow>, kept: SitesReadIn | null, readSites: () => Promise<SitesKnown>, label: string, minRange: number | null = null,
+  formation?: FleetFormation): Promise<void> {
   if (label === "") {
     throw new Error("A scan-site label is required.");
   }
@@ -456,7 +457,8 @@ export async function warpToScanResult(act: Ask, flightNow: () => Promise<Flight
   if (minRange !== null && !(Number.isFinite(minRange) && minRange >= 0)) {
     throw new Error("A warp's range is a distance of nought or more.");
   }
-  await act("beyonce", "CmdWarpToStuff", isAnID(siteID) ? ["item", siteID] : ["scan", label], { minRange, fleet: false });
+  await act("beyonce", "CmdWarpToStuff", isAnID(siteID) ? ["item", siteID] : ["scan", label],
+    formation ? fleetWarpKeywords(minRange ?? 0, formation) : { minRange, fleet: false });
 }
 
 /** What a warp to a place of the pilot's own looks to before it is asked: that the place has a number, and that the pilot is in space. */
@@ -478,12 +480,14 @@ async function aPlaceToWarpTo(flightNow: () => Promise<FlightNow>, id: number, n
  *
  * ⚠ THE CALL COMING BACK IS AN ORDER TAKEN, NEVER AN ARRIVAL.
  */
-export async function warpToBookmark(act: Ask, flightNow: () => Promise<FlightNow>, bookmarkID: number, range = 0): Promise<void> {
+export async function warpToBookmark(act: Ask, flightNow: () => Promise<FlightNow>, bookmarkID: number, range = 0,
+  formation?: FleetFormation): Promise<void> {
   if (!WARP_RANGES_M.includes(range)) {
     throw new Error("The warp range must be one of the offered distances.");
   }
   await aPlaceToWarpTo(flightNow, bookmarkID, "A bookmark is required.");
-  await act("beyonce", "CmdWarpToStuff", ["bookmark", bookmarkID], { minRange: range, fleet: false });
+  await act("beyonce", "CmdWarpToStuff", ["bookmark", bookmarkID],
+    formation ? fleetWarpKeywords(range, formation) : { minRange: range, fleet: false });
 }
 
 /**
@@ -547,27 +551,30 @@ export async function warpToMercenaryOperation(act: Ask, flightNow: () => Promis
  *
  * ⚠ THE CALL COMING BACK IS AN ORDER TAKEN, NEVER AN ARRIVAL.
  */
-export async function warpToItem(act: Ask, flightNow: () => Promise<FlightNow>, targetID: number, range: number): Promise<void> {
+export async function warpToItem(act: Ask, flightNow: () => Promise<FlightNow>, targetID: number, range: number,
+  formation?: FleetFormation): Promise<void> {
   if (!WARP_RANGES_M.includes(range)) {
     throw new Error("The warp range must be one of the offered distances.");
   }
   await aThingToOrderAbout(flightNow, targetID, "A ship cannot warp to itself.");
-  await act("beyonce", "CmdWarpToStuff", ["item", targetID], { minRange: range });
+  await act("beyonce", "CmdWarpToStuff", ["item", targetID],
+    formation ? fleetWarpKeywords(range, formation) : { minRange: range });
 }
 
 /**
  * Warps the pilot's ship to a moon's mining point, as the client's moon menu and radial do
  * (movementFunctions._WarpToMoonMiningPoint, 484 to 494): michelle.CmdWarpToStuff(WarpSubjects.MOON_MINING_POINT
- * 'moonMiningPoint', moonID, minRange=warpRange, fleet=False), the range a float of the pilot's own warp distance (or
- * one of the seven). The server (beyonceService, WARP_SUBJECT_MOON_MINING_POINT) resolves the moon's point in the
- * session's own system and refuses one it has none for (MOON_MINING_POINT_NOT_FOUND).
+ * 'moonMiningPoint', moonID, minRange=warpRange, fleet=fleet). EveSharper resolves the point in the current
+ * system. A commander can also order their group to the point via menusvc._GetWarpOptions.
  *
  * ⚠ THE CALL COMING BACK IS AN ORDER TAKEN, NEVER AN ARRIVAL.
  */
-export async function warpToMoonMiningPoint(act: Ask, flightNow: () => Promise<FlightNow>, moonID: number, range: number): Promise<void> {
+export async function warpToMoonMiningPoint(act: Ask, flightNow: () => Promise<FlightNow>, moonID: number, range: number,
+  formation?: FleetFormation): Promise<void> {
   if (!Number.isFinite(range) || range < 0) throw new Error("The warp range must be a distance.");
   await aThingToOrderAbout(flightNow, moonID, "A ship cannot warp to itself.");
-  await act("beyonce", "CmdWarpToStuff", ["moonMiningPoint", moonID], { minRange: range, fleet: false });
+  await act("beyonce", "CmdWarpToStuff", ["moonMiningPoint", moonID],
+    formation ? fleetWarpKeywords(range, formation) : { minRange: range, fleet: false });
 }
 
 /**
@@ -615,7 +622,12 @@ export async function warpFleetToMember(act: Ask, flightNow: () => Promise<Fligh
     throw new Error("The warp range must be one of the offered distances.");
   }
   await aPlaceToWarpTo(flightNow, characterID, "A fleet member is required.");
-  await act("beyonce", "CmdWarpToStuff", ["char", characterID], { minRange: range, fleet: true, fleetFormationSettings: { ...formation } });
+  await act("beyonce", "CmdWarpToStuff", ["char", characterID], fleetWarpKeywords(range, formation));
+}
+
+function fleetWarpKeywords(minRange: number, formation: FleetFormation) {
+  if (!WARP_RANGES_M.includes(minRange)) throw new Error("The warp range must be one of the offered distances.");
+  return { minRange, fleet: true, fleetFormationSettings: { ...formation } };
 }
 
 /** A fleet member's cyno as fleetSvc keeps it (OnFleetJumpBeaconModuleChange): its system, the beacon and its type. */

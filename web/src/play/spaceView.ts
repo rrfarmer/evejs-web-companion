@@ -341,6 +341,9 @@ export interface SpaceActions {
   approach(itemID: number): Promise<void>;
   orbit(itemID: number, range?: number): Promise<void>;
   warpTo(itemID: number, range?: number): Promise<void>;
+  warpDistance?(): number;
+  keepWarpDistance?(range: number): void;
+  fleetWarpEntries?(target: { kind: "item" | "moonMiningPoint"; id: number } | { kind: "scan"; id: string }): readonly ContextEntry[];
   /** movementFunctions.WarpToMiningPointPoint: a moon's mining point, `range` short of it. */
   warpToMoonMiningPoint?(moonID: number, range: number): Promise<void>;
   dock(itemID: number): Promise<void>;
@@ -803,7 +806,15 @@ export class SpaceView {
     }
   }
 
-  /** menusvc.GetFleetMemberMenu: the members' entries for `run`, as the client lays them out. */
+  private warpRange(): number {
+    return this.actions.warpDistance?.() ?? defaultDistance("WarpTo");
+  }
+
+  private keepWarpRange(range: number): void {
+    if (this.actions.keepWarpDistance) this.actions.keepWarpDistance(range);
+    else setDefaultDistance("WarpTo", range);
+  }
+
   /** overviewUtil.IsFleetMember: in a fleet, the thing's owner one of its members. */
   private isFleetMemberShip(id: number): boolean {
     if (!this.actions.inFleet?.()) return false;
@@ -811,6 +822,7 @@ export class SpaceView {
     return owner !== null && (this.actions.fleetMembersHere?.() ?? []).some((m) => m.charID === owner);
   }
 
+  /** menusvc.GetFleetMemberMenu: the members' entries for `run`, as the client lays them out. */
   private fleetMemberMenu(run: (charID: number) => () => void, word: (label: string, fallback: string) => string): (ContextEntry | null)[] {
     const all = [...(this.actions.fleetMembersHere?.() ?? [])].sort((a, b) => (a.name.toLowerCase() < b.name.toLowerCase() ? -1 : a.name.toLowerCase() > b.name.toLowerCase() ? 1 : 0));
     const entries = (list: typeof all): ContextEntry[] => list.map((m) => ({ label: m.name, run: run(m.charID) }));
@@ -2977,7 +2989,7 @@ export class SpaceView {
       far
         ? { key: "align", title: "Align To", icon: icon("align_to"), run: () => this.actions.alignTo(id) }
         : { key: "approach", title: "Approach", icon: icon("approach"), run: () => this.actions.approach(id) },
-      { key: "warp", title: "Warp To Within 0 m", icon: icon("warp_to"), run: () => this.actions.warpTo(id) },
+      { key: "warp", title: `Warp To Within ${fmtDistance(this.warpRange())}`, icon: icon("warp_to"), run: () => this.actions.warpTo(id, this.warpRange()) },
     ];
     // a drone: Scoop to Drone Bay (selectedItemScoopToDroneBay, ICON_DRONE_RETURN 44_32_1), greyed where the menu has it not (one
     // under the pilot's control, droneCheckers.IsScoopableDrone)
@@ -2998,12 +3010,10 @@ export class SpaceView {
     if (wormhole) out.push(wormhole);
     const planet = this.planetViewEntry(e);
     if (planet) out.push(planet);
-    // selectedItemConst groupMoon: 'UI/Inflight/WarpToMoonMiningPoint' (ICON_WARP_TO_MOON_MINING_POINT
-    // Moonmining/warpToMiningPoint.png) - enabled where the moon menu has the entry (a mining point's beacon in the
-    // scene), else shown disabled (_GetDisabledMenuLabel: the label with distance 0)
+    // Selected Item keeps the mining action disabled when the local map has no point.
     if (e.groupID === 8 && this.actions.warpToMoonMiningPoint) {
       const warpPoint = this.actions.warpToMoonMiningPoint;
-      out.push({ key: "moonPoint", title: "Warp to Mining Point", icon: clientTexture("res:/UI/Texture/eveicon/control_icons/warp_to_mining_point_32px.png"), run: () => warpPoint(id, defaultDistance("WarpTo")) });
+      out.push({ key: "moonPoint", title: "Warp to Mining Point", icon: clientTexture("res:/UI/Texture/eveicon/control_icons/warp_to_mining_point_32px.png"), run: () => warpPoint(id, this.warpRange()) });
     }
     const cargo = this.actions.openCargo;
     let cargoState = selectedCargo(e, this.snapshot?.ship?.mode === "WARP");
@@ -3077,9 +3087,7 @@ export class SpaceView {
       reasons.approach = this.actions.word?.("UI/Menusvc/MenuHints/NotInApproachRange") ?? reasons.approach;
       reasons.orbit = this.actions.word?.("UI/Menusvc/MenuHints/NotInOrbitRange") ?? reasons.orbit;
     }
-    // celestialCheckers.GetMiningBeaconPosition (explain_failure_with UI/Moonmining/MoonHasNoMiningPoint): a moon with no
-    // mining point's beacon
-    if (e.groupID === 8 && !this.snapshot?.entities.some((x) => x.itemID === 1_000_000_000 + e.itemID)) reasons.moonPoint = this.actions.word?.("UI/Moonmining/MoonHasNoMiningPoint") ?? reasons.moonPoint;
+    if (e.groupID === 8 && !this.hasMiningPoint(e.itemID)) reasons.moonPoint = this.actions.word?.("UI/Moonmining/MoonHasNoMiningPoint") ?? reasons.moonPoint;
     // (no reason on the Warp button: its action name is 'UI/Inflight/Submenus/WarpToWithin', and the menu files
     // NotInWarpRange under 'UI/Inflight/WarpToWithinDistance' - SelectedItemWnd shows NoReasonGiven; read live, g187)
     if ([7, 8, 9].includes(e.groupID ?? -1)) {
@@ -4513,7 +4521,7 @@ export class SpaceView {
       case "CmdApproachItem": run("Approach", () => this.actions.approach(id)); break;
       case "CmdOrbitItem": run("Orbit", () => this.actions.orbit(id)); break;
       case "CmdKeepItemAtRange": run("Keep at Range", () => this.actions.keepAtRange(id)); break;
-      case "CmdWarpToItem": run("Warp To", () => this.actions.warpTo(id)); break;
+      case "CmdWarpToItem": run("Warp To", () => this.actions.warpTo(id, this.warpRange())); break;
       case "CmdAlignToItem": run("Align To", () => this.actions.alignTo(id)); break;
       case "CmdLockTargetItem": run("Lock Target", () => this.lockTracked(id)); break;
       case "CmdUnlockTargetItem": run("Unlock Target", () => this.actions.unlock(id)); break;
@@ -4687,7 +4695,7 @@ export class SpaceView {
         { label: this.actions.word?.("UI/Commands/OpenCargoHold") ?? "Open Cargo Hold", icon: icon(35), run: () => this.options.onNeocom?.("inventory") },
         null,
         showInfo,
-        { label: this.actions.word?.("UI/Inflight/SetDefaultWarpWithinDistanceShort") ?? "Set Default Warp To Distance", icon: clientTexture("res:/UI/Texture/classes/RadialMenuActions/setWarpDefault.png"), ranges: WARP_RANGES, defaultRange: defaultDistance("WarpTo"), run: (r) => setDefaultDistance("WarpTo", r ?? defaultDistance("WarpTo")) },
+        { label: this.actions.word?.("UI/Inflight/SetDefaultWarpWithinDistanceShort") ?? "Set Default Warp To Distance", icon: clientTexture("res:/UI/Texture/classes/RadialMenuActions/setWarpDefault.png"), ranges: WARP_RANGES, defaultRange: this.warpRange(), run: (r) => this.keepWarpRange(r ?? this.warpRange()) },
       ];
     } else {
       const dist = this.distanceTo(e);
@@ -4704,13 +4712,11 @@ export class SpaceView {
       const placed = category === null ? e.kind !== "ship" && e.kind !== "npc" : [25, 3, 65, 23, 40, 2, 46, 22].includes(category);
       const more: (RadialOption | null)[] = droneRadial ? droneRadial.more : [...(placed ? [lookAt, bookmark, setInterest] : [lookAt, setInterest]), ...this.sovHubEntries(e, dist)];
       // secondaryGroupActions[groupMoon]: two empty slots, then Warp to Moon Mining Point (warp_to_mining_point) - offered
-      // (CelestialChecker.OfferWarpToMoonMiningPoint) where the moon has a mining point (its beacon, moonMiningPoint
-      // authority's 1,000,000,000 + moonID, in the scene), the ship is not warping and the moon is in warp range
-      if (!droneRadial && (e.kind === "moon" || (e as Entity & { groupID?: number | null }).groupID === 8)) {
-        const beacon = this.snapshot?.entities.some((x) => x.itemID === 1_000_000_000 + id) ?? false;
-        const offered = beacon && !!this.actions.warpToMoonMiningPoint && dist >= 150_000 && this.snapshot?.ship?.mode !== "WARP";
+      // celestialCheckers.OfferWarpToMoonMiningPoint uses the map's miningBeacon.position.
+      if (!droneRadial && (e.kind === "moon" || e.groupID === 8)) {
+        const offered = this.hasMiningPoint(id) && !!this.actions.warpToMoonMiningPoint && dist >= 150_000 && this.snapshot?.ship?.mode !== "WARP";
         more.push(null, null, offered
-          ? { label: this.actions.word?.("UI/Inflight/WarpToMoonMiningPoint", { distance: fmtDistance(defaultDistance("WarpTo")) }) ?? "Warp to Moon Mining Point", icon: RADIAL_ICON("res:/UI/Texture/eveicon/system_icons/warp_to_mining_point_16px.png"), run: run("Warp", () => this.actions.warpToMoonMiningPoint!(id, defaultDistance("WarpTo"))) }
+          ? { label: this.actions.word?.("UI/Inflight/WarpToMoonMiningPoint", { distance: fmtDistance(this.warpRange()) }) ?? "Warp to Moon Mining Point", icon: RADIAL_ICON("res:/UI/Texture/eveicon/control_icons/warp_to_mining_point_16px.png"), run: run("Warp", () => this.actions.warpToMoonMiningPoint!(id, this.warpRange())) }
           : null);
       }
       if (drill) more.push({ label: drill.title, icon: drill.icon, run: run(drill.title, drill.run) });
@@ -4755,7 +4761,7 @@ export class SpaceView {
           : { label: this.actions.word?.("UI/Inflight/ApproachObject") ?? "Approach", icon: icon(23), run: run("Approach", () => this.actions.approach(id)) },
         showInfo,
         // A warp needs the object 150 km away or more (the server refuses a nearer one).
-        { label: this.actions.word?.("UI/Inflight/Submenus/WarpToWithin") ?? "Warp to Within", icon: icon(18), ranges: WARP_RANGES, defaultRange: 0, disabled: dist < 150_000, run: (r) => run("Warp To", () => this.actions.warpTo(id, r))() },
+        { label: this.actions.word?.("UI/Inflight/Submenus/WarpToWithin") ?? "Warp to Within", icon: icon(18), ranges: WARP_RANGES, defaultRange: this.warpRange(), disabled: dist < 150_000, run: (r) => run("Warp To", () => this.actions.warpTo(id, r))() },
       ];
     }
     this.markRadial(null);
@@ -4871,7 +4877,7 @@ export class SpaceView {
     const typeMenu = (list: readonly Entity[]): ContextEntry[] => list
       .map((e) => ({ e, name: entryName(e), at: indices(this.nameOf(e)) }))
       .sort((a, b) => a.at[0] - b.at[0] || a.at[1] - b.at[1] || a.name.toLowerCase().localeCompare(b.name.toLowerCase()))
-      .map(({ e, name }) => ({ label: name, ...colourOf(e), icon: e.categoryID === 65 ? iconOf(e) : null, run: () => void this.act("Warp To", () => this.actions.warpTo(e.itemID)), sub: this.contextEntries(e) }));
+      .map(({ e, name }) => ({ label: name, ...colourOf(e), icon: e.categoryID === 65 ? iconOf(e) : null, run: () => void this.act("Warp To", () => this.actions.warpTo(e.itemID, this.warpRange())), sub: this.contextEntries(e) }));
     const GROUPS: [number, string, string][] = [[9, "UI/Common/LocationTypes/AsteroidBelts", "Asteroid Belts"], [7, "UI/Common/LocationTypes/Planets", "Planets"],
       [10, "UI/Common/LocationTypes/Stargates", "Stargates"], [15, "UI/Common/LocationTypes/Stations", "Stations"]];
     const groups: { label: string; list: Entity[]; split: boolean }[] = GROUPS.map(([g, l, own]) => ({ label: word(l, own), list: things.filter((e) => e.groupID === g), split: false }));
@@ -4936,13 +4942,14 @@ export class SpaceView {
       const g = GROUP[strength];
       out.push({ label: g ? word(g[0], g[1]) : "", caption: true });
       for (const s of byStrength.get(strength)!.sort((a, b) => a.dungeonName.localeCompare(b.dungeonName))) {
-        const d = defaultDistance("WarpTo");
+        const d = this.warpRange();
         out.push({
-          label: `${s.dungeonName} (${s.targetID})`, icon: g?.[2] ?? null, run: warp(s.targetID, 0),
+          label: `${s.dungeonName} (${s.targetID})`, icon: g?.[2] ?? null, run: warp(s.targetID, d),
           sub: [
             // movementFunctions.GetDefaultWarpToLabel: WarpToWithinDistance at the default
             { label: word("UI/Inflight/WarpToWithinDistance", `Warp to Within ${fmtDistance(d)}`, { distance: fmtDistance(d) }), icon: "res:/UI/Texture/eveicon/control_icons/warp_to_16px.png", run: warp(s.targetID, d) },
             { path: "UI/Inflight/Submenus/WarpToWithin", label: word("UI/Inflight/Submenus/WarpToWithin", "Warp to Within"), sub: [0, 10000, 20000, 30000, 50000, 70000, 100000].map((r) => ({ label: within(r), run: warp(s.targetID, r) })) },
+          ...(this.actions.fleetWarpEntries?.({ kind: "scan", id: s.targetID }) ?? []),
             { path: "UI/Inflight/AlignTo", label: word("UI/Inflight/AlignTo", "Align to"), icon: "res:/UI/Texture/eveicon/control_icons/align_to_16px.png", run: () => void this.act("Align", () => this.actions.alignToSite?.(s.targetID) ?? Promise.resolve()) },
             null,
             { path: "UI/Inflight/BookmarkLocation", label: word("UI/Inflight/BookmarkLocation", "Save Location..."), disabled: this.actions.bookmarkSite ? null : "", run: () => this.actions.bookmarkSite?.(s.targetID, `${s.targetID} ${s.dungeonName}`) },
@@ -5196,8 +5203,8 @@ export class SpaceView {
       { label: "Lock Target", icon: icon(17), disabled: true },
       align ? { label: align.label, icon: icon(23), run: () => align.run?.() } : { label: "Align to", icon: icon(23), disabled: true },
       info ? { label: info.label, icon: icon(24), run: () => info.run?.() } : { label: "Show Info", icon: icon(24), disabled: true },
-      warp ? { label: warp.label, icon: icon(18), ranges: WARP_RANGES, defaultRange: 0, run: (r) => {
-        const at = warpRanges.indexOf(r ?? 0);
+      warp ? { label: warp.label, icon: icon(18), ranges: WARP_RANGES, defaultRange: this.warpRange(), run: (r) => {
+        const at = warpRanges.indexOf(r ?? this.warpRange());
         const pick = at >= 0 ? warp.sub?.filter((x): x is ContextEntry => x !== null)[at] : null;
         (pick ?? warp).run?.();
       } } : { label: "Warp To Within", icon: icon(18), disabled: true },
@@ -5882,7 +5889,10 @@ export class SpaceView {
     // Set Default (SetDefaultWarpRange) - the same ranges, each made the action's default (defaultRangeUtils)
     const setDefault = (kind: DefaultDistanceKind, values: readonly number[], label: (r: number) => string): ContextEntry => ({
       label: word("UI/Inflight/Submenus/SetDefaultWarpRange", "Set Default"),
-      sub: values.map((r) => ({ label: (defaultDistance(kind) === r ? "✓ " : "") + label(r), run: () => setDefaultDistance(kind, r) })),
+      sub: values.map(r => ({
+        label: ((kind === "WarpTo" ? this.warpRange() : defaultDistance(kind)) === r ? "✓ " : "") + label(r),
+        run: () => kind === "WarpTo" ? this.keepWarpRange(r) : setDefaultDistance(kind, r),
+      })),
     });
     const ranges = (kind: DefaultDistanceKind, values: readonly number[], currentLabel: string, fn: (r: number) => void): (ContextEntry | null)[] => [
       ...values.map((r) => ({ label: fmtDistance(r), run: () => fn(r) })),
@@ -5941,28 +5951,26 @@ export class SpaceView {
     // Orbit / KeepAtRange / WarpToMenuEntryData.GetTextDescriptive: the entry with its default distance (GetActionTextWithDistance:
     // SelectedItemActionWithDist, "Orbit (1,000 m)" on the client)
     const withDist = (label: string, d: number) => this.actions.word?.("UI/Menusvc/MenuHints/SelectedItemActionWithDist", { actionName: label, distanceString: fmtDistance(d) }) ?? label;
-    // CelestialMenu: OfferMoonMiningPointMenu (a moon) -> GetMoonMiningPointMenu before the warp entries: where
-    // OfferWarpToMoonMiningPoint (its mining point's beacon in the scene, not warping, in warp range) a Moon Mining
-    // Point submenu of _GetWarpOptions - Warp to Mining Point Within <default> and Warp to Within > the seven ranges
-    // and Set Default Warp Range (WarpToMenu); else nothing
-    if (group === 8 && this.actions.warpToMoonMiningPoint && !warping && (this.distanceTo(e) ?? 0) >= 150_000
-      && this.snapshot?.entities.some((x) => x.itemID === 1_000_000_000 + id)) {
-      const d = defaultDistance("WarpTo");
+    // GetMoonMiningPointMenu comes before the ordinary warp to the moon.
+    if (group === 8 && this.actions.warpToMoonMiningPoint && !warping && dist >= 150_000 && this.hasMiningPoint(id)) {
+      const d = this.warpRange();
       const toPoint = (r: number) => run("Warp", () => this.actions.warpToMoonMiningPoint!(id, r));
       out.push({ path: "UI/Inflight/MoonMiningPoint", label: word("UI/Inflight/MoonMiningPoint", "Moon Mining Point"), sub: [
         { path: "UI/Inflight/WarpToMoonMiningPoint", label: word("UI/Inflight/WarpToMoonMiningPoint", `Warp to Mining Point Within ${fmtDistance(d)}`, { distance: fmtDistance(d) }), run: toPoint(d) },
         { path: "UI/Inflight/Submenus/WarpToWithin", label: word("UI/Inflight/Submenus/WarpToWithin", "Warp to Within"),
           sub: [...warpRanges.map((r) => ({ label: within(r), run: toPoint(r) })), null, setDefault("WarpTo", warpRanges, within)] },
+        ...(this.actions.fleetWarpEntries?.({ kind: "moonMiningPoint", id }) ?? []),
       ] });
     }
     if (warp) {
-      const d = defaultDistance("WarpTo");
+      const d = this.warpRange();
       out.push({
         path: "UI/Inflight/Submenus/WarpToWithin",
         label: withDist(word("UI/Inflight/Submenus/WarpToWithin", "Warp to Within"), d), icon: I("warp_to"),
         run: run("Warp", () => this.actions.warpTo(id, d)),
         sub: [...warpRanges.map((r) => ({ label: within(r), run: run("Warp", () => this.actions.warpTo(id, r)) })), null, setDefault("WarpTo", warpRanges, within)],
       });
+      out.push(...(this.actions.fleetWarpEntries?.({ kind: "item", id }) ?? []));
     }
     if (approach) {
       out.push({ path: "UI/Inflight/ApproachObject", label: word("UI/Inflight/ApproachObject", "Approach"), icon: I("approach"), run: run("Approach", () => this.actions.approach(id)) });
@@ -6072,12 +6080,12 @@ export class SpaceView {
         disabled: moons === null ? "Moon orbits are unavailable for this system" : null,
         sub: moons?.length ? moons.map(({ entity, itemID, index }) => ({
           label: word("UI/Inflight/Submenus/MoonX", `Moon ${index}`, { moonNumber: index }),
-          run: run("Warp", () => this.actions.warpTo(itemID, defaultDistance("WarpTo"))),
+          run: run("Warp", () => this.actions.warpTo(itemID, this.warpRange())),
           ...(entity ? { sub: this.contextEntries(entity) } : {}),
         })) : [{ label: word("UI/Menusvc/PlanetHasNoMoons", "This planet has no moons"), run: () => {} }] });
       const orbital = (item: Entity | undefined, path: string, fallback: string) => {
         if (item) out.push({ path, label: word(path, fallback),
-          run: run("Warp", () => this.actions.warpTo(item.itemID, defaultDistance("WarpTo"))), sub: this.contextEntries(item) });
+          run: run("Warp", () => this.actions.warpTo(item.itemID, this.warpRange())), sub: this.contextEntries(item) });
       };
       orbital(office, "UI/PI/Common/CustomsOffice", "Customs Office");
       orbital(skyhook, "UI/OrbitalSkyhook/OrbitalSkyhook", "Orbital Skyhook");
@@ -6233,6 +6241,9 @@ export class SpaceView {
 
   private sceneFor: number | null = null;
   private orbits: readonly OrbitRow[] | null = null;
+  private hasMiningPoint(moonID: number): boolean {
+    return this.orbits?.some(row => row.itemID === moonID && row.groupID === 8 && row.hasMiningBeacon === true) ?? false;
+  }
   /** The system's reflection cube, filtered (loadScene). */
   private sceneEnv: THREE.WebGLRenderTarget | null = null;
   private reflectionSky: THREE.Texture | null = null;

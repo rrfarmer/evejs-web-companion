@@ -14521,7 +14521,12 @@ app.get("/api/client-data/system-objects/:id", requireAuth, async (req, res, nex
       res.json({ ok: true, available: false, objects: [] });
       return;
     }
-    const GROUP_STARGATE = 10;
+    const GROUP_MOON = 8, GROUP_STARGATE = 10;
+    let miningMoons;
+    if (read.celestials.some(row => row.groupID === GROUP_MOON)) {
+      try { miningMoons = await clientBuiltData.miningMoons?.(solarSystemID); }
+      catch (error) { console.warn(`[client-data] moon mining positions unavailable: ${error?.message}`); }
+    }
     const named = read.celestials.filter((row) => row.celestialNameID !== null && row.groupID !== GROUP_STARGATE);
     const names = named.length > 0 ? clientWords.messages(named.map((row) => Number(row.celestialNameID))) : {};
     const position = (row) => req.query.position === "1" && [row.x, row.y, row.z].every(Number.isFinite)
@@ -14535,6 +14540,7 @@ app.get("/api/client-data/system-objects/:id", requireAuth, async (req, res, nex
         celestialIndex: row.celestialIndex,
         orbitIndex: row.orbitIndex,
         ...position(row),
+        ...(row.groupID === GROUP_MOON && miningMoons?.has(row.celestialID) ? { hasMiningBeacon: true } : {}),
         ...(row.groupID === GROUP_STARGATE ? { destinationID: row.celestialNameID } : {}),
         ...(row.celestialNameID !== null && row.groupID !== GROUP_STARGATE ? { name: names[String(row.celestialNameID)] ?? null } : {}),
         // The SDE gives a celestial's own name as text where there is no client to word its celestialNameID.

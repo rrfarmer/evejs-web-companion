@@ -2,6 +2,7 @@
   import { getContext } from "svelte";
   import { ContextMenu } from "../play/contextMenu.ts";
   import { probeResultMenu } from "./probeResultMenu.ts";
+  import { fleetWarpCommands } from "./fleetWarpCommands.ts";
   import { playUiEvent } from "../play/uiAudio.ts";
   import { resultColor } from "../bridge/probeResults.ts";
   import { selectedSites, selectSite, setSelectedSites } from "../app/probeSiteSelection.ts";
@@ -237,6 +238,7 @@
     siteMenu.open(x, y, probeResultMenu(row, rows, $selectedSites, accurateIDs.has(row.id), defaultWarp, {
       word, distance: fmtDist,
       warp: (id, metres) => { if (live() && accurateIDs.has(id)) void warpTo(id, metres); },
+      fleet: id => fleetWarpCommands(store, flow, { kind: "scan", id }, () => live() && accurateIDs.has(id)),
       align: id => { if (live() && accurateIDs.has(id)) void alignTo(id); },
       bookmark: (id, name) => { if (live() && accurateIDs.has(id)) bookmarking = { resultID: id, name }; },
       ignore: ids => { if (live()) flow.ignoreProbeResults(ids); },

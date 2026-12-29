@@ -8,12 +8,9 @@ const test = require("node:test");
 
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "wc-sde-system-objects-"));
 const sdeDir = path.join(scratch, "sde");
-const dataDir = path.join(scratch, "companion");
-process.env.EVEJS_CLIENT_ROOT = "";
-process.env.EVEJS_NATIVE_CLIENT = "off";
-process.env.EVEJS_SDE_DIR = sdeDir;
-process.env.EVEJS_WEB_POC_DATA_DIR = dataDir;
-process.env.EVEJS_GAMESTORE_DATA_DIR = path.join(scratch, "static");
+process.env.EVE_LOCAL_FLIGHT = "1";
+process.env.EVESHARPER_ROOT = scratch;
+process.env.EVE_LOCAL_RESOURCES = "";
 test.after(() => {
   const resolved = fs.realpathSync(scratch);
   assert.equal(path.dirname(resolved), fs.realpathSync(os.tmpdir()));
@@ -57,6 +54,8 @@ function request(options = {}) {
     eveGatewayClient: {},
     webAuth: { verifySessionToken: () => ({ ...account, sessionID: "map-qa" }) },
     staticData: { getType: id => id === 2502 ? { groupID: 15 } : null },
+    clientBuiltData: {},
+    sdeSystemObjects: createSdeSystemObjects(sdeDir),
     ...options,
   });
   const baseUrl = "http://sde-map.test";
@@ -65,6 +64,17 @@ function request(options = {}) {
     headers: { authorization: "Bearer fixture" },
   });
 }
+
+test("the local system map can identify a mining moon before a beacon appears on grid", async () => {
+  const read = request({ clientBuiltData: {
+    miningMoons: async id => {
+      assert.equal(id, system);
+      return new Set([moon, planet]);
+    },
+  } });
+  const { objects } = await (await read(system)).json();
+  assert.deepEqual(objects.filter(row => row.hasMiningBeacon).map(row => row.itemID), [moon]);
+});
 
 test("the system-objects API preserves map fields from the SDE without a client", async () => {
   const read = request();

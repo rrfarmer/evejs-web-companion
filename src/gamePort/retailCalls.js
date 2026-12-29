@@ -292,17 +292,9 @@ const rangeOf = (value) => (value !== null && typeof value === "object" && value
  *   'epinstance' EscalationSiteJob._warp_to_location: the awarded instance ID, with nothing else.
  *   'externalDungeon' InExternalActivitySiteTask.double_click: an external activity instance identifier.
  *
- * The routes send a range for an item every time, for the others only where it is above nought, and `fleet`
- * never. So a warp is given the keywords its caller in the client sends: the range that was said, or the nought
- * (the scanner's None) of one that was not, a float where the client's is one; and fleet=False where the client
- * says it. The transport puts them in a client's order (py27.js).
- *
- * A fleet's warp (fleet=True) goes with the formation's settings (michelle.SetFleetFormationSettings, 755 to 760:
- * fleetFormationSettings, a dict of the formation's type, spacing and size). The page makes one to a fleet member
- * (menusvc.WarpFleetToMember, 2753 to 2760: the fleet's menu for a member, Warp Fleet, Wing or Squad to Member), with
- * the range and the three settings; it goes with minRange as a float, fleet=True and the settings as a dict in the
- * client's order. No recording has one. A fleet's warp to anything else differs, as does any keyword else, a range
- * that is no distance, and a warp to what the routes do not warp to.
+ * Group orders to items, members, bookmarks, mining points and scan results carry fleet=True.
+ * michelle.SetFleetFormationSettings supplies a dictionary in native field order.
+ * Personal warps keep the destination-specific conventions above.
  */
 const warping = (args, kwargs, context) => {
   const notAClients = (note) => ({ status: "differs", note });
@@ -315,8 +307,12 @@ const warping = (args, kwargs, context) => {
   if (range !== null && !(Number.isFinite(range) && range >= 0)) {
     return notAClients("A warp's range is a distance: a number, nought or more.");
   }
-  if ((kwargs.fleet === true || kwargs.fleetFormationSettings !== undefined) && subject !== "char") {
-    return notAClients("A fleet's warp goes with the formation's settings (michelle.SetFleetFormationSettings), which nothing here sends but to a fleet member.");
+  const grouped = kwargs.fleet === true;
+  if (grouped && !["item", "char", "bookmark", "moonMiningPoint", "scan"].includes(subject)) {
+    return notAClients("This destination has no fleet warp command.");
+  }
+  if (!grouped && kwargs.fleetFormationSettings !== undefined) {
+    return notAClients("A formation requires a fleet warp.");
   }
   if (kwargs.fleet !== undefined && kwargs.fleet !== false && kwargs.fleet !== true) {
     return notAClients("A warp's fleet keyword is True or False.");
@@ -329,33 +325,33 @@ const warping = (args, kwargs, context) => {
   const made = (wanted) => (isDeepStrictEqual(asSaid(wanted), asSaid(kwargs))
     ? { kwargs: wanted }
     : { kwargs: wanted, status: "reshaped", note: "The warp was given the keywords the client's caller for it sends (minRange, and fleet=False where the client says it)." });
+  const fleetOrder = () => {
+    const settings = formationDict(kwargs.fleetFormationSettings);
+    if (!settings) return notAClients("A fleet warp requires the formation type, spacing and size.");
+    const wanted = { minRange: asReal(range ?? 0), fleet: true, fleetFormationSettings: settings };
+    return kwargs.minRange !== undefined && kwargs.minRange !== null
+      ? { kwargs: wanted }
+      : { kwargs: wanted, status: "reshaped", note: "The default fleet warp range is zero metres." };
+  };
   switch (subject) {
     case "item":
       if (!aThingsID(which)) return notAClients("The client warps to a thing by its number.");
       // (A ship that is not known is no number an item's ID can be: the item is above nought.)
       if (Number(context.shipID) === which) return notAClients("The client does not warp to the pilot's own ship: it sends nothing.");
+      if (grouped) return fleetOrder();
       return made(kwargs.fleet === false ? { minRange: kwargs.minRange ?? null, fleet: false } : { minRange: kwargs.minRange ?? 0 });
-    case "char": {
+    case "char":
       if (!aThingsID(which)) return notAClients("The client warps to a fleet member by its number, with a range and nothing else.");
-      if (kwargs.fleet === undefined && kwargs.fleetFormationSettings === undefined) return made({ minRange: asReal(range ?? 0) });
-      // menusvc.WarpFleetToMember: fleet=True, and the formation's three settings beside it.
-      const given = kwargs.fleetFormationSettings;
-      const settings = given !== null && typeof given === "object" && !Array.isArray(given) ? given : {};
-      if (kwargs.fleet !== true || Object.keys(settings).length !== FORMATION_NAMES.length || !FORMATION_NAMES.every((name) => Number.isSafeInteger(settings[name]))) {
-        return notAClients("The client warps its fleet to a member with fleet=True and the formation's three settings: CmdWarpToStuff('char', charID, minRange=warpRange, fleet=True, fleetFormationSettings={formationType, formationSpacing, formationSize}).");
-      }
-      // The settings go as a dict, in the client's order, whatever order they were written in: that is the
-      // transport's making, as a page's JSON has no dict, and is no reshaping of what was said.
-      const wanted = { minRange: asReal(range ?? 0), fleet: true, fleetFormationSettings: dict(FORMATION_NAMES.map((name) => [name, settings[name]])) };
-      return isDeepStrictEqual(asSaid({ minRange: wanted.minRange, fleet: true }), asSaid({ minRange: kwargs.minRange, fleet: kwargs.fleet }))
-        ? { kwargs: wanted }
-        : { kwargs: wanted, status: "reshaped", note: "The fleet's warp was given the range the client's menu sends, a float." };
-    }
+      if (grouped) return fleetOrder();
+      if (kwargs.fleet !== undefined) return notAClients("A personal warp to a member sends no fleet keyword.");
+      return made({ minRange: asReal(range ?? 0) });
     case "bookmark":
       if (!aThingsID(which)) return notAClients("The client warps to a bookmark by its number.");
+      if (grouped) return fleetOrder();
       return made({ minRange: asReal(range ?? 0), fleet: false });
     case "scan":
       if (typeof which !== "string" || which === "") return notAClients("The client warps to a scan result by its label.");
+      if (grouped) return fleetOrder();
       return made({ minRange: kwargs.minRange ?? null, fleet: false });
     case "launch":
       if (!aThingsID(which) || said.length > 0) return notAClients("The client warps to a launch by its number, and with nothing else.");
@@ -387,6 +383,8 @@ const warping = (args, kwargs, context) => {
     // minRange=warpRange, fleet=fleet) - the range the menu's float (GetDefaultActionDistance('WarpTo') or one of the seven)
     case "moonMiningPoint":
       if (!aThingsID(which)) return notAClients("The client warps to a moon's mining point by the moon's number.");
+      if (grouped) return fleetOrder();
+      if (kwargs.fleet !== false) return notAClients("The mining point command includes the fleet flag.");
       return made({ minRange: asReal(range ?? 0), fleet: false });
     default:
       return notAClients("The warp subject is not used by a supported client route.");
@@ -398,6 +396,12 @@ const autopilotWarping = (args, kwargs) => (args.length === 1 && aThingsID(args[
   : { status: "differs", note: "The client's autopilot sends the one thing it warps to, by its number, and nothing else." });
 /** The three names of a fleet's formation settings, in the order the client's own Python writes its dict of them (the recordings have it so). */
 const FORMATION_NAMES = Object.freeze(["formationType", "formationSpacing", "formationSize"]);
+function formationDict(settings) {
+  if (settings === null || typeof settings !== "object" || Array.isArray(settings)) return null;
+  if (Object.keys(settings).length !== FORMATION_NAMES.length ||
+      !FORMATION_NAMES.every(name => Object.hasOwn(settings, name) && Number.isSafeInteger(settings[name]))) return null;
+  return dict(FORMATION_NAMES.map(name => [name, settings[name]]));
+}
 /**
  * movementFunctions.WarpToBookmark (414 to 416): GetAgentMoniker(agentID).WarpToLocation(locationType,
  * locationNumber, warpRange, fleet, referringAgentID, GetFormationSettings()), on the agent's own object. Six, and no
@@ -412,14 +416,13 @@ const agentWarping = (args, kwargs) => {
   const notAClients = { status: "differs", note: "The client sends the location's type and number, a range, False, another agent or None, and its three formation settings: WarpToLocation(locationType, locationNumber, warpRange, False, referringAgentID, settings)." };
   const [locationType, locationNumber, range, fleet, referringAgentID, settings] = args;
   const distance = rangeOf(range);
-  const given = settings !== null && typeof settings === "object" && !Array.isArray(settings) ? settings : {};
-  const named = Object.keys(given);
+  const formation = formationDict(settings);
   if (args.length !== 6 || Object.keys(kwargs).length > 0) return notAClients;
   if (typeof locationType !== "string" || locationType === "" || !Number.isSafeInteger(locationNumber)) return notAClients;
   if (!(Number.isFinite(distance) && distance >= 0) || fleet !== false) return notAClients;
   if (!(referringAgentID === null || aThingsID(referringAgentID))) return notAClients;
-  if (named.length !== FORMATION_NAMES.length || !FORMATION_NAMES.every((name) => Number.isSafeInteger(given[name]))) return notAClients;
-  return { args: [locationType, locationNumber, range, fleet, referringAgentID, dict(FORMATION_NAMES.map((name) => [name, given[name]]))] };
+  if (!formation) return notAClients;
+  return { args: [locationType, locationNumber, range, fleet, referringAgentID, formation] };
 };
 /**
  * movementFunctions.ApproachLocation (402): GetAgentMoniker(agentID).GotoLocation(locationType, locationNumber,

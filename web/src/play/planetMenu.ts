@@ -1,7 +1,7 @@
 import type { SystemObjectRow } from "../app/api.ts";
 import { CUSTOMS_OFFICE_GROUP_ID } from "../bridge/customsWrites.ts";
 
-export type OrbitRow = Pick<SystemObjectRow, "itemID" | "groupID" | "orbitID" | "orbitIndex">;
+export type OrbitRow = Pick<SystemObjectRow, "itemID" | "groupID" | "orbitID" | "orbitIndex" | "hasMiningBeacon">;
 
 interface GridItem {
   readonly itemID: number;

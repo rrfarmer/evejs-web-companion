@@ -8,6 +8,7 @@ interface ResultActions {
   readonly word: (path: string, args?: Record<string, number | string>) => string | null;
   readonly distance: (metres: number) => string;
   readonly warp: (id: string, metres: number) => void;
+  readonly fleet?: (id: string) => readonly ContextEntry[];
   readonly align: (id: string) => void;
   readonly bookmark: (id: string, name: string) => void;
   readonly ignore: (ids: readonly string[]) => void;
@@ -40,6 +41,7 @@ export function probeResultMenu(
         run: () => actions.warp(row.id, metres),
       })),
     });
+    entries.push(...(actions.fleet?.(row.id) ?? []));
   }
   if (accurate) {
     entries.push({

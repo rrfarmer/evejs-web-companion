@@ -92,6 +92,7 @@
   import type { AppFlow } from "../app/flow.ts";
   import type { ClientStore } from "../store/clientStore.ts";
 
+  import { fleetWarpCommands, type FleetWarpOptions } from "./fleetWarpCommands.ts";
   let { store, flow, currentSystemOnly = false }: { store: ClientStore; flow: AppFlow; currentSystemOnly?: boolean } = $props();
   // svelte-ignore state_referenced_locally
   const warpDistance = flow.warpDistance;
@@ -523,6 +524,15 @@
   /** The warp's submenu open, and its Set Default's. */
   let warpOpen = $state(false);
   let defaultOpen = $state(false);
+  let groupOptions = $state.raw<FleetWarpOptions>([]);
+  let groupRange = $state(false);
+  function warpGroup(range?: number): void {
+    const order = groupOptions[0];
+    if (!order) return;
+    if (range === undefined) order.run?.();
+    else order.runAt(range);
+    menuFor = null;
+  }
 
   function openMenu(bookmarkID: number): void {
     if (!selected.includes(bookmarkID)) selected = [bookmarkID];
@@ -530,6 +540,10 @@
     missionMenuFor = null;
     warpOpen = false;
     defaultOpen = false;
+    groupRange = false;
+    groupOptions = retail && menuFor !== null && selected.length === 1
+      ? fleetWarpCommands(store, flow, { kind: "bookmark", id: bookmarkID }, () => menuFor === bookmarkID)
+      : [];
     // The client builds the menu from its ballpark as it is: the page reads space again for it.
     if (menuFor !== null && $flight.status?.inSpace === true) void flow.loadSpaceSnapshot().catch(() => {});
   }
@@ -1204,7 +1218,12 @@
                         <!-- Warp to Within (WarpToMenuEntryData): at the pilot's own warp distance, shown beside it;
                              its submenu (WarpToMenu) the seven distances and Set Default. -->
                         <button type="button" class="minor" onclick={() => move("warp", bookmark.bookmarkID, defaultWarp)}>{filled(WORDS.withDistance, "{actionName} ({distanceString})", { actionName: word(WORDS.warpToWithin, "Warp there"), distanceString: fmtDist(defaultWarp, 2, say) })}</button>
-                        <button type="button" class="minor" aria-label={word(WORDS.warpToWithin, "Warp there")} aria-expanded={warpOpen} onclick={() => { warpOpen = !warpOpen; defaultOpen = false; }}>{warpOpen ? "▾" : "▸"}</button>
+                        <button type="button" class="minor" aria-label={word(WORDS.warpToWithin, "Warp there")} aria-expanded={warpOpen && !groupRange} onclick={() => { warpOpen = !warpOpen || groupRange; groupRange = false; defaultOpen = false; }}>{warpOpen && !groupRange ? "▾" : "▸"}</button>
+                        {#if groupOptions[0] && groupOptions[1]}
+                          <button type="button" class="minor" onclick={() => warpGroup()}>{groupOptions[0].label}</button>
+                          <button type="button" class="minor" aria-label={groupOptions[1].label} title={groupOptions[1].label} aria-expanded={warpOpen && groupRange}
+                            onclick={() => { warpOpen = !warpOpen || !groupRange; groupRange = true; defaultOpen = false; }}>{warpOpen && groupRange ? "▾" : "▸"}</button>
+                        {/if}
                       {/if}
                       {#if menu.approach}
                         <button type="button" class="minor" onclick={() => move("approach", bookmark.bookmarkID)}>{word(WORDS.approachLocation, "Fly there")}</button>
@@ -1227,7 +1246,7 @@
                     {/if}
                   </p>
                   {#if warpOpen && !(selected.length > 1 && selected.includes(bookmark.bookmarkID)) && menuOf(bookmark).warp}
-                    {@render warpSubmenu((range) => move("warp", bookmark.bookmarkID, range))}
+                    {@render warpSubmenu((range) => groupRange ? warpGroup(range) : move("warp", bookmark.bookmarkID, range))}
                   {/if}
                 </td>
               </tr>

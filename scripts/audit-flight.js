@@ -4,6 +4,8 @@
 // The client is never launched. All method names come from the two checkouts.
 const fs = require("node:fs");
 const path = require("node:path");
+const { parseEnv } = require("node:util");
+const { readResourceIndex } = require("../src/clientData/clientWords");
 const { RETAIL_CALLS, GAME_PORT_ONLY_CALLS, TRANSPORT_OWN_CALLS } = require("../src/gamePort/retailCalls");
 const { BASE_PILOT_CALLS, pilotCallSet } = require("../src/gamePort/callPolicy");
 const web = path.resolve(__dirname, "../web/src");
@@ -11,6 +13,44 @@ const read = file => fs.readFileSync(file, "utf8");
 const source = file => read(path.join(web, file));
 const matches = (raw, pattern) => Array.from(raw.matchAll(pattern), m => m[1]);
 const except = (a, b) => [...a].filter(value => !b.has(value)).sort();
+
+function withoutComments(code) {
+  return code.replace(/\/\*[\s\S]*?\*\/|<!--[\s\S]*?-->|^[\t ]*\/\/.*$/gm,
+    comment => comment.replace(/[^\n]/g, " "));
+}
+
+// Only fixed texture paths can be checked here. Dynamic icon names still need browser coverage.
+function textureIndex(clientRoot, folder = web) {
+  if (!clientRoot) return { available: false };
+  const catalog = path.resolve(clientRoot, "tq", "resfileindex.txt");
+  if (!fs.existsSync(catalog)) return { available: false };
+  const index = readResourceIndex(read(catalog));
+  const root = path.resolve(clientRoot, "ResFiles");
+  const references = new Map();
+  for (const file of fs.readdirSync(folder, { recursive: true }).sort()) {
+    if (!/\.(ts|svelte|css)$/.test(file) || /(\.test\.|\.d\.ts$)/.test(file)) continue;
+    const lines = withoutComments(read(path.join(folder, file))).split("\n");
+    for (const [i, line] of lines.entries()) {
+      for (const hit of line.matchAll(/(?:res:\/|\/client-res\/)(ui\/texture\/[\w+\-./@ ]+\.(?:png|jpg|webp|svg|dds))\b/gi)) {
+        const key = "res:/" + hit[1].toLowerCase();
+        if (!references.has(key)) references.set(key, []);
+        references.get(key).push(file.split(path.sep).join("/") + ":" + (i + 1));
+      }
+    }
+  }
+  const missing = [];
+  for (const [key, sites] of references) {
+    const location = index.get(key);
+    if (!location) missing.push({ key, sites, reason: "unindexed" });
+    else {
+      const file = path.resolve(root, location);
+      if (!file.startsWith(root + path.sep) || !fs.statSync(file, { throwIfNoEntry: false })?.isFile()) {
+        missing.push({ key, sites, reason: "unavailable" });
+      }
+    }
+  }
+  return { available: true, distinct: references.size, missing };
+}
 
 function between(text, left, right) {
   const start = text.indexOf(left);
@@ -141,8 +181,7 @@ function browserEvidence(pairs, folder = web) {
   }
   for (const file of fs.readdirSync(folder, { recursive: true }).sort()) {
     if (!/\.(ts|svelte)$/.test(file) || /(\.test\.|\.d\.ts$)/.test(file)) continue;
-    const code = read(path.join(folder, file)).replace(/\/\*[\s\S]*?\*\/|<!--[\s\S]*?-->|^[\t ]*\/\/.*$/gm,
-      comment => comment.replace(/[^\n]/g, " "));
+    const code = withoutComments(read(path.join(folder, file)));
     const name = file.split(path.sep).join("/");
     const locations = new Map();
     const at = offset => name + ":" + code.slice(0, offset).split("\n").length;
@@ -204,6 +243,11 @@ if (require.main === module) {
   const report = { menu: compareMenus(python), commands: commandIndex(python), rpc: rpcIndex(JSON.parse(read(0).replace(/^\uFEFF/, "")), services) };
   report.rpc.reviewSites = browserEvidence(report.rpc.needsReview);
   report.sessionWindows = sessionWindows();
+  const env = path.resolve(__dirname, "../.env");
+  const local = process.env.EVE_LOCAL_RESOURCES ?? (fs.existsSync(env) ? parseEnv(read(env)).EVE_LOCAL_RESOURCES : null);
+  report.textures = textureIndex(local);
+  if (report.textures.available) console.log("Static UI texture paths", report.textures.distinct, "missing local resources", report.textures.missing.length);
+  else console.log("Texture check skipped. No local resource index was available.");
   fs.writeFileSync(reportFile, JSON.stringify(report, null, 2) + "\n");
   console.log("Neocom IDs (including feature variants)", report.menu);
   console.log("Shared session windows", report.sessionWindows.shared.length, "missing mounts in flight", report.sessionWindows.missingInFlight);
@@ -224,4 +268,4 @@ if (require.main === module) {
   console.log("This is an index of candidates for review. It cannot verify functional parity.");
   console.log("Local report", reportFile);
 }
-module.exports = { commandIndex, compareMenus, rpcIndex, browserEvidence, sessionWindows };
+module.exports = { commandIndex, compareMenus, rpcIndex, browserEvidence, sessionWindows, textureIndex };

@@ -3743,7 +3743,18 @@ test("a warp of the page's is one the client's menus make, and no other: what th
   const call = (args, kwargs) => apiRequest(baseUrl, "/api/bridge/call", { method: "POST", body: { service: "beyonce", method: "CmdWarpToStuff", args, kwargs, pilot: true, confirm: true } });
   const before = gateway.calls.call.length;
   // The client's: a thing, a fleet member, a bookmark, a scan result and a launch, with what its callers send.
+  const fleetWarp = { minRange: 10000, fleet: true, fleetFormationSettings: {
+    formationType: 3, formationSpacing: 4000, formationSize: 30000,
+  } };
   const clients = [
+    [["item", 60002569], fleetWarp],
+    [["char", 140000003], fleetWarp],
+    [["bookmark", 900001732], fleetWarp],
+    [["scan", "QEE-288"], fleetWarp],
+    [["moonMiningPoint", 40009084], fleetWarp],
+    [["moonMiningPoint", 40009084], { minRange: 0, fleet: false }],
+    // EscalationSiteJob._warp_to_location uses the awarded instance alone.
+    [["epinstance", 5], null],
     [["item", 40009084], { minRange: 0 }],
     [["char", 140000003], { minRange: 0 }],
     [["bookmark", 900001732], { minRange: 0, fleet: false }],
@@ -3769,7 +3780,7 @@ test("a warp of the page's is one the client's menus make, and no other: what th
     [["point", { x: 1, y: 2, z: 3 }], null],
     [[null, { x: 1, y: 2, z: 3 }], null],
     [["moonMiningPoint", 40009084], { minRange: 0 }],
-    [["epinstance", 5], null],
+    [["epinstance", 5], { minRange: 0 }],
     [["item", 40009084], { minRange: 0, fleet: true }],
     [["item", 40009084], { minRange: 0, fleetFormationSettings: {} }],
     [["bookmark", 900001732], { minRange: -1 }],

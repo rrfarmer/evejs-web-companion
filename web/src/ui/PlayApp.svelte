@@ -236,6 +236,7 @@
   import { ContextMenu, type ContextEntry } from "../play/contextMenu.ts";
   import { memberMenu, rankLabel, type MemberMenuPlace } from "../bridge/fleetMemberMenu.ts";
   import { fleetWarpOffers } from "../bridge/fleetWarpMenu.ts";
+  import { fleetWarpCommands } from "./fleetWarpCommands.ts";
   import { fleetBeaconOffers } from "../bridge/fleetBeaconMenu.ts";
   import { spaceOffersOf, subfolderNameOf, unzipMemo, type SpaceBall } from "../bridge/locationsList.ts";
   import type { ActiveBookmarks, Bookmark } from "../bridge/bookmarks.ts";
@@ -6159,7 +6160,10 @@
       orbit: (id, range) => s.flow.orbit(id, range ?? 1000),
       keepAtRange: (id, range) => s.flow.keepAtRange(id, range ?? 1000),
       alignTo: (id) => s.flow.alignTo(id),
-      warpTo: (id, range) => s.flow.warpTo(id, range ?? 0),
+      warpTo: (id, range) => s.flow.warpTo(id, range ?? s.flow.warpDistance.get()),
+      warpDistance: () => s.flow.warpDistance.get(),
+      keepWarpDistance: range => s.flow.keepWarpDistance(range),
+      fleetWarpEntries: target => fleetWarpCommands(s.store, s.flow, target),
       warpToMoonMiningPoint: (moonID, range) => s.flow.warpToMoonMiningPoint(moonID, range),
       activateGate: (id, typeID) => s.flow.activateGate(id, typeID),
       enterWormhole: (id) => s.flow.enterWormhole(id),
@@ -6198,6 +6202,8 @@
             const within = storeValue(s.flow.warpDistance) || 0;
             entries.push({ label: word(PROBE_RESULT_LABELS.warpToWithinDistance, { distance: fmtDist(within) }) ?? `Warp to Within ${fmtDist(within)}`,
               run: () => { void s.flow.warpToProbeResult(siteID, within).catch(() => {}); } });
+            const direct = fleetWarpCommands(s.store, s.flow, { kind: "scan", id: siteID })[0];
+            if (direct?.run) entries.push({ label: direct.label, run: direct.run });
           }
           entries.push({ label: word(PROBE_RESULT_LABELS.alignTo) ?? "Align To", run: () => { void s.flow.alignToProbeResult(siteID).catch(() => {}); } });
         }
@@ -6572,6 +6578,7 @@
           if (offers.dock && b.itemID !== null) sub.push({ path: "UI/Inflight/DockInStation", label: word("UI/Inflight/DockInStation", "Dock"), icon: "res:/UI/Texture/eveicon/control_icons/dock_16px.png", run: () => ran(s.flow.dockAt(b.itemID!)) });
           if (offers.warp) sub.push({ path: "UI/Inflight/Submenus/WarpToWithin", label: word("UI/Inflight/Submenus/WarpToWithin", "Warp to Within"), icon: "res:/UI/Texture/eveicon/control_icons/warp_to_16px.png",
             run: () => ran(s.flow.warpToBookmark(b.bookmarkID, d)), sub: [0, 10_000, 20_000, 30_000, 50_000, 70_000, 100_000].map((r) => ({ label: within(r), run: () => ran(s.flow.warpToBookmark(b.bookmarkID, r)) })) });
+          if (offers.warp) sub.push(...fleetWarpCommands(s.store, s.flow, { kind: "bookmark", id: b.bookmarkID }));
           if (offers.approach) sub.push({ path: "UI/Inflight/ApproachLocationActionGroup", label: word("UI/Inflight/ApproachLocationActionGroup", "Approach Location"), icon: "res:/UI/Texture/eveicon/control_icons/approach_16px.png", run: () => ran(s.flow.approachBookmark(b.bookmarkID)) });
           if (offers.align) sub.push({ path: "UI/Inflight/AlignTo", label: word("UI/Inflight/AlignTo", "Align to"), icon: "res:/UI/Texture/eveicon/control_icons/align_to_16px.png", run: () => ran(s.flow.alignToBookmark(b.bookmarkID)) });
           // _BookmarkMenu's rest, as the live client gives it for a belt's bookmark: Show Info first (its slim's where
@@ -6607,7 +6614,7 @@
           if (toggle) tail.push(toggle);
           const all: (ContextEntry | null)[] = [...sub, ...(tail.length ? [null, ...tail] : [])];
           bookmarkMenus.set(b.bookmarkID, all);
-          return { label: hint, run: () => ran(s.flow.warpToBookmark(b.bookmarkID, 0)), sub: all };
+          return { label: hint, run: () => ran(s.flow.warpToBookmark(b.bookmarkID, d)), sub: all };
         }).sort((a, b) => a.label.toLowerCase().localeCompare(b.label.toLowerCase()));
         const byFolder = new Map<number, Map<number | null, Bookmark[]>>();
         for (const b of valid) {

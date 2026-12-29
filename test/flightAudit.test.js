@@ -5,9 +5,32 @@ const test = require("node:test");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const { rpcIndex, browserEvidence, sessionWindows } = require("../scripts/audit-flight");
+const { rpcIndex, browserEvidence, sessionWindows, textureIndex } = require("../scripts/audit-flight");
 const { BASE_PILOT_CALLS, pilotCallSet } = require("../src/gamePort/callPolicy");
 const { GAME_PORT_ONLY_CALLS } = require("../src/gamePort/retailCalls");
+
+test("the local texture audit separates missing paths from missing files and keeps source locations", t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "flight-textures-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  assert.deepEqual(textureIndex(root), { available: false });
+  for (const dir of ["tq", "ResFiles", "web"]) fs.mkdirSync(path.join(root, dir));
+  fs.writeFileSync(path.join(root, "tq", "resfileindex.txt"), [
+    "res:/ui/texture/active.png,one", "res:/ui/texture/absent.png,two",
+  ].join("\n"));
+  fs.writeFileSync(path.join(root, "ResFiles", "one"), "fixture");
+  fs.writeFileSync(path.join(root, "web", "button.test.ts"), '"res:/UI/Texture/test.png"');
+  fs.writeFileSync(path.join(root, "web", "button.svelte"), [
+    '<!-- res:/ui/texture/skip.png -->',
+    '<img src="/client-res/UI/Texture/active.png">',
+    '<img src="/client-res/UI/Texture/unknown.png">',
+    '<style>.x{background:url(/client-res/ui/texture/absent.png)}</style>',
+  ].join("\n"));
+  fs.writeFileSync(path.join(root, "web", "icon.ts"), 'const texture = "res:/ui/texture/ACTIVE.png";');
+  assert.deepEqual(textureIndex(root, path.join(root, "web")), { available: true, distinct: 3, missing: [
+    { key: "res:/ui/texture/unknown.png", sites: ["button.svelte:3"], reason: "unindexed" },
+    { key: "res:/ui/texture/absent.png", sites: ["button.svelte:4"], reason: "unavailable" },
+  ] });
+});
 
 test("shared player prompts have a visible host on the flight page, beyond the menu routes", () => {
   const real = sessionWindows();

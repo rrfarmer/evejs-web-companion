@@ -2990,6 +2990,31 @@ test("the table of agents is asked of the agent manager by name, with nothing", 
 const warp = (args, kwargs = null) => form("beyonce.CmdWarpToStuff", args, kwargs);
 const aFloat = (value) => ({ type: "real", value });
 
+test("group warps preserve each destination and send an ordered integer formation with a floating range", () => {
+  const settings = { formationSize: 30000, formationSpacing: 4000, formationType: 3 };
+  const kwargs = { minRange: 20000, fleet: true, fleetFormationSettings: settings };
+  for (const args of [["item", 60002569], ["char", 140000002], ["bookmark", 900000008], ["scan", "QEE-288"], ["moonMiningPoint", 40000001]]) {
+    const actual = warp(args, kwargs);
+    assert.equal(actual.status, "same", args[0]);
+    assert.deepEqual(actual.args, args);
+    assert.deepEqual(actual.kwargs, {
+      minRange: aFloat(20000), fleet: true, fleetFormationSettings: { type: "dict", entries: [
+        ["formationType", 3], ["formationSpacing", 4000], ["formationSize", 30000],
+      ] },
+    });
+    for (const bad of [null, [], {}, { ...settings, extra: 1 }, { ...settings, formationType: 1.5 }, { ...settings, formationSpacing: "4000" }]) {
+      assert.equal(warp(args, { ...kwargs, fleetFormationSettings: bad }).status, "differs");
+    }
+    assert.equal(warp(args, { ...kwargs, fleet: false }).status, "differs");
+    assert.equal(warp(args, { ...kwargs, minRange: -1 }).status, "differs");
+  }
+  assert.deepEqual(warp(["moonMiningPoint", 40000001], { minRange: 0, fleet: false }).kwargs, { minRange: aFloat(0), fleet: false });
+  for (const args of [["launch", 1000001], ["moonMiningPoint", 0], ["scan", 1], ["item", 0]]) {
+    assert.equal(warp(args, kwargs).status, "differs");
+  }
+  assert.equal(retailForm("beyonce", "CmdWarpToStuff", ["item", 77], kwargs, { shipID: 77 }).status, "differs");
+});
+
 test("a warp goes with the keywords a client sends for what it is to, whatever the route gave", () => {
   // An item: the range as it was given, a whole number where it is one. As recorded, with nought.
   for (const given of [{ minRange: 0 }, { minRange: 20000 }, { minRange: 0, fleet: false }]) {

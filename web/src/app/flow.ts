@@ -12,6 +12,7 @@ import { ShipClones } from "../bridge/shipClones.ts";
 import { APPROACH_RANGE_M, KEEP_AT_RANGE_DEFAULT_M, ORBIT_DEFAULT_M } from "../bridge/movementWrites.ts";
 import type { FleetFormation } from "../bridge/fleetFormations.ts";
 import { fleetFormationSettings } from "./fleetFormationSettings.ts";
+import { fleetCommand, spaceWarpMember, type FleetWarpTarget } from "../bridge/fleetWarpMenu.ts";
 import { readCynoBeacons, travelToBeacon } from "../bridge/capitalNavigation.ts";
 import type { CynoBeaconStructure } from "../bridge/structures.ts";
 import { getCharacterSelectionData } from "../bridge/characterSelection.ts";
@@ -3228,6 +3229,7 @@ export interface AppFlow {
   warpToFleetMember(characterID: number, range: number): Promise<void>;
   /** Warp the pilot's fleet, wing or squad to a member at a range, as the fleet's menu for a member does for a commander. */
   warpFleetToMember(characterID: number, range: number): Promise<void>;
+  warpFleet(target: FleetWarpTarget, range: number): Promise<void>;
   /** defaultRangeUtils.FetchRangeSetting('WarpTo'): settings.char.ui.defaultTypeWarpToDist[0], default 0. */
   readonly warpDistance: ReadableSignal<number>;
   keepWarpDistance(metres: number): void;
@@ -20874,10 +20876,36 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
   // menusvc.WarpFleetToMember (2753): CmdWarpToStuff('char', charID, minRange=warpRange, fleet=True), with the pilot's
   // formation (michelle.SetFleetFormationSettings), from the fleet's menu for a member: Warp Fleet, Wing or Squad to Member.
   async function warpFleetToMember(characterID: number, range: number): Promise<void> {
+    await warpFleet({ kind: "char", id: characterID }, range);
+  }
+
+  async function warpFleet(target: FleetWarpTarget, range: number): Promise<void> {
     const current = callOptions.captureRequestGuard!();
+    const command = () => fleetCommand(store.fleet.get(), onlineCharacterID());
+    const leader = command();
+    const member = target.kind === "item" ? spaceWarpMember(store.fleet.get(), store.space.get().snapshot, target.id)
+      : target.kind === "char" ? target.id : null;
+    function stillLeading() {
+      current();
+      const now = command();
+      if (!leader || leader.fleetID !== now?.fleetID || leader.group !== now.group) {
+        throw new Error("You no longer command this group.");
+      }
+      if (member !== null && !store.fleet.get().fleet?.initState.value.members.some(m => Number(m.charID) === member)) {
+        throw new Error("The pilot has left the fleet.");
+      }
+    }
+    stillLeading();
     cancelSystemNavigation();
-    await runFlightStep("Warp", () => orderedStep(async (flightNow) =>
-      warpFleetToMemberCall(fencedDo(current), flightNow, characterID, range, await warpFormation(current))));
+    await runFlightStep("Warp", () => orderedStep(async flightNow => {
+      const formation = await warpFormation(stillLeading);
+      const send = fencedDo(stillLeading);
+      if (member !== null) return warpFleetToMemberCall(send, flightNow, member, range, formation);
+      if (target.kind === "scan") return warpToScanResultCall(send, flightNow, sitesLastRead, () => readScanFullState(bridgeAsk), target.id, range, formation);
+      if (target.kind === "bookmark") return warpToBookmarkCall(send, flightNow, target.id, range, formation);
+      if (target.kind === "moonMiningPoint") return warpToMoonMiningPointCall(send, flightNow, target.id, range, formation);
+      return warpToItemCall(send, flightNow, target.id, range, formation);
+    }));
   }
 
   // menusvc.JumpToMember, GroupJumpToMember and BridgeToMember (2614 to 2681): the member's cyno as fleetSvc keeps it
@@ -44453,6 +44481,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     setFleetFreeMove,
     warpToFleetMember,
     warpFleetToMember,
+    warpFleet,
     warpDistance,
     keepWarpDistance,
     fleetFormation,
@@ -45492,6 +45521,10 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     },
 
     async warpTo(destinationID, minRange = null) {
+      if (minRange !== null) {
+        const pilot = spaceWarpMember(store.fleet.get(), store.space.get().snapshot, destinationID);
+        if (pilot !== null) return warpToFleetMember(pilot, minRange);
+      }
       cancelSystemNavigation();
       // The page's own calls (bridge/movementWrites.ts): the autopilot's with no range said, the menu's with one.
       await runFlightStep("Warp", () => orderedStep((flightNow) => (

@@ -4673,6 +4673,8 @@ export async function getStargateInfo(itemID: number, options: ApiOptions = {}):
 }
 
 export interface SystemObjectRow {
+  /** A valid miningBeacon.position in the local map's moon record. */
+  readonly hasMiningBeacon?: boolean;
   readonly itemID: number;
   readonly typeID: number;
   readonly groupID: number | null;
@@ -4708,6 +4710,7 @@ export async function getSystemObjects(solarSystemID: number, options: ApiOption
       ...(Array.isArray(position) && position.length === 3 && position.every((value): value is number => typeof value === "number" && Number.isFinite(value))
         ? { position: [position[0]!, position[1]!, position[2]!] as const } : {}),
       ...("destinationID" in row ? { destinationID: whole(row.destinationID) } : {}),
+      ...(row.groupID === 8 && row.hasMiningBeacon === true ? { hasMiningBeacon: true } : {}),
       ...("name" in row ? { name: typeof row.name === "string" ? row.name : null } : {}),
     });
   }

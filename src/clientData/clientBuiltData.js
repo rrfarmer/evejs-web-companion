@@ -725,6 +725,34 @@ function createClientBuiltData({
       .sort((a, b) => (ORE_BASE_TYPES.get(a) ?? a) - (ORE_BASE_TYPES.get(b) ?? b) || a - b);
   }
 
+  async function systemContent(solarSystemID) {
+    if (!available()) return null;
+    if (!solarSystemContent) {
+      const resource = resourceIndex().get(SOLAR_SYSTEM_CONTENT);
+      if (!resource) return null;
+      solarSystemContent = fs.promises.readFile(path.join(clientRoot, "ResFiles", resource)).catch(error => {
+        solarSystemContent = null;
+        throw error;
+      });
+    }
+    const [{ readFsdStatic }, buffer] = await Promise.all([import("../../tools/client-extract/lib/fsdStatic.mjs"), solarSystemContent]);
+    const systems = readFsdStatic(buffer, SOLAR_SYSTEM_CONTENT, { keys: [solarSystemID] });
+    return systems[String(solarSystemID)] ?? null;
+  }
+
+  // The native map knows this before a beacon is visible on the ship's grid.
+  async function miningMoons(solarSystemID) {
+    const system = await systemContent(solarSystemID);
+    const moons = new Set();
+    for (const planet of Object.values(system?.planets ?? {})) {
+      for (const [id, moon] of Object.entries(planet.moons ?? {})) {
+        const pos = moon.miningBeacon?.position;
+        if (Array.isArray(pos) && pos.length === 3 && pos.every(Number.isFinite)) moons.add(Number(id));
+      }
+    }
+    return moons;
+  }
+
   async function celestialInfo(itemID, groupID) {
     if (!available()) return null;
     const { DatabaseSync } = require("node:sqlite");
@@ -736,18 +764,8 @@ function createClientBuiltData({
       database.close();
     }
     if (!row) return null;
-    if (!solarSystemContent) {
-      const index = readResourceIndex(readFile(path.join(clientRoot, "tq", "resfileindex.txt"), "utf8"));
-      const resource = index.get(SOLAR_SYSTEM_CONTENT);
-      if (!resource) return null;
-      solarSystemContent = fs.promises.readFile(path.join(clientRoot, "ResFiles", resource)).catch(error => {
-        solarSystemContent = null;
-        throw error;
-      });
-    }
-    const [{ readFsdStatic }, buffer] = await Promise.all([import("../../tools/client-extract/lib/fsdStatic.mjs"), solarSystemContent]);
-    const systems = readFsdStatic(buffer, SOLAR_SYSTEM_CONTENT, { keys: [row.solarSystemID] });
-    const system = systems[String(row.solarSystemID)];
+    const system = await systemContent(row.solarSystemID);
+    if (!system) return null;
     const planets = system?.planets ?? {};
     const satellites = groupID === 9 ? "asteroidBelts" : "moons";
     const celestial = groupID === 7 ? planets[itemID]
@@ -761,6 +779,7 @@ function createClientBuiltData({
     table,
     rows,
     systemObjects,
+    miningMoons,
     celestialInfo,
     beltOreTypes,
     stargateInfo,
