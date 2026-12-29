@@ -44,11 +44,24 @@ function slowGateway() {
   return { gateway, asked };
 }
 
-const PLACE = { itemID: 60003760, typeID: 52678, ownerID: 7, flagID: 4, solarSystemID: 30000142, canView: true, canTake: true };
+// industry/job.py:625-640,685-694 puts solarSystemID on the job. Its two Location objects have six fields.
+const PLACE = { itemID: 60003760, typeID: 52678, ownerID: 7, flagID: 4, canView: true, canTake: true };
 const JOB = {
   blueprintID: 7100000001, blueprintTypeID: 681, activityID: 1, facilityID: 60003760, solarSystemID: 30000142, characterID: 7, corporationID: 98000000,
   account: [7, 1000], runs: 3, licensedRuns: 1, cost: 0, tax: 0, time: 0, materials: {}, inputLocation: PLACE, outputLocation: PLACE, productTypeID: 0,
 };
+
+test("an extra system field on an industry location is reported before sending a monitor dump", async () => {
+  const { auditGateway, notes, state } = made();
+  const { gateway, asked } = slowGateway();
+  const audited = auditGateway(gateway);
+  state.request = { route: "POST /api/bridge/industry/preview", answered: false };
+  const misplaced = { ...JOB, inputLocation: { ...PLACE, solarSystemID: JOB.solarSystemID } };
+  const pending = audited.callMethod("industryMonitor", "ConnectJob", [misplaced], null, {}, "handle");
+  asked[0].resolve(null);
+  await pending;
+  assert.deepEqual(notes.map(n => [n.kind, n.pair, n.status]), [["unsendable", "industryMonitor.ConnectJob", "differs"]]);
+});
 
 test("a call the marshal can write, as the ledger reshapes it, is no finding; one it cannot is, with its route", async () => {
   const { auditGateway, notes, seen, state } = made();
@@ -70,7 +83,7 @@ test("a call the marshal can write, as the ledger reshapes it, is no finding; on
   asked[1].resolve(null);
   await second;
   assert.equal(notes.length, 1);
-  assert.deepEqual([notes[0].kind, notes[0].fn, notes[0].pair, notes[0].route, notes[0].status], ["unsendable", "callMethod", "marketProxy.BuyMultipleItems", "POST /api/bridge/market/buy-multiple", "unchecked"]);
+  assert.deepEqual([notes[0].kind, notes[0].fn, notes[0].pair, notes[0].route, notes[0].status], ["unsendable", "callMethod", "marketProxy.BuyMultipleItems", "POST /api/bridge/market/buy-multiple", "differs"]);
   assert.match(notes[0].detail, /^Cannot marshal value: object \{"typeID":34/);
 
   // A keyword's value is an argument too. And what a bind is given goes as it is, by no shape of the ledger's.
