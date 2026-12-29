@@ -8767,7 +8767,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       corporationApplicationsChangedSignal.set(corporationApplicationsChangedSignal.get() + 1);
       // base_corporation_ui204-209: the docked station lobby reloads its
       // offices for the applicant, including when accepting changes corpid.
-      if (store.station.get().online?.stationID) void loadStationOffices().catch(() => {});
+      if (pilotPlace().stationID) void loadStationOffices().catch(() => {});
     }
     // ⚠ `"__MultiEvent"` UNWRAP — THIS IS A REAL FIX, NOT DEFENSIVE CODE. The
     // server has exactly one call site for it (`notifyFleetMultiEvent`,
@@ -10055,7 +10055,8 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
   let structureServicesRead = 0;
   async function refreshStructureServices(structureID: number): Promise<void> {
     const read = ++structureServicesRead;
-    const stillDocked = () => read === structureServicesRead && store.station.get().online?.structureID === structureID;
+    const stillDocked = () => read === structureServicesRead &&
+      store.station.get().online?.structureID === structureID && dockedNow() === structureID;
     try {
       const serviceIDs = await api.readAccessibleStructureServices(structureID, callOptions);
       if (!stillDocked()) return;
@@ -10076,18 +10077,24 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
   async function refreshStationPanel(): Promise<void> {
     const online = store.station.get().online;
     // Character selection and resuming a held pilot can both start in space.
-    if (!online?.stationID && !online?.structureID) return;
+    const dock = dockedNow();
+    if (!online || !dock || dock !== (online.structureID ?? online.stationID)) return;
+    const stillDocked = () => {
+      const pilot = store.station.get().online;
+      return pilot?.characterID === online.characterID && (pilot.structureID ?? pilot.stationID) === dock && dockedNow() === dock;
+    };
     const assertCurrent = callOptions.captureRequestGuard?.();
     const structureID = online.structureID;
     if (structureID) {
       await refreshStructureServices(structureID);
+      if (!stillDocked()) return;
       // dockedUI/guests.py (98 to 101): the lobby's guests panel asks for the structure's guests as it comes
       // up. A read of its own: one that fails says so where the services' has said nothing, and leaves the
       // services and the guests as they were. Through a connection that does not carry it there are none to
       // show, and nothing is said.
       try {
         const guests = await getStructureGuests(structureID, callOptions);
-        if (guests !== null && store.station.get().online?.structureID === structureID) {
+        if (guests !== null && stillDocked()) {
           store.apply({ type: "station/guests", guests });
         }
       } catch (error) {
@@ -10096,7 +10103,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
           store.apply({ type: "character/offline" });
           throw error;
         }
-        if (store.station.get().online?.structureID === structureID && store.station.get().readError === null) {
+        if (stillDocked() && store.station.get().readError === null) {
           store.apply({ type: "station/read-error", message: `GetGuests: ${errorWords(error)}` });
         }
       }
@@ -10122,12 +10129,6 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     ]);
     assertCurrent?.();
 
-    if (bits.status === "fulfilled") {
-      store.apply({ type: "station/bits", bits: bits.value });
-    }
-    if (guests.status === "fulfilled") {
-      store.apply({ type: "station/guests", guests: guests.value });
-    }
     const failures = [bits, guests]
       .map((result, index) => ({ result, label: labels[index] }))
       .filter((entry) => entry.result.status === "rejected") as ReadonlyArray<{
@@ -10140,9 +10141,12 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     const lost = failures.find((entry) => isSessionLost(entry.result.reason));
     if (lost) {
       stopLiveStream();
-        store.apply({ type: "character/offline" });
+      store.apply({ type: "character/offline" });
       throw lost.result.reason;
     }
+    if (!stillDocked()) return;
+    if (bits.status === "fulfilled") store.apply({ type: "station/bits", bits: bits.value });
+    if (guests.status === "fulfilled") store.apply({ type: "station/guests", guests: guests.value });
 
     // Otherwise keep whatever succeeded and surface the rest (null clears a
     // stale error after a clean refresh). Never throw here.
@@ -11441,11 +11445,11 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
         stationOfficesPending = false;
         const online = store.station.get().online;
         const askedAt = online?.stationID ?? online?.structureID;
-        if (askedAt == null) return;
+        if (askedAt == null || dockedNow() !== askedAt) return;
         const corpID = online?.corporationID;
         const stillHere = () => {
           const now = store.station.get().online;
-          return (now?.stationID ?? now?.structureID) === askedAt && now?.corporationID === corpID;
+          return dockedNow() === askedAt && (now?.stationID ?? now?.structureID) === askedAt && now?.corporationID === corpID;
         };
         const offices = await api.loadStationOffices(scoped).catch(error => {
           if (stillHere()) throw error;
@@ -11461,7 +11465,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
           if (Number(memberInteger(row, "corporationID")) === corpID && Number.isSafeInteger(id) && id > 0) headquartersID = id;
         }
         current();
-        if (stillHere()) store.apply({ type: "station/offices", offices: { ...offices, headquartersID } });
+        if (stillHere()) store.apply({ type: "station/offices", offices: headquartersID === undefined ? offices : { ...offices, headquartersID } });
       } while (stationOfficesPending);
     } finally {
       listingStationOffices = false;
@@ -22745,7 +22749,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     // CreateCorp.Submit 393-408: EnterCorporationName, EnterTickerName, CanOnlyCreateCorpInStation as UserErrors
     if (!form.name.trim().length) { sayDialog("EnterCorporationName", null, "Enter a corporation name."); return false; }
     if (!form.ticker.trim().length) { sayDialog("EnterTickerName", null, "Enter a ticker name."); return false; }
-    if (!store.station.get().online?.stationID) { sayDialog("CanOnlyCreateCorpInStation", null, "You can only create a corporation while docked in a station."); return false; }
+    if (!pilotPlace().stationID) { sayDialog("CanOnlyCreateCorpInStation", null, "You can only create a corporation while docked in a station."); return false; }
     const [shape1, shape2, shape3] = form.shapes, [color1, color2, color3] = form.colors;
     try {
       await bridgeDo("corpRegistry", "AddCorporation", [form.name, form.ticker, form.description, form.url, form.iskTaxRate,
@@ -24704,7 +24708,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       out.length = 0; out.push(...kept);
       const systems = [...new Set(out.map((s) => s.solarSystemID))];
       const places = new Map(await Promise.all(systems.map(async (id) => [id, await api.getMapLocation(id, callOptions).catch(() => null)] as const)));
-      const here = store.station.get().online?.solarSystemID ?? null;
+      const here = pilotPlace().solarSystemID;
       const distances = here ? await autopilotDistancesFrom(here).catch(() => null) : null;
       structures = out.map((s) => {
         const place = places.get(s.solarSystemID) ?? null;
@@ -24747,7 +24751,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       const DEV = [1, 2, 3, 4, 5, 6].map((i) => i * 100000 * 96), HOLD = [7, 21, 35, 65, 100].map((d) => d * 86400);
       // occupancyCalculator.GetOccupancyMultiplier.
       const MIL = [0, 0.6, 1.2, 1.7, 2.1, 2.5], STRAT = [0, 0.4, 0.6, 0.8, 0.9, 1.0];
-      const here = online?.solarSystemID ?? null;
+      const here = pilotPlace().solarSystemID;
       const distances = here ? await autopilotDistancesFrom(here).catch(() => null) : null;
       systems = await Promise.all(claimed.map(async (id) => {
         const i = bySystem.get(id), place = await placeOf(id);
@@ -24775,7 +24779,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     const rows = (v: JsonValue | undefined) => (v === undefined ? [] : isListValue(v) ? v.items : Array.isArray(v) ? v as JsonValue[] : []);
     const claims = new Set(rows(parts[0]).map((row) => num(readRowField(row, "structureID")) ?? 0));
     const hubs = rows(parts[1]).filter((row) => claims.has(num(readRowField(row, "structureID")) ?? 0) && num(readRowField(row, "corporationID")) === online.corporationID);
-    const here = online.solarSystemID ?? null;
+    const here = pilotPlace().solarSystemID;
     const distances = here ? await autopilotDistancesFrom(here).catch(() => null) : null;
     return Promise.all(hubs.map(async (row) => {
       const solarSystemID = num(readRowField(row, "solarSystemID")) ?? 0;
@@ -26302,9 +26306,8 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     return out;
   }
   async function agencySignatures(filters: AgencySiteFilters): Promise<readonly AgencySiteSystem[] | null> {
-    const here = store.flight.get().status?.solarSystemID ?? store.station.get().online?.solarSystemID ?? null;
-    const online = store.station.get().online;
-    const inSpace = online != null && online.stationID == null && online.structureID == null;
+    const here = pilotPlace().solarSystemID;
+    const inSpace = store.flight.get().status?.inSpace ?? (store.station.get().online != null && !dockedNow());
     const [counts, full, jumps, graph] = await Promise.all([
       bridgeAsk("dungeonInstanceCacheMgr", "GetSignatureInstances", []).catch(() => null),
       inSpace ? readScanFullState(bridgeAsk).catch(() => null) : Promise.resolve(null),
@@ -26837,7 +26840,8 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
   async function readMilitiaEnlistment(): Promise<MilitiaEligibility> {
     const pilot = store.station.get().online;
     if (!pilot?.corporationID) throw new Error("Select a pilot to view enlistment.");
-    const { characterID, corporationID, stationID, solarSystemID } = pilot;
+    const { characterID, corporationID } = pilot;
+    const { stationID, solarSystemID } = pilotPlace();
     const npc = isNpcOwnerCorporation(corporationID);
     const director = !npc && (BigInt(pilot.corpRole ?? "0") & 1n) === 1n;
     const allianceID = pilot.allianceID ?? null;
@@ -26865,7 +26869,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
   }
 
   async function changeMilitiaEnlistment(characterID: number, factionID: MilitiaFactionID, retire: boolean): Promise<MilitiaAffiliation> {
-    const stationID = store.station.get().online?.stationID;
+    const stationID = pilotPlace().stationID;
     const read = await readMilitiaEnlistment();
     const pilot = store.station.get().online;
     if (read.characterID !== characterID || pilot?.characterID !== characterID || pilot.corporationID !== read.corporationID) {
@@ -26885,19 +26889,19 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
         throw new Error("This militia affiliation belongs to the pilot's corporation.");
       }
     } else {
-      if (pilot.stationID !== stationID || militiaEnlistmentWarning(read, factionID)) throw new Error("Enlistment requirements changed. Check the current warnings.");
+      if (pilotPlace().stationID !== stationID || militiaEnlistmentWarning(read, factionID)) throw new Error("Enlistment requirements changed. Check the current warnings.");
       await (npc ? bridgeDo("facWarMgr", "JoinFactionAsCharacter", [factionID]) : bridgeDo(FW_ENLISTMENT, "CreateMyDirectEnlistment", [factionID]));
     }
     return militiaAffiliation(await bridgeAsk(FW_ENLISTMENT, "GetMyEnlistment", []));
   }
 
   async function changeMilitiaOrganization(expected: { characterID: number; corporationID: number; allianceID: number | null }, factionID: MilitiaFactionID, action: MilitiaOrganizationAction): Promise<void> {
-    const stationID = store.station.get().online?.stationID;
+    const stationID = pilotPlace().stationID;
     const read = await readMilitiaEnlistment();
     const current = store.station.get().online;
     if (read.characterID !== expected.characterID || read.corporationID !== expected.corporationID ||
         current?.characterID !== expected.characterID || current.corporationID !== expected.corporationID ||
-        (current.allianceID ?? null) !== expected.allianceID || current.stationID !== stationID ||
+        (current.allianceID ?? null) !== expected.allianceID || pilotPlace().stationID !== stationID ||
         !militiaOrganizationActions(read, factionID).includes(action)) {
       throw new Error("The pilot's enlistment or organization changed. Check the current status.");
     }
@@ -26994,7 +26998,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
   }
 
   async function theatersSystemDetails(systemID: number, occupied: boolean) {
-    const here = store.station.get().online?.solarSystemID ?? null;
+    const here = pilotPlace().solarSystemID;
     const [distances, advantage] = await Promise.all([
       here ? autopilotDistancesFrom(here).catch(() => null) : null,
       occupied ? factionWarfareAdvantage(systemID) : null,
@@ -27550,7 +27554,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
   }
 
   async function theatersSystemMetrics(systems: readonly number[]) {
-    const here = store.station.get().online?.solarSystemID ?? null;
+    const here = pilotPlace().solarSystemID;
     const [distances, scores] = await Promise.all([
       here ? autopilotDistancesFrom(here).catch(() => null) : null,
       Promise.all(systems.map(factionWarfareAdvantage)),
@@ -27590,7 +27594,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
   }
 
   async function factionWarfareLocal(): Promise<FactionWarfareLocal | null> {
-    const here = store.station.get().online?.solarSystemID ?? null;
+    const here = pilotPlace().solarSystemID;
     const [occupation, victory, advantage, raceNames] = await Promise.all([
       bridgeAsk("fwWarzoneSolarsystem", "GetLocalOccupationState", []).catch(() => null),
       bridgeAsk("fwVictoryPointMgr", "GetLocalVictoryPointState", []).catch(() => null),
@@ -27623,24 +27627,24 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     return !!a && a.statusCode === 200;
   }
   async function freelanceDeliverables(): Promise<{ readonly stationID: number | null; readonly structureID: number | null; readonly shipID: number | null; readonly items: readonly FreelanceDeliverable[] } | null> {
-    const online = store.station.get().online;
-    const stationID = online?.stationID ?? null, structureID = online?.structureID ?? null;
+    const { stationID, structureID } = pilotPlace();
     if (!stationID && !structureID) return null;
     const shipID = store.fitting.get().activeShipID ?? null;
     const [hangar, ship] = await Promise.all([
       bridgeAsk("invbroker", "List", [], { flag: 4 }, THE_HANGAR).catch(() => null),
       shipID ? bridgeAsk("invbroker", "List", [], { flag: null }, shipID).catch(() => null) : Promise.resolve(null),
     ]);
-    if (hangar === null && ship === null) return null;
+    if ((hangar === null && ship === null) || dockedNow() !== (structureID ?? stationID) ||
+        (store.fitting.get().activeShipID ?? null) !== shipID) return null;
     const rows = [...(hangar === null ? [] : decodeInventoryRows(hangar)), ...(ship === null ? [] : decodeInventoryRows(ship).map((r) => ({ ...r, locationID: r.locationID ?? shipID! })))];
     return { stationID, structureID, shipID, items: rows.filter((r) => r.flagID !== null).map((r) => ({ itemID: r.itemID, typeID: r.typeID, groupID: r.groupID, categoryID: r.categoryID, flagID: r.flagID!,
       locationID: r.locationID ?? (stationID ?? structureID ?? 0), ownerID: r.ownerID ?? null, quantity: r.quantity, singleton: r.singleton })) };
   }
   async function deliverToFreelanceJob(projectID: string, item: FreelanceDeliverable): Promise<{ readonly delivered: number; readonly returned: number } | null> {
-    const online = store.station.get().online;
-    // deliver_item_to_project: at a station (and not a structure) the station, else the structure.
-    const atStation = online?.stationID != null && online?.structureID == null;
-    const where = atStation ? { station: { sequential: online!.stationID! } } : { structure: { sequential: online?.structureID ?? 0 } };
+    const { stationID, structureID } = pilotPlace();
+    const dock = structureID ?? stationID;
+    if (!dock || (item.locationID !== dock && item.locationID !== store.fitting.get().activeShipID)) return null;
+    const where = structureID ? { structure: { sequential: structureID } } : { station: { sequential: stationID } };
     const payload = { project: { uuid: bytesFromUuid(projectID) }, delivery_location: where, item: { sequential: item.itemID }, quantity: item.quantity,
       item_location: { item: { sequential: item.locationID }, flag: { value: item.flagID } } };
     const a = await api.publicGatewayRequest("eve_public.freelance.contributionmethod.itemdelivery.api.DeliverRequest", payload as unknown as Record<string, JsonValue>, { ...callOptions, confirm: true }).catch(() => null);
@@ -30581,7 +30585,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
   // error rides in the `error` field rather than blanking the whole panel. The
   // journal (the fourth Step-12 read) is refreshed separately via loadJournal.
   async function npcCorporationStations(corporationID: number) {
-    const here = store.station.get().online?.solarSystemID;
+    const here = pilotPlace().solarSystemID;
     const [places, distances] = await Promise.all([
       agentPlacesHeld ?? api.loadAgentPlaces(callOptions),
       here ? autopilotDistancesFrom(here).catch(() => null) : null,
@@ -36787,7 +36791,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
   function pilotPlace(): PilotPlace {
     const status = store.flight.get().status;
     if (status !== null) {
-      return { structureID: status.structureID, stationID: status.docked ? status.stationID : null, solarSystemID: status.solarSystemID };
+      return { structureID: status.docked ? status.structureID : null, stationID: status.docked ? status.stationID : null, solarSystemID: status.solarSystemID };
     }
     const online = store.station.get().online;
     return { structureID: online?.structureID ?? null, stationID: online?.stationID ?? null, solarSystemID: online?.solarSystemID ?? null };
@@ -42527,8 +42531,8 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     async cleanShip(shipID) {
       const current = callOptions.captureRequestGuard!();
       const online = store.station.get().online;
-      if (!online?.characterID || !(online.stationID || online.structureID) ||
-          shipID !== store.fitting.get().activeShipID || shipID === online.structureID) {
+      const dock = dockedNow();
+      if (!online?.characterID || !dock || shipID !== store.fitting.get().activeShipID || shipID === dock) {
         throw new Error("Select your active ship while docked to clean it.");
       }
       const time = unwrapLong(await bridgeDo("ship", "ResetDirtTimestamp", [shipID]));
