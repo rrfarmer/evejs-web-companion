@@ -108,7 +108,7 @@
   import { sessionPlace } from "../bridge/sessionPlace.ts";
   import type { FleetBarBroadcast } from "../bridge/fleetBroadcasts.ts";
   import { ACADEMY_BUTTON, ACADEMY_TITLE } from "../bridge/academyShips.ts";
-  import { isNpcOwner } from "../bridge/mail.ts";
+  import { decodeSentMail, isNpcOwner } from "../bridge/mail.ts";
   import { CONFIRM_MOVE_TO_NEWBIE_SHIP, GROUP_CORVETTE } from "../bridge/shipWrites.ts";
   import { SHIP_TREE_CAPTION } from "../bridge/shipTree.ts";
   import { FittingShipScene } from "../play/fittingScene.ts";
@@ -3294,8 +3294,8 @@
             view?.neocomBlink("agency", hint);
           }
           if (n.method !== "OnMailSent") continue;
-          const sender = Number(n.args[1]);
-          if (sender === s.store.station.get().online?.characterID) continue;
+          const delivered = decodeSentMail(n.args, s.store.station.get().online?.characterID);
+          if (!delivered || delivered.status.read) continue;
           const hint = plainText(s.store.words.get().templates["UI/Neocom/Blink/NewMailReceived"] ?? "") || "New mail received";
           neocomInst?.blink("mail", hint);
           view?.neocomBlink("mail", hint);

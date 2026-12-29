@@ -22,6 +22,10 @@ import {
   decodeMailLabelCreatedAck,
   decodeMailWriteAck,
   decodeMailingListCreatedAck,
+  decodeSentMail,
+  mailboxAfterNotice,
+  mailboxAfterSync,
+  mailboxWithHeaders,
   mailRefusalMessage,
   readFlags,
   splitRecipientIDs,
@@ -48,6 +52,65 @@ function keyVal(fields: Record<string, unknown>): JsonValue {
     args: { type: "dict", entries: Object.entries(fields) },
   } as unknown as JsonValue;
 }
+
+function mailRows(...rows: Record<string, JsonValue>[]): JsonValue {
+  return {
+    type: "objectex2",
+    header: [[{ type: "token", value: "carbon.common.script.sys.crowset.CRowset" }]],
+    list: rows.map(fields => ({ type: "packedrow", fields })),
+  };
+}
+
+const receipt = {
+  messageID: 71, senderID: THEM, toCharacterIDs: String(ME), toListID: null, toCorpOrAllianceID: null,
+  title: { type: "wstring", value: "Local report – 雪" }, sentDate: long("134274243893290000"),
+};
+const unreadReceipt = { messageID: 71, statusMask: 0, labelMask: 1 };
+
+test("packed mail headers and statuses survive a fresh inbox sync", () => {
+  const answer = keyVal({ newMail: mailRows(receipt), oldMail: null, mailStatus: mailRows(unreadReceipt) });
+  const expected = {
+    messageID: 71, senderID: THEM, toCharacterIDs: [ME], toListID: null, toCorpOrAllianceID: null,
+    title: receipt.title.value, sentDate: 134274243893290000n,
+  };
+  const held = decodeMailbox(answer);
+  assert.deepEqual(held.messages, [expected]);
+  assert.deepEqual(held.statuses, [{ ...unreadReceipt, read: false }]);
+  assert.deepEqual(mailboxAfterSync({ messages: [], statuses: [] }, answer), { mailbox: held, toFetch: [] });
+});
+
+test("an incremental sync keeps known headers and backfills only the missing packed rows", () => {
+  const status = { ...unreadReceipt, statusMask: 1 };
+  const answer = keyVal({ newMail: mailRows(), mailStatus: mailRows(status) });
+  const pending = mailboxAfterSync({ messages: [], statuses: [] }, answer);
+  assert.deepEqual(pending.toFetch, [71]);
+  const filled = mailboxWithHeaders(pending.mailbox, mailRows(receipt));
+  assert.equal(filled.messages[0]?.title, receipt.title.value);
+  assert.equal(filled.statuses[0]?.read, true);
+  assert.deepEqual(mailboxAfterSync(filled, answer), { mailbox: filled, toFetch: [] });
+});
+
+test("the Neocom and inbox agree on direct, self and group deliveries with long sender IDs", () => {
+  const pilot = long(String(ME));
+  const sent = (ids: number[], group: number | null = null) =>
+    [long("75"), pilot, receipt.sentDate, list(ids), null, group, receipt.title, 0];
+  assert.equal(decodeSentMail(sent([THEM]), ME)?.status.read, true);
+  assert.equal(decodeSentMail(sent([THEM]), THEM)?.status.read, false);
+  assert.equal(decodeSentMail(sent([ME]), ME)?.status.read, false);
+  assert.equal(decodeSentMail(sent([], 98000001), ME)?.status.read, false);
+  assert.equal(decodeSentMail(sent([THEM]), null), null);
+  assert.equal(decodeSentMail([], ME), null);
+});
+
+test("the arriving notification and the next inbox sync show the same Unicode subject", () => {
+  const args = [71, THEM, receipt.sentDate, list([ME]), null, null, receipt.title, 0];
+  const arrived = mailboxAfterNotice({ messages: [], statuses: [] }, "OnMailSent", args, ME);
+  assert.ok(arrived && arrived !== "sync");
+  assert.equal(arrived.messages[0]?.title, receipt.title.value);
+  const answer = keyVal({ newMail: mailRows(receipt), mailStatus: mailRows(unreadReceipt) });
+  assert.deepEqual(mailboxAfterSync(arrived, answer).mailbox.messages, arrived.messages);
+  assert.equal(mailboxAfterNotice(arrived, "OnMailSent", args, ME), arrived);
+});
 
 function header(overrides: Record<string, unknown> = {}): JsonValue {
   return keyVal({

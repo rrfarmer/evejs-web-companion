@@ -1,38 +1,26 @@
-// R17 Slice A — decoding the retail MAIL surface (mailMgr).
+// SyncMail returns the current status window and any headers the pilot needs.
+// EveSharper sends these as packed CRowsets. Warm clients can still need
+// GetMailHeaders to backfill a missing message. The first sync uses [null, 0].
 //
-// ⚠ THE INBOX IS A DELTA SYNC, NOT A LIST. SyncMail(firstID, lastID) answers
-// only what falls OUTSIDE the window the caller already holds, split across
-// three arms: {newMail, oldMail, mailStatus}. The page keeps the mailbox as the
-// client's mail service keeps it (the kept mailbox, at the end of this file):
-// a page newly loaded holds none, and its first sync is [null, 0].
-//
-// ⚠ `toCharacterIDs` IS A COMMA-JOINED STRING, NOT A LIST. buildMailHeaderRow
-// joins the recipient ids with "," (or null for none), while SendMail wants a
-// real list on the way in. The two directions are NOT symmetric. A decoder that
-// assumes an array reads a two-recipient message as one character whose id is
-// the string "140000003,140000004" — and then asks the name service for a name
-// it will never have. `splitRecipientIDs` is the only place that string is
-// interpreted.
-//
-// ⚠ THERE IS NO BODY DECODING HERE, DELIBERATELY. mailMgr.GetBody answers a
-// zlib-DEFLATED buffer, and the BFF inflates it (src/server.js, mailBodyText)
-// so the browser receives plain text. Shipping an inflate implementation to
-// every page load to undo something the server did for a wire format the
-// browser never speaks would be work for no one's benefit.
-//
-// ⚠ sentDate IS A FILETIME (100 ns ticks since 1601-01-01), not a Unix
-// timestamp, and it exceeds 2^53 — so it is kept as a bigint the whole way and
-// converted only at the moment it is rendered.
+// A header stores direct recipients as comma-separated IDs. SendMail and
+// OnMailSent carry a list instead. Subjects can be tagged Unicode strings.
+// GetBody sends compressed UTF-8 bytes, inflated below on demand.
+
+// Keep sentDate as a FILETIME bigint until rendering to preserve its 100 ns ticks.
 
 import type { MailHeaderRow, MailStatusRow } from "../store/types.ts";
 import type { JsonValue } from "./wire.ts";
-import { isListValue, readDictPairs, readKeyVal, readPlainJsonField, unwrapLong } from "./wire.ts";
+import { isListValue, readCRowset, readDictPairs, readKeyVal, readPlainJsonField, readRowField, unwrapLong, unwrapText } from "./wire.ts";
 
 /** The read bit inside a status row's statusMask. */
 export const MAIL_STATUS_READ = 1;
 
 function listItems(value: JsonValue | undefined): readonly JsonValue[] {
   return isListValue(value) ? (value.items as readonly JsonValue[]) : [];
+}
+
+function mailRows(value: JsonValue | undefined): readonly JsonValue[] {
+  return readCRowset(value) ?? listItems(value);
 }
 
 function toNumber(value: JsonValue | undefined): number {
@@ -44,7 +32,7 @@ function toNumber(value: JsonValue | undefined): number {
 }
 
 function toText(value: JsonValue | undefined): string {
-  return typeof value === "string" ? value : "";
+  return unwrapText(value) ?? "";
 }
 
 /** A FILETIME instant, kept as a bigint (it exceeds 2^53); null when absent. */
@@ -76,36 +64,33 @@ export function splitRecipientIDs(value: JsonValue | undefined): readonly number
 }
 
 function decodeHeaderRow(row: JsonValue): MailHeaderRow | null {
-  const messageID = toNumber(readKeyVal(row, "messageID"));
+  const messageID = toNumber(readRowField(row, "messageID"));
   if (messageID <= 0) {
     return null;
   }
-  const toListID = toNumber(readKeyVal(row, "toListID"));
-  const toCorpOrAllianceID = toNumber(readKeyVal(row, "toCorpOrAllianceID"));
+  const toListID = toNumber(readRowField(row, "toListID"));
+  const toCorpOrAllianceID = toNumber(readRowField(row, "toCorpOrAllianceID"));
   return {
     messageID,
-    senderID: toNumber(readKeyVal(row, "senderID")),
-    toCharacterIDs: splitRecipientIDs(readKeyVal(row, "toCharacterIDs")),
-    // Kept and LABELLED rather than hidden: a player whose inbox holds a
-    // mailing-list or corporation message must still see it, even though this
-    // slice cannot browse either of those surfaces.
+    senderID: toNumber(readRowField(row, "senderID")),
+    toCharacterIDs: splitRecipientIDs(readRowField(row, "toCharacterIDs")),
     toListID: toListID > 0 ? toListID : null,
     toCorpOrAllianceID: toCorpOrAllianceID > 0 ? toCorpOrAllianceID : null,
-    title: toText(readKeyVal(row, "title")),
-    sentDate: toFiletime(readKeyVal(row, "sentDate")),
+    title: toText(readRowField(row, "title")),
+    sentDate: toFiletime(readRowField(row, "sentDate")),
   };
 }
 
 function decodeStatusRow(row: JsonValue): MailStatusRow | null {
-  const messageID = toNumber(readKeyVal(row, "messageID"));
+  const messageID = toNumber(readRowField(row, "messageID"));
   if (messageID <= 0) {
     return null;
   }
-  const statusMask = toNumber(readKeyVal(row, "statusMask"));
+  const statusMask = toNumber(readRowField(row, "statusMask"));
   return {
     messageID,
     statusMask,
-    labelMask: toNumber(readKeyVal(row, "labelMask")),
+    labelMask: toNumber(readRowField(row, "labelMask")),
     read: (statusMask & MAIL_STATUS_READ) !== 0,
   };
 }
@@ -129,14 +114,14 @@ export interface DecodedMailbox {
 export function decodeMailbox(sync: JsonValue, backfill: JsonValue = null): DecodedMailbox {
   const byID = new Map<number, MailHeaderRow>();
   for (const arm of ["newMail", "oldMail"] as const) {
-    for (const row of listItems(readKeyVal(sync, arm))) {
+    for (const row of mailRows(readKeyVal(sync, arm))) {
       const header = decodeHeaderRow(row);
       if (header && !byID.has(header.messageID)) {
         byID.set(header.messageID, header);
       }
     }
   }
-  for (const row of listItems(backfill)) {
+  for (const row of mailRows(backfill)) {
     const header = decodeHeaderRow(row);
     if (header && !byID.has(header.messageID)) {
       byID.set(header.messageID, header);
@@ -144,7 +129,7 @@ export function decodeMailbox(sync: JsonValue, backfill: JsonValue = null): Deco
   }
 
   const statuses: MailStatusRow[] = [];
-  for (const row of listItems(readKeyVal(sync, "mailStatus"))) {
+  for (const row of mailRows(readKeyVal(sync, "mailStatus"))) {
     const status = decodeStatusRow(row);
     if (status) {
       statuses.push(status);
@@ -452,14 +437,14 @@ function newestFirst(messages: Iterable<MailHeaderRow>): MailHeaderRow[] {
 export function mailboxAfterSync(held: DecodedMailbox, answer: JsonValue): { readonly mailbox: DecodedMailbox; readonly toFetch: readonly number[] } {
   const headers = new Map(held.messages.map((header) => [header.messageID, header] as const));
   for (const arm of ["newMail", "oldMail"] as const) {
-    for (const row of listItems(readKeyVal(answer, arm))) {
+    for (const row of mailRows(readKeyVal(answer, arm))) {
       const header = decodeHeaderRow(row);
       if (header) headers.set(header.messageID, header);
     }
   }
   const statuses: MailStatusRow[] = [];
   const toFetch: number[] = [];
-  for (const row of listItems(readKeyVal(answer, "mailStatus"))) {
+  for (const row of mailRows(readKeyVal(answer, "mailStatus"))) {
     const status = decodeStatusRow(row);
     if (!status) continue;
     statuses.push(status);
@@ -476,7 +461,7 @@ export function mailboxAfterSync(held: DecodedMailbox, answer: JsonValue): { rea
 export function mailboxWithHeaders(mailbox: DecodedMailbox, answer: JsonValue): DecodedMailbox {
   const headers = new Map(mailbox.messages.map((header) => [header.messageID, header] as const));
   const kept = new Set(mailbox.statuses.map((status) => status.messageID));
-  for (const row of listItems(answer)) {
+  for (const row of mailRows(answer)) {
     const header = decodeHeaderRow(row);
     if (header && kept.has(header.messageID)) headers.set(header.messageID, header);
   }
@@ -977,53 +962,54 @@ function idsOf(value: JsonValue | undefined): readonly number[] {
   return itemsOf(value).map((item) => toNumber(item)).filter((id) => id > 0);
 }
 
-/**
- * A notice of the mail service's worked into the mailbox held, as the client works it in (mailSvc.py 1119 to
- * 1195), for the pilot `characterID`: the mailbox as it is after it; "sync" for the one notice after which the
- * client syncs again (OnMailUndeleted); or null for a notice that is not the mail service's.
- */
+/** OnMailSent uses the same recipient rules for the inbox and the Neocom, even before the first sync. */
+export function decodeSentMail(args: readonly JsonValue[], characterID: number | null | undefined):
+  { header: MailHeaderRow; status: MailStatusRow } | null {
+  const messageID = toNumber(args[0]);
+  if (messageID <= 0 || !characterID) return null;
+  const senderID = toNumber(args[1]);
+  const toCharacterIDs = idsOf(args[3]);
+  const toListID = toNumber(args[4]);
+  const toCorpOrAllianceID = toNumber(args[5]);
+  let statusMask = toNumber(args[7]);
+  let labelMask = 0;
+  let read = false;
+  if (toCharacterIDs.includes(characterID)) labelMask = MAIL_LABEL_INBOX;
+  if (senderID === characterID) {
+    if (labelMask === 0 && toCorpOrAllianceID <= 0 && toListID <= 0) {
+      read = true;
+      statusMask |= MAIL_STATUS_READ;
+    }
+    labelMask |= MAIL_LABEL_SENT;
+  }
+  if (toCorpOrAllianceID > 0) {
+    // idCheckers.IsCorporation (222 to 227): an NPC corporation's ID or a player corporation's (inventorycommon/
+    // const.py 9 to 10, 79 to 80). The client looks an older one up among the owners it knows, which the page
+    // has not; it is taken for an alliance's.
+    const isCorporation = (toCorpOrAllianceID >= 98000000 && toCorpOrAllianceID < 99000000) || (toCorpOrAllianceID >= 1000000 && toCorpOrAllianceID < 2000000);
+    labelMask |= isCorporation ? MAIL_LABEL_CORPORATION : MAIL_LABEL_ALLIANCE;
+  }
+  const header: MailHeaderRow = {
+    messageID,
+    senderID,
+    toCharacterIDs,
+    toListID: toListID > 0 ? toListID : null,
+    toCorpOrAllianceID: toCorpOrAllianceID > 0 ? toCorpOrAllianceID : null,
+    title: toText(args[6]),
+    sentDate: toFiletime(args[2]),
+  };
+  return { header, status: { messageID, statusMask, labelMask, read, trashed: false } };
+}
+
+/** Apply one mail notice. OnMailUndeleted needs another sync. */
 export function mailboxAfterNotice(mailbox: DecodedMailbox, method: string, args: readonly JsonValue[], characterID: number): DecodedMailbox | "sync" | null {
   switch (method) {
     case "OnMailSent": {
-      // OnMailSent (1119 to 1153): a message not held is taken in, its labels and its read flag as the client
-      // makes them: the inbox where the pilot is among its recipients; sent, and read where it went to no one but
-      // others, where the pilot sent it; the corporation's or the alliance's where it went to one.
-      const messageID = toNumber(args[0]);
-      if (messageID <= 0 || mailbox.messages.some((header) => header.messageID === messageID)) return mailbox;
-      const senderID = toNumber(args[1]);
-      const toCharacterIDs = idsOf(args[3]);
-      const toListID = toNumber(args[4]);
-      const toCorpOrAllianceID = toNumber(args[5]);
-      let statusMask = toNumber(args[7]);
-      let labelMask = 0;
-      let read = false;
-      if (toCharacterIDs.includes(characterID)) labelMask = MAIL_LABEL_INBOX;
-      if (senderID === characterID) {
-        if (labelMask === 0 && toCorpOrAllianceID <= 0 && toListID <= 0) {
-          read = true;
-          statusMask |= MAIL_STATUS_READ;
-        }
-        labelMask |= MAIL_LABEL_SENT;
-      }
-      if (toCorpOrAllianceID > 0) {
-        // idCheckers.IsCorporation (222 to 227): an NPC corporation's ID or a player corporation's (inventorycommon/
-        // const.py 9 to 10, 79 to 80). The client looks an older one up among the owners it knows, which the page
-        // has not; it is taken for an alliance's.
-        const isCorporation = (toCorpOrAllianceID >= 98000000 && toCorpOrAllianceID < 99000000) || (toCorpOrAllianceID >= 1000000 && toCorpOrAllianceID < 2000000);
-        labelMask |= isCorporation ? MAIL_LABEL_CORPORATION : MAIL_LABEL_ALLIANCE;
-      }
-      const header: MailHeaderRow = {
-        messageID,
-        senderID,
-        toCharacterIDs,
-        toListID: toListID > 0 ? toListID : null,
-        toCorpOrAllianceID: toCorpOrAllianceID > 0 ? toCorpOrAllianceID : null,
-        title: toText(args[6]),
-        sentDate: toFiletime(args[2]),
-      };
+      const sent = decodeSentMail(args, characterID);
+      if (!sent || mailbox.messages.some(header => header.messageID === sent.header.messageID)) return mailbox;
       return {
-        messages: newestFirst([...mailbox.messages, header]),
-        statuses: [...mailbox.statuses, { messageID, statusMask, labelMask, read, trashed: false }],
+        messages: newestFirst([...mailbox.messages, sent.header]),
+        statuses: [...mailbox.statuses, sent.status],
       };
     }
     case "OnMailDeleted":
