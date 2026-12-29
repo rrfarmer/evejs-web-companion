@@ -1522,6 +1522,8 @@ export interface AppFlowOptions {
   readonly eventSource?: (url: string) => api.EventSourceLike;
   /** Restrict this pilot to the live stream emitted by the local game port and companion. */
   readonly gamePortStreamOnly?: boolean;
+  /** The active pilot's saved behavior, sent before a drone launch in flight. */
+  readonly droneSettingsFor?: (characterID: number) => { readonly aggressive: boolean; readonly focusFire: boolean };
   /**
    * How this client asks its user an OK / Cancel question of its own (the
    * warning before undocking with contraband). Defaults to the browser's
@@ -5300,7 +5302,7 @@ export interface AppFlow {
    * The pilot's drone settings told to the server (godma.ChangeDroneSettings: dogmaIM.ChangeDroneSettings of
    * {droneIsAggressive 1275, droneFocusFire 1297}), as the client does on a change and when its drones window opens.
    */
-  changeDroneSettings(settings: { readonly aggressive: boolean; readonly focusFire: boolean }): Promise<void>;
+  changeDroneSettings(settings: { readonly aggressive: boolean; readonly focusFire: boolean }, changed?: "aggressive" | "focusFire"): Promise<void>;
   /**
    * Take control of drones this ship owns but does not fly — the recovery path
    * for an orphaned drone, which Recall and Engage cannot reach.
@@ -34632,6 +34634,11 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       before = null;
     }
     const already = new Set((decodeDronesInSpace(before) ?? []).map((drone) => drone.itemID));
+    // menusvc and droneFunctions both call SendDroneSettings before LaunchFromShip.
+    const pilot = store.station.get().online?.characterID;
+    if (options.droneSettingsFor && pilot != null && stacks.length) {
+      await changeDroneSettings(options.droneSettingsFor(pilot));
+    }
     const answer = await launchDronesCall(bridgeDo, stacks);
     const decodedLaunch = decodeLaunched(answer);
     const named = decodedLaunch?.droneIDs ?? [];
@@ -34831,8 +34838,11 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     await runDroneAction("Return and orbit", () => orderedThenRead(() => returnDronesHome(bridgeDo, droneIDs)), () => null, { droneIDs, messageName: "MultiDroneCmdResult" });
   }
 
-  async function changeDroneSettings(settings: { readonly aggressive: boolean; readonly focusFire: boolean }): Promise<void> {
-    await bridgeDo("dogmaIM", "ChangeDroneSettings", [{ type: "dict", entries: [[1275, settings.aggressive], [1297, settings.focusFire]] }]);
+  async function changeDroneSettings(settings: { readonly aggressive: boolean; readonly focusFire: boolean }, changed?: "aggressive" | "focusFire"): Promise<void> {
+    const entries: [number, boolean][] = [];
+    if (changed !== "focusFire") entries.push([1275, settings.aggressive]);
+    if (changed !== "aggressive") entries.push([1297, settings.focusFire]);
+    await bridgeDo("dogmaIM", "ChangeDroneSettings", [{ type: "dict", entries }]);
   }
 
   /**

@@ -2107,7 +2107,7 @@
   async function signIn(e: Event) {
     e.preventDefault();
     error = "";
-    const s = createSession({ gamePortStreamOnly: true });
+    const s = createSession({ gamePortStreamOnly: true, droneSettingsFor });
     try {
       await s.flow.login(username.trim(), password);
       session = s;
@@ -4934,7 +4934,7 @@
         if (characterID === null) return true;
         const name = cmd === "CmdToggleAggressivePassive" ? "aggressive" : "focusFire";
         const now = setDroneSetting(characterID, name, !droneSettingsFor(characterID)[name]);
-        void s.flow.changeDroneSettings(now).catch(say("Drones"));
+        void s.flow.changeDroneSettings(now, name).catch(say("Drones"));
         return true;
       }
       // CmdLaunchFavoriteDrones: in space, the favourite group's drones in the bay, else every drone in the bay
@@ -7502,7 +7502,7 @@
           {/snippet}
           <!-- (the drones window in the client's layout: FlyDronesWindow; the workspace keeps DronesPanel) -->
           {#if win.id === "drones"}
-            <FlyDronesWindow store={session.store} flow={session.flow} {spaceSelected} onSelect={(id) => view?.selectObjectiveTarget(id)} onLock={(id) => void session?.flow.lockTarget(id).catch(() => {})} />
+            <FlyDronesWindow store={session.store} flow={session.flow} {spaceSelected} settingsReady={!undockPending && entry === null} onSelect={(id) => view?.selectObjectiveTarget(id)} onLock={(id) => void session?.flow.lockTarget(id).catch(() => {})} />
           {:else if win.id === "inventory" && !inventoryVaultRequested}
             <!-- the Neocom's Inventory in the client's layout: in space the active ship's (ActiveShipCargo), docked InventoryPrimary's
                  tree with the station's hangars -->

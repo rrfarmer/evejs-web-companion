@@ -42,8 +42,9 @@
   import { scrollListHomeEnd } from "./scrollColumnFit.ts";
   import { noticeBoard } from "./notices.ts";
 
-  let { store, flow, onSelect, onLock, spaceSelected = null }: {
+  let { store, flow, onSelect, onLock, spaceSelected = null, settingsReady = true }: {
     store: ClientStore; flow: AppFlow;
+    settingsReady?: boolean;
     /** What is selected in space now (stateSvc selected), whose drone entry shows selected (DroneEntry.OnStateChange). */
     spaceSelected?: number | null;
     /** stateSvc.SetState(itemID, selected): a drone in space picked in the view (the Selected Item window). */
@@ -267,15 +268,21 @@
     }, false) : () => {};
     return () => { off(); radial.close(); radial.root.remove(); };
   });
-  onMount(() => {
-    const characterID = store.character.get().selectedCharacterID;
-    if (characterID !== null) void flow.changeDroneSettings(droneSettingsFor(characterID)).catch(() => {});
+  // The window can mount while the undock call still owns the session.
+  let sentSettingsFor = $state<number | null>(null);
+  $effect(() => {
+    const characterID = $character.selectedCharacterID;
+    if (!settingsReady || characterID === null || sentSettingsFor === characterID) return;
+    sentSettingsFor = characterID;
+    void flow.changeDroneSettings(droneSettingsFor(characterID)).catch(cause => {
+      if (store.character.get().selectedCharacterID === characterID) error = panelErrorWords(cause);
+    });
   });
   function toggleSetting(name: "aggressive" | "focusFire"): void {
     const characterID = store.character.get().selectedCharacterID;
     if (characterID === null) return;
     const now = setDroneSetting(characterID, name, !droneSettingsFor(characterID)[name]);
-    void run(() => flow.changeDroneSettings(now));
+    if (settingsReady) void run(() => flow.changeDroneSettings(now, name));
   }
   function openSettingsMenu(x: number, y: number): void {
     const now = droneSettingsFor(store.character.get().selectedCharacterID ?? 0);

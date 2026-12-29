@@ -202,9 +202,8 @@ export async function scoopDrones(act: Ask, droneIDs: readonly number[]): Promis
 //
 // oldItems a list of (itemID, quantity) for the stacks, whoseBehalfID None, ignoreWarning False. The answer is a
 // dict of each stack to what came of it: the new drones' numbers, or for a drone that did not launch a tuple the
-// client raises as a UserError of its own (41 to 59). Before the call the client sends the pilot's drone settings
-// (godma's SendDroneSettings: ChangeDroneSettings with whether drones are aggressive and focus fire, 2337 to
-// 2341), which the page has none of and does not send (its route did not either). The game port makes the stacks a
+// client raises as a UserError of its own (41 to 59). The flight controller sends the pilot's behavior settings
+// immediately before the launch (godma.SendDroneSettings). The game port makes the stacks a
 // list (src/gamePort/retailCalls.js, launching). No Tranquility recording has a launch.
 //
 // ⚠ THE DRONES SHOW IN THE PILOT'S PARK WITH ITS NEXT UPDATE, which may come after the answer: the caller reads

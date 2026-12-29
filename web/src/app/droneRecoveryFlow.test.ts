@@ -71,6 +71,9 @@ function makeFakeBff(options: {
     if (path === "/api/bridge/call" && body.method === "LaunchDrones") {
       return respond({ ok: true, service: "ship", method: "LaunchDrones", result: options.result ?? null, notifications: [] });
     }
+    if (path === "/api/bridge/call" && body.method === "ChangeDroneSettings") {
+      return respond({ ok: true, service: "dogmaIM", method: "ChangeDroneSettings", result: null, notifications: [] });
+    }
     if (path === "/api/bridge/call" && body.method === "CmdReconnectToDrones") {
       return respond({ ok: true, service: "entity", method: "CmdReconnectToDrones", result: options.result ?? null, notifications: [] });
     }
@@ -120,6 +123,36 @@ test("launch distinguishes an empty reply from a refused launch and does not rep
     }
     assert.equal(bff.requests.filter((r) => r.body.method === "LaunchDrones").length, 1);
   }
+});
+
+test("a pilot's two behavior settings precede launch and a toggle sends only the changed attribute", async () => {
+  const store = createClientStore();
+  store.apply({ type: "character/online", station: null, character: {
+    characterID: 140000001, characterName: "Local Pilot", corporationID: 1000001, stationID: null,
+    structureID: null, solarSystemID: 30002187,
+  } });
+  const bff = makeFakeBff({ firstRead: [], inSpaceAfter: [droneRow(DRONE_ID, true)] });
+  const behavior = { aggressive: false, focusFire: true };
+  const flow = createAppFlow(store, { fetch: bff.fetch, droneSettingsFor: id => {
+    assert.equal(id, 140000001);
+    return behavior;
+  } });
+  await flow.launchDrones([]);
+  assert.equal(bff.requests.length, 0);
+  await flow.launchDrones([DRONE_ID]);
+  await flow.changeDroneSettings(behavior, "focusFire");
+  await flow.changeDroneSettings(behavior, "aggressive");
+  const calls = bff.requests.filter(r => r.path === "/api/bridge/call").map(r => r.body);
+  assert.deepEqual(calls.map(c => [c.service, c.method]), [
+    ["dogmaIM", "ChangeDroneSettings"], ["ship", "LaunchDrones"],
+    ["dogmaIM", "ChangeDroneSettings"], ["dogmaIM", "ChangeDroneSettings"],
+  ]);
+  const settings = calls.filter(c => c.method === "ChangeDroneSettings");
+  assert.deepEqual(settings.map(c => c.args), [
+    [{ type: "dict", entries: [[1275, false], [1297, true]] }],
+    [{ type: "dict", entries: [[1297, true]] }],
+    [{ type: "dict", entries: [[1275, false]] }],
+  ]);
 });
 
 test("reconnect waits for the next grid tick without resending the order", async () => {
