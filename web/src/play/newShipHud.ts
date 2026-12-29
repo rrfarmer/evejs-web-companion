@@ -12,13 +12,13 @@ import { WeaponGroupButton } from "./weaponGroupButton.ts";
 import { fmtDist } from "../space/overview.ts";
 import { playUiEvent } from "./uiAudio.ts";
 import type { ModuleTooltipRow } from "./moduleTooltip.ts";
-import { labelColorCss, labelLines } from "../bridge/labelMarkup.ts";
+import { drawModuleTooltip, placeModuleTooltip } from "./moduleTooltipPanel.ts";
 import { fmtAmt } from "../bridge/pyNumbers.ts";
 import { hudSetting, hudSettingNow, setHudSetting, type HudSettingName } from "../store/hudSettings.ts";
 import { shortcutOf } from "./shortcutKeys.ts";
 import { SHIP_HOLDS } from "../bridge/shipHolds.ts";
 import { placePointerPanel } from "./labelShortcutTooltip.ts";
-import { genericTooltipDelay } from "./radialSettings.ts";
+import { genericTooltipDelay, moduleTooltipDelay, tooltipWait } from "./radialSettings.ts";
 import { flightHudAsset as HUD } from "./flightAssets.ts";
 
 const res = (path: string): string => `/client-res/${path.replace(/^res:\//i, "").toLowerCase()}`;
@@ -260,13 +260,8 @@ export const flowPortion = (recharge: number, drain: number, peak: number, maxDr
 // moduleSlot.py
 const QUANTITY_LABEL_DY = 13;
 const QUANTITY_OPACITY_COOLDOWN = 0.5;
-// tooltipHandler.TOOLTIP_DELAY_MODULE; moduleButtonTooltip: margin 16, rows of at least 30 px, labels padded (4, 8, 4, 8)
-const TOOLTIP_DELAY_MODULE = 700;
-// _GetSleepTime: a fifth of the delay (GetTooltipRenewTime absent) while a tooltip shows or within SLEEPTIME_COOLDOWN of one closing
-const TOOLTIP_RENEW_MODULE = Math.trunc(TOOLTIP_DELAY_MODULE / 5);
 const TOOLTIP_COOLDOWN = 500;
 const TOOLTIP_MARGIN = 16;
-const TOOLTIP_GAP = 9;
 
 export type { HudHold } from "./shipHud.ts";
 
@@ -1684,7 +1679,6 @@ export class NewShipHud {
 
   // ── the module tooltip (moduleSlot.OnMouseEnter, TooltipModuleWrapper) ─────────────────────────────────────────
 
-  /** The tooltip opens TOOLTIP_DELAY_MODULE after the pointer comes onto a module's slot (the renew time from another's). */
   private hoverTooltip(slot: Slot): void {
     this.clearTooltipTimers();
     const renew = this.tipRenews();
@@ -1694,10 +1688,9 @@ export class NewShipHud {
       this.tipTimer = null;
       if (!slot.hover || !slot.module) return;
       this.tipSlot = slot;
-      this.renderTooltip();
-      // UpdateToolTips: the rows again every second while it is open.
       this.tipRefresh = setInterval(() => this.renderTooltip(), 1000);
-    }, renew ? TOOLTIP_RENEW_MODULE : TOOLTIP_DELAY_MODULE);
+      this.renderTooltip();
+    }, tooltipWait(moduleTooltipDelay(), renew));
   }
 
   private hideTooltip(slot: Slot): void {
@@ -1724,7 +1717,7 @@ export class NewShipHud {
   private due(show: () => void): void {
     if (this.dueTimer !== null) clearTimeout(this.dueTimer);
     const init = genericTooltipDelay();
-    this.dueTimer = setTimeout(() => { this.dueTimer = null; show(); }, this.tipRenews() ? Math.max(1, Math.trunc(init / 5)) : init);
+    this.dueTimer = setTimeout(() => { this.dueTimer = null; show(); }, tooltipWait(init, this.tipRenews()));
   }
   private closeTooltip(): void {
     if (this.dueTimer !== null) { clearTimeout(this.dueTimer); this.dueTimer = null; }
@@ -1739,124 +1732,23 @@ export class NewShipHud {
     return this.tooltip.style.display === "none" ? [] : [...this.tooltip.querySelectorAll<HTMLElement>("[data-tip-row]")].map((r) => r.innerText.replace(/\s+/g, " ").trim());
   }
 
-  /**
-   * TooltipPanel with a FrameWithPointer: background_04's nine-slice (corners 19, 15 px outside the panel) at 0.75 and
-   * the pointer under it, the panel centred over the slot; a 4-column grid of 26 or 24 px icons and 14 px labels at
-   * white 0.75 (padding 4, 8), the shortcut in its hint box (white 0.1, its text white 0.5) on the right.
-   */
   private renderTooltip(): void {
     const slot = this.tipSlot;
     const m = slot?.module ?? null;
     const rows = m && this.tooltipRows ? this.tooltipRows(m) : null;
-    if (!slot || !m || !rows || rows.length === 0) { this.closeTooltip(); return; }
-    const t = this.tooltip;
+    if (!slot || !slot.hover || !slot.el.isConnected || !hudSettingNow("showModuleTooltips") || !rows?.length) {
+      this.clearTooltipTimers();
+      this.closeTooltip();
+      return;
+    }
+    const panel = this.tooltip;
     const key = JSON.stringify(rows);
-    if (key === this.tipKey && t.style.display !== "none") return;
-    this.tipKey = key;
-    // The client's tooltips are in its hint layer (uicore.layer.hint), over every window: the page's body here.
-    if (!t.isConnected) {
-      t.className = "new-hud-tooltip";
-      Object.assign(t.style, { position: "fixed", pointerEvents: "none", zIndex: "100000", padding: `${TOOLTIP_MARGIN}px`, font: "14px 'EVE Sans Neue','Segoe UI',sans-serif", color: "rgba(255,255,255,0.75)", whiteSpace: "nowrap" });
-      document.body.append(t);
+    if (this.tipKey !== key || panel.style.display === "none") {
+      this.tipKey = key;
+      panel.className = "new-hud-tooltip";
+      drawModuleTooltip(panel, rows);
     }
-    t.replaceChildren();
-    t.style.padding = `${TOOLTIP_MARGIN}px`;
-    const frame = document.createElement("div");
-    Object.assign(frame.style, { position: "absolute", inset: "0", opacity: "0.75", borderStyle: "solid", borderWidth: "0", borderImageSource: `url(${res("res:/UI/Texture/classes/FrameWithPointer/background_04.png")})`, borderImageSlice: "19 fill", borderImageWidth: "19px", borderImageOutset: "15px" } as Partial<CSSStyleDeclaration>);
-    const pointer = document.createElement("img");
-    pointer.src = res("res:/UI/Texture/classes/FrameWithPointer/pointer_down_02.png");
-    Object.assign(pointer.style, { position: "absolute", left: "calc(50% - 12px)", bottom: "-16px", width: "24px", height: "24px", opacity: "0.75" });
-    const grid = document.createElement("div");
-    Object.assign(grid.style, { position: "relative", display: "grid", gridTemplateColumns: "30px auto auto", alignItems: "center" });
-    for (const row of rows) {
-      const iconCell = document.createElement("div");
-      Object.assign(iconCell.style, { width: "30px", minHeight: "30px", display: "grid", placeItems: "center" });
-      if (row.icon) {
-        const icon = document.createElement("img");
-        icon.src = row.icon;
-        icon.alt = "";
-        Object.assign(icon.style, { width: `${row.iconSize}px`, height: `${row.iconSize}px` });
-        if (row.tech) {
-          // AddTypeAndIcon: the techIcon 16 x 16 TOPLEFT in the 26 px icon's container
-          const box = document.createElement("span");
-          Object.assign(box.style, { position: "relative", display: "block", width: `${row.iconSize}px`, height: `${row.iconSize}px` });
-          const tech = document.createElement("img");
-          tech.src = row.tech.src;
-          tech.alt = "";
-          tech.title = row.tech.hint;
-          Object.assign(tech.style, { position: "absolute", left: "0", top: "0", width: "16px", height: "16px", maxWidth: "none" });
-          box.append(icon, tech);
-          iconCell.append(box);
-        } else iconCell.append(icon);
-      }
-      const text = document.createElement("div");
-      text.dataset.tipRow = "";
-      Object.assign(text.style, { padding: "8px 4px", lineHeight: "18px" });
-      if (row.header) {
-        // AddRowWithIconAndText(minRowSize=24), the label at the foot
-        iconCell.style.minHeight = "24px";
-        Object.assign(text.style, { padding: "4px 4px 0", alignSelf: "end" });
-      }
-      if (row.progress !== undefined) {
-        Object.assign(text.style, { display: "grid", gridColumn: "2 / 4", gridTemplateColumns: "minmax(80px, 1fr) auto", gap: "8px", alignItems: "center", padding: "0 4px" });
-        const track = document.createElement("div");
-        track.setAttribute("role", "progressbar");
-        track.setAttribute("aria-label", "Damage ramp-up");
-        track.setAttribute("aria-valuenow", String(Math.round(100 * row.progress)));
-        Object.assign(track.style, { height: "6px", background: "rgba(255,255,255,0.15)" });
-        const fill = document.createElement("div");
-        Object.assign(fill.style, { height: "100%", width: `${100 * row.progress}%`, background: "var(--theme-accent, #79abc3)" });
-        track.append(fill);
-        text.append(track);
-      }
-      if (row.values) {
-        // AddAttributeRow: AttributeValueRowContainer, each value its 24 px icon and its label, about 65 px apart
-        // (the cells share the label column: on the Ibis's gun two values 102 px apart)
-        Object.assign(text.style, { display: "flex", gap: "0", padding: "4px 0", gridColumn: "2 / 4", marginLeft: "-4px" });
-        for (const v of row.values) {
-          const cell = document.createElement("span");
-          Object.assign(cell.style, { display: "inline-flex", alignItems: "center", flex: "1 1 0", minWidth: "65px", gap: "0" });
-          if (v.icon) {
-            const vi = document.createElement("img");
-            vi.src = v.icon;
-            vi.alt = "";
-            Object.assign(vi.style, { width: "24px", height: "24px" });
-            cell.append(vi);
-          }
-          const vt = document.createElement("span");
-          vt.textContent = v.text;
-          cell.append(vt);
-          text.append(cell);
-        }
-      }
-      for (const line of labelLines(row.text.split("\n").join("<br>"))) {
-        const div = document.createElement("div");
-        for (const run of line.tabs.flat()) {
-          const span = document.createElement("span");
-          span.textContent = run.text;
-          if (run.bold) span.style.fontWeight = "bold";
-          if (run.color !== null) span.style.color = labelColorCss(run.color);
-          div.append(span);
-        }
-        text.append(div);
-      }
-      const hint = document.createElement("div");
-      if (row.value) {
-        hint.textContent = row.value;
-        Object.assign(hint.style, { marginLeft: "10px", padding: "8px 4px", lineHeight: "18px", textAlign: "right" });
-      } else if (row.shortcut) {
-        hint.textContent = row.shortcut;
-        Object.assign(hint.style, { alignSelf: "start", marginLeft: "10px", padding: "0 13px", height: "18px", lineHeight: "18px", background: "rgba(255,255,255,0.1)", color: "rgba(255,255,255,0.5)", fontWeight: "bold" });
-      }
-      if (row.values || row.progress !== undefined) grid.append(iconCell, text);
-      else grid.append(iconCell, text, hint);
-    }
-    t.append(frame, pointer, grid);
-    t.style.display = "";
-    const w = t.offsetWidth, h = t.offsetHeight;
-    const at = slot.el.getBoundingClientRect();
-    t.style.left = `${Math.round(at.left + SLOT_SIZE / 2 - w / 2)}px`;
-    t.style.top = `${Math.round(at.top - TOOLTIP_GAP - h)}px`;
+    placeModuleTooltip(panel, slot.el);
   }
 
   /**

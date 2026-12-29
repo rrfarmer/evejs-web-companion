@@ -5,6 +5,37 @@ import assert from "node:assert/strict";
 import { formatTemplate } from "../bridge/clientWords.ts";
 import { fmtDist } from "../space/overview.ts";
 import { moduleTooltipRows, type ModuleTooltipFacts } from "./moduleTooltip.ts";
+import { genericTooltipDelay, moduleTooltipDelay, tooltipWait } from "./radialSettings.ts";
+
+test("the legacy and preview racks use the module delay, independent of the general tooltip slider", () => {
+  const saved = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  const settings = new Map<string, string>();
+  Object.defineProperty(globalThis, "localStorage", { configurable: true, value: {
+    getItem: (key: string) => settings.get(key) ?? null,
+  } });
+  try {
+    const key = "companion.play.tooltipDelayModule";
+    settings.set("companion.play.tooltipDelayGeneric", "8");
+    assert.equal(genericTooltipDelay(), 8);
+    assert.equal(moduleTooltipDelay(), 700);
+    assert.equal(tooltipWait(moduleTooltipDelay(), false), 700);
+    assert.equal(tooltipWait(moduleTooltipDelay(), true), 140);
+    settings.set(key, "975.8");
+    assert.equal(moduleTooltipDelay(), 975);
+    assert.equal(tooltipWait(moduleTooltipDelay(), true), 195);
+    settings.set(key, "-1");
+    assert.equal(moduleTooltipDelay(), 5);
+    assert.equal(tooltipWait(moduleTooltipDelay(), true), 1);
+    settings.set(key, "9000");
+    assert.equal(moduleTooltipDelay(), 3005);
+    settings.set(key, "unreadable");
+    assert.equal(moduleTooltipDelay(), 700);
+    assert.equal(genericTooltipDelay(), 8);
+  } finally {
+    if (saved) Object.defineProperty(globalThis, "localStorage", saved);
+    else Reflect.deleteProperty(globalThis, "localStorage");
+  }
+});
 
 const TEMPLATES: Record<string, string> = {
   "UI/Inflight/ModuleRacks/OptimalRange": "Optimal range within {optimalRange}",

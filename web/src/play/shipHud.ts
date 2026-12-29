@@ -770,6 +770,7 @@ export class ShipHud extends LegacyHudControls {
     const sig = layout.join(",") + "|" + modules.map((m) => `${m.family}${m.index}:${m.itemID}:${m.online}:${!!m.passive}:${m.groupSize ?? 1}`).join("|");
     if (sig !== this.modulesSig) {
       this.modulesSig = sig;
+      this.clearModuleTip();
       if (this.slotsBox?.matches(":hover")) this.onModuleHover?.(null);
       this.slotsBox?.remove();
       this.glows.clear();

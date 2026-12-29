@@ -1,7 +1,11 @@
 import { hudSetting, hudSettingNow, setHudSetting, type HudSettingName } from "../store/hudSettings.ts";
-import { plainText } from "../bridge/clientWords.ts";
+import { drawModuleTooltip, placeModuleTooltip } from "./moduleTooltipPanel.ts";
 import { ContextMenu, type ContextEntry } from "./contextMenu.ts";
-import { hideLabelShortcutTooltip, showLabelShortcutTooltip, tooltipDue, type TooltipValue } from "./labelShortcutTooltip.ts";
+import {
+  fadePanelIn, foldPanelAway, hideLabelShortcutTooltip, notePanelClosed, panelDelay,
+  showLabelShortcutTooltip, tooltipDue, type TooltipValue,
+} from "./labelShortcutTooltip.ts";
+import { moduleTooltipDelay } from "./radialSettings.ts";
 import { cameraChoices, type CameraMode } from "./flightCamera.ts";
 import { shortcutOf } from "./shortcutKeys.ts";
 import { gaugeSpeedFraction, healthReadout } from "./legacyHudLayout.ts";
@@ -266,7 +270,9 @@ export class LegacyHudControls {
       hudSetting("showZoomBtns").subscribe(on => this.buttons.classList.toggle("zoom", on)),
       hudSetting("viewTactical").subscribe(on => tactical.setAttribute("aria-pressed", String(on))),
       hudSetting("showReadout").subscribe(on => { this.readout.hidden = !on; }),
+      hudSetting("showModuleTooltips").subscribe(on => { if (!on) this.clearModuleTip(); }),
       hudSetting("shipuialigntop").subscribe(on => {
+        this.clearModuleTip();
         this.root.style.top = on ? "0" : "";
         this.root.style.bottom = on ? "auto" : "";
       }),
@@ -398,22 +404,59 @@ export class LegacyHudControls {
     rows.forEach((row, i) => { this.readout.children[i]!.textContent = row; });
   }
 
+  private modulePanel: HTMLDivElement | null = null;
+  private moduleTimer: ReturnType<typeof setTimeout> | null = null;
+
+  protected clearModuleTip(fade = false): void {
+    if (this.moduleTimer !== null) clearTimeout(this.moduleTimer);
+    this.moduleTimer = null;
+    const panel = this.modulePanel;
+    if (!panel) return;
+    this.modulePanel = null;
+    notePanelClosed();
+    if (fade) foldPanelAway(panel, () => panel.remove());
+    else panel.remove();
+  }
+
   protected moduleTip(el: HTMLElement, current: () => HudModule): void {
-    el.addEventListener("mouseenter", () => tooltipDue(el, () => {
+    el.addEventListener("mouseenter", () => {
+      this.clearModuleTip();
       if (!hudSettingNow("showModuleTooltips")) return;
-      const mod = current(), rows = this.tooltipRows?.(mod);
-      const title = rows?.[0];
-      const lines = rows?.slice(1).map(row => {
-        const label = plainText(row.text);
-        const value = row.values?.map(v => plainText(v.text)).join("  ") || row.value;
-        return value ? { label, value: plainText(value) } : label;
-      });
-      showLabelShortcutTooltip(el, title ? plainText(title.text) : mod.name ?? "Module", title?.shortcut ?? "", lines, hudSettingNow("shipuialigntop") ? "top" : "bottom", true);
-    }));
-    el.addEventListener("mouseleave", hideLabelShortcutTooltip);
+      hideLabelShortcutTooltip();
+      let previous = "";
+      const refresh = () => {
+        if (!el.isConnected || !el.matches(":hover") || !hudSettingNow("showModuleTooltips")) {
+          this.clearModuleTip();
+          return;
+        }
+        const mod = current();
+        const rows = this.tooltipRows?.(mod);
+        const contents: readonly ModuleTooltipRow[] = rows?.length ? rows
+          : [{ icon: mod.icon, iconSize: 26, text: mod.name ?? "Module" }];
+        const key = JSON.stringify(contents);
+        const fresh = this.modulePanel === null;
+        const panel = this.modulePanel ??= document.createElement("div");
+        if (fresh) {
+          panel.className = "legacy-module-tooltip";
+          panel.setAttribute("role", "tooltip");
+        }
+        if (previous !== key) {
+          drawModuleTooltip(panel, contents);
+          previous = key;
+        }
+        placeModuleTooltip(panel, el, hudSettingNow("shipuialigntop"));
+        if (fresh) fadePanelIn(panel);
+        this.moduleTimer = setTimeout(refresh, 1000);
+      };
+      this.moduleTimer = setTimeout(refresh, panelDelay(false, moduleTooltipDelay()));
+    });
+    el.addEventListener("mouseleave", () => this.clearModuleTip(true));
+    el.addEventListener("contextmenu", () => this.clearModuleTip());
+    el.addEventListener("dragstart", () => this.clearModuleTip());
   }
 
   protected disposeControls(): void {
+    this.clearModuleTip();
     this.cancelSafetyTimers();
     this.scanner.close();
     this.menu.close();

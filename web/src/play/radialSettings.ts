@@ -48,6 +48,18 @@ export function genericTooltipDelay(): number {
   return v === null || !Number.isFinite(v) ? GENERIC_DELAY_DEFAULT : Math.min(BRACKET_DELAY_MAX, Math.max(BRACKET_DELAY_MIN, Math.round(v)));
 }
 export function setGenericTooltipDelay(v: number): void { writeNum(GENERIC, v); }
+
+// Both racks use their own delay. The general slider does not change the module setting.
+export function moduleTooltipDelay(): number {
+  const delay = readNum("companion.play.tooltipDelayModule");
+  return delay === null || !Number.isFinite(delay) ? 700 : Math.min(BRACKET_DELAY_MAX, Math.max(BRACKET_DELAY_MIN, Math.trunc(delay)));
+}
+
+/** TooltipHandler renews at one fifth of the initial wait while switching owners. */
+export function tooltipWait(delay: number, renew: boolean): number {
+  return renew ? Math.max(1, Math.trunc(delay / 5)) : delay;
+}
+
 export function bracketListDelay(): number {
   const v = readNum(BRACKET);
   return v === null || !Number.isFinite(v) ? BRACKET_DELAY_DEFAULT : Math.min(BRACKET_DELAY_MAX, Math.max(BRACKET_DELAY_MIN, Math.round(v)));

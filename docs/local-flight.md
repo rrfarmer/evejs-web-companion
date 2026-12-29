@@ -40,6 +40,7 @@ New browser profiles start with the classic round ship HUD. A saved preview choi
 * Press the scanner and drag toward an action, or click it and choose an icon. The top action is Moon Probe and Analysis, the right is directional scan, the bottom is the system map and the left is probe scan.
 * Use the small menu at the lower right of the gauges to show hit points, zoom buttons, empty slots or the sensor compass. **Ctrl+O** toggles site brackets. Click the compass ring to filter site categories.
 * Drag a fitted module to another slot to move its shortcut. **Shift-click** an overloadable module to toggle heat. Module and overload locks are separate settings.
+* Hover over a module for its shortcut, ammunition and attributes. The panel opens after 700 ms by default. Move to the next slot to get a shorter delay, or turn off **Display Module Tooltips** in HUD options.
 * When operating an Astrahus, the release arrow replaces the speed arc. Structure weapons use the same shortcuts as the ship rack. Ship navigation is unavailable from that seat. Selected deployed fighters keep their own orders.
 
 ## Survey a moon
