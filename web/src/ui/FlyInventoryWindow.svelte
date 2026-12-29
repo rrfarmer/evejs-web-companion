@@ -72,7 +72,8 @@
   import { isOwnedPvpFilament, PVP_FILAMENT_ACTIVATE_LABEL } from "../bridge/pvpFilamentEvents.ts";
   import { showInfo } from "./showInfo.ts";
   import { showMarketDetails, buyMarketType } from "./marketDetails.ts";
-  import { findInContracts } from "./contractsSearch.ts";
+  import { findInContracts, showContract } from "./contractsSearch.ts";
+  import { COURIER_PACKAGE_WORDS, courierPackageActions, useCourierPackage } from "./courierPackage.ts";
   import { findInPersonalAssets } from "./assetsSearch.ts";
   import { typeCompareTarget } from "./typeCompare.ts";
   import { insuranceTarget } from "./insuranceTarget.ts";
@@ -173,7 +174,7 @@
     ["UI/Common/Type", "UI/Inventory/TypeReversed", "type", "Type", "Type (reversed)"], ["UI/Inventory/EstPrice", "UI/Inventory/EstPriceReversed", "estPrice", "Est. Price", "Est. Price (reversed)"]] as const;
   /** invCont.GetViewModeName / GetViewModeIcon. */
   const VIEW_MODES = [["icons", "UI/Inventory/Icons", "Icons", "grid_view"], ["details", "UI/Inventory/Details", "Details", "details_view"], ["list", "UI/Inventory/List", "List", "list_view"]] as const;
-  const WORDS = [...Object.values(MENU), ...HEADERS, ...SORT_OPTIONS.flatMap((o) => [o[0], o[1]]), ...VIEW_MODES.map((v) => v[1]), "UI/Inventory/ViewModeWithCurrent", "UI/Inventory/ShortcutBrackets", "UI/Inventory/SlotRigs", "UI/Inventory/SlotHigh", "UI/Inventory/SlotMedium", "UI/Inventory/SlotLow", "UI/Inventory/QuantityAndName", "UI/Inventory/ItemStackEstimatedPrice", "UI/Inventory/ItemEstimatedPrice", "UI/Inventory/ItemStackVolume", "UI/Util/VolumeWithUnit", "UI/Inventory/NumItems2", "UI/Inventory/NumItemsAndSelected2", "UI/Inventory/NumFiltered", "UI/Inventory/EstIskPrice2", "UI/Inventory/StackAll", "UI/Inventory/LootAll", "UI/Common/SelectAll", "UI/Inventory/NothingFoundFiltered", "UI/Common/NothingFound", "UI/Inventory/DisableAccessToFleetMembers", "UI/Inventory/EnableAccessToFleetMembers", "UI/Inventory/DisableAccessToCorpMembers", "UI/Inventory/EnableAccessToCorpMembers", "UI/Fitting/FittingWindow/SimulateShipFitting", "UI/Inventory/InvertSelection", "UI/Common/SortBy", "UI/Inventory/ViewMode", "UI/Inventory/Clear",
+  const WORDS = [...Object.values(MENU), ...Object.values(COURIER_PACKAGE_WORDS), ...HEADERS, ...SORT_OPTIONS.flatMap((o) => [o[0], o[1]]), ...VIEW_MODES.map((v) => v[1]), "UI/Inventory/ViewModeWithCurrent", "UI/Inventory/ShortcutBrackets", "UI/Inventory/SlotRigs", "UI/Inventory/SlotHigh", "UI/Inventory/SlotMedium", "UI/Inventory/SlotLow", "UI/Inventory/QuantityAndName", "UI/Inventory/ItemStackEstimatedPrice", "UI/Inventory/ItemEstimatedPrice", "UI/Inventory/ItemStackVolume", "UI/Util/VolumeWithUnit", "UI/Inventory/NumItems2", "UI/Inventory/NumItemsAndSelected2", "UI/Inventory/NumFiltered", "UI/Inventory/EstIskPrice2", "UI/Inventory/StackAll", "UI/Inventory/LootAll", "UI/Common/SelectAll", "UI/Inventory/NothingFoundFiltered", "UI/Common/NothingFound", "UI/Inventory/DisableAccessToFleetMembers", "UI/Inventory/EnableAccessToFleetMembers", "UI/Inventory/DisableAccessToCorpMembers", "UI/Inventory/EnableAccessToCorpMembers", "UI/Fitting/FittingWindow/SimulateShipFitting", "UI/Inventory/InvertSelection", "UI/Common/SortBy", "UI/Inventory/ViewMode", "UI/Inventory/Clear",
     "UI/Inventory/Filters/MyFilters", "UI/Inventory/CreateFilter", "UI/Commands/Remove", "UI/Inventory/Filters/Edit", ...DEFAULT_INVENTORY_FILTERS.map(([key]) => key), "UI/Common/NothingFound", "UI/Inventory/OpenInNewWindow", "UI/Inventory/ItemHangar", "UI/Inventory/ShipHangar", "UI/Inflight/BoardShip", "UI/Inventory/ItemActions/StripFitting", "UI/Fitting/FittingWindow/SimulateShipFitting", "UI/Industry/UseBlueprint", "UI/Industry/UseFormula", "UI/Inventory/ItemActions/FitToActiveShip", "UI/Inventory/ItemActions/TrashIt", "UI/Commands/OpenDroneBay", "UI/Commands/OpenFighterBay", "UI/Commands/OpenShipMaintenanceBay", "UI/Commands/OpenFleetHangar", "UI/Commands/OpenFuelBay", "UI/Commands/OpenGeneralMiningHold", "UI/Commands/OpenGasHold", "UI/Commands/OpenMineralHold", "UI/Commands/OpenSalvageHold", "UI/Commands/OpenShipHold", "UI/Commands/OpenSmallShipHold", "UI/Commands/OpenMediumShipHold", "UI/Commands/OpenLargeShipHold", "UI/Commands/OpenIndustrialShipHold", "UI/Commands/OpenAmmoHold", "UI/Commands/OpenCommandCenterHold", "UI/PI/Common/OpenPlanetaryCommoditiesHold", "UI/Commands/OpenQuafeBay", "UI/Commands/OpenCorpseBay", "UI/Commands/OpenBoosterBay", "UI/Commands/OpenSubsystemBay", "UI/Commands/OpenMobileDepotHold", "UI/Commands/OpenInfrastructureHold", "UI/Commands/OpenExpeditionHold", "UI/Inventory/ItemActions/Reprocess", "UI/Inventory/ItemActions/SellThisItem", "UI/Inventory/ItemActions/MultiSell", "UI/Inventory/ItemActions/CreateContract", "UI/Inventory/ItemActions/Repackage", "UI/Inventory/ItemActions/GetRepairQuote", "UI/Insurance/InsuranceWindow/Commands/Insure", "UI/Inventory/ItemActions/ViewContents", "UI/Commands/OpenCargoHold", "UI/Commands/ChangeName", "UI/Inventory/NoAdditionalBays", "UI/Inventory/CorporationHangars", "UI/PlexVault/PlexVault", "UI/Inventory/DeliveriesHangar", "UI/Inventory/CorpDeliveries", "UI/Corporations/DeliverItem/CapsuleerDeliveries", "UI/Inventory/AssetSafety/AssetSafetyDeliveries", "UI/Common/Buttons/Close", "/Carbon/UI/Common/Hide", "/Carbon/UI/Common/Show", ...SHIP_HOLDS.map((h) => h.label), CARGO_HOLD.label];
   flow.requestWords(WORDS);
   flow.requestWords(["UI/Inventory/GoalDeliveriesHangar", PVP_FILAMENT_ACTIVATE_LABEL]);
@@ -1148,6 +1149,19 @@
     }
     if (!multi) {
       entries.push({ label: word(MENU.info, "Show Info"), info: true, run: () => showInfo({ kind: "type", typeID: first.typeID, itemID: first.itemID }) }, 2);
+      const hangarRow = docked && fromBay === "itemHangar"
+        ? $inventoryState.hangar.rows.find(row => row.itemID === first.itemID) : undefined;
+      const courier = courierPackageActions(first, hangarRow, $inventoryState.structureID ?? $inventoryState.stationID,
+        $stationState.online?.characterID);
+      if (courier.find) entries.push({
+        label: word(COURIER_PACKAGE_WORDS.find, "Find Contract"),
+        run: () => void useCourierPackage(flow, first.itemID, "find", showContract)
+          .catch(cause => { moveError = cause instanceof Error ? cause.message : String(cause); }),
+      }, 2, 1);
+      if (courier.deliver) entries.push({
+        label: word(COURIER_PACKAGE_WORDS.deliver, "Deliver Courier Package"),
+        run: () => void act(() => useCourierPackage(flow, first.itemID, "deliver", showContract)),
+      }, 1);
       entries.push({ label: word(MENU.contracts, "Find in Contracts"), run: () => findInContracts(first.typeID) }, 10, 4);
       entries.push({ label: word(MENU.assets, "Find Personal Assets"), run: () => findInPersonalAssets(typeName(first.typeID)) }, 10, 5);
       entries.push({ label: word(MENU.quickbar, "Add to Market Quickbar"), run: () => { changeQuickbar((q) => addType(q, first.typeID)); } }, 10, 6);

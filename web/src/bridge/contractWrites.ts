@@ -1,46 +1,8 @@
-// Contract WRITE acks (goal R91, Phase-3 WRITES — PLUMBING ONLY).
-//
-// FAST-MODE educated-guess decoders for the 11 confirm-gated contractProxy
-// WRITES (CreateContract / AcceptContract / CompleteContract / DeleteContract /
-// DeleteMultipleContracts / PlaceBid / FinishAuction / SplitStack /
-// DeleteNotification / DeleteContractNotification / GM_ExpireContract). Each BFF
-// route answers the uniform dispatchBridgeWrite envelope
-// `{ ok, applied, result, notifications }`; these decoders read that ack.
-//
-// Server return shapes (contractProxyService.js), the educated guesses here:
-//   • CreateContract          → buildList(contractIDs) (the new contract ids)
-//   • AcceptContract          → buildContractRow(accepted) (a row, or null)
-//   • DeleteMultipleContracts → [buildList(deleted), buildList(failed)]
-//   • CompleteContract / DeleteContract → boolean
-//   • PlaceBid / SplitStack / DeleteNotification / DeleteContractNotification → null (stubs)
-//   • FinishAuction / GM_ExpireContract → false (stub / GM-only)
-// ⚠ The financial (AcceptContract / PlaceBid), destructive (Delete*) and admin
-// (GM_ExpireContract) writes are confirm-gated + reachability-only — NEVER fired
-// live in the plumbing pass — so these shapes are EDUCATED GUESSES, not captured
-// bytes (QA later).
-//
-// LOCAL coercions only — this module deliberately does NOT import from market*.ts
-// (a separate session owns those files).
-
-// A CONTRACT TAKEN ON is made by the page itself (the plan's Phase 6b). Until
-// 2026-10-10 it was POST /api/bridge/contracts/accept, which checked that the
-// page had said `confirm` and made one call. The client's contracts service
-// makes that call once it has asked the pilot (contracts.py 345 to 420: the
-// contract read, the stations it starts and ends at, a courier's volume against
-// the ship, and a yes or no on what is to be paid and got):
-//
-//   contractProxy.AcceptContract(contractID, forCorp)
-//                                  contracts.py 422: the contract's ID, and whether it is taken on for
-//                                  the corporation. It answers the contract's row. Recorded on
-//                                  Tranquility with (contractID, False), answering a DBRow.
-//
-// The details window has a button for each (contractsDetailsWnd.py 516, 528); the
-// one for the corporation is shown only to a character with its Contract Manager
-// role. The page has the first alone: it is not told the session's roles.
-// Either transport carries the call.
+// The flight client calls contractProxy after the pilot confirms. Keep the
+// HTTP response readers separate from the native replies used in flight.
 
 import type { Ask } from "./ask.ts";
-import { isListValue, readPlainJsonField, readRowField, type JsonValue } from "./wire.ts";
+import { isListValue, readPlainJsonField, readRowField, unwrapLong, type JsonValue } from "./wire.ts";
 
 /** The uniform ack every confirm-gated contract write returns. */
 export interface ContractWriteAck {
@@ -58,16 +20,14 @@ function ackResult(response: JsonValue): JsonValue | null {
   return result === undefined ? null : result;
 }
 
-/** Coerce a wire list (or plain array) of ids to a clean positive-int number[]. */
-function idList(value: JsonValue | null): number[] {
-  const items = isListValue(value)
-    ? value.items
-    : Array.isArray(value)
-      ? value
-      : [];
-  return (items as JsonValue[])
-    .map((v) => Number(v) || 0)
-    .filter((v) => v > 0);
+function positiveID(value: unknown): number {
+  const id = Number(unwrapLong(value));
+  return Number.isSafeInteger(id) && id > 0 ? id : 0;
+}
+
+function idList(value: unknown): number[] {
+  const items = isListValue(value) ? value.items : Array.isArray(value) ? value : [];
+  return items.map(positiveID).filter(id => id > 0);
 }
 
 /** Decode a plain contract write ack (applied-only: PlaceBid / SplitStack / Delete*Notification / …). */
@@ -93,8 +53,7 @@ export function decodeCreateContractAck(response: JsonValue): CreateContractAck 
  * a decline: a call that answered is not proof that anything was settled. Fails as the call fails.
  */
 export async function acceptContract(act: Ask, contractID: number, forCorp: boolean): Promise<number> {
-  const accepted = Number(readRowField(await act("contractProxy", "AcceptContract", [contractID, forCorp]), "contractID"));
-  return accepted > 0 ? accepted : 0;
+  return positiveID(readRowField(await act("contractProxy", "AcceptContract", [contractID, forCorp]), "contractID"));
 }
 
 /**
@@ -105,13 +64,10 @@ export async function deleteContractNotification(act: Ask, contractID: number, f
   await act("contractProxy", "DeleteContractNotification", [contractID, forCorp]);
 }
 
-/**
- * contracts.ContractsSvc.DeleteContract (contracts.py 446): contractProxy.DeleteContract(contractID), true when the contract
- * was deleted (the service then scatters OnDeleteContracts).
- */
-/** contractentry._ExpireContract (168): contractProxy.GM_ExpireContract(contractID), a GM's 'Expire now'. */
+/** EveSharper replies with None after expiry. A refusal raises a user error. */
 export async function gmExpireContract(act: Ask, contractID: number): Promise<boolean> {
-  return (await act("contractProxy", "GM_ExpireContract", [contractID])) === true;
+  const result = await act("contractProxy", "GM_ExpireContract", [contractID]);
+  return result === null || result === true;
 }
 
 export async function deleteContract(act: Ask, contractID: number): Promise<boolean> {
@@ -125,17 +81,14 @@ export async function deleteContract(act: Ask, contractID: number): Promise<bool
 export async function deleteMultipleContracts(act: Ask, contractIDs: readonly number[]): Promise<{ readonly deleted: readonly number[]; readonly failed: readonly number[] }> {
   const answer = await act("contractProxy", "DeleteMultipleContracts", [[...contractIDs]]);
   const parts = Array.isArray(answer) ? answer : answer && typeof answer === "object" && Array.isArray((answer as { items?: unknown }).items) ? (answer as { items: unknown[] }).items : [];
-  const ids = (part: unknown): number[] => {
-    const items = Array.isArray(part) ? part : part && typeof part === "object" && Array.isArray((part as { items?: unknown }).items) ? (part as { items: unknown[] }).items : [];
-    return items.map((id) => Number(id)).filter((id) => Number.isSafeInteger(id) && id > 0);
-  };
-  return { deleted: ids(parts[0]), failed: ids(parts[1]) };
+  return { deleted: idList(parts[0]), failed: idList(parts[1]) };
 }
 
 /** contracts.SplitStack (693 to 701): contractProxy.SplitStack(stationID, itemID, qty, forCorp, flag); true when it went through. */
 export async function splitContractStack(act: Ask, stationID: number, itemID: number, qty: number, forCorp: boolean, flag: number): Promise<boolean> {
   const answer = await act("contractProxy", "SplitStack", [stationID, itemID, qty, forCorp, flag]);
-  return answer === true || answer === 1;
+  // ContractLoginService returns the ID of the new stack.
+  return answer === true || positiveID(answer) > 0;
 }
 
 /**
@@ -146,26 +99,17 @@ export async function endContract(act: Ask, contractID: number, status: 4 | 6 | 
   return (await act("contractProxy", "CompleteContract", [contractID, status])) === true;
 }
 
-/**
- * contracts.ContractsSvc.FinishAuction (contracts.py 674): contractProxy.FinishAuction(contractID, isIssuer) - the issuer's
- * Get Money (true) or the winner's Get Items (false); EveJS answers true or raises a CustomInfo refusal.
- */
+/** The issuer collects the money, the winner collects the goods. */
 export async function finishAuction(act: Ask, contractID: number, isIssuer: boolean): Promise<boolean> {
   return (await act("contractProxy", "FinishAuction", [contractID, isIssuer])) === true;
 }
 
-/**
- * contracts.ContractsSvc.DoPlaceBid (contracts.py 668): contractProxy.PlaceBid(contractID, bid, forCorp); EveJS answers true,
- * or raises ConBidTooLow (minimum) for a low bid and CustomInfo for another refusal.
- */
+/** PlaceBid raises a user error for a bid below the minimum. */
 export async function placeBid(act: Ask, contractID: number, bid: number, forCorp: boolean): Promise<boolean> {
   return (await act("contractProxy", "PlaceBid", [contractID, bid, forCorp])) === true;
 }
 
-/**
- * DeleteMultipleContracts ack: the handler returns [deleted, failed] id lists.
- * ⚠ NEVER fired live — this shape is an educated guess.
- */
+/** Deleted and failed IDs are reported separately. */
 export interface DeleteMultipleContractsAck extends ContractWriteAck {
   readonly deleted: number[];
   readonly failed: number[];

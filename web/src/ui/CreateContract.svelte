@@ -6,6 +6,7 @@
   // and the availability) and its Next (FinishPage0's checks). The later steps (picking items, the options, the
   // confirmation and CreateContract) are not ported: Next on them is disabled.
   import { onDestroy } from "svelte";
+  import { savedContractValue, saveContractValue } from "./contractPreferences.ts";
   import { CHARACTER_DRAG_MIME, droppedCharacter } from "./characterDrag.ts";
   import { decodeDrag, decodeMarketItemDrag, DRAG_MIME, MARKET_ITEM_DRAG_MIME } from "./dragDrop.ts";
   import { LINK_DRAG_TYPE } from "../bridge/skillPlanLink.ts";
@@ -119,7 +120,7 @@
   // settings.char.ui contracts_searchNameBy (MatchBy.partial_terms by default).
   // svelte-ignore state_referenced_locally
   const searchByKey = `companion.char.${$station.online?.characterID ?? 0}.contracts_searchNameBy`;
-  let searchBy = $state(Number(localStorage.getItem(searchByKey) ?? 0) || 0);
+  let searchBy = $state(Number(savedContractValue(searchByKey) ?? 0) || 0);
   let assignee = $state.raw<{ id: number; name: string } | null>(null);
   let choices = $state.raw<readonly { id: number; name: string }[] | null>(null);
   let busy = $state(false);
@@ -401,7 +402,7 @@
     // contract's whole days (0 for one ended within a day), a kept setting - selects its first option, as
     // Combo._SelectEntry does.
     const options = type === 2 ? EXPIRE_TIMES.slice(0, -1) : EXPIRE_TIMES;
-    const wanted = copiedExpire ?? Number(localStorage.getItem(`${settingPrefix}expiretime_${type}`) ?? 1440);
+    const wanted = copiedExpire ?? Number(savedContractValue(`${settingPrefix}expiretime_${type}`) ?? 1440);
     expireTime = options.includes(wanted) ? wanted : options[0]!;
   });
   const expireOptions = $derived((type === 2 ? EXPIRE_TIMES.slice(0, -1) : EXPIRE_TIMES).map((t) => {
@@ -550,7 +551,7 @@
   let startSystem = $state<number | null>(null);
   $effect(() => {
     if (page !== 2 || type !== 3) return;
-    duration = String(Number(localStorage.getItem(`${settingPrefix}duration_3`) ?? 1) || 1);
+    duration = String(Number(savedContractValue(`${settingPrefix}duration_3`) ?? 1) || 1);
     const station = startStation;
     void flow.dockableSolarSystem(station).then((id) => { if (station === startStation) startSystem = id; });
   });
@@ -883,8 +884,8 @@
     } else if (type !== 3) {
       return false;
     }
-    localStorage.setItem(`${settingPrefix}expiretime_${type}`, String(expireTime));
-    if (type === 3) localStorage.setItem(`${settingPrefix}duration_3`, String(Math.min(365, Math.max(1, Math.trunc(Number(duration)) || 1))));
+    saveContractValue(`${settingPrefix}expiretime_${type}`, String(expireTime));
+    if (type === 3) saveContractValue(`${settingPrefix}duration_3`, String(Math.min(365, Math.max(1, Math.trunc(Number(duration)) || 1))));
     return true;
   }
 
@@ -1212,7 +1213,7 @@
           ondragover={(event) => { if (event.dataTransfer?.types.some((t) => t === CHARACTER_DRAG_MIME || t === LINK_DRAG_TYPE)) event.preventDefault(); }}
           ondrop={(event) => void dropOwnerName(event)} /></label>
       <label class="cc-indent">{word(WORD.searchBy, "Search By")}
-        <select style="width: 120px" value={searchBy} onchange={(event) => { searchBy = Number(event.currentTarget.value); localStorage.setItem(searchByKey, String(searchBy)); }}>
+        <select style="width: 120px" value={searchBy} onchange={(event) => { searchBy = Number(event.currentTarget.value); saveContractValue(searchByKey, String(searchBy)); }}>
           {#each MATCH as [m, own], value (m)}<option {value}>{word(`UI/Search/UniversalSearch/${m}`, own)}</option>{/each}
         </select></label>
       {#if choices}

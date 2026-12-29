@@ -32,7 +32,9 @@ register("./svelteSsrHook.ts", import.meta.url);
 
 const { render } = await import("svelte/server");
 const { createClientStore } = await import("../store/clientStore.ts");
+const { createSignal } = await import("../store/signals.ts");
 const Contracts = (await import("./Contracts.svelte")).default;
+const CreateContract = (await import("./CreateContract.svelte")).default;
 
 const CONTRACT_ID = 8100;
 const OWN_CONTRACT_ID = 8101;
@@ -44,7 +46,11 @@ const START_SYSTEM = 30000142;
 const END_SYSTEM = 30002187;
 
 function fakeFlow(): unknown {
-  return new Proxy({}, { get: () => async () => {} });
+  const stores = new Map<PropertyKey, unknown>([
+    ["contractMessages", createSignal([])], ["imageServer", createSignal(null)], ["ownerLogos", createSignal(null)],
+    ["systemSecurity", () => null], ["shipTraits", createSignal({ traits: new Map() })],
+  ]);
+  return new Proxy({}, { get: (_, key) => stores.get(key) ?? (async () => {}) });
 }
 
 /** Everything a player can see, with markup stripped and whitespace collapsed. */
@@ -68,7 +74,7 @@ function contractRow(overrides: Record<string, unknown> = {}): unknown {
     assigneeID: CHARACTER_ID,
     acceptorID: null,
     dateIssued: 133000000000000000n,
-    dateExpired: 134000000000000000n,
+    dateExpired: 157469184000000000n, // 2100, safely beyond the test clock.
     dateAccepted: null,
     dateCompleted: null,
     numDays: 7,
@@ -95,12 +101,18 @@ interface SceneOptions {
   readonly summaryAssigned?: number;
   /** The contract to open in full, if any. */
   readonly detailOf?: unknown;
+  readonly flight?: boolean;
   readonly acceptError?: string | null;
   readonly acceptedContractID?: number | null;
 }
 
 function scene(options: SceneOptions = {}): { body: string; text: string } {
   const store = createClientStore();
+  store.apply({
+    type: "character/online",
+    character: { characterID: CHARACTER_ID, corporationID: 98000001 },
+    station: null,
+  } as never);
   store.apply({
     type: "names/resolved",
     entries: {
@@ -121,6 +133,7 @@ function scene(options: SceneOptions = {}): { body: string; text: string } {
     outstanding: (options.outstanding ?? []) as never,
     accepted: [],
     expired: [],
+    finished: [],
     assigned: (options.assigned ?? []) as never,
     numAssigned: options.numAssigned ?? (options.assigned ?? []).length,
     summary: {
@@ -154,7 +167,8 @@ function scene(options: SceneOptions = {}): { body: string; text: string } {
     } as never);
   }
   const output = render(Contracts as never, {
-    props: { store, flow: fakeFlow() },
+    props: { store, flow: fakeFlow(), detailsOnly: options.flight && !!options.detailOf },
+    context: new Map([["retailChrome", !!options.flight]]),
   } as never);
   return { body: output.body, text: visibleText(output.body) };
 }
@@ -178,7 +192,7 @@ test("with nothing offered the panel opens on the board and claims nothing", () 
   // No count with nothing behind it, and no tab jumping the player somewhere
   // there is nothing to see.
   assert.doesNotMatch(text, /waiting for you/i);
-  assert.match(text, /no public delivery jobs in this world yet/i);
+  assert.match(text, /no public delivery jobs matched this search/i);
 });
 
 test("⚠ a read that FAILED still opens the tab, and is worded differently", () => {
@@ -217,27 +231,55 @@ test("R7d: no contract id, station id or character id reaches the player", () =>
 
 // --- 2. Taking one on asks first --------------------------------------------
 
-test("⚠ the first press only OFFERS to take it on — nothing is sent yet", () => {
-  const { text } = scene({ assigned: [contractRow()], detailOf: contractRow() });
-  assert.match(text, /Take this on…/);
+test("an unexpired offer has an Accept button before confirmation", () => {
+  const { body, text } = scene({ assigned: [contractRow()], detailOf: contractRow() });
+  assert.match(body, /data-contract-button="accept"/);
+  assert.match(text, /\bAccept\b/);
   // The irreversible wording belongs to the SECOND step, and must not be on
   // screen before the player has asked to see the terms.
   assert.doesNotMatch(text, /Yes, take this contract on/);
   assert.doesNotMatch(text, /cannot be undone/i);
 });
 
-test("⚠ a contract YOU issued is never offered an accept button", () => {
-  // It is in `outstanding` (what you issued), not on the board and not offered
-  // to you — so there is nothing here for this character to take on.
-  const own = contractRow({ contractID: OWN_CONTRACT_ID, assigneeID: null });
-  const { text } = scene({ outstanding: [own], detailOf: own });
-  assert.doesNotMatch(text, /Take this on/);
+test("the flight start page does not append the compact public job board", () => {
+  const { body, text } = scene({ flight: true });
+  assert.match(body, /con-start-cap/);
+  assert.doesNotMatch(text, /No public delivery jobs|Jobs on offer/);
+});
+
+test("the contract creation wizard opens when browser storage is unavailable", () => {
+  const { body } = render(CreateContract as never, {
+    props: { store: createClientStore(), flow: fakeFlow() },
+  } as never);
+  assert.match(body, /data-create-contract-type="1"/);
+  assert.match(body, /data-create-contract-avail="1"/);
+  assert.match(body, /data-create-contract-name/);
+});
+
+test("the flight details window offers Accept and Reject for a personal offer", () => {
+  const { body } = scene({ flight: true, detailOf: contractRow() });
+  assert.match(body, /data-contract-button="accept"/);
+  assert.match(body, /data-contract-button="reject"/);
+  assert.doesNotMatch(body, /data-contract-button="delete"/);
+});
+
+test("expired personal offers cannot be accepted", () => {
+  const { body } = scene({ flight: true, detailOf: contractRow({ dateExpired: 1n }) });
+  assert.doesNotMatch(body, /data-contract-button="accept"/);
+});
+
+test("the issuer may delete their own public offer", () => {
+  const own = contractRow({ contractID: OWN_CONTRACT_ID, issuerID: CHARACTER_ID, assigneeID: null });
+  const { body } = scene({ outstanding: [own], detailOf: own });
+  assert.match(body, /data-contract-button="delete"/);
+  assert.doesNotMatch(body, /data-contract-button="accept"/);
 });
 
 test("a contract already taken on is not offered again", () => {
   const taken = contractRow({ status: 1, acceptorID: CHARACTER_ID });
-  const { text } = scene({ assigned: [taken], detailOf: taken });
-  assert.doesNotMatch(text, /Take this on/);
+  const { body } = scene({ assigned: [taken], detailOf: taken });
+  assert.match(body, /data-contract-button="complete"/);
+  assert.doesNotMatch(body, /data-contract-button="accept"/);
 });
 
 test("⚠ a refusal reaches the player in the SERVER's words", () => {
@@ -252,13 +294,13 @@ test("⚠ a refusal reaches the player in the SERVER's words", () => {
 });
 
 test("a contract just taken on says where it went", () => {
-  const { text } = scene({
+  const { body, text } = scene({
     assigned: [contractRow()],
     detailOf: contractRow({ status: 1, acceptorID: CHARACTER_ID }),
     acceptedContractID: CONTRACT_ID,
   });
   assert.match(text, /You have taken this on/i);
-  assert.doesNotMatch(text, /Take this on…/);
+  assert.doesNotMatch(body, /data-contract-button="accept"/);
 });
 
 // --- 3. Plain language (R9a) -------------------------------------------------

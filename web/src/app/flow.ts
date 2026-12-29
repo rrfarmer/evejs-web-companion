@@ -546,7 +546,7 @@ import { classifyDistributionAgentConversation, selectDistributionAgent } from "
 import { refusalWords as sayRefusalWords } from "../bridge/refusals.ts";
 import { decodeKillRights, type KillRight } from "../bridge/killRights.ts";
 import { decodeCombatDamage } from "../bridge/combatDamage.ts";
-import { isListValue, readDictEntry, readDictPairs, readKeyVal, readPlainJsonField, readRowField, readRowsetRows, unwrapBool, unwrapLong, unwrapReal, type CallKwargs, type JsonValue } from "../bridge/wire.ts";
+import { isListValue, readDictEntry, readDictPairs, readKeyVal, readPlainJsonField, readCRowset, readRowField, readRowsetRows, unwrapBool, unwrapLong, unwrapReal, type CallKwargs, type JsonValue } from "../bridge/wire.ts";
 import { canManageMoonPull, decodeCorporationMoonPulls, decodeMoonResources, decodeMoonSchedule, hasMoonStationManagerRole, moonRefineryYieldMultiplier,
   MOON_FRACTURE_MS, moonMiningID, moonPullDuration,
   type CorporationMoonSchedule, type MoonOrePricing, type MoonRefinery, type MoonResource, type MoonSchedule } from "../bridge/moonMining.ts";
@@ -4097,7 +4097,7 @@ export interface AppFlow {
   /**
    * contracts.CollectMyPageInfo (contractProxy.CollectMyPageInfo): the start page's counts - requiring attention, bidding
    * on and in progress, each the pilot's and the corporation's - and the outstanding contracts assigned to the pilot or
-   * the corporation as [issuerID, issuerCorpID, assigneeID, type] (null where EveJS sent none).
+   * the corporation as [issuerID, issuerCorpID, assigneeID, type] (null for omitted fields).
    */
   contractMyPageInfo(): Promise<{
     readonly numRequiresAttention: number; readonly numRequiresAttentionCorp: number;
@@ -4144,15 +4144,8 @@ export interface AppFlow {
    * it and mail addressed to nobody would look sent.
    */
   sendMail(request: MailToSend): Promise<void>;
-  /**
-   * Load the Contracts panel: the public courier browse, the player's own
-   * contracts (waiting / taken on / expired), the summary counts, and every
-   * NAME those need. READS ONLY — every contract mutator is refused at the
-   * gateway.
-   *
-   * ⚠ An empty public browse is EXPECTED: EveJS has no contract generator, so
-   * there is nothing to find until a player creates one.
-   */
+  /** Load the public courier page, the pilot's offers and active and finished contracts.
+   * A successful empty browse leaves private assignments and personal history visible. */
   loadContracts(page: number): Promise<void>;
   /** Open one contract in full: its items and its route endpoints, by name. */
   openContract(contractID: number): Promise<void>;
@@ -4162,6 +4155,8 @@ export interface AppFlow {
    */
   findContractsOfType(typeID: number): Promise<{ readonly entries: readonly ContractSearchEntry[]; readonly numFound: number; readonly maxResults?: number }>;
   searchContracts(filters: {
+    /** Start page links use the client's FindMyContracts filter override. */
+    readonly assignedTo?: "personal" | "corporation";
     readonly typeID?: number | null;
     /** The search's Issuer field (contractsearch fltIssuerID): an owner ID, or null. */
     readonly issuerID?: number | null;
@@ -6428,6 +6423,7 @@ export interface AppFlow {
    * null where the wrap is in no contract.
    */
   courierWrapEndStation(itemID: number): Promise<number | null>;
+  courierWrapContractID(itemID: number): Promise<number | null>;
   /** The autopilot's settings as the pilot has set them: only what has been set is there (nav/autopilotSettings.ts). */
   autopilotSettings(): StoredAutopilotSettings;
   /**
@@ -28821,8 +28817,18 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
   async function contractLoginInfo(): Promise<{ readonly assignedToMe: readonly { readonly contractID: number; readonly issuerID: number }[]; readonly needsAttention: readonly { readonly contractID: number; readonly second: number }[]; readonly inProgress: number }> {
     const info = await bridgeAsk("contractProxy", "GetLoginInfo", []);
     const num = (v: JsonValue | undefined) => Number(unwrapLong(v as JsonValue) ?? v ?? 0) || 0;
-    const rows = (key: string) => readRowsetRows(readKeyVal(info, key));
-    const secondColumn = (row: Readonly<Record<string, JsonValue>>) => { const keys = Object.keys(row); return keys.length > 1 ? num(row[keys[1]!]) : 0; };
+    const rows = (key: string): readonly Readonly<Record<string, JsonValue>>[] => {
+      const value = readKeyVal(info, key);
+      const packed = readCRowset(value);
+      if (!packed) return readRowsetRows(value);
+      return packed.map(row => ({
+        contractID: readRowField(row, "contractID") ?? null,
+        // EveSharper leaves the second attention column unnamed.
+        ...(key === "assignedToMe" ? { issuerID: readRowField(row, "issuerID") ?? null }
+          : { second: readRowField(row, "") ?? row.values?.[1] ?? null }),
+      }));
+    };
+    const secondColumn = (row: Readonly<Record<string, JsonValue>>) => num(Object.values(row)[1]);
     return {
       assignedToMe: rows("assignedToMe").map((row) => ({ contractID: num(row.contractID), issuerID: num(row.issuerID) })).filter((r) => r.contractID > 0),
       needsAttention: rows("needsAttention").map((row) => ({ contractID: num(row.contractID), second: secondColumn(row) })).filter((r) => r.contractID > 0),
@@ -29088,9 +29094,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
   // GetItemVolume: an assembled (singleton) item its type's volume, a stack its packaged volume times the stack.
   async function contractItemsAt(locationID: number): Promise<readonly { readonly itemID: number; readonly typeID: number; readonly flagID: number; readonly groupID: number; readonly categoryID: number; readonly stacksize: number; readonly singleton: number; readonly volume: number | null }[]> {
     const answer = await bridgeAsk("contractProxy", "GetItemsInDockableLocation", [locationID, false]);
-    const header = (answer as { header?: JsonValue[] } | null)?.header;
-    const args = Array.isArray(header) ? header[1] : null;
-    return contractItemRows(Array.isArray(args) ? args[0] ?? null : null);
+    return contractItemRows(answer);
   }
 
   async function contractItemsInContainer(stationID: number, containerID: number): Promise<readonly { readonly itemID: number; readonly typeID: number; readonly flagID: number; readonly groupID: number; readonly categoryID: number; readonly stacksize: number; readonly singleton: number; readonly volume: number | null }[]> {
@@ -29103,13 +29107,14 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
 
   // A list of the contract service's inventory packed rows (each row's fields), with GetItemVolume's volume.
   async function contractItemRows(list: JsonValue | null): Promise<readonly { readonly itemID: number; readonly typeID: number; readonly flagID: number; readonly groupID: number; readonly categoryID: number; readonly stacksize: number; readonly singleton: number; readonly volume: number | null }[]> {
-    const items = isListValue(list) ? list.items : Array.isArray(list) ? list : [];
-    const rows = items.flatMap((row) => {
-      const f = (row as { fields?: Record<string, JsonValue> } | null)?.fields;
-      if (!f) return [];
-      const n = (key: string) => Number(f[key] ?? 0) || 0;
-      return n("itemID") > 0 ? [{ itemID: n("itemID"), typeID: n("typeID"), flagID: n("flagID"), groupID: n("groupID"), categoryID: n("categoryID"), stacksize: n("stacksize"), singleton: n("singleton") }] : [];
-    });
+    // Both dockable locations and nested containers return inventory rows.
+    // EveSharper sends a list directly. The inventory decoder also handles
+    // collected rows, long item IDs and negative singleton quantities.
+    const rows = decodeInventoryRows(list).map(row => ({
+      itemID: row.itemID, typeID: row.typeID, flagID: row.flagID ?? 0,
+      groupID: row.groupID ?? 0, categoryID: row.categoryID ?? 0,
+      stacksize: row.quantity, singleton: row.blueprintCopy ? 2 : Number(row.singleton),
+    }));
     const types = [...new Set(rows.map((row) => row.typeID))];
     const known = types.length ? await api.loadTypeVolumes(types, callOptions).catch(() => null) : null;
     return rows.map((row) => {
@@ -29152,14 +29157,25 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
   async function createContract(info: Parameters<AppFlow["createContract"]>[0]): Promise<readonly number[]> {
     const fields: Record<string, JsonValue> = {
       contractType: info.contractType, isPrivate: info.assignedToID > 0, assignedToID: info.assignedToID, minutesExpire: info.minutesExpire,
-      numDays: info.numDays, startStationID: info.startStationID, destinationID: info.destinationID, price: info.price, reward: info.reward,
-      collateral: info.collateral, title: info.title, description: info.description,
-      itemList: { type: "list", items: info.itemList.map(([itemID, quantity]) => ({ type: "list", items: [itemID, quantity] })) } as unknown as JsonValue,
+      numDays: info.numDays, startStationID: info.startStationID, destinationID: info.destinationID || null,
+      price: { type: "real", value: info.price }, reward: { type: "real", value: info.reward },
+      collateral: { type: "real", value: info.collateral }, title: { type: "wstring", value: info.title },
+      description: info.description ? { type: "wstring", value: info.description } : "",
+      itemList: { type: "list", items: info.itemList.map(([itemID, quantity]) => ({ type: "list", items: [itemID, quantity] })) },
       startStationDivision: 4,
-      requestItemTypeList: { type: "list", items: info.requestItemTypeList.map(([typeID, quantity]) => ({ type: "list", items: [typeID, quantity] })) } as unknown as JsonValue,
+      requestItemTypeList: { type: "list", items: info.requestItemTypeList.map(([typeID, quantity]) => ({ type: "list", items: [typeID, quantity] })) },
       forCorp: false, multiContract: false,
     };
-    const struct = { type: "object", name: "contracts.contractStruct.ContractStruct", args: { type: "dict", entries: strDictOrder(Object.keys(fields)).map((key) => [key, fields[key]!]) } } as unknown as JsonValue;
+    // ContractStruct is a new-style Python class. ObjectEx2 puts its state
+    // in the second header member, with the class token in a one-element tuple.
+    const struct: JsonValue = {
+      type: "objectex2",
+      header: [
+        [{ type: "token", value: "contracts.contractStruct.ContractStruct" }],
+        { type: "dict", entries: strDictOrder(Object.keys(fields)).map(key => [key, fields[key]!]) },
+      ],
+      list: [], dict: [],
+    };
     // CreateContractWnd.CreateContract (createContractWnd.py 856 to 920): loading.ProgressWnd CreatingContract 2 of 10
     // while it is made and 10 of 10 after, whatever happened; NotEnoughCargoSpace asks ConAskRemoveToHangar (YESNO) and
     // on Yes makes it again with confirm=CREATECONTRACT_CONFIRM_CHARGESTOHANGAR (1) - its answer kept in `contractID`,
@@ -29181,9 +29197,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
         }
         await wordsNow(["dialog:ConAskRemoveToHangar/title", "dialog:ConAskRemoveToHangar/body"]).catch(() => {});
         if (!(await askDialog("ConAskRemoveToHangar", null, "Not enough cargo space: move the charges to the hangar?", "yesno"))) throw error;
-        await bridgeDo("contractProxy", "CreateContract", [struct], { confirm: 1 });
-        await loadContracts(store.contracts.get().page).catch(() => {});
-        return [];
+        answer = await bridgeDo("contractProxy", "CreateContract", [struct], { confirm: 1 });
       }
       const items = isListValue(answer) ? answer.items : Array.isArray(answer) ? answer : [];
       const ids = items.map((item) => Number(unwrapLong(item as JsonValue) ?? item)).filter((id) => Number.isSafeInteger(id) && id > 0);
@@ -29498,17 +29512,22 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       throw error;
     }
     const browse = decodeContractSearch(reads.browse.result);
-    const outstanding = decodeContractList(reads.outstanding.result);
+    const waiting = decodeContractList(reads.outstanding.result);
+    const outstanding = reads.ownerLists ? waiting.filter(row => row.issuerID === reads.characterID) : waiting;
     const accepted = decodeContractList(reads.accepted.result);
     const expired = decodeContractList(reads.expired.result);
     const finished = decodeContractList(reads.finished.result);
-    // Each assigned contract arrives as a full GetContract BUNDLE, not a list
-    // row — the panel only needs the row, but the detail decoder is what reads
-    // that bundle's packed shape correctly.
-    const assigned = reads.assigned.results
-      .map((bundle) => decodeContractDetail(bundle))
-      .filter((detail): detail is ContractDetail => detail !== null)
-      .map((detail) => detail.contract);
+    // The current owner lists carry the goods and both parties. Login
+    // notifications refer to the moment the character entered the world.
+    const assigned = reads.ownerLists
+      ? waiting.filter(row => row.assigneeID === reads.characterID && row.issuerID !== reads.characterID)
+      : reads.assigned.results.map(decodeContractDetail)
+        .filter((detail): detail is ContractDetail => detail !== null)
+        .map(detail => ({ ...detail.contract, items: detail.items }));
+    const mineError = reads.outstanding.error || reads.accepted.error || reads.expired.error || reads.finished.error;
+    const summary = reads.ownerLists
+      ? (mineError ? null : { needsAttention: expired.length, inProgress: accepted.length, assignedToMe: assigned.length })
+      : reads.summary.error ? null : decodeContractSummary(reads.summary.result);
 
     store.apply({
       type: "contracts/loaded",
@@ -29521,15 +29540,11 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       expired,
       finished,
       assigned,
-      // The BFF's count, not this list's length: the two differ exactly when
-      // the fan-out was cut short, which is the one case worth saying out loud.
-      numAssigned: reads.assigned.numAssigned,
-      summary: reads.summary.error ? null : decodeContractSummary(reads.summary.result),
+      numAssigned: reads.ownerLists ? assigned.length : reads.assigned.numAssigned,
+      summary,
       browseError: reads.browse.error,
-      // The player's own contracts come from three reads; any one failing
-      // means the "yours" view is incomplete.
-      mineError: reads.outstanding.error || reads.accepted.error || reads.expired.error,
-      assignedError: reads.assigned.error,
+      mineError,
+      assignedError: reads.ownerLists ? reads.outstanding.error : reads.assigned.error,
       worldHasNoContracts: reads.worldHasNoContracts,
     });
 
@@ -29537,7 +29552,8 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     // issued by someone, runs between two stations in two systems, and may be
     // reserved for or taken by someone.
     const refs: NameRef[] = [];
-    for (const row of [...browse.contracts, ...outstanding, ...accepted, ...expired, ...assigned]) {
+    for (const row of [...browse.contracts, ...outstanding, ...accepted, ...expired, ...finished, ...assigned]) {
+      for (const item of row.items ?? []) refs.push({ kind: "type", id: item.typeID });
       refs.push({ kind: "character", id: row.issuerID });
       refs.push({ kind: "corporation", id: row.issuerCorpID });
       refs.push({ kind: "station", id: row.startStationID });
@@ -29559,20 +29575,27 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
    * auctions and item exchanges together (CONTYPE_AUCTIONANDITEMECHANGE, 10) and the window's FindRelated
    * (contractsearch.py 1074 to 1110): public, its location set to all regions (7: none sent), the type's filters reset,
    * the type's name with Exact Type ticked; then SearchContracts (1113 to 1367) with its twenty-six keywords: the one
-   * type ID in an EveJS search list, its name, the type 10, public (0), excludeMultiple as
+   * type ID in the itemTypes list, its name, the type 10, public (0), excludeMultiple as
    * the box is (unticked: False), every other filter None, sorted by price, lowest first (SORT_PRICE, 0), from the first.
    */
   async function findContractsOfType(typeID: number): Promise<{ readonly entries: readonly ContractSearchEntry[]; readonly numFound: number; readonly maxResults?: number }> {
     return searchContracts({ typeID });
   }
 
-  async function searchContracts({
-    typeID = null, minPrice = null, maxPrice = null, securityClasses = null, locationID = null, endLocationID = null, courier = false,
-    itemCategoryID = null, itemGroupID = null, searchHint = null, itemTypeIDs = null, itemTypeName = null,
-    availability = CONTRACT_AVAILABILITY.public, issuerID = null, contractType = null, excludeTrade = null, excludeMultiple = false,
-    minReward = null, maxReward = null, minCollateral = null, maxCollateral = null, minVolume = null, maxVolume = null,
-    sortBy = null, sortDir = null, startNum = 0,
-  }: Parameters<AppFlow["searchContracts"]>[0]): ReturnType<AppFlow["findContractsOfType"]> {
+  async function searchContracts(filters: Parameters<AppFlow["searchContracts"]>[0]): ReturnType<AppFlow["findContractsOfType"]> {
+    const { assignedTo, courier = false, sortBy = null, sortDir = null, startNum = 0 } = filters;
+    // contractsearch.FindMyContracts explicitly clears every other filter.
+    const criteria: typeof filters = assignedTo ? {
+      availability: CONTRACT_AVAILABILITY[assignedTo],
+      securityClasses: [SECURITY_CLASS.zero, SECURITY_CLASS.low, SECURITY_CLASS.high, SECURITY_CLASS.safe],
+      excludeTrade: false, excludeMultiple: false,
+    } : filters;
+    const {
+      typeID = null, minPrice = null, maxPrice = null, securityClasses = null, locationID = null, endLocationID = null,
+      itemCategoryID = null, itemGroupID = null, searchHint = null, itemTypeIDs = null, itemTypeName = null,
+      availability = CONTRACT_AVAILABILITY.public, issuerID = null, contractType = null, excludeTrade = null, excludeMultiple = false,
+      minReward = null, maxReward = null, minCollateral = null, maxCollateral = null, minVolume = null, maxVolume = null,
+    } = criteria;
     if (typeID !== null && itemTypeName === null) await resolveNamesNow([{ kind: "type", id: typeID }]);
     const typeName = itemTypeName ?? (typeID === null ? null : nameCache.get(nameKey("type", typeID)) ?? null);
     const answered = await bridgeAsk("contractProxy", "SearchContracts", [], {
@@ -29593,9 +29616,9 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       maxCollateral: courier ? maxCollateral : null,
       minVolume: courier ? minVolume : null,
       maxVolume: courier ? maxVolume : null,
-      excludeTrade: courier ? null : excludeTrade,
-      excludeMultiple: courier ? null : excludeMultiple,
-      excludeNoBuyout: null,
+      excludeTrade: courier && !assignedTo ? null : excludeTrade,
+      excludeMultiple: courier && !assignedTo ? null : excludeMultiple,
+      excludeNoBuyout: assignedTo ? false : null,
       availability,
       description: null,
       searchHint: courier ? null : searchHint,
@@ -29661,12 +29684,22 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
   }
 
   async function endContract(contractID: number, status: 4 | 6 | 7): Promise<boolean> {
-    const done = await endContractCall(bridgeDo, contractID, status);
-    if (done) {
-      await loadContracts(store.contracts.get().page).catch(() => {});
+    let done: boolean;
+    try {
+      done = await endContractCall(bridgeDo, contractID, status);
+    } catch (error) {
+      if (sayRefusalDialog(error, "The contract could not be updated.")) return false;
+      throw error;
+    }
+    if (!done) {
+      sayDialog("CustomInfo", null, "The contract was not updated.");
+      return false;
+    }
+    await loadContracts(store.contracts.get().page).catch(() => {});
+    if (store.contracts.get().detail?.contract.contractID === contractID) {
       await openContract(contractID).catch(() => {});
     }
-    return done;
+    return true;
   }
 
   async function finishAuction(contractID: number, isIssuer: boolean): Promise<boolean> {
@@ -36988,10 +37021,15 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       .catch(() => {});
   }
 
-  async function courierWrapEndStation(itemID: number): Promise<number | null> {
+  async function courierWrapContractID(itemID: number): Promise<number | null> {
     const info = await bridgeAsk("contractProxy", "GetCourierContractFromItemID", [itemID]);
-    const contractID = Number(unwrapLong(readRowField(info, "contractID") as JsonValue) ?? 0) || 0;
-    if (!(contractID > 0)) return null;
+    const id = Number(unwrapLong(readRowField(info, "contractID")));
+    return Number.isSafeInteger(id) && id > 0 ? id : null;
+  }
+
+  async function courierWrapEndStation(itemID: number): Promise<number | null> {
+    const contractID = await courierWrapContractID(itemID);
+    if (contractID === null) return null;
     const detail = decodeContractDetail(await api.loadContractDetail(contractID, callOptions));
     const endStationID = detail?.contract.endStationID ?? 0;
     return endStationID > 0 ? endStationID : null;
@@ -46757,6 +46795,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     courierRouteSecurity,
     missionRouteWarning,
     courierWrapEndStation,
+    courierWrapContractID,
     autopilotSettings,
     routeSettings: routeSettingsView,
     setAutopilotRouteType: (routeType) => changeAutopilotSettings((stored) => withRouteType(stored, routeType)),

@@ -227,7 +227,7 @@ const oneSafetyLevel = (args, kwargs) => (args.length === 1 && [0, 1, 2].include
 /** contracts.AcceptContract (422): the contract's ID, a whole number above nought, and whether it is for the corporation, True or False; nothing else. */
 const oneContractForWhom = (args, kwargs) => (args.length === 2 && Number.isSafeInteger(args[0]) && args[0] > 0 && typeof args[1] === "boolean" && Object.keys(kwargs).length === 0
   ? {}
-  : { status: "differs", note: "The client names the one contract and says whether it is taken on for the corporation, and nothing else: AcceptContract(contractID, forCorp)." });
+  : { status: "differs", note: "Expected one contract ID and a Boolean forCorp flag, with no keywords." });
 /** contracts.DeleteContract (446): the one contract's ID, a whole number above nought, and nothing else. */
 const oneContract = (args, kwargs) => (args.length === 1 && Number.isSafeInteger(args[0]) && args[0] > 0 && Object.keys(kwargs).length === 0
   ? {}
@@ -255,9 +255,17 @@ const oneBid = (args, kwargs) => (args.length === 3 && Number.isSafeInteger(args
   ? {}
   : { status: "differs", note: "The client names the one auction, a whole ISK bid and whether it is for the corporation, and nothing else: PlaceBid(contractID, bid, forCorp)." });
 /** contracts.CreateContract (556): one contracts.contractStruct.ContractStruct, and the confirm keyword (None, or CREATECONTRACT_CONFIRM_CHARGESTOHANGAR 1). */
-const oneContractStruct = (args, kwargs) => (args.length === 1 && args[0] !== null && typeof args[0] === "object" && Object.keys(kwargs).every((key) => key === "confirm")
-  ? {}
-  : { status: "differs", note: "The client sends the one ContractStruct of the create contract window, with only its confirm keyword: CreateContract(contractInfo, confirm=None)." });
+const oneContractStruct = ([struct, ...more], kwargs) => {
+  const token = struct?.header?.[0]?.[0];
+  const state = struct?.header?.[1];
+  const valid = !more.length && struct?.type === "objectex2" && struct.header?.length === 2 &&
+    Array.isArray(struct.header[0]) && struct.header[0].length === 1 &&
+    token?.type === "token" && token.value === "contracts.contractStruct.ContractStruct" &&
+    state?.type === "dict" && Array.isArray(state.entries) &&
+    Array.isArray(struct.list) && !struct.list.length && Array.isArray(struct.dict) && !struct.dict.length &&
+    Object.keys(kwargs).length === 1 && (kwargs.confirm === null || kwargs.confirm === 1);
+  return valid ? {} : { status: "differs", note: "CreateContract requires a ContractStruct instance and a confirm keyword of None or 1." };
+};
 /** journal.DeleteLaunchEntry (464): the one launch's ID, a whole number above nought, and nothing else. */
 const oneLaunch = (args, kwargs) => (args.length === 1 && Number.isSafeInteger(args[0]) && args[0] > 0 && Object.keys(kwargs).length === 0
   ? {}
@@ -3261,6 +3269,8 @@ const RETAIL_CALLS = Object.freeze({
   "skillHandler.GetSkillQueueAndFreePoints": same("eve/client/script/ui/services/skillQueueSvc.py:117", "GetSkillHandler().GetSkillQueueAndFreePoints(), no arguments: the queue service's priming (PrimeSkillQueue), asked once; the queue is kept, and kept right by the server's notices"),
   "contractProxy.AcceptContract": judged(`${CONTRACTS_SVC}:422`, oneContractForWhom,
     "GetContractProxySvc().AcceptContract(contractID, forCorp): the contract and whether it is taken on for the corporation, from the details window's two buttons (contractsDetailsWnd.py 516, 528) once the service has asked the pilot (contracts.py 345 to 420). It answers the contract's row. Recorded on Tranquility with (contractID, False), answering a DBRow."),
+  "contractProxy.DeleteContractNotification": judged(`${CONTRACTS_SVC}:853`, oneContractForWhom,
+    "ForgetAuctionContract dismisses a settled auction with its contract ID and forCorp flag."),
   "contractProxy.DeleteContract": judged(`${CONTRACTS_SVC}:446`, oneContract,
     "GetContractProxySvc().DeleteContract(contractID): the details window's Delete (contractsDetailsWnd.py 555) once the service has asked ConConfirmDeleteContract of an unexpired contract that is not rejected (contracts.py 433 to 443); OnDeleteContracts is scattered when it answers true."),
   "contractProxy.DeleteMultipleContracts": judged(`${CONTRACTS_SVC}:460`, manyContracts,
@@ -3277,6 +3287,10 @@ const RETAIL_CALLS = Object.freeze({
     "sm.ProxySvc('contractProxy').GM_ExpireContract(contractID): a contract row's 'GM - Expire now' (ContractEntry.GetMenu, for a session with ROLE_GML), the one contract's ID."),
   "contractProxy.CreateContract": judged(`${CONTRACTS_SVC}:556`, oneContractStruct,
     "GetContractProxySvc().CreateContract(contractInfo, confirm=confirm): the create contract window's Finish (createContractWnd CreateContract 856 to 923) once ConConfirmCreateContract is answered Yes; contractInfo a ContractStruct (contracts/contractStruct.py: contractType, isPrivate, assignedToID, minutesExpire, numDays, startStationID, destinationID, price, reward, collateral, title, description, itemList, startStationDivision, requestItemTypeList, forCorp, multiContract). It answers the new contracts' IDs."),
+  "contractProxy.GetCourierContractFromItemID": judged(`${CONTRACTS_SVC}:881`,
+    (args, kwargs) => args.length === 1 && Number.isSafeInteger(args[0]) && args[0] > 0 && !Object.keys(kwargs).length
+      ? {} : { status: "differs", note: "GetCourierContractFromItemID requires one package item ID." },
+    "Find Contract and Deliver Courier Package look up the sealed wrap by its item ID."),
   "contractProxy.GetContract": judged(
     `${CONTRACTS_SVC}:336`,
     (args) => (args.length === 1 && args[0] > 0 ? { status: "same" } : { status: "differs", note: "The client names the one contract and nothing else: GetContract(contractID)." }),

@@ -5,6 +5,7 @@ import {
   decodeContractWriteAck,
   decodeCreateContractAck,
   acceptContract,
+  splitContractStack, gmExpireContract, deleteMultipleContracts,
   decodeDeleteMultipleContractsAck,
 } from "./contractWrites.ts";
 import type { Ask } from "./ask.ts";
@@ -76,6 +77,30 @@ test("an answer with no contract in it is a decline, and a refusal is the call's
     const failure = Object.assign(new Error("This contract is not available to accept."), { code });
     await assert.rejects(acceptContract(async () => { throw failure; }, 8100, false), (error) => error === failure, code);
   }
+});
+
+test("a split succeeds when EveSharper returns the new stack's positive item ID", async () => {
+  const split = (result: JsonValue) => splitContractStack(async (service, method, args) => {
+    assert.equal(service, "contractProxy");
+    assert.equal(method, "SplitStack");
+    assert.deepEqual(args, [60008494, 1990000002, 1, false, 4]);
+    return result;
+  }, 60008494, 1990000002, 1, false, 4);
+  assert.equal(await split({ type: "long", value: "1990000005" }), true);
+  assert.equal(await split(1990000005), true);
+  for (const refused of [null, false, -2, 0, "invalid"]) assert.equal(await split(refused), false);
+});
+
+test("GM expiration returns None on success and propagates a server refusal", async () => {
+  assert.equal(await gmExpireContract(async () => null, 8100), true);
+  await assert.rejects(gmExpireContract(async () => { throw new Error("Not allowed"); }, 8100), /Not allowed/);
+});
+
+test("bulk deletion reads tagged IDs in each part of the returned tuple", async () => {
+  const deleted = { type: "list", items: [{ type: "long", value: "8101" }, 0] };
+  const failed = { type: "list", items: [8102] };
+  assert.deepEqual(await deleteMultipleContracts(async () => [deleted, failed], [8101, 8102]),
+    { deleted: [8101], failed: [8102] });
 });
 
 test("decodeDeleteMultipleContractsAck splits deleted vs failed", () => {

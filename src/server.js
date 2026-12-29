@@ -1295,7 +1295,7 @@ app.post("/api/bridge/call", requireAuth, async (req, res, next) => {
     });
     return;
   }
-  if (write && body.service === "industryManager") {
+  if (write && (body.service === "industryManager" || body.service === "contractProxy")) {
     const form = retailForm(body.service, body.method, body.args ?? [], body.kwargs ?? null, {});
     if (form.status === "differs") {
       res.status(400).json({ ok: false, error: "INVALID_REQUEST", message: form.note });
@@ -7016,69 +7016,15 @@ async function dispatchBoundFleetWrite(req, res, next, method, args, kwargs = nu
  * a membership boundary, including an uncertain failed response.
  */
 
-// --- R17 Contracts (contractProxy bridge) -----------------------------------
-//
-// Like mail and market, the whole contract surface is TOP-LEVEL
-// (sm.ProxySvc('contractProxy')) — no bound-object step — so heldTopLevelCall
-// carries all of it.
-//
-// ⚠ THE SERVICE IS "contractProxy". EveJS registers TWO contract services and
-// the obvious name is the wrong one: `contractMgr` (contractMgrService.js) is
-// 86 lines of DEAD STUBS — GetLoginInfo answers three empty rowsets,
-// SearchContracts an empty list, NumOutstandingContracts 0 — every method
-// hardcoded empty, never called by the retail client. Naming it would give a
-// contracts page that renders perfectly and is permanently empty, which is
-// INDISTINGUISHABLE from the genuinely empty world below. Every call here names
-// contractProxy; the gateway allowlist refuses `contractMgr` by name.
-//
-// ⚠ A PUBLIC BROWSE IS LEGITIMATELY EMPTY, AND THAT IS NOT A BUG. There is no
-// NPC/seed contract generator anywhere in EveJS — `createContract` exists only
-// in contractRuntimeState.js and its own handler, and nothing calls it at
-// startup. So SearchContracts answers nothing until a player creates a
-// contract. The route reports that as a FACT (`worldHasNoContracts`) so the
-// panel can say "no public contracts exist in this world yet" rather than
-// looking broken. Do not go hunting for a bug here.
-//
-// ⚠ SearchContracts IS KWARGS-ONLY. Handle_SearchContracts ignores `args`
-// entirely and reads every filter off kwargs. Filters sent positionally are
-// silently DROPPED — a browse meant to show couriers would quietly answer
-// every contract type instead, with no error.
-//
-// ⚠ THE COUNT AND THE LIST MUST AGREE. GetLoginInfo reports how many
-// contracts are ASSIGNED TO YOU, but NONE of the three "yours" lists contains
-// them: GetMyCurrentContractList keys off issuerID (what you issued) and
-// acceptorID (what you took on), and GetMyExpiredContractList off
-// contractNeedsAttention — an assignee is none of those. The public browse
-// cannot show them either, because a contract reserved for you is by definition
-// not `availability: PUBLIC`. So a contract handed to you personally was
-// COUNTED and then displayed NOWHERE, which reads as a broken panel.
-//
-// The count's own source is the fix: `assignedToMe` carries the contractIDs it
-// counted (buildLoginInfoRows keys off assigneeID against your character, your
-// corp AND your alliance), so the route fetches exactly those in full. Deriving
-// the list any other way re-derives the predicate and drifts from the number on
-// screen — a second unfiltered SearchContracts pages at 100 and drops
-// assignments past it, and GetContractListForOwner against your characterID
-// misses every corp- and alliance-assigned one.
-//
-// ⚠ THE WRITES LIVE ELSEWHERE (R91, POST /api/bridge/contracts/*), each
-// confirm-gated. This route stays a pure READ. Accepting moves ISK and items,
-// and contractRuntimeState guards it server-side (canAcceptContract, plus an
-// outright refusal of your own unassigned contract), so the browser cannot talk
-// its way into someone else's contract.
+// Contract panel reads go directly to the unbound contractProxy service.
+// The game port returns complete owner lists by status, with items keyed by
+// contract ID. GetLoginInfo is a session snapshot for the login notification.
+// Consulting it again here can return an assignment already settled.
 
 /** contractType 3 = courier. availability 0 = public. */
 const CONTRACT_TYPE_COURIER = 3;
 const CONTRACT_AVAILABILITY_PUBLIC = 0;
-/**
- * ⚠ THE REAL PAGE STRIDE, and it is NOT the `maxResults` the envelope reports.
- * searchContracts slices by CONTRACTS_PER_PAGE (100,
- * contractRuntimeState.js:48) while the envelope's `maxResults` carries
- * MAX_CONTRACTS_PER_SEARCH (1000, contractProxyService.js:29). The two
- * constants disagree, so paging by `maxResults` — the obvious reading — would
- * advance startNum by 1000 and SKIP 900 CONTRACTS PER PAGE, silently. Page by
- * this, never by that field.
- */
+/** Contract search pages hold 100 entries. maxResults caps all pages. */
 const CONTRACTS_PAGE_SIZE = 100;
 
 /**
@@ -7096,109 +7042,49 @@ const CONTRACT_STATUS_IN_PROGRESS = 1;
 const CONTRACT_STATUS_FINISHED = 4;
 const OWN_CONTRACTS_PER_PAGE = 100;
 
-/** One field of a contract's row, in either of the forms a row comes in; undefined for what is not a row. */
+/** EveSharper owner lists and login summaries are packed CRowsets. A
+ * valid empty rowset is different from an unreadable reply. */
+function contractRows(value) {
+  if (value?.type === "list" && Array.isArray(value.items)) return value.items;
+  const klass = value?.header?.[0]?.[0];
+  if (value?.type !== "objectex2" || klass?.type !== "token" ||
+      klass.value !== "carbon.common.script.sys.crowset.CRowset" || !Array.isArray(value.list) ||
+      !value.list.every(row => row?.type === "packedrow")) return null;
+  return value.list;
+}
+
 function contractRowField(row, name) {
   return row && row.type === "packedrow" && row.fields ? row.fields[name] : readMailKeyVal(row, name);
 }
 
-/**
- * The page's two lists of the pilot's own contracts, drawn from the two the client's My Contracts panel asks
- * for: the owner's outstanding and the owner's in progress, each of which lists every contract the owner is a
- * party to. What the pilot issued is the first and what the pilot took on the second, each newest first and
- * with the items of its own contracts, in the form the server answers a list in. Null when either answer
- * cannot be read: an empty list would say the pilot has none.
- */
-function ownContractLists(characterID, answers) {
-  const rows = [];
-  const itemsOf = new Map();
-  for (const answer of answers) {
-    const contracts = readMailKeyVal(answer, "contracts");
-    if (!contracts || !Array.isArray(contracts.items)) {
-      return null;
-    }
-    for (const row of contracts.items) {
-      const contractID = mailNumber(contractRowField(row, "contractID"));
-      if (!(contractID > 0)) {
-        return null;
-      }
-      rows.push({ contractID, row });
-    }
-    const listed = readMailKeyVal(answer, "items");
-    for (const entry of (listed && listed.entries) || []) {
-      itemsOf.set(mailNumber(entry[0]), entry);
-    }
-  }
-  rows.sort((left, right) => right.contractID - left.contractID);
-  const listOf = (party) => {
-    const kept = rows.filter(({ row }) => mailNumber(contractRowField(row, party)) === characterID);
-    return {
-      ...answers[0],
-      args: {
-        type: "dict",
-        entries: [
-          ["contracts", { type: "list", items: kept.map(({ row }) => row) }],
-          ["items", { type: "dict", entries: kept.map(({ contractID }) => itemsOf.get(contractID)).filter(Boolean) }],
-        ],
-      },
-    };
-  };
-  return [listOf("issuerID"), listOf("acceptorID")];
-}
-
-/** Those two lists as settled reads, like the two they stand in for: each failed with what failed either of the owner's. */
-function ownContractsSettled(characterID, first, second) {
-  const failed = [first, second].find((entry) => entry.status === "rejected");
-  if (failed) {
-    return [failed, failed];
-  }
-  const lists = ownContractLists(characterID, [first.value.result, second.value.result]);
-  if (!lists) {
-    const unread = { status: "rejected", reason: { code: "READ_FAILED" } };
-    return [unread, unread];
-  }
-  return lists.map((result) => ({ status: "fulfilled", value: { result } }));
+/** Keep the two owner reads independent and preserve their keyed items,
+ * bids and ordering. Turning a refusal into an empty list hides the error. */
+function ownerContracts(entry) {
+  if (entry.status === "rejected") return entry;
+  const rows = contractRows(readMailKeyVal(entry.value.result, "contracts"));
+  if (rows && rows.every(row => mailNumber(contractRowField(row, "contractID")) > 0)) return entry;
+  return { status: "rejected", reason: { code: "READ_FAILED" } };
 }
 
 function contractsListEmpty(result) {
-  const contracts = readMailKeyVal(result, "contracts");
-  return !contracts || !Array.isArray(contracts.items) || contracts.items.length === 0;
+  return contractRows(readMailKeyVal(result, "contracts"))?.length === 0;
 }
 
-/**
- * The contractIDs carried by one of GetLoginInfo's rowsets.
- *
- * ⚠ A ROWSET LINE IS A BARE ARRAY, not a marshalled row. buildRowset wraps
- * the lines in a `list`, but each line is the plain positional array the
- * handler pushed (`[contractID, issuerID]`) and JSON carries it through as an
- * array. The `list`-wrapped form is accepted too, so a later marshalling change
- * cannot silently empty this: an empty answer here is indistinguishable from
- * "nothing is assigned to you", which is the one thing it must never fake.
- */
+/** GetLoginInfo carries only the IDs. Fetch each distinct offer once. */
 function readContractRowsetIDs(result, key) {
-  const lines = readMailKeyVal(readMailKeyVal(result, key), "lines");
-  const ids = [];
-  for (const line of mailListItems(lines)) {
-    const cells = Array.isArray(line) ? line : mailListItems(line);
-    const contractID = mailNumber(cells[0]);
-    if (contractID > 0 && !ids.includes(contractID)) {
-      ids.push(contractID);
-    }
+  const rowset = readMailKeyVal(result, key);
+  const rows = contractRows(rowset);
+  const ids = new Set();
+  for (const row of rows ?? mailListItems(readMailKeyVal(rowset, "lines"))) {
+    const field = rows ? contractRowField(row, "contractID") : (Array.isArray(row) ? row : mailListItems(row))[0];
+    const id = mailNumber(field);
+    if (Number.isSafeInteger(id) && id > 0) ids.add(id);
   }
-  return ids;
+  return [...ids];
 }
 
-/**
- * GET /api/bridge/contracts?page= — the browse, the player's own, the ones
- * assigned to them, and the summary, in one panel load.
- *
- * Five INDEPENDENT reads (R2's rule): one failure never blanks the rest. A
- * player whose public browse fails still sees their own contracts.
- *
- * Then a SECOND phase, because it cannot start until the first has answered:
- * the summary read is what NAMES the contracts assigned to this character, so
- * the GetContract calls that fetch them can only be issued once it has landed.
- * They then go out together — one extra round trip, not one per contract.
- */
+/** The compact gateway view has separate accepted and issued lists. It
+ * also needs individual details for the assignments in its login summary. */
 app.get("/api/bridge/contracts", requireAuth, async (req, res, next) => {
   const held = requireHeldBridgeSession(req, res);
   if (!held) {
@@ -7231,14 +7117,15 @@ app.get("/api/bridge/contracts", requireAuth, async (req, res, next) => {
       heldTopLevelCall(
         held, req.webSessionID, "contractProxy", "GetMyExpiredContractList", [false], null,
       ),
-      heldTopLevelCall(
+      asTheClient ? { result: null } : heldTopLevelCall(
         held, req.webSessionID, "contractProxy", "GetLoginInfo", [], null,
       ),
       // My Contracts' Finished view (contractPanels._GetContractsToShow: GetContractListForOwner with conStatusFinished 4).
       ownersWith(CONTRACT_STATUS_FINISHED),
     ]);
 
-    const [outstanding, accepted] = asTheClient ? ownContractsSettled(Number(held.characterID), first, second) : [first, second];
+    const outstanding = asTheClient ? ownerContracts(first) : first;
+    const accepted = asTheClient ? ownerContracts(second) : second;
     const settled = [browse, outstanding, accepted, expired, summary, finished];
     for (const entry of settled) {
       if (entry.status === "rejected" && entry.reason && entry.reason.code === "SESSION_NOT_FOUND") {
@@ -7253,17 +7140,10 @@ app.get("/api/bridge/contracts", requireAuth, async (req, res, next) => {
         : null;
     const valueOf = (entry) => (entry.status === "fulfilled" ? entry.value.result : null);
 
-    // ⚠ THE FACT, NOT A GUESS. "The browse succeeded and found nothing" is a
-    // different statement from "the browse failed", and only the first one
-    // justifies telling the player this world has no contracts yet.
     const worldHasNoContracts =
       browse.status === "fulfilled" && contractsListEmpty(browse.value.result);
 
-    // The contracts the summary just COUNTED as assigned to this character,
-    // fetched in full so the panel can list what the number refers to. The ids
-    // come from the summary read, never from the browser: nothing here can be
-    // pointed at a contract the session was not already told about.
-    const assignedIDs = readContractRowsetIDs(valueOf(summary), "assignedToMe");
+    const assignedIDs = asTheClient ? [] : readContractRowsetIDs(valueOf(summary), "assignedToMe");
     const fetchedIDs = assignedIDs.slice(0, ASSIGNED_CONTRACT_LIMIT);
     const assignedSettled = await Promise.allSettled(
       fetchedIDs.map((contractID) =>
@@ -7276,9 +7156,7 @@ app.get("/api/bridge/contracts", requireAuth, async (req, res, next) => {
         return;
       }
     }
-    // One contract that could not be fetched must not hide the others, so the
-    // successes are kept and the shortfall is reported as its own fact — the
-    // same rule the five reads above follow.
+    // Keep individual successes even if another assigned contract disappeared.
     const assignedDetails = assignedSettled
       .filter((entry) => entry.status === "fulfilled")
       .map((entry) => entry.value.result)
@@ -7290,6 +7168,7 @@ app.get("/api/bridge/contracts", requireAuth, async (req, res, next) => {
     res.json({
       ok: true,
       characterID: held.characterID,
+      ownerLists: asTheClient,
       page,
       pageSize: CONTRACTS_PAGE_SIZE,
       browse: { result: valueOf(browse), error: codeOf(browse) },

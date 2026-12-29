@@ -1,24 +1,5 @@
-// bridge/contracts.ts against the shapes contractProxy really emits.
-//
-// The properties that matter here are the ones a wrong guess gets silently
-// wrong rather than loudly:
-//  - THE LIST AND THE DETAIL SEND DIFFERENT ROW SHAPES. `buildContractRow`
-//    (contractProxyService.js:248) returns a util.KeyVal; but
-//    `buildContractDetailContractRow` (:337) returns a PACKEDROW, and so does
-//    `buildContractDetailItemRow` (:381). The packed detail row is what the
-//    detail bundle carries AND what every search entry's `contract` is.
-//    Reading a packedrow with readKeyVal finds no field at all, so the row
-//    decodes to null and the detail panel renders an absence — which is why
-//    the fixtures below build each row the way its own builder builds it, and
-//    not whichever shape is convenient;
-//  - A SEARCH ENTRY WRAPS the contract (entry.contract) while a LIST BUNDLE
-//    carries rows directly. Reading a search entry as a row finds no
-//    contractID and drops every result — an empty browse indistinguishable
-//    from the genuinely empty world;
-//  - ISK stays a DECIMAL STRING the whole way, because it exceeds 2^53 and a
-//    JS number would round it before it reached the screen;
-//  - a zero assigneeID means "open to anyone", a real state, not a bad id;
-//  - `maxResults` is NOT read, because it lies about the page stride.
+// EveSharper contractProxy returns packed headers, header/line goods and
+// KeyVal details. Exercise alternate recorded row representations too.
 
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -31,6 +12,7 @@ import {
   decodeContractDetail,
   decodeContractList,
   decodeContractSearch,
+  decodeContractSearchEntries,
   decodeContractSummary,
   formatIsk,
   formatVolume,
@@ -46,14 +28,7 @@ function long(value: string): JsonValue {
   return { type: "long", value } as unknown as JsonValue;
 }
 
-/**
- * A FILETIME exactly as it reaches the browser: a BARE DECIMAL STRING.
- *
- * ⚠ NOT a `{type:"long"}` wrapper. The server holds these as BigInt and the
- * gateway's `encodeJsonSafeCallValue` renders every BigInt as a plain decimal
- * string, so that is what is on the wire. Fixtures that used the wrapper were
- * asserting against a shape the server never sends (R32).
- */
+/** Bare decimal ticks occur in saved payloads. */
 function filetime(value: string): JsonValue {
   return value as unknown as JsonValue;
 }
@@ -70,11 +45,6 @@ function keyVal(fields: Record<string, unknown>): JsonValue {
   } as unknown as JsonValue;
 }
 
-/**
- * A blue.DBRow as `buildPackedRow` (serviceHelpers.js:110) really emits it:
- * a descriptor header, the column list, and a name-keyed `fields` object.
- * Deliberately NOT a util.KeyVal — that is the whole point of these fixtures.
- */
 function packedRow(
   columns: readonly (readonly [string, number])[],
   fields: Record<string, unknown>,
@@ -92,7 +62,6 @@ function packedRow(
   } as unknown as JsonValue;
 }
 
-/** CONTRACT_DETAIL_ROW_DESCRIPTOR_COLUMNS, verbatim (contractProxyService.js:54). */
 const DETAIL_ROW_COLUMNS = [
   ["contractID", 3], ["type", 3], ["issuerID", 3], ["issuerCorpID", 3],
   ["forCorp", 11], ["availability", 3], ["assigneeID", 3], ["acceptorID", 3],
@@ -105,7 +74,6 @@ const DETAIL_ROW_COLUMNS = [
   ["issuerWalletKey", 3], ["acceptorWalletKey", 3],
 ] as const satisfies readonly (readonly [string, number])[];
 
-/** CONTRACT_DETAIL_ITEM_ROW_DESCRIPTOR_COLUMNS, verbatim (:86). */
 const DETAIL_ITEM_COLUMNS = [
   ["contractID", 3], ["itemID", 20], ["quantity", 3], ["itemTypeID", 3],
   ["inCrate", 11], ["parentID", 20], ["productivityLevel", 3],
@@ -151,13 +119,6 @@ function contractRow(overrides: Record<string, unknown> = {}): JsonValue {
   });
 }
 
-/**
- * The row the DETAIL bundle and every SEARCH entry actually carry —
- * `buildContractDetailContractRow` (contractProxyService.js:337), field for
- * field. It is a packedrow, and it is a DIFFERENT set of columns from the list
- * row: it adds regions, the crate and the wallet keys, and it carries no
- * `numDays` at all.
- */
 function detailContractRow(overrides: Record<string, unknown> = {}): JsonValue {
   return packedRow(DETAIL_ROW_COLUMNS, {
     contractID: CONTRACT_ID,
@@ -194,11 +155,6 @@ function detailContractRow(overrides: Record<string, unknown> = {}): JsonValue {
   });
 }
 
-/**
- * A detail ITEM row — `buildContractDetailItemRow` (:381). Also a packedrow,
- * and note it names the type `itemTypeID`: there is NO `typeID` column here,
- * unlike the list bundle's KeyVal item rows.
- */
 function detailItemRow(overrides: Record<string, unknown> = {}): JsonValue {
   return packedRow(DETAIL_ITEM_COLUMNS, {
     contractID: CONTRACT_ID,
@@ -217,6 +173,70 @@ function detailItemRow(overrides: Record<string, unknown> = {}): JsonValue {
     ...overrides,
   });
 }
+
+function nativeRows(...rows: JsonValue[]): JsonValue {
+  return {
+    type: "objectex2", header: [[{ type: "token", value: "carbon.common.script.sys.crowset.CRowset" }], { type: "dict", entries: [] }],
+    list: rows, dict: [],
+  };
+}
+
+function goods(cells: JsonValue[]): JsonValue {
+  const header = list(["itemID", "parentID", "itemTypeID", "quantity", "flagID", "materialLevel", "productivityLevel",
+    "licensedProductionRunsRemaining", "inCrate", "singleton", "copy", "damage"]);
+  return { type: "object", name: "util.Row", args: { type: "dict", entries: [["header", header], ["line", list(cells)]] } };
+}
+
+const exchange = detailContractRow({
+  type: 1, forCorp: 1, title: { type: "wstring", value: "Échange Ω" },
+  description: { type: "wstring", value: "Pilote à Amarr" },
+  dateIssued: long("134250000000000001"), price: { type: "real", value: 1025.75 }, volume: { type: "real", value: 0.1 },
+});
+const exchangeItems = list([
+  goods([long("1990000002"), long("0"), 3812, 2, 4, 0, 0, 0, true, false, false, null]),
+  goods([long("0"), long("0"), 222, 5, 0, 0, 0, 0, false, false, false, null]),
+]);
+
+test("EveSharper login counts and owner lists read packed CRowsets, including empty sets", () => {
+  const row = packedRow([["contractID", 3]], { contractID: CONTRACT_ID });
+  assert.deepEqual(decodeContractSummary(keyVal({
+    needsAttention: nativeRows(), assignedToMe: nativeRows(row), inProgress: nativeRows(row, row),
+  })), { needsAttention: 0, assignedToMe: 1, inProgress: 2 });
+  const [offer] = decodeContractList(keyVal({
+    contracts: nativeRows(exchange), items: { type: "dict", entries: [[CONTRACT_ID, exchangeItems]] },
+  }));
+  assert.ok(offer);
+  assert.equal(offer.forCorp, true);
+  assert.equal(offer.title, "Échange Ω");
+  assert.equal(offer.description, "Pilote à Amarr");
+  assert.equal(offer.dateIssued, 134250000000000001n);
+  assert.equal(offer.price, "1025.75");
+  assert.equal(offer.volume, 0.1);
+  assert.equal(offer.items?.length, 2);
+});
+
+test("EveSharper detail takes both systems from the header and distinguishes offered and requested util.Row goods", () => {
+  const detail = decodeContractDetail(keyVal({ contract: exchange, items: exchangeItems }));
+  assert.ok(detail);
+  assert.equal(detail.startSolarSystemID, 30000142);
+  assert.equal(detail.endSolarSystemID, 30002187);
+  assert.deepEqual(detail.items.map(i => [i.itemID, i.typeID, i.quantity, i.inCrate]), [
+    [1990000002, 3812, 2, true], [undefined, 222, 5, false],
+  ]);
+  const short = goods([long("9"), long("0"), 222, 5]);
+  assert.deepEqual(decodeContractDetail(keyVal({ contract: exchange, items: list([short]) }))?.items, []);
+});
+
+test("auction search uses returned bids when the server omits a separate count", () => {
+  const auction = keyVal({
+    contract: detailContractRow({ type: 2 }), items: exchangeItems,
+    bids: list([keyVal({ bidderID: long("140000009"), amount: 1500 })]),
+  });
+  const { entries } = decodeContractSearchEntries(keyVal({ contracts: list([auction]), numFound: 1 }));
+  assert.equal(entries[0]?.numBids, 1);
+  assert.equal(entries[0]?.bids[0]?.amount, "1500");
+  assert.equal(entries[0]?.items[0]?.typeID, 3812);
+});
 
 // --- the browse -------------------------------------------------------------
 
@@ -325,10 +345,7 @@ test("a real assignee and acceptor survive decoding", () => {
   assert.equal(row?.acceptorID, 666);
 });
 
-test("⚠ a FILETIME arrives as a BARE DECIMAL STRING, not a {type:'long'} wrapper", () => {
-  // The gateway renders every BigInt as a plain decimal string, so this is the
-  // only date shape the browser ever sees. Reading it as a long wrapper dated
-  // every contract to null — a detail panel with no expiry on it.
+test("bare decimal FILETIMEs retain full precision", () => {
   const detail = decodeContractDetail(
     keyVal({ contract: detailContractRow(), items: list([]) }),
   );
@@ -428,7 +445,7 @@ test("⚠ inCrate separates what is HANDED OVER from what is ASKED FOR", () => {
   assert.equal(detail?.items[1]?.inCrate, false);
 });
 
-test("the LIST bundle's item rows are still KeyVals, and still decode", () => {
+test("a list of KeyVal item rows also decodes", () => {
   const detail = decodeContractDetail(
     keyVal({
       contract: detailContractRow(),
@@ -446,7 +463,7 @@ test("a detail bundle with no contract decodes to null", () => {
 
 // --- the summary -------------------------------------------------------------
 
-test("⚠ the summary arms are ROWSETS — the counts come from `lines`", () => {
+test("summary counts can also use the lines of a standard Rowset", () => {
   const info = keyVal({
     needsAttention: rowset(["contractID", "state"], [list([1, 0]), list([2, 0])]),
     inProgress: rowset(["contractID", "startStationID", "endStationID", "expires"], [list([3, 0, 0, 0])]),

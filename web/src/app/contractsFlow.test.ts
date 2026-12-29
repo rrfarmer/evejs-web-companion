@@ -32,6 +32,146 @@ function long(value: string): unknown {
   return { type: "long", value };
 }
 
+test("Finish transmits one native ContractStruct with the private terms, two item lists and a nullable confirmation", async () => {
+  const { flow, requests } = makeFlow(respondOk((path, _, body) => {
+    if (path === "/api/bridge/call") return { status: 200, body: {
+      ok: true, service: body.service, method: body.method,
+      result: body.method === "CreateContract" ? list([long("8100")]) : null,
+    } };
+    return null;
+  }));
+  const ids = await flow.createContract({
+    contractType: 1, assignedToID: ASSIGNEE_ID, minutesExpire: 1440, numDays: 0,
+    startStationID: START_STATION, destinationID: 0, price: 12500, reward: 0, collateral: 0,
+    title: "Échange Ω", description: "", itemList: [[1990000002, 1]], requestItemTypeList: [[222, 10]],
+  });
+  assert.deepEqual(ids, [8100]);
+  const calls = requests.filter(r => r.body.method === "CreateContract");
+  assert.equal(calls.length, 1);
+  const call = calls[0]!.body;
+  assert.equal(call.service, "contractProxy");
+  assert.equal(call.confirm, true);
+  assert.deepEqual(call.kwargs, { confirm: null });
+  const args = call.args as { type: string; header: [unknown, { type: string; entries: [string, unknown][] }]; list: unknown[]; dict: unknown[] }[];
+  assert.equal(args.length, 1);
+  const struct = args[0]!;
+  assert.equal(struct.type, "objectex2");
+  assert.deepEqual(struct.header[0], [{ type: "token", value: "contracts.contractStruct.ContractStruct" }]);
+  assert.deepEqual([struct.list, struct.dict], [[], []]);
+  assert.equal(struct.header[1].type, "dict");
+  assert.deepEqual(Object.fromEntries(struct.header[1].entries), {
+    contractType: 1, isPrivate: true, assignedToID: ASSIGNEE_ID, minutesExpire: 1440, numDays: 0,
+    startStationID: START_STATION, destinationID: null, price: { type: "real", value: 12500 },
+    reward: { type: "real", value: 0 }, collateral: { type: "real", value: 0 },
+    title: { type: "wstring", value: "Échange Ω" }, description: "", startStationDivision: 4,
+    itemList: list([list([1990000002, 1])]), requestItemTypeList: list([list([222, 10])]),
+    forCorp: false, multiContract: false,
+  });
+});
+
+test("assignment links override saved public filters for both pilots and corporations across pages", async () => {
+  for (const assignedTo of ["personal", "corporation"] as const) {
+    for (const courier of [false, true]) {
+      const { flow, requests } = makeFlow(respondOk((path, _, body) => {
+        if (path !== "/api/bridge/call") return null;
+        return { status: 200, body: { ok: true, service: body.service, method: body.method, result: searchResult([]) } };
+      }));
+      await flow.searchContracts({
+        assignedTo, courier, startNum: 100, sortBy: 2, sortDir: 1, availability: 0,
+        typeID: 999, itemTypeName: "old", securityClasses: [2], locationID: START_SYSTEM,
+        endLocationID: END_SYSTEM, issuerID: 777, minPrice: 123, maxReward: 456, excludeMultiple: true,
+      });
+      const call = requests.find(r => r.body.method === "SearchContracts")!.body;
+      assert.equal(call.service, "contractProxy");
+      assert.deepEqual(call.args, []);
+      assert.deepEqual(call.kwargs, {
+        itemTypes: null, itemTypeName: null, itemCategoryID: null, itemGroupID: null,
+        contractType: courier ? 3 : 10, securityClasses: [0, 1, 2, 3],
+        locationID: null, endLocationID: null, issuerID: null, minPrice: null, maxPrice: null,
+        minReward: null, maxReward: null, minCollateral: null, maxCollateral: null, minVolume: null, maxVolume: null,
+        excludeTrade: false, excludeMultiple: false, excludeNoBuyout: false,
+        availability: assignedTo === "personal" ? 1 : 2, description: null, searchHint: null,
+        sortBy: 2, sortDir: 1, startNum: 100,
+      });
+    }
+  }
+});
+
+test("login alerts read packed assignments and the unnamed corporate attention flag", async () => {
+  const rowset = (fields: Record<string, unknown>) => ({
+    type: "objectex2", header: [[{ type: "token", value: "carbon.common.script.sys.crowset.CRowset" }], {}],
+    list: [{ type: "packedrow", fields }], dict: [],
+  });
+  const { flow } = makeFlow(respondOk((_, __, body) => ({ status: 200, body: {
+    ok: true, service: body.service, method: body.method, result: keyVal({
+      assignedToMe: rowset({ contractID: CONTRACT_ID, issuerID: ISSUER_ID }),
+      needsAttention: rowset({ contractID: 9101, "": 1 }),
+      inProgress: rowset({ contractID: 8300, startStationID: START_STATION, endStationID: END_STATION }),
+    }),
+  } })));
+  assert.deepEqual(await flow.contractLoginInfo(), {
+    assignedToMe: [{ contractID: CONTRACT_ID, issuerID: ISSUER_ID }],
+    needsAttention: [{ contractID: 9101, second: 1 }], inProgress: 1,
+  });
+});
+
+test("current personal offers leave the waiting list after acceptance, even with an older login snapshot", async () => {
+  let accepted = false;
+  const { flow, store } = makeFlow(respondOk((path, _, body) => {
+    if (body.method === "AcceptContract") {
+      accepted = true;
+      return { status: 200, body: { ok: true, service: body.service, method: body.method,
+        result: contractRow({ status: 1, acceptorID: CHARACTER_ID }), notifications: [] } };
+    }
+    if (path !== "/api/bridge/contracts") return null;
+    const own = contractRow({ contractID: 12, issuerID: CHARACTER_ID });
+    const inProgress = [contractRow({ contractID: 14, issuerID: CHARACTER_ID, status: 1, acceptorID: ASSIGNEE_ID })];
+    if (accepted) inProgress.push(contractRow({ contractID: CONTRACT_ID, status: 1, acceptorID: CHARACTER_ID }));
+    const offer = contractRow({ assigneeID: CHARACTER_ID });
+    return { status: 200, body: contractsPayload({
+      ownerLists: true, summary: { result: loginInfo([[CONTRACT_ID, ISSUER_ID]]), error: null },
+      outstanding: { result: listBundle(accepted ? [own] : [own, offer]), error: null },
+      accepted: { result: listBundle(inProgress), error: null },
+    }) };
+  }));
+  await flow.loadContracts(0);
+  const before = store.get().contracts;
+  assert.deepEqual(before.outstanding.map(c => c.contractID), [12]);
+  assert.deepEqual(before.assigned.map(c => c.contractID), [CONTRACT_ID]);
+  assert.deepEqual(before.accepted.map(c => c.contractID), [14]);
+  assert.deepEqual(before.summary, { needsAttention: 0, inProgress: 1, assignedToMe: 1 });
+  await flow.acceptContract(CONTRACT_ID);
+  const after = store.get().contracts;
+  assert.deepEqual(after.assigned, []);
+  assert.equal(after.numAssigned, 0);
+  assert.deepEqual(after.summary, { needsAttention: 0, inProgress: 2, assignedToMe: 0 });
+  assert.deepEqual(after.accepted.map(c => c.contractID), [CONTRACT_ID, 14]);
+});
+
+test("the wizard reads a hangar list with long IDs, packaged quantities and blueprint copies", async () => {
+  const { flow, requests } = makeFlow(respondOk((path, _, body) => {
+    if (path === "/api/bridge/call") return { status: 200, body: {
+      ok: true, service: body.service, method: body.method,
+      result: list([
+        { type: "packedrow", fields: { itemID: long("1990000002"), typeID: 3812, quantity: 3, flagID: 4 } },
+        { type: "packedrow", fields: { itemID: long("1990000003"), typeID: 777, quantity: -2, flagID: 4 } },
+      ]),
+    } };
+    if (path.startsWith("/api/types/volumes")) return { status: 200, body: {
+      ok: true, volumes: { 3812: 2, 777: 0.01 }, packaged: { 3812: 0.5 },
+    } };
+    return null;
+  }));
+  const items = await flow.contractItemsAt(START_STATION);
+  const call = requests.find(r => r.path === "/api/bridge/call")!.body;
+  assert.equal(call.service, "contractProxy");
+  assert.equal(call.method, "GetItemsInDockableLocation");
+  assert.deepEqual(call.args, [START_STATION, false]);
+  assert.deepEqual(items.map(i => [i.itemID, i.stacksize, i.singleton, i.volume]), [
+    [1990000002, 3, 0, 1.5], [1990000003, 1, 2, 0.01],
+  ]);
+});
+
 function list(items: readonly unknown[]): unknown {
   return { type: "list", items };
 }

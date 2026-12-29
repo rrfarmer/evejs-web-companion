@@ -1413,12 +1413,7 @@ export interface ContractsState {
   readonly acceptError: string | null;
   /** The contract most recently taken on, for the panel to confirm by name. */
   readonly acceptedContractID: number | null;
-  /**
-   * ⚠ TRUE ONLY WHEN THE BROWSE SUCCEEDED AND FOUND NOTHING — never inferred
-   * from an absence. EveJS has no NPC/seed contract generator, so an empty
-   * public browse is EXPECTED, and the panel says so plainly. "The browse
-   * failed" and "this world has no contracts yet" must never look alike.
-   */
+  /** True only when the public browse succeeded and returned no contracts on this page. */
   readonly worldHasNoContracts: boolean;
 }
 

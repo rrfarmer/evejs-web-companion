@@ -1,33 +1,7 @@
-// R17 Slice B — decoding the retail CONTRACT surface (contractProxy).
-//
-// ⚠ THE SERVICE IS `contractProxy`. `contractMgr` is 86 lines of DEAD STUBS
-// whose every method answers empty. Nothing in the browser names a service —
-// the BFF does — but the distinction matters here because a page fed by the
-// dead service and a page fed by the real one IN AN EMPTY WORLD look
-// identical. That is why the BFF reports `worldHasNoContracts` as a fact
-// derived from a SUCCESSFUL browse rather than letting the panel infer it from
-// an absence.
-//
-// ⚠ A PUBLIC BROWSE IS LEGITIMATELY EMPTY. There is no NPC/seed contract
-// generator in EveJS, so until a player creates a contract there is nothing to
-// find. The panel says so plainly. This is expected, not a defect.
-//
-// ⚠ THE LIST AND THE DETAIL SEND DIFFERENT ROW SHAPES. contractProxy builds
-// LIST rows with buildKeyVal (`buildContractRow`) but DETAIL rows with
-// buildPackedRow (`buildContractDetailContractRow`) — and the detail item rows
-// with buildPackedRow too, while the LIST's item rows are KeyVals again. The
-// same packed detail row also rides inside every SEARCH entry's `contract`.
-// Reading a packedrow with readKeyVal yields undefined for every field, so the
-// row decodes to nothing and the panel shows a blank that looks exactly like
-// "no such contract". Rows are therefore read through readRowField, which
-// accepts both shapes; only the surrounding BUNDLE is read as a KeyVal.
-//
-// ⚠ ISK FIELDS (price / reward / collateral) ARE KEPT AS DECIMAL STRINGS the
-// whole way. They exceed 2^53 in ordinary play, so routing them through a JS
-// number would round them on the way to the screen (R7d).
-//
-// ⚠ DATES ARE FILETIMEs (100 ns ticks since 1601-01-01), not Unix timestamps,
-// and they exceed 2^53 — so they stay bigints until they are rendered.
+// contractProxy returns a KeyVal envelope. EveSharper's ContractRows uses
+// CRowset for login counts and owner lists, a packed header for each detail,
+// and util.Row(header, line) for the goods. The search list holds details.
+// Keep exact FILETIME ticks and decimal ISK text until display.
 
 import type {
   ContractDetail,
@@ -36,9 +10,11 @@ import type {
   ContractSummary,
 } from "../store/types.ts";
 import type { JsonValue } from "./wire.ts";
-import { isListValue, readDictPairs, readKeyVal, readRowField, unwrapLong } from "./wire.ts";
+import {
+  isListValue, readCRowset, readDictPairs, readKeyVal, readRowField, readRowSequence,
+  unwrapBool, unwrapLong, unwrapReal, unwrapText,
+} from "./wire.ts";
 
-/** contractType 3 = courier; 1 = item exchange; 2 = auction (stubbed server-side). */
 export const CONTRACT_TYPE_ITEM_EXCHANGE = 1;
 export const CONTRACT_TYPE_AUCTION = 2;
 export const CONTRACT_TYPE_COURIER = 3;
@@ -86,7 +62,7 @@ export function contractStatusLabel(status: number): string {
 }
 
 function listItems(value: JsonValue | undefined): readonly JsonValue[] {
-  return isListValue(value) ? (value.items as readonly JsonValue[]) : [];
+  return (readRowSequence(value) ?? []) as readonly JsonValue[];
 }
 
 function toNumber(value: JsonValue | undefined): number {
@@ -94,11 +70,7 @@ function toNumber(value: JsonValue | undefined): number {
   if (long !== null) {
     return Number(long);
   }
-  return typeof value === "number" && Number.isFinite(value) ? value : 0;
-}
-
-function toText(value: JsonValue | undefined): string {
-  return typeof value === "string" ? value : "";
+  return unwrapReal(value) ?? 0;
 }
 
 /** An ISK amount as a DECIMAL STRING — never a JS number (it exceeds 2^53). */
@@ -107,32 +79,17 @@ function toAmount(value: JsonValue | undefined): string | null {
   if (long !== null) {
     return long.toString();
   }
-  if (typeof value === "number" && Number.isFinite(value)) {
-    return String(value);
-  }
+  const real = unwrapReal(value);
+  if (real !== null) return String(real);
   if (typeof value === "string" && /^-?\d+(\.\d+)?$/.test(value)) {
     return value;
   }
   return null;
 }
 
-/**
- * A FILETIME instant, kept as a bigint; null when absent or zero.
- *
- * ⚠ THE DATES ARRIVE AS BARE DECIMAL STRINGS, NOT `{type:"long"}` WRAPPERS.
- * The server holds them as BigInt (`buildFiletime` -> `toFileTimeBigInt`), and
- * the gateway's `encodeJsonSafeCallValue`
- * (evejsWebGatewayRuntime.js:1058) turns every BigInt into a plain decimal
- * STRING on the way out — so `dateIssued` is `"134291089691370000"`, not
- * `{type:"long", value:…}`. `unwrapLong` rejects a bare string, which silently
- * dated every contract to null. Verified against a payload captured from the
- * real contractProxy.GetContract handler (R32).
- */
+/** Zero FILETIMEs are unset. */
 function toFiletime(value: JsonValue | undefined): bigint | null {
-  const long =
-    typeof value === "string" && /^-?\d+$/.test(value)
-      ? BigInt(value)
-      : unwrapLong(value);
+  const long = unwrapLong(value);
   return long !== null && long > 0n ? long : null;
 }
 
@@ -150,7 +107,7 @@ export function decodeContractRow(row: JsonValue): ContractRow | null {
     availability: toNumber(readRowField(row, "availability")),
     issuerID: toNumber(readRowField(row, "issuerID")),
     issuerCorpID: toNumber(readRowField(row, "issuerCorpID")),
-    forCorp: readRowField(row, "forCorp") === true,
+    forCorp: unwrapBool(readRowField(row, "forCorp")) === true,
     // 0 means "nobody", which is a real state (a public contract), not a bad id.
     assigneeID: assigneeID > 0 ? assigneeID : null,
     acceptorID: acceptorID > 0 ? acceptorID : null,
@@ -169,16 +126,12 @@ export function decodeContractRow(row: JsonValue): ContractRow | null {
     reward: toAmount(readRowField(row, "reward")),
     collateral: toAmount(readRowField(row, "collateral")),
     volume: toNumber(readRowField(row, "volume")),
-    title: toText(readRowField(row, "title")),
-    description: toText(readRowField(row, "description")),
+    title: unwrapText(readRowField(row, "title")) ?? "",
+    description: unwrapText(readRowField(row, "description")) ?? "",
   };
 }
 
-/**
- * Decode a contract LIST BUNDLE — the shape GetMyCurrentContractList,
- * GetMyExpiredContractList and GetContractListForOwner all answer:
- * {contracts: list, items: dict keyed by contractID}.
- */
+/** Owner lists carry items separately, keyed by contract ID. */
 export function decodeContractList(result: JsonValue): readonly ContractRow[] {
   const rows: ContractRow[] = [];
   // The bundle's items, keyed by contractID (contractPanels.DoFetchContracts: itemsByContractID.get(contractID, [])).
@@ -208,20 +161,7 @@ export interface DecodedBrowse {
   readonly numFound: number;
 }
 
-/**
- * Decode a SearchContracts result: {contracts:[{contract, items, bids}], …}.
- *
- * ⚠ THE SEARCH ENTRY IS NESTED. Unlike a list bundle, whose `contracts` are
- * contract rows directly, a search entry WRAPS the row: the contract itself
- * rides `entry.contract`. Reading a search entry as a row finds no contractID
- * and drops every result — an empty browse that looks exactly like the empty
- * world.
- *
- * ⚠ `maxResults` IS DELIBERATELY NOT READ. It reports 1000
- * (MAX_CONTRACTS_PER_SEARCH) while the server actually slices by 100
- * (CONTRACTS_PER_PAGE); paging by it would skip 900 contracts per page. The
- * BFF owns the page stride.
- */
+/** A public search wraps each contract in a detail along with its items and bids. */
 export function decodeContractSearch(result: JsonValue): DecodedBrowse {
   const contracts: ContractRow[] = [];
   for (const entry of listItems(readKeyVal(result, "contracts"))) {
@@ -244,10 +184,9 @@ function decodeItemRow(row: JsonValue): ContractItemRow | null {
   return {
     typeID,
     quantity: toNumber(readRowField(row, "quantity")),
-    // `inCrate` distinguishes what is BEING HANDED OVER from what is being
-    // ASKED FOR — the difference between a gift and a trade.
-    inCrate: readRowField(row, "inCrate") === true,
-    ...(toNumber(readRowField(row, "copy")) === 1 || readRowField(row, "copy") === true ? { copy: true as const } : {}),
+    // An exchange may include both offered and requested goods.
+    inCrate: unwrapBool(readRowField(row, "inCrate")) === true,
+    ...(unwrapBool(readRowField(row, "copy")) === true ? { copy: true as const } : {}),
     ...(readRowField(row, "materialLevel") != null ? { materialLevel: toNumber(readRowField(row, "materialLevel")) } : {}),
     ...(readRowField(row, "productivityLevel") != null ? { productivityLevel: toNumber(readRowField(row, "productivityLevel")) } : {}),
     ...(readRowField(row, "licensedProductionRunsRemaining") != null ? { licensedProductionRunsRemaining: toNumber(readRowField(row, "licensedProductionRunsRemaining")) } : {}),
@@ -286,7 +225,7 @@ export function decodeContractSearchEntries(result: JsonValue): { readonly entri
       const bidderID = toNumber(readRowField(row, "bidderID"));
       return bidderID > 0 ? [{ bidderID, amount: toAmount(readRowField(row, "amount")) ?? "0" }] : [];
     });
-    entries.push({ contract, items, numBids: toNumber(readKeyVal(entry, "numBids")), bids });
+    entries.push({ contract, items, numBids: Math.max(bids.length, toNumber(readKeyVal(entry, "numBids"))), bids });
   }
   // The search's own maxResults (contractsearch.py 1374 to 1379: a found count at it reads '<max>+'); absent where not sent.
   const maxResults = toNumber(readKeyVal(result, "maxResults"));
@@ -387,20 +326,17 @@ export function decodeContractDetail(result: JsonValue): ContractDetail | null {
     contract,
     items,
     ...(bids.length ? { bids } : {}),
-    startSolarSystemID: toNumber(readKeyVal(result, "startSolarSystemID")),
-    endSolarSystemID: toNumber(readKeyVal(result, "endSolarSystemID")),
+    startSolarSystemID: toNumber(readKeyVal(result, "startSolarSystemID")) || contract.startSolarSystemID,
+    endSolarSystemID: toNumber(readKeyVal(result, "endSolarSystemID")) || contract.endSolarSystemID,
   };
 }
 
-/**
- * Decode GetLoginInfo's three summary rowsets into counts.
- *
- * ⚠ THESE ARE ROWSETS, NOT KeyVals: {columns, lines}. Only the row COUNT is
- * needed, so this reads `lines` and does not care about the columns.
- */
+/** Count the independent GetLoginInfo collections. */
 export function decodeContractSummary(result: JsonValue): ContractSummary {
   const countOf = (key: string): number => {
     const rowset = readKeyVal(result, key);
+    const packed = readCRowset(rowset);
+    if (packed) return packed.length;
     const entries =
       rowset && typeof rowset === "object" && "args" in rowset
         ? (rowset as { args?: { entries?: readonly (readonly [string, JsonValue])[] } }).args?.entries

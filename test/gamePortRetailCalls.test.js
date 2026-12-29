@@ -2173,6 +2173,39 @@ test("a safety level set is the client's call when it names one of the three lev
   }
 });
 
+test("contract creation uses an ObjectEx2 instance and an explicit confirmation keyword", () => {
+  const struct = {
+    type: "objectex2",
+    header: [[{ type: "token", value: "contracts.contractStruct.ContractStruct" }],
+      { type: "dict", entries: [["contractType", 1], ["assignedToID", 7]] }],
+    list: [], dict: [],
+  };
+  const create = (args, kwargs) => retailForm("contractProxy", "CreateContract", args, kwargs);
+  for (const confirm of [null, 1]) {
+    const result = create([struct], { confirm });
+    assert.equal(result.status, "same");
+    assert.equal(result.proxy, true);
+    assert.deepEqual(result.args, [struct]);
+    assert.deepEqual(result.kwargs, { confirm });
+  }
+  const other = { ...struct, header: [[{ type: "token", value: "different" }], struct.header[1]] };
+  for (const [args, kwargs] of [
+    [[], { confirm: null }], [[{ type: "object", name: "contracts.contractStruct.ContractStruct" }], { confirm: null }],
+    [[other], { confirm: null }], [[struct], null], [[struct], { confirm: true }], [[struct, 1], { confirm: 1 }],
+  ]) assert.equal(create(args, kwargs).status, "differs");
+});
+
+test("courier contract lookups and auction dismissal use the package ID and contract ID respectively", () => {
+  for (const [method, args] of [["GetCourierContractFromItemID", [1990001010]], ["DeleteContractNotification", [9, false]]]) {
+    const call = retailForm("contractProxy", method, args, null);
+    assert.deepEqual([call.status, call.proxy, call.args], ["same", true, args]);
+    for (const bad of [[], [0], [-2, true], [123, "false"]]) {
+      assert.equal(retailForm("contractProxy", method, bad, null).status, "differs");
+    }
+    assert.equal(retailForm("contractProxy", method, args, { other: true }).status, "differs");
+  }
+});
+
 test("a contract taken on is the client's call when it names the one contract and says for whom, and nothing else", () => {
   const accept = (args, kwargs = null) => retailForm("contractProxy", "AcceptContract", args, kwargs);
   // contracts.py 422: self.GetContractProxySvc().AcceptContract(contractID, forCorp), of the proxy by its name.

@@ -1,38 +1,9 @@
 "use strict";
 
-// Goal R17 (Slice B): the BFF contract READ routes.
-//
-// ⚠ THE SERVICE NAME IS THE POINT OF THE FIRST TEST, and it is the same shape
-// as R16's market trap. EveJS registers two contract services: `contractMgr`
-// (contractMgrService.js) is 86 lines of DEAD STUBS — GetLoginInfo answers
-// three empty rowsets, SearchContracts an empty list, NumOutstandingContracts
-// 0 — and the retail client never calls it; `contractProxy` is the real one.
-// Naming the stub gives a contracts page that renders perfectly and is
-// permanently empty, which is INDISTINGUISHABLE from the genuinely empty world
-// below — which is exactly what makes the mistake expensive. So this suite
-// asserts by name that every call is on contractProxy.
-//
-// ⚠ THE EMPTY BROWSE IS EXPECTED, AND THE DISTINCTION IS LOAD-BEARING. There is
-// no NPC/seed contract generator anywhere in EveJS, so a public browse
-// legitimately finds nothing. The route reports `worldHasNoContracts` — but
-// ONLY when the browse SUCCEEDED and returned nothing. A browse that FAILED
-// must never set it, because "there is nothing to find" and "we could not look"
-// are different facts and the panel words them differently.
-//
-// The other properties this pins:
-//
-//   - KWARGS-ONLY. Handle_SearchContracts ignores `args` entirely; filters sent
-//     positionally are silently dropped and the browse quietly answers every
-//     contract type instead of couriers.
-//   - THE PAGE STRIDE IS 100, NOT `maxResults`. The envelope reports 1000
-//     (MAX_CONTRACTS_PER_SEARCH) while the server slices by 100
-//     (CONTRACTS_PER_PAGE); paging by the field would skip 900 per page.
-//   - INDEPENDENCE. Five reads under Promise.allSettled, so a failed public
-//     browse never hides the player's own contracts.
-//   - READS ONLY. No route here mutates; every mutator is refused at the
-//     gateway.
-//
-// Wire contract: docs/bridge-wire-contract.md.
+// Dashboard reads use contractProxy. Check that a successful empty browse, a
+// refused read and a failed owner list each remain distinguishable. The native
+// game port's owner lists and held-session behavior are covered in bridgeSession.
+// Search uses keyword arguments with a page stride of 100 regardless of maxResults.
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
@@ -285,6 +256,9 @@ function fakeGateway(options = {}) {
           notifications: [],
         };
       }
+      if (service === "contractProxy" && method === "GetContractListForOwner") {
+        return { service, method, result: options.finishedResult ?? listBundle([]), notifications: [] };
+      }
       if (service === "contractProxy" && method === "GetMyExpiredContractList") {
         return { service, method, result: options.expiredResult ?? listBundle([]), notifications: [] };
       }
@@ -428,8 +402,7 @@ test("⚠ an EMPTY browse is reported as an expected fact, not an error", async 
   assert.equal(response.status, 200);
   assert.equal(payload.ok, true);
   assert.equal(payload.browse.error, null, "the browse SUCCEEDED");
-  // EveJS has no NPC/seed contract generator, so this is expected. The panel
-  // says "no public delivery jobs in this world yet" on the strength of it.
+  // Only a successful search can establish that the public page is empty.
   assert.equal(payload.worldHasNoContracts, true);
 });
 
@@ -461,7 +434,7 @@ test("a browse that FINDS something does not claim the world is empty", async ()
 
 // --- the player's own contracts ----------------------------------------------
 
-test("the panel load issues the five reads and NO bind", async () => {
+test("the dashboard loads six contract lists and summaries without a bind", async () => {
   const gateway = fakeGateway();
   const { baseUrl } = await startTestServer({ gateway });
   await selectOnServer(baseUrl);
@@ -473,12 +446,16 @@ test("the panel load issues the five reads and NO bind", async () => {
     .map((call) => call.method)
     .sort();
   assert.deepEqual(byMethod, [
+    "GetContractListForOwner",
     "GetLoginInfo",
     "GetMyCurrentContractList",
     "GetMyCurrentContractList",
     "GetMyExpiredContractList",
     "SearchContracts",
   ]);
+  const finished = gateway.calls.topLevel.find((call) => call.method === "GetContractListForOwner");
+  assert.deepEqual(finished.args, [CHARACTER_ID, 4, null, null]);
+  assert.deepEqual(finished.kwargs, { num: 100, startContractID: null });
   // The whole surface is top-level (sm.ProxySvc), so nothing binds.
   for (const call of gateway.calls.topLevel) {
     assert.equal(call.bridgeSessionID, BRIDGE_SESSION_ID);

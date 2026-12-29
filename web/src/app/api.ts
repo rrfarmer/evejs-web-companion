@@ -1447,12 +1447,9 @@ export interface RawContractReads {
   readonly finished: RawContractRead;
   readonly summary: RawContractRead;
   readonly assigned: RawAssignedContracts;
-  /**
-   * ⚠ True ONLY when the browse SUCCEEDED and found nothing. EveJS has no
-   * NPC/seed contract generator, so an empty public browse is EXPECTED — but
-   * "the browse failed" and "this world has no contracts yet" are different
-   * facts and the panel must never confuse them.
-   */
+  /** Status-based owner lists include offers and both sides of a courier job. */
+  readonly ownerLists: boolean;
+  /** Only the public courier search is known to be empty. */
   readonly worldHasNoContracts: boolean;
 }
 
@@ -1484,6 +1481,7 @@ export async function loadContracts(
   const data = await getJson(`/api/bridge/contracts${query}`, options);
   return {
     characterID: asNumberOrNull(data.characterID),
+    ownerLists: data.ownerLists === true,
     page: Number(data.page) || 0,
     pageSize: Number(data.pageSize) || 100,
     browse: asContractRead(data.browse),

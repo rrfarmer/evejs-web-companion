@@ -1163,12 +1163,21 @@ test("a contract taken on is a write of the page's own: its ID and for whom go a
     const refused = await accept([8100, false], more);
     assert.deepEqual([refused.response.status, refused.payload.error], [403, "BRIDGE_WRITE_REFUSED"], JSON.stringify(more));
   }
-  // The proxy's other writes are their routes' alone, whatever is said.
-  for (const method of ["CreateContract", "CompleteContract", "DeleteContract", "PlaceBid"]) {
-    const refused = await apiRequest(baseUrl, "/api/bridge/call", { method: "POST", body: { service: "contractProxy", method, args: [8100], kwargs: null, pilot: true, confirm: true } });
-    assert.deepEqual([refused.response.status, refused.payload.error], [403, "BRIDGE_WRITE_REFUSED"], method);
+  for (const method of ["CreateContract", "CompleteContract", "DeleteContract", "PlaceBid", "DeleteContractNotification"]) {
+    const call = (args, more) => apiRequest(baseUrl, "/api/bridge/call", { method: "POST", body: { service: "contractProxy", method, args, kwargs: null, ...more } });
+    for (const missing of [{ pilot: true }, { confirm: true }]) {
+      const refused = await call([8100], missing);
+      assert.deepEqual([refused.response.status, refused.payload.error], [403, "BRIDGE_WRITE_REFUSED"], method);
+    }
+    const invalid = await call([], { pilot: true, confirm: true });
+    assert.deepEqual([invalid.response.status, invalid.payload.error], [400, "INVALID_REQUEST"], method);
   }
   assert.equal(gateway.calls.call.length, before);
+  const dismiss = await apiRequest(baseUrl, "/api/bridge/call", { method: "POST", body: {
+    service: "contractProxy", method: "DeleteContractNotification", args: [8100, false], kwargs: null, pilot: true, confirm: true,
+  } });
+  assert.equal(dismiss.response.status, 200);
+  assert.deepEqual(gateway.calls.call.at(-1).args, [8100, false]);
   const made = await accept([8100, false], { pilot: true, confirm: true });
   assert.deepEqual([made.response.status, made.payload.service, made.payload.method], [200, "contractProxy", "AcceptContract"]);
   const sent = gateway.calls.call.at(-1);
@@ -2449,8 +2458,7 @@ test("an agent's record without a client to read has its row and nothing of the 
 //
 // The client's My Contracts panel lists an owner's contracts by status (contractPanels.py 419, and recorded on
 // Tranquility): GetContractListForOwner(ownerID, status, None, None, num=100, startContractID=None). It never asks
-// GetMyCurrentContractList. The page's two lists, what the pilot issued and what the pilot took on, are among the
-// owner's outstanding and in-progress contracts, which is what the route asks for on the game port.
+// The game port keeps every status list intact, including the items on both sides of a contract.
 
 const ME = 7;
 const contractRow = (contractID, { issuerID = 0, acceptorID = 0, assigneeID = 0, status = 0 } = {}) =>
@@ -2481,26 +2489,52 @@ async function contractsRoute({ transport = "gameport", byStatus = { 0: contract
   asked.length = 0;
   const answer = await apiRequest(baseUrl, "/api/bridge/contracts");
   assert.equal(answer.response.status, 200, JSON.stringify(answer.payload));
-  const ids = (list) => (list.result === null ? null : list.result.args.entries[0][1].items.map((row) => row.args ? row.args.entries[0][1] : row.fields.contractID));
-  const itemIDs = (list) => list.result.args.entries[1][1].entries.map(([contractID]) => contractID);
-  return { payload: answer.payload, mine: asked.filter(([pair]) => /GetContractListForOwner|GetMyCurrentContractList/.test(pair)), ids, itemIDs };
+  const ids = (list) => {
+    if (!list.result) return null;
+    const rows = list.result.args.entries[0][1];
+    return (rows.items ?? rows.list).map(row => row.args ? row.args.entries[0][1] : row.fields.contractID);
+  };
+  const itemIDs = (list) => (list.result.args.entries[1]?.[1].entries ?? []).map(([contractID]) => contractID);
+  return { payload: answer.payload, asked, mine: asked.filter(([pair]) => /GetContractListForOwner|GetMyCurrentContractList/.test(pair)), ids, itemIDs };
 }
 
-test("on the game port the pilot's own contracts are asked for as the client's My Contracts panel asks, and the page's two lists are drawn from them", async () => {
-  const { payload, mine, ids, itemIDs } = await contractsRoute();
+test("My Contracts reads current owner lists for each status without replaying the login snapshot", async () => {
+  const { payload, asked, mine, ids, itemIDs } = await contractsRoute();
+  assert.equal(payload.ownerLists, true);
+  assert.equal(asked.filter(([method]) => method === "contractProxy.GetMyExpiredContractList").length, 1);
+  assert.ok(asked.every(([method]) => method !== "contractProxy.GetLoginInfo" && method !== "contractProxy.GetContract"));
   assert.equal(payload.characterID, ME);
   // The owner's outstanding, then the owner's in progress: no type, issued to or by, a hundred from the first.
   assert.deepEqual(mine, [
     ["contractProxy.GetContractListForOwner", [ME, 0, null, null], { num: 100, startContractID: null }],
     ["contractProxy.GetContractListForOwner", [ME, 1, null, null], { num: 100, startContractID: null }],
+    ["contractProxy.GetContractListForOwner", [ME, 4, null, null], { num: 100, startContractID: null }],
   ]);
-  // What the pilot issued, waiting or under way, newest first; what the pilot took on. One only offered to the pilot is in neither.
-  assert.deepEqual([ids(payload.outstanding), ids(payload.accepted)], [[36, 32, 31], [35]]);
+  assert.deepEqual([ids(payload.outstanding), ids(payload.accepted)], [[31, 34, 36], [32, 35]]);
   assert.deepEqual([payload.outstanding.error, payload.accepted.error], [null, null]);
-  // Each list has the items of its own contracts and no others.
-  assert.deepEqual([itemIDs(payload.outstanding).sort(), itemIDs(payload.accepted)], [[31, 32, 36], [35]]);
-  // The answer is the form the page reads a list in.
-  assert.deepEqual(payload.accepted.result, contractBundle([UNDER_WAY[1]]));
+  assert.deepEqual([itemIDs(payload.outstanding), itemIDs(payload.accepted)], [[31, 34, 36], [32, 35]]);
+  assert.deepEqual(payload.accepted.result, contractBundle(UNDER_WAY));
+});
+
+test("EveSharper CRowsets retain each pilot's contracts, items and distinct incoming offers", async () => {
+  const packed = fields => ({ type: "packedrow", fields, columns: [], values: [] });
+  const rowset = rows => ({ type: "objectex2",
+    header: [[{ type: "token", value: "carbon.common.script.sys.crowset.CRowset" }], { type: "dict", entries: [] }],
+    list: rows.map(packed), dict: [] });
+  const bundle = rows => ({ type: "object", name: "utillib.KeyVal", args: { type: "dict", entries: [
+    ["contracts", rowset(rows)], ["items", { type: "dict", entries: rows.map(row => contractItems(row.contractID)) }],
+  ] } });
+  const { payload, ids, itemIDs } = await contractsRoute({ byStatus: {
+    0: bundle([{ contractID: 11, issuerID: ME }, { contractID: 17, assigneeID: ME, issuerID: 93 }]),
+    1: bundle([{ contractID: 13, issuerID: 90, acceptorID: ME }]),
+  } });
+  assert.deepEqual(ids(payload.outstanding), [11, 17]);
+  assert.deepEqual(itemIDs(payload.outstanding), [11, 17]);
+  assert.deepEqual(ids(payload.accepted), [13]);
+  assert.deepEqual(itemIDs(payload.accepted), [13]);
+  const empty = await contractsRoute({ byStatus: { 0: bundle([]), 1: bundle([]) } });
+  assert.deepEqual(empty.ids(empty.payload.outstanding), []);
+  assert.equal(empty.payload.accepted.error, null);
 });
 
 test("the owner's contracts as packed rows are read the same, and an owner with none has two empty lists", async () => {
@@ -2510,7 +2544,7 @@ test("the owner's contracts as packed rows are read the same, and an owner with 
     0: contractBundle([packed(41, { issuerID: { type: "long", value: String(ME) } }), packed(43, { issuerID: ME })], [contractItems(41)]),
     1: contractBundle([packed(42, { acceptorID: ME })], [contractItems(42)]),
   } });
-  assert.deepEqual([rows.ids(rows.payload.outstanding), rows.ids(rows.payload.accepted)], [[43, 41], [42]]);
+  assert.deepEqual([rows.ids(rows.payload.outstanding), rows.ids(rows.payload.accepted)], [[41, 43], [42]]);
   assert.deepEqual(rows.payload.outstanding.result.args.entries[1], ["items", { type: "dict", entries: [contractItems(41)] }]);
   const none = await contractsRoute({ byStatus: { 0: contractBundle([]), 1: contractBundle([]) } });
   assert.deepEqual([none.payload.outstanding, none.payload.accepted], [{ result: contractBundle([]), error: null }, { result: contractBundle([]), error: null }]);
@@ -2520,11 +2554,12 @@ test("the owner's contracts as packed rows are read the same, and an owner with 
   assert.deepEqual([itemless.ids(itemless.payload.outstanding), itemless.itemIDs(itemless.payload.outstanding), itemless.payload.outstanding.error], [[61], [], null]);
 });
 
-test("when either of the owner's lists is refused or cannot be read, both of the page's lists say so, and the rest of the panel is answered", async () => {
-  // Either one alone: what the pilot issued may be in either, so neither of the page's lists is whole without both.
+test("a refused or malformed owner list reports its error and leaves the other status usable", async () => {
   for (const status of [0, 1]) {
     const refused = await contractsRoute({ failing: (method, args) => method === "GetContractListForOwner" && args[1] === status });
-    assert.deepEqual([refused.payload.outstanding, refused.payload.accepted], [{ result: null, error: "CALL_REFUSED" }, { result: null, error: "CALL_REFUSED" }], String(status));
+    const lists = [refused.payload.outstanding, refused.payload.accepted];
+    assert.deepEqual(lists[status], { result: null, error: "CALL_REFUSED" });
+    assert.equal(lists[1 - status].error, null);
     assert.deepEqual([refused.payload.expired.error, refused.payload.summary.error, refused.payload.browse.error], [null, null, null]);
   }
   // An answer with no list of contracts in it, one whose list is something else, and a row that is not a row:
@@ -2534,7 +2569,10 @@ test("when either of the owner's lists is refused or cannot be read, both of the
   for (const odd of [null, noList, oddList, contractBundle([contractRow(51, { issuerID: ME }), "x"], [])]) {
     for (const byStatus of [{ 0: odd, 1: contractBundle(UNDER_WAY) }, { 0: contractBundle(WAITING), 1: odd }]) {
       const unread = await contractsRoute({ byStatus });
-      assert.deepEqual([unread.payload.outstanding, unread.payload.accepted], [{ result: null, error: "READ_FAILED" }, { result: null, error: "READ_FAILED" }], JSON.stringify(odd));
+      const lists = [unread.payload.outstanding, unread.payload.accepted];
+      const failedIndex = byStatus[0] === odd ? 0 : 1;
+      assert.deepEqual(lists[failedIndex], { result: null, error: "READ_FAILED" });
+      assert.equal(lists[1 - failedIndex].error, null);
     }
   }
 });
@@ -2544,6 +2582,7 @@ test("on the gateway the pilot's own contracts are asked of the server as before
   assert.deepEqual(mine, [
     ["contractProxy.GetMyCurrentContractList", [false, false], null],
     ["contractProxy.GetMyCurrentContractList", [true, false], null],
+    ["contractProxy.GetContractListForOwner", [ME, 4, null, null], { num: 100, startContractID: null }],
   ]);
   assert.deepEqual([ids(payload.outstanding), ids(payload.accepted)], [[901], [902]]);
 });

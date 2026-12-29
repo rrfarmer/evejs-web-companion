@@ -1,30 +1,7 @@
 <script lang="ts">
-  // Contracts page (goal R17, Slice B): the public delivery-job board, the
-  // player's own contracts, and one contract in full.
-  //
-  // A pure reader of the store's contracts slice. Every identifier is
-  // translated to a name in bridge/contracts.ts or resolved through the shared
-  // name cache before it reaches this file. Nothing here shows a contractID, a
-  // stationID, a systemID or a characterID (R7d) — a contract is identified by
-  // who issued it, where it runs from and to, and what it pays. ISK is
-  // formatted from decimal strings by `formatIsk`, never JS numbers, because it
-  // exceeds 2^53 in ordinary play.
-  //
-  // ⚠ THE BOARD IS EXPECTED TO BE EMPTY, AND THE PANEL SAYS SO. EveJS has no
-  // NPC/seed contract generator, so nothing exists to find until a player
-  // creates a contract. That is a fact about this world, not a failure, and it
-  // is stated plainly — and only when the browse actually SUCCEEDED and
-  // returned nothing, never when it failed.
-  //
-  // ⚠ "OFFERED TO YOU" IS A LIST THE OTHER THREE CANNOT HOLD. A contract
-  // someone reserved for you is not on the public board (it is not public), not
-  // in "waiting" (that is what YOU issued) and not in "taken on" (nobody has
-  // taken it yet). It used to be counted in the summary line and shown nowhere,
-  // which read as a broken page. Its own tab is the whole fix.
-  //
-  // The one WRITE here is taking a contract on. It moves ISK and items and
-  // cannot be undone, so it asks first, on a screen that says what changes
-  // hands, and the button is dead while the write is in flight.
+  // contractProxy returns separate public results, offers addressed to the
+  // pilot and the issuer's own history. An empty search says nothing about
+  // the other lists. A failed query must not be reported as an empty result.
   import { getContext, onDestroy, onMount, untrack } from "svelte";
   import {
     CONTRACT_STATUS_OUTSTANDING,
@@ -40,6 +17,8 @@
     type ContractSearchEntry,
   } from "../bridge/contracts.ts";
   import { contractsSearchTarget, type RelatedSearch } from "./contractsSearch.ts";
+  import { completeCourier } from "./courierPackage.ts";
+  import { savedContractValue, saveContractValue } from "./contractPreferences.ts";
   import { CHARACTER_DRAG_MIME, dragCharacter, droppedCharacter } from "./characterDrag.ts";
   import MemberUserActions from "./MemberUserActions.svelte";
   import { isCharacterOwner } from "../bridge/ownerInfo.ts";
@@ -160,11 +139,7 @@
 
   let busy = $state(false);
   let error = $state("");
-  // ⚠ THE PANEL OPENS ON WHAT IS WAITING FOR THE PLAYER. A contract somebody
-  // reserved for you needs a decision; the public board, in a world with no
-  // contract generator, is usually empty. So the DEFAULT tab follows the
-  // contracts offered to you — but only until the player picks a tab
-  // themselves, after which their choice wins and stops moving under them.
+  // In the compact panel, show pending decisions until the pilot chooses a tab.
   // contractsWnd.SelectTab (106 to 115): the first opening in a session shows the start page (hasContractWindowBeenOpened);
   // later ones the tab last chosen (tabGroup.AutoSelect over 'contractsTabs').
   // svelte-ignore state_referenced_locally
@@ -424,11 +399,30 @@
     const name = forCorp ? corpName : meName;
     if (name && (ownerText || meName) !== name) setOwnerText(name);
   }
-  function openAssignedToMe(courier: boolean, forCorp: boolean): void {
+  // contracts.OpenAssignedToMe selects the search tab with FindMyContracts'
+  // override. Keep the regular search filters intact for the next manual search.
+  function openAssignedToMe(forCourier: boolean, forCorp: boolean): void {
     chosenTab = "search";
-    setCourier(courier);
-    setAvailability(forCorp ? CONTRACT_AVAILABILITY.corporation : CONTRACT_AVAILABILITY.personal);
-    search(null);
+    clearPlaceLookup();
+    resetItemLookup();
+    startPicker = false;
+    courier = forCourier;
+    searchedAuction = false;
+    searchedCourier = forCourier;
+    searchedType = null;
+    selectedSearch = new Set();
+    searchFound = null;
+    searchPage = 0;
+    searching = true;
+    const sequence = ++searchSequence;
+    const args = {
+      assignedTo: forCorp ? "corporation" as const : "personal" as const, courier: forCourier,
+      sortBy: Number(sortChoice.split(":")[0]), sortDir: Number(sortChoice.split(":")[1]),
+    };
+    void run(async () => {
+      try { await firstSearchPage(args, sequence); }
+      finally { if (sequence === searchSequence) searching = false; }
+    });
   }
   const startEntries = $derived.by((): StartEntry[] => {
     const p = pageInfo;
@@ -577,14 +571,16 @@
   ] as const;
   // svelte-ignore state_referenced_locally
   const searchPref = `companion.user.${store.session.get().accountID ?? 0}.contracts.`;
+  const searchSetting = (key: string) => savedContractValue(searchPref + key);
+  const keepSearchSetting = (key: string, value: string) => saveContractValue(searchPref + key, value);
   const maxPriceMillions = Math.floor(Number.MAX_SAFE_INTEGER / 1_000_000);
   function savedPrice(key: string): number | undefined {
-    const value = Number(localStorage.getItem(searchPref + key));
+    const value = Number(searchSetting(key));
     return value > 0 && value <= maxPriceMillions && Number.isSafeInteger(value) ? value : undefined;
   }
-  let advanced = $state(localStorage.getItem(searchPref + "advanced") === "true");
-  let courier = $state(localStorage.getItem(searchPref + "courier") === "true");
-  let availabilityChoice = $state(Number(localStorage.getItem(searchPref + "availability") ?? CONTRACT_AVAILABILITY.public));
+  let advanced = $state(searchSetting("advanced") === "true");
+  let courier = $state(searchSetting("courier") === "true");
+  let availabilityChoice = $state(Number(searchSetting("availability") ?? CONTRACT_AVAILABILITY.public));
   const corporationID = $derived($station.online?.corporationID ?? null);
   const allianceID = $derived($station.online?.allianceID ?? null);
   const availabilityOptions = $derived(AVAILABILITY_OPTIONS.filter(({ id }) =>
@@ -593,14 +589,14 @@
   const availability = $derived(availabilityOptions.find(option => option.id === availabilityChoice)?.id ?? CONTRACT_AVAILABILITY.public);
   function setAvailability(value: number) {
     availabilityChoice = value;
-    localStorage.setItem(searchPref + "availability", String(value));
+    keepSearchSetting("availability", String(value));
   }
   let securityChecked = $state({
-    high: localStorage.getItem(searchPref + "security.high") !== "false",
-    low: localStorage.getItem(searchPref + "security.low") !== "false",
-    null: localStorage.getItem(searchPref + "security.null") !== "false",
+    high: searchSetting("security.high") !== "false",
+    low: searchSetting("security.low") !== "false",
+    null: searchSetting("security.null") !== "false",
   });
-  let priceEnabled = $state(localStorage.getItem(searchPref + "priceEnabled") !== "false");
+  let priceEnabled = $state(searchSetting("priceEnabled") !== "false");
   /**
    * The advanced options' Contract Type combo (contractsearch.py ConstructContractTypeCombo 515 to 517, CONTRACT_TYPE_OPTIONS
    * 49 to 59; settings.user.ui 'contracts_search_contractOptions'): All, Sell Contracts 2, Want To Buy 3, Auctions 1 and
@@ -615,7 +611,7 @@
     { value: 1, label: "UI/Contracts/ContractsSearch/combo", own: "Auctions" },
     { value: 4, label: "UI/Contracts/ContractsSearch/comboExcluedWantToBuy", own: "Exclude Want To Buy" },
   ] as const;
-  let contractOption = $state(Number(localStorage.getItem(searchPref + "contractOptions") ?? 0) || 0);
+  let contractOption = $state(Number(searchSetting("contractOptions") ?? 0) || 0);
   /**
    * ConstructBuySellFilterCheckboxes' Exclude Multiple Items ('contracts_search_excludemultiple', default 0), sent as
    * excludeMultiple for an item search; a courier search's Reward and Collateral (in millions, at most MAX_NUM_MILLIONS) and
@@ -623,7 +619,7 @@
    * 'contracterSearch_<fltReward|fltCollateral|fltVolume>_cbChecked' default on; the inputs' 'contracts_search_min*' /
    * 'max*' settings), read only while the advanced options are shown.
    */
-  let excludeMultiple = $state(localStorage.getItem(searchPref + "excludemultiple") === "1");
+  let excludeMultiple = $state(searchSetting("excludemultiple") === "1");
   /**
    * The view mode buttons (contractsearch.py ConstructViewModeButtons 124 to 138, ChangeViewModeList / ChangeViewModeDetails
    * 212 to 228; prefs 'contractsSimpleView', default 0): Details (Icons/38_16_157, hint UI/Common/Details) and List
@@ -671,7 +667,7 @@
   let sortChoiceRev = $state(0);
   const sortChoice = $derived.by(() => {
     void sortChoiceRev;
-    const stored = localStorage.getItem(searchPref + `sort_${courier ? 3 : 10}`);
+    const stored = searchSetting(`sort_${courier ? 3 : 10}`);
     return stored && sortOptions.some((o) => o.value === stored) ? stored : courier ? "0:0" : "1:0";
   });
   // ComboChange 584 to 589: the scroll's sort is set to the chosen column (CONTRACT_SEARCH_MAPPINGS, columnCreated for any
@@ -679,21 +675,23 @@
   const SORT_COLUMN: Readonly<Record<number, string>> = { 0: "UI/Contracts/ContractsSearch/columnCreated", 2: "UI/Contracts/ContractsSearch/columnTimeLeft",
     1: "UI/Contracts/ContractsSearch/columnPrice", 8: "UI/Contracts/ContractsSearch/columnReward", 9: "UI/Contracts/ContractsSearch/columnCollateral" };
   function setSortChoice(value: string): void {
-    localStorage.setItem(searchPref + `sort_${courier ? 3 : 10}`, value);
+    keepSearchSetting(`sort_${courier ? 3 : 10}`, value);
     sortChoiceRev += 1;
     const [by, dir] = value.split(":").map(Number);
     searchSort = { by: SORT_COLUMN[by ?? 0] ?? "UI/Contracts/ContractsSearch/columnCreated", reversed: dir === 1 };
     try { localStorage.setItem(SEARCH_SORT_KEY, JSON.stringify(searchSort)); } catch { /* kept for the window */ }
-    if (searchFound !== null) search(searchedType);
+    if (!searchFound) return;
+    if (lastSearchArgs?.assignedTo) openAssignedToMe(!!lastSearchArgs.courier, lastSearchArgs.assignedTo === "corporation");
+    else search(searchedType);
   }
   type CourierRange = { on: boolean; min: string; max: string };
-  const readRange = (name: string): CourierRange => ({ on: localStorage.getItem(searchPref + `flt${name}_cbChecked`) !== "0",
-    min: localStorage.getItem(searchPref + `min${name.toLowerCase()}`) ?? "", max: localStorage.getItem(searchPref + `max${name.toLowerCase()}`) ?? "" });
+  const readRange = (name: string): CourierRange => ({ on: searchSetting(`flt${name}_cbChecked`) !== "0",
+    min: searchSetting(`min${name.toLowerCase()}`) ?? "", max: searchSetting(`max${name.toLowerCase()}`) ?? "" });
   let courierRanges = $state<Record<"Reward" | "Collateral" | "Volume", CourierRange>>({ Reward: readRange("Reward"), Collateral: readRange("Collateral"), Volume: readRange("Volume") });
   function setRange(name: "Reward" | "Collateral" | "Volume", part: "on" | "min" | "max", value: boolean | string): void {
     courierRanges = { ...courierRanges, [name]: { ...courierRanges[name], [part]: value } };
     const key = part === "on" ? `flt${name}_cbChecked` : `${part}${name.toLowerCase()}`;
-    localStorage.setItem(searchPref + key, part === "on" ? (value ? "1" : "0") : String(value));
+    keepSearchSetting(key, part === "on" ? (value ? "1" : "0") : String(value));
   }
   const COURIER_RANGES = [
     { name: "Reward" as const, label: "UI/Contracts/ContractsSearch/CourierRewardInMillions", own: "Reward (millions)", millions: true },
@@ -714,8 +712,8 @@
   let searchedCourier = $state(courier);
   let minimum = $state<number | undefined>(savedPrice("minPrice"));
   let maximum = $state<number | undefined>(savedPrice("maxPrice"));
-  let categoryChoice = $state(localStorage.getItem(searchPref + "category") ?? "");
-  let groupID = $state(Number(localStorage.getItem(searchPref + "group") ?? 0));
+  let categoryChoice = $state(searchSetting("category") ?? "");
+  let groupID = $state(Number(searchSetting("group") ?? 0));
   const category = $derived(parseCategory(categoryChoice));
   const categoryID = $derived(category?.id ?? null);
   let categories = $state.raw<Awaited<ReturnType<AppFlow["corporationAssetCategories"]>> | null>(null);
@@ -760,7 +758,7 @@
    * looked up on Enter) is not ported, so a typed name without an ID is not sent.
    */
   // svelte-ignore state_referenced_locally
-  let issuerID = $state<number | null>(Number(localStorage.getItem(searchPref + "issuerID") ?? 0) || null);
+  let issuerID = $state<number | null>(Number(searchSetting("issuerID") ?? 0) || null);
   let issuerText = $state("");
   function setIssuer(issuer: { readonly id: number; readonly name: string } | null): void {
     issuerID = issuer?.id ?? null;
@@ -768,7 +766,7 @@
     issuerChoices = null;
     // contracts_search_issuer_id is set by a search that sends the issuer (DoSearch 1151 to 1153) and cleared by an edit
     // (OnIssuerChange); a pick alone keeps it as it was.
-    if (issuerID === null) localStorage.setItem(searchPref + "issuerID", "");
+    if (issuerID === null) keepSearchSetting("issuerID", "");
   }
   /**
    * contractsearch.ParseIssuers (on Enter, and from SearchContracts while the field has text and no ID): searchOld.Search
@@ -809,25 +807,25 @@
   function setGroup(value: number) {
     groupID = value;
     resetItemLookup();
-    localStorage.setItem(searchPref + "group", String(value));
+    keepSearchSetting("group", String(value));
   }
   function setCategory(value: string) {
     categoryChoice = value;
-    localStorage.setItem(searchPref + "category", value);
+    keepSearchSetting("category", value);
     setGroup(0);
   }
   type PlaceMatch = Awaited<ReturnType<AppFlow["goalLocationMatches"]>>[number];
   type SearchPlace = Pick<PlaceMatch, "id" | "name">;
   function storedPlaces(key: string): SearchPlace[] {
     try {
-      const values: unknown = JSON.parse(localStorage.getItem(searchPref + key) ?? "[]");
+      const values: unknown = JSON.parse(searchSetting(key) ?? "[]");
       if (Array.isArray(values)) return values.filter(place => place && Number.isSafeInteger(place.id) && place.id > 100 && typeof place.name === "string");
     } catch { /* An unreadable preference falls back to the default. */ }
     return [];
   }
   let recentPlaces = $state(storedPlaces("recentLocations").slice(0, 5));
   function savedScope(): number {
-    const scope = Number(localStorage.getItem(searchPref + "locationScope") ?? 2);
+    const scope = Number(searchSetting("locationScope") ?? 2);
     return LOCATION_SCOPES.some(option => option.id === scope && scope !== 10) || recentPlaces.some(place => place.id === scope) ? scope : 2;
   }
   let locationScope = $state(savedScope());
@@ -853,14 +851,14 @@
       startText = "";
     } else {
       locationScope = value;
-      localStorage.setItem(searchPref + "locationScope", String(value));
+      keepSearchSetting("locationScope", String(value));
     }
   }
   function choosePlace(endpoint: "start" | "end", place: SearchPlace, submit: boolean) {
     clearPlaceLookup();
     if (endpoint === "start") {
       recentPlaces = [place, ...recentPlaces.filter(recent => recent.id !== place.id)].slice(0, 5);
-      localStorage.setItem(searchPref + "recentLocations", JSON.stringify(recentPlaces));
+      keepSearchSetting("recentLocations", JSON.stringify(recentPlaces));
       setLocationScope(place.id);
     } else {
       dropoff = place;
@@ -902,7 +900,7 @@
   function setAdvanced(value: boolean) {
     advanced = value;
     if (!value && !startPicker) clearPlaceLookup();
-    localStorage.setItem(searchPref + "advanced", String(value));
+    keepSearchSetting("advanced", String(value));
   }
   function asPrice(value: number | undefined): number | null {
     return value !== undefined && value > 0 && value <= maxPriceMillions && Number.isSafeInteger(value)
@@ -910,8 +908,8 @@
       : null;
   }
   let searchedType = $state<number | null>(null);
-  let itemText = $state(localStorage.getItem(searchPref + "itemType") ?? "");
-  let exactType = $state(localStorage.getItem(searchPref + "exactType") === "true");
+  let itemText = $state(searchSetting("itemType") ?? "");
+  let exactType = $state(searchSetting("exactType") === "true");
   type ItemChoice = Awaited<ReturnType<AppFlow["marketTypeMatches"]>>["matches"][number];
   let itemChoices = $state.raw<readonly ItemChoice[] | null>(null);
   let itemLookupBusy = $state(false);
@@ -925,7 +923,7 @@
   }
   function setExactType(value: boolean) {
     exactType = value;
-    localStorage.setItem(searchPref + "exactType", String(value));
+    keepSearchSetting("exactType", String(value));
   }
   function chooseItem(typeID: number, name = "") {
     const submit = submitItemChoice;
@@ -983,19 +981,28 @@
     return out;
   });
   const searchFoundCount = $derived(searchFound ? (searchFound.maxResults && searchFound.numFound >= searchFound.maxResults ? `${searchFound.maxResults}+` : searchFound.numFound) : 0);
+  async function firstSearchPage(args: Parameters<typeof flow.searchContracts>[0], sequence: number): Promise<void> {
+    const result = await flow.searchContracts(args);
+    if (sequence !== searchSequence) return;
+    lastSearchArgs = args;
+    searchPage = 0;
+    searchPageCache = new Map([[0, result]]);
+    searchFound = result;
+  }
   async function goToSearchPage(page: number): Promise<void> {
     if (!lastSearchArgs || page < 0 || page >= searchNumPages || page === searchPage) return;
+    const sequence = ++searchSequence;
     searchPage = page;
     selectedSearch = new Set();
     const kept = searchPageCache.get(page);
-    if (kept) { searchFound = kept; return; }
-    const args = lastSearchArgs;
+    if (kept) { searchFound = kept; searching = false; return; }
     searching = true;
     try {
-      const result = await flow.searchContracts({ ...args, startNum: page * 100 });
+      const result = await flow.searchContracts({ ...lastSearchArgs, startNum: page * 100 });
+      if (sequence !== searchSequence) return;
       searchPageCache.set(page, result);
-      if (searchPage === page) searchFound = result;
-    } finally { searching = false; }
+      searchFound = result;
+    } finally { if (sequence === searchSequence) searching = false; }
   }
   let searchSequence = 0;
   function setCourier(value: boolean) {
@@ -1003,11 +1010,11 @@
     resetItemLookup();
     startPicker = false;
     courier = value;
-    localStorage.setItem(searchPref + "courier", String(value));
+    keepSearchSetting("courier", String(value));
   }
   function setSecurity(key: keyof typeof securityChecked, checked: boolean) {
     securityChecked[key] = checked;
-    localStorage.setItem(searchPref + "security." + key, String(checked));
+    keepSearchSetting("security." + key, String(checked));
   }
   function search(typeID: number | null, fromItemMenu = false): void {
     resetItemLookup();
@@ -1024,7 +1031,7 @@
     const itemGroupID = usedCategory && Number.isSafeInteger(groupID) && groupID > 0 ? groupID : null;
     const useExact = advanced && exactType && !courier;
     const typedItem = retail && !courier ? (itemText || (typeID === null ? "" : itemName(typeID))).trim() : "";
-    if (courier && advanced) localStorage.setItem(searchPref + "dropoff", JSON.stringify(dropoff ? [dropoff] : []));
+    if (courier && advanced) keepSearchSetting("dropoff", JSON.stringify(dropoff ? [dropoff] : []));
     const usePrice = retail && advanced && !courier && priceEnabled;
     let minPrice = usePrice ? asPrice(minimum) : null;
     let maxPrice = usePrice ? asPrice(maximum) : null;
@@ -1044,8 +1051,8 @@
       ? selectedSecurity.reverse().flatMap(filter => [...filter.classes])
       : null;
     if (usePrice) {
-      localStorage.setItem(searchPref + "minPrice", String(minimum ?? ""));
-      localStorage.setItem(searchPref + "maxPrice", String(maximum ?? ""));
+      keepSearchSetting("minPrice", String(minimum ?? ""));
+      keepSearchSetting("maxPrice", String(maximum ?? ""));
     }
     searchFound = null;
     searchPage = 0;
@@ -1116,8 +1123,8 @@
             }
           }
         }
-        if (!courier) localStorage.setItem(searchPref + "itemType", itemTypeName ?? typedItem);
-        if (advanced && issuerID !== null) localStorage.setItem(searchPref + "issuerID", String(issuerID));
+        if (!courier) keepSearchSetting("itemType", itemTypeName ?? typedItem);
+        if (advanced && issuerID !== null) keepSearchSetting("issuerID", String(issuerID));
         const searchArgs: Parameters<typeof flow.searchContracts>[0] = { typeID: selected, itemTypeIDs, itemTypeName, courier, minPrice, maxPrice, securityClasses,
           locationID: await searchStartID(scope, stationID, systemID), endLocationID, availability: searchAvailability, itemCategoryID: syntaxCategoryID,
           itemGroupID: syntaxGroupID, searchHint: usedCategory?.hint ?? null, issuerID: advanced ? issuerID : null, contractType: searchContractType, excludeTrade,
@@ -1126,8 +1133,7 @@
           minReward: advanced && courier ? rangeValue(courierRanges.Reward, "min", true) : null, maxReward: advanced && courier ? rangeValue(courierRanges.Reward, "max", true) : null,
           minCollateral: advanced && courier ? rangeValue(courierRanges.Collateral, "min", true) : null, maxCollateral: advanced && courier ? rangeValue(courierRanges.Collateral, "max", true) : null,
           minVolume: advanced && courier ? rangeValue(courierRanges.Volume, "min", false) : null, maxVolume: advanced && courier ? rangeValue(courierRanges.Volume, "max", false) : null };
-        const result = await flow.searchContracts(searchArgs);
-        if (sequence === searchSequence) { lastSearchArgs = searchArgs; searchPage = 0; searchPageCache = new Map([[0, result]]); searchFound = result; }
+        await firstSearchPage(searchArgs, sequence);
       } catch (cause) {
         if (sequence === searchSequence) throw cause;
       } finally {
@@ -2821,20 +2827,9 @@
     else if (which === "getMoney" || which === "getItems") void claimAuction(which === "getMoney");
     else if (which === "placeBid") void (async () => { if (await checkEndpointAccess($contracts.detail?.contract.startStationID)) openBidForm(); })();
   }
-  /**
-   * contracts.ContractsSvc.CompleteContract: ConConfirmComplete (no values) YESNO with Yes suppressible; on Yes
-   * CompleteContract(contractID, conStatusFinished), then ConCourierContractDelivered whatever it answered - but not after
-   * a refusal: the UserError is raised before it (contracts.py 483 to 490) -, and the window read again.
-   */
   async function completeAsTheClientAsks(): Promise<void> {
-    const detail = $contracts.detail;
-    if (!detail || detail.contract.contractID <= 0) return;
-    const contractID = detail.contract.contractID;
-    if (!(await flow.askClientDialogWith("ConConfirmComplete", {}, "Complete this contract?", true).catch(() => false))) return;
-    let done = false, answered = false;
-    await run(async () => { done = await flow.endContract(contractID, 4); answered = true; });
-    if (answered) flow.sayDialog("ConCourierContractDelivered", null, "The contract has been delivered.");
-    if (answered && !done && !error) error = "The contract was not completed.";
+    const id = $contracts.detail?.contract.contractID;
+    if (id) await run(() => completeCourier(flow, id));
   }
   /**
    * contracts.ContractsSvc.FailContract: for the acceptor (the pilot or its corporation) ConConfirmFailContractAcceptor
@@ -3301,7 +3296,7 @@
             </div>
           {/if}
         {/each}
-      {:else}
+      {:else if $contracts.detail.contract.type !== CONTRACT_TYPE_COURIER}
         <p class="note">This contract lists no items.</p>
       {/if}
 
@@ -3321,7 +3316,7 @@
         <p class="error">{$contracts.acceptError}</p>
       {/if}
 
-      {#if justAccepted}
+      {#if justAccepted && !retail && $contracts.detail.contract.type === CONTRACT_TYPE_COURIER}
         <p class="note">
           You have taken this on. It is now in <strong>Taken on</strong> under
           Yours.
@@ -3552,8 +3547,7 @@
         <p class="controls"><button type="button" data-contract-create style="min-width: 84px" onclick={() => openCreateContract?.()}>{titleWord("UI/Inventory/ItemActions/CreateContract") || "Create Contract"}</button></p>
       {/if}
     </div>
-  {/if}
-  {#if tab === "board"}
+  {:else if tab === "board"}
     {#if !$contracts.loaded}
       <p class="note">Looking for jobs…</p>
     {:else if $contracts.browseError}
@@ -3565,13 +3559,7 @@
         cannot see. Try again in a moment.
       </p>
     {:else if $contracts.worldHasNoContracts}
-      <!-- ⚠ EXPECTED, NOT AN ERROR. Nobody has created a contract in this
-           world yet, and there is no system that creates them automatically.
-           Said plainly so the empty page reads as a fact, not a fault. -->
-      <p class="note">
-        There are no public delivery jobs in this world yet. Jobs appear here
-        once a player creates one — nothing posts them automatically.
-      </p>
+        <p class="note">No public delivery jobs matched this search.</p>
     {:else}
       <div class="table-wrap overflow-x-auto">
         <table class="guests reflow">
@@ -3696,14 +3684,14 @@
         {#if advanced}
           {#if !courier}
             <label class="con-location-scope">{titleWord("UI/Contracts/ContractsWindow/ContractType") || "Contract Type"}
-              <select data-contract-search-type value={contractOption} onchange={(event) => { contractOption = Number(event.currentTarget.value); localStorage.setItem(searchPref + "contractOptions", String(contractOption)); }}>
+              <select data-contract-search-type value={contractOption} onchange={(event) => { contractOption = Number(event.currentTarget.value); keepSearchSetting("contractOptions", String(contractOption)); }}>
                 {#each CONTRACT_TYPE_OPTIONS as o (o.value)}<option value={o.value}>{titleWord(o.label) || o.own}</option>{/each}
               </select>
             </label>
           {/if}
           <input type="search" data-contract-search-issuer aria-label={titleWord("UI/Contracts/ContractsSearch/columnIssuer") || "Issuer"}
             placeholder={titleWord("UI/Contracts/ContractsSearch/columnIssuer") || "Issuer"} value={issuerText}
-            oninput={(event) => { issuerText = event.currentTarget.value; issuerChoices = null; if (issuerID !== null) { issuerID = null; localStorage.setItem(searchPref + "issuerID", ""); } }}
+            oninput={(event) => { issuerText = event.currentTarget.value; issuerChoices = null; if (issuerID !== null) { issuerID = null; keepSearchSetting("issuerID", ""); } }}
             onkeydown={(event) => { if (event.key === "Enter" && issuerText.trim()) { event.preventDefault(); void run(async () => { await parseIssuers(); }); } }}
             ondragover={(event) => { if (event.dataTransfer?.types.includes(CHARACTER_DRAG_MIME)) event.preventDefault(); }}
             ondrop={(event) => dropIssuer(event)} />
@@ -3775,7 +3763,7 @@
           {/if}
           {#if categoryError || groupError}<p role="status" class="error">Item categories or groups are unavailable.</p>{/if}
           <label>
-            <input type="checkbox" data-contract-exclude-multiple checked={excludeMultiple} onchange={(event) => { excludeMultiple = event.currentTarget.checked; localStorage.setItem(searchPref + "excludemultiple", excludeMultiple ? "1" : "0"); }} />
+            <input type="checkbox" data-contract-exclude-multiple checked={excludeMultiple} onchange={(event) => { excludeMultiple = event.currentTarget.checked; keepSearchSetting("excludemultiple", excludeMultiple ? "1" : "0"); }} />
             {titleWord("UI/Contracts/ContractsSearch/labelExcludeMultipleItems") || "Exclude Multiple Items"}
           </label>
           <label>
@@ -3786,7 +3774,7 @@
             <legend>{titleWord(SEARCH_WORDS.priceMillions) || "Price (million)"}</legend>
             <div class="con-price-bounds">
               <input type="checkbox" aria-label={titleWord(SEARCH_WORDS.priceMillions) || "Price (million)"} bind:checked={priceEnabled}
-                onchange={(event) => localStorage.setItem(searchPref + "priceEnabled", String(event.currentTarget.checked))} />
+                onchange={(event) => keepSearchSetting("priceEnabled", String(event.currentTarget.checked))} />
               <input type="number" aria-label={titleWord(SEARCH_WORDS.min) || "Min"} placeholder={titleWord(SEARCH_WORDS.min) || "Min"}
                 min="0" max={maxPriceMillions} step="1" disabled={!priceEnabled} bind:value={minimum} />
               <span>{titleWord(SEARCH_WORDS.to) || "To"}</span>

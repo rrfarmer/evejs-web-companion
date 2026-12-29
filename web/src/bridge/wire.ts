@@ -249,19 +249,20 @@ export function readPackedRow(row: unknown, key: string): JsonValue | undefined 
   return undefined;
 }
 
-/**
- * Read one field from a server ROW, whichever shape it arrived in — util.KeyVal
- * or packedrow.
- *
- * ⚠ PREFER THIS OVER `readKeyVal` FOR ANYTHING THE SERVER CALLS A ROW. The two
- * shapes are chosen per handler and are not visible from the call site; a
- * decoder that hardcodes one of them fails SILENTLY against the other, drops
- * every field, and renders an empty panel that is indistinguishable from an
- * empty world. Use `readKeyVal` directly only for a value that is genuinely a
- * KeyVal and never a row — a result BUNDLE, say.
- */
+/** Read one field from a packed database row, a KeyVal or a util.Row.
+ * A util.Row carries its column names and cells separately. Reject mismatched
+ * widths so malformed rows cannot shift values into an adjacent column. */
 export function readRowField(row: unknown, key: string): JsonValue | undefined {
-  return isPackedRowValue(row) ? readPackedRow(row, key) : readKeyVal(row, key);
+  if (isPackedRowValue(row)) return readPackedRow(row, key);
+  const name = readPlainJsonField(row, "name");
+  if (name !== "util.Row" && name !== "carbon.common.script.sys.row.Row") return readKeyVal(row, key);
+  if (readPlainJsonField(row, "type") !== "object") return undefined;
+  const args = readPlainJsonField(row, "args");
+  const header = readDictEntry(args, "header");
+  const line = readDictEntry(args, "line");
+  if (!isListValue(header) || !isListValue(line) || header.items.length !== line.items.length) return undefined;
+  const index = header.items.findIndex(column => tokenText(column) === key);
+  return index < 0 ? undefined : line.items[index];
 }
 
 /**
