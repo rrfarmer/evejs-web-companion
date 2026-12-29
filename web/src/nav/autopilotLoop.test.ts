@@ -214,11 +214,12 @@ async function drive(
 
 test("the loop sequences undock -> warp gate -> jump -> warp station -> dock (with approach-then-redock) -> arrived", async () => {
   const mock = makeMock({ dockRefusals: 1 });
-  const { deps } = makeDeps(mock);
+  const { deps, progress } = makeDeps(mock);
   const controller = createAutopilot(deps);
 
   controller.start(PLAN);
   await drive(controller);
+  assert.equal(progress.some(p => p.status === "paused"), false, "closing to dock should be silent");
 
   assert.deepEqual(mock.calls, [
     { m: "undock" },
@@ -357,7 +358,7 @@ test("the loop pauses (does not guess) on an injected warp-scramble refusal", as
       }
     },
   });
-  const { deps } = makeDeps(mock);
+  const { deps, progress } = makeDeps(mock);
   const controller = createAutopilot(deps);
 
   controller.start(PLAN);
@@ -366,6 +367,7 @@ test("the loop pauses (does not guess) on an injected warp-scramble refusal", as
   const snap = controller.snapshot();
   assert.equal(snap.status, "paused");
   assert.match(snap.failureReason ?? "", /warp scrambled/i);
+  assert.deepEqual(progress.filter(p => p.status === "paused"), [snap]);
   // Undock + the refused warp were issued; nothing past the pause.
   assert.deepEqual(
     mock.calls.map((c) => c.m),
@@ -576,6 +578,7 @@ test("a lost session during the loop stops it as an error (no further bridge cal
   const snap = controller.snapshot();
   assert.equal(snap.status, "error");
   assert.match(snap.failureReason ?? "", /session ended/i);
+  assert.deepEqual(lostDeps.progress.filter(p => p.status === "error"), [snap]);
   assert.equal(mock.calls.length, callsAfter, "no further bridge calls after session loss");
 });
 

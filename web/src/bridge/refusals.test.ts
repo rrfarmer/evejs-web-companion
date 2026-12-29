@@ -41,6 +41,8 @@ const FLIGHT_REFUSAL_KEYS: readonly string[] = [
   "BookmarkNotAvailable",
   "FolderCapacityExceeded",
   "CannotOnlineReachedMaxGroupOnline",
+  "CantDockAfterAggression",
+  "CantJumpAfterAggression",
   "CantInHighSecSpace",
   "CannotAddToColonyCPUUsageExceeded",
   "CannotAddToColonyPowerUsageExceeded",

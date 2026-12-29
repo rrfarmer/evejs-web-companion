@@ -338,7 +338,8 @@ export interface AutopilotDeps {
   dock(stationID: number): Promise<void>;
   sleep(ms: number): Promise<void>;
   now(): number;
-  onProgress(progress: AutopilotProgress): void;
+  /** The failed order accompanies only the update which stops the route. */
+  onProgress(progress: AutopilotProgress, failedOrder?: unknown): void;
   /** True when an error means the live session is gone (unwind to offline). */
   isSessionLost(error: unknown): boolean;
   /** The handler's own user-facing refusal text (for pause/failure reasons). */
@@ -1090,6 +1091,11 @@ export function createAutopilot(deps: AutopilotDeps): AutopilotController {
     } catch (error) {
       if (!isCurrent(token)) return;
       handleActionError(action, error, sys);
+      // setPause and setError retire this run. Publish the outcome here because
+      // tick only emits after issue if the same run is still driving the ship.
+      if (memory.status === "paused" || memory.status === "error") {
+        deps.onProgress(snapshot(), error);
+      }
     }
   }
 

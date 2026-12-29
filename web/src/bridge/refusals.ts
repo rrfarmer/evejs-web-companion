@@ -99,6 +99,10 @@ const SERVER_REFUSALS: Readonly<Record<string, string>> = Object.freeze({
   // rather than telling the player to fly there.
   DockingApproach:
     "You are too far from the station to dock. Your ship is closing in — try docking again once it arrives.",
+  CantDockAfterAggression:
+    "Wait for your weapons timer to expire before docking.",
+  CantJumpAfterAggression:
+    "Wait for your weapons timer to expire before jumping.",
   // beyonce / structure docking — module blocks docking, ship excluded, ship
   // too large, structure access denied. Six distinct server reasons collapse to
   // this one code on the wire (their prose sits under a `reason` key the

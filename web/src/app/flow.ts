@@ -546,7 +546,7 @@ import { BridgeCallError } from "../bridge/callMethod.ts";
 import { currentStop } from "../bridge/moduleShutdown.ts";
 import { argumentsOf, createBotPresses, decodeQuestion, dialogOfKey, keptQuestionAnswer, questionKeeping, iskWords } from "../bridge/questions.ts";
 import { classifyDistributionAgentConversation, selectDistributionAgent } from "../nav/distributionAgentSelection.ts";
-import { refusalWords as sayRefusalWords } from "../bridge/refusals.ts";
+import { SERVER_REFUSAL_KEYS, refusalWords as sayRefusalWords } from "../bridge/refusals.ts";
 import { decodeKillRights, type KillRight } from "../bridge/killRights.ts";
 import { decodeCombatDamage } from "../bridge/combatDamage.ts";
 import { isListValue, readDictEntry, readDictPairs, readKeyVal, readPlainJsonField, readCRowset, readRowField, readRowsetRows, unwrapBool, unwrapLong, unwrapReal, type CallKwargs, type JsonValue } from "../bridge/wire.ts";
@@ -32235,6 +32235,9 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
   function flightErrorReason(error: unknown): string {
     throwIfRequestRetired(error);
     if (error instanceof BridgeCallError) {
+      if (error.code === "CALL_REFUSED" && error.refusal && SERVER_REFUSAL_KEYS.includes(error.refusal.key)) {
+        return error.refusal.key;
+      }
       return error.message && error.message !== error.code
         ? `${error.code}: ${error.message}`
         : error.code;
@@ -37517,7 +37520,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       },
       sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
       now: () => Date.now(),
-      onProgress: (progress) => {
+      onProgress: (progress, failedOrder) => {
         const nameFor = (systemID: number | null): string | null =>
           systemID !== null && routeGraph ? routeGraph.systemName(systemID) : null;
         store.apply({
@@ -37533,6 +37536,12 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
           totalJumps: progress.totalJumps,
           failureReason: progress.failureReason,
         });
+        if (progress.status === "paused" && progress.failureReason && failedOrder !== undefined) {
+          const reason = progress.failureReason;
+          if (!sayRefusalDialog(failedOrder, reason)) {
+            sayDialog("CustomNotify", { type: "dict", entries: [["notify", reason]] }, reason, "notify");
+          }
+        }
         // A lost session inside the loop unwinds to character select, like every
         // other held-session flow (R3-R5a).
         if (progress.status === "error") {

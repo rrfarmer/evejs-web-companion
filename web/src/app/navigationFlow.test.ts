@@ -38,7 +38,7 @@ const IN_SPACE = { inSpace: true, docked: false, solarSystemID: ALPHA, stationID
 const LINK = { gateID: GATE, toSystemID: BRAVO, toSystemName: "Bravo", destinationGateID: FAR_GATE };
 
 /** A pilot in space in Alpha, Bravo's gate and Alpha's station each so far from its hull, and a BFF that says what it was asked. */
-function harness(off: { readonly gate?: number; readonly station?: number }) {
+function harness(off: { readonly gate?: number; readonly station?: number; readonly blocked?: string }) {
   const store = createClientStore();
   const asked: Record<string, unknown>[] = [];
   const flow = createAppFlow(store, { livePush: false, fetch: (async (input: unknown, init?: { body?: unknown }) => {
@@ -59,6 +59,12 @@ function harness(off: { readonly gate?: number; readonly station?: number }) {
     } };
     if (path === "/api/bridge/call") {
       asked.push(body);
+      if (off.blocked && body.service === "beyonce") {
+        return { ok: false, status: 409, async json() {
+          return { ok: false, error: "CALL_REFUSED", message: "The action was refused.",
+            refusal: { key: off.blocked, values: { type: "dict", entries: [] } } };
+        } };
+      }
       answer = { ok: true, service: body.service, method: body.method, result: null, notifications: [] };
     }
     return { ok: true, status: 200, async json() { return answer; } };
@@ -70,15 +76,42 @@ function harness(off: { readonly gate?: number; readonly station?: number }) {
       await new Promise((resolve) => setTimeout(resolve, 10));
     }
     flow.abortRoute();
-    return asked;
+    assert.deepEqual(asked[0], dungeonRead);
+    return asked.slice(1);
   };
-  return { firstOrder };
+  return { firstOrder, store, flow, asked };
 }
 
 const order = (method: string, args: readonly unknown[], kwargs: Record<string, unknown> | null = null) => ({ service: "beyonce", method, args, kwargs, pilot: true, confirm: true });
 const dock = (flow: { dockAt(stationID: number): Promise<unknown> }) => flow.dockAt(STATION);
 const jump = (flow: { jumpThrough(link: typeof LINK): Promise<unknown> }) => flow.jumpThrough(LINK);
 const route = (flow: { startRoute(destinationID: number): Promise<unknown> }) => flow.startRoute(STATION);
+const dungeonRead = { service: "keeper", method: "GetCurrentDungeonForCharacter", args: [], kwargs: null, pilot: true };
+
+test("a weapons timer interrupts a menu order once and shows the server's reason to the pilot", async () => {
+  for (const [begin, key, expected] of [
+    [dock, "CantDockAfterAggression", order("CmdDock", [STATION, SHIP])],
+    [jump, "CantJumpAfterAggression", order("CmdStargateJump", [GATE, FAR_GATE, SHIP])],
+  ] as const) {
+    const { store, flow, asked } = harness({ station: 400, gate: 400, blocked: key });
+    try {
+      await begin(flow);
+      for (let i = 0; i < 100 && store.travel.get().status === "running"; i++) {
+        await new Promise(resolve => setTimeout(resolve, 10));
+      }
+      assert.deepEqual(asked, [dungeonRead, expected]);
+      assert.equal(store.travel.get().status, "paused");
+      assert.match(store.travel.get().failureReason ?? "", /weapons timer/i);
+      const said = flow.dialogsSaid.get();
+      assert.deepEqual(said.map(s => s.dialog), [key]);
+      assert.ok(said[0]);
+      assert.deepEqual(said[0].values, { type: "dict", entries: [] });
+      assert.match(said[0].fallback, /weapons timer/i);
+    } finally {
+      flow.abortRoute();
+    }
+  }
+});
 
 test("a pilot's Dock from afar warps to the station by the menu's call at nought, as the client's system navigation does", async () => {
   // 155 km is where this server takes a warp at nought and refuses the autopilot's.
