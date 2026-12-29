@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onMount, untrack } from "svelte";
   import type { AppFlow } from "../app/flow.ts";
   import { CLONE_JUMP_COOLDOWN_ATTRIBUTE, cloneBayAvailable, cloneJumpCooldownEnd, jumpCloneLocationKind, type CloneJumpQuote, type JumpClone, type JumpCloneState } from "../bridge/jumpClones.ts";
   import { panelErrorWords } from "../bridge/refusals.ts";
@@ -117,11 +117,20 @@
         status = "Jump clone destroyed.";
       }
       cloneState = null;
-      cloneState = await flow.loadJumpClones();
+      await readRoster();
     });
   }
 
-  const refresh = () => run(async () => { cloneState = await flow.loadJumpClones(); });
+  const changed = $derived(flow.shipClones.personalChanged);
+  let revision = $state(-1);
+  async function readRoster() {
+    revision = $changed;
+    cloneState = await flow.loadJumpClones();
+  }
+  const refresh = () => run(readRoster);
+  $effect(() => {
+    if (revision >= 0 && revision !== $changed && !busy && !review) untrack(() => void refresh());
+  });
   onMount(() => { flow.requestWords([DEFAULT_CLONE_NAME, SET_NAME, TYPE_NEW_NAME]); void refresh(); });
 </script>
 

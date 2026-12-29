@@ -997,6 +997,8 @@ const PAGE_WRITE_PAIR_KEYS = Object.freeze([
   "jumpCloneSvc.InstallCloneInStation", "jumpCloneSvc.InstallCloneInStructure",
   "jumpCloneSvc.SetJumpCloneName", "jumpCloneSvc.DestroyInstalledClone",
   "jumpCloneSvc.CloneJump",
+  "jumpCloneSvc.OfferShipCloneInstallation", "jumpCloneSvc.AcceptShipCloneInstallation",
+  "jumpCloneSvc.CancelShipCloneInstallation",
   "home_station.set_home_station",
   "corpStationMgr.MoveCorpHQHere",
   "officeManager.GetItemsFromImpound",

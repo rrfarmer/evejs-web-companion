@@ -1350,10 +1350,11 @@ app.post("/api/bridge/call", requireAuth, async (req, res, next) => {
     const cloneJump = body.method === "CloneJump" && args.length === 4 &&
       args.slice(0, 2).every(value => Number.isSafeInteger(value) && value > 0) &&
       typeof args[2] === "number" && Number.isFinite(args[2]) && args[2] >= 0 && typeof args[3] === "boolean";
-    const valid = cloneJump || (cloneInstall ? args.length === 0 : Number.isSafeInteger(id) && id > 0 &&
-      (body.method === "DestroyInstalledClone" ? args.length === 1 :
-        body.method === "SetJumpCloneName" && args.length === 2 && name?.type === "wstring" &&
-        typeof name.value === "string" && name.value.length <= 100));
+    const noArgs = cloneInstall || body.method === "AcceptShipCloneInstallation" || body.method === "CancelShipCloneInstallation";
+    const oneID = body.method === "DestroyInstalledClone" || body.method === "OfferShipCloneInstallation";
+    const valid = cloneJump || (noArgs && args.length === 0) || (Number.isSafeInteger(id) && id > 0 &&
+      ((oneID && args.length === 1) || (body.method === "SetJumpCloneName" && args.length === 2 &&
+        name?.type === "wstring" && typeof name.value === "string" && name.value.length <= 100)));
     if (body.of != null || body.kwargs != null || !valid) {
       res.status(400).json({ ok: false, error: "INVALID_JUMP_CLONE_COMMAND", message: "Choose a valid jump clone action." });
       return;

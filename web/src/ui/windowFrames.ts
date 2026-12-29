@@ -9,6 +9,7 @@ import type { TabID } from "./tabs.ts";
 const W = "res:/UI/Texture/WindowIcons/";
 const ICONS: Partial<Record<TabID, string>> = {
   capitalNavigation: `${W}capitalNavigation.png`,
+  shipConfig: `${W}fitting.png`,
   fitting: `${W}fitting.png`, fittingManagement: `${W}fittingManagement.png`, provisioning: `${W}fittingManagement.png`,
   reprocessing: `${W}Reprocess.png`, insurance: `${W}insurance.png`, repairShop: `${W}repairshop.png`, lpStore: `${W}lpstore.png`,
   securityOffice: `${W}concord.png`, market: `${W}market.png`, marketOrders: `${W}marketOrders.png`, industry: `${W}Industry.png`,

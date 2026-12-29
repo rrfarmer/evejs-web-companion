@@ -346,6 +346,28 @@ test("the page's jump dispatches CmdStargateJump; the follow-up status shows the
   assert.equal(after.transition.egoReady, true);
 });
 
+test("ship clone invitations require a confirmed pilot, exactly one invitee and no caller-supplied ship or price", async () => {
+  const gateway = fakeGateway();
+  gateway.state.inSpace = true;
+  const { baseUrl } = await startTestServer({ gateway });
+  await selectOnServer(baseUrl);
+  const service = "jumpCloneSvc";
+  const send = (method, args, extra = {}) => apiRequest(baseUrl, "/api/bridge/call", {
+    method: "POST", body: { service, method, args, pilot: true, confirm: true, ...extra },
+  });
+  const offer = "OfferShipCloneInstallation", accept = "AcceptShipCloneInstallation", cancel = "CancelShipCloneInstallation";
+  const sent = () => gateway.calls.call.filter(c => c.service === service).map(c => [c.method, c.args]);
+  for (const [cmd, args] of [[offer, []], [offer, [0]], [offer, [2.2]], [offer, [123, 456]], [accept, [900000]], [cancel, [1]]]) {
+    assert.equal((await send(cmd, args)).response.status, 400);
+  }
+  assert.notEqual((await send(accept, [], { confirm: false })).response.status, 200);
+  assert.equal((await send(offer, [140000002], { kwargs: { price: 0 } })).response.status, 400);
+  assert.deepEqual(sent(), []);
+  const expected = [[offer, [140000002]], [cancel, []], [accept, []]];
+  for (const [cmd, args] of expected) assert.equal((await send(cmd, args)).response.status, 200);
+  assert.deepEqual(sent(), expected);
+});
+
 test("a structure beacon jump waits for the destination park and a bridge leaves the pilot in place", async () => {
   const gateway = fakeGateway();
   gateway.state.inSpace = true;

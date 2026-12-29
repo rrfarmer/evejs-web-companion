@@ -115,6 +115,7 @@ const FLIGHT_TOOLS = {
   systemLocations: "System locations",
   fpsMonitor: "FPS Monitor",
   capitalNavigation: "Capital Navigation",
+  shipConfig: "Ship Configuration",
 } as const;
 export type FlightToolID = keyof typeof FLIGHT_TOOLS;
 export const isFlightTool = (id: string): id is FlightToolID => Object.hasOwn(FLIGHT_TOOLS, id);

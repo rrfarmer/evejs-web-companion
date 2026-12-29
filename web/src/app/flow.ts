@@ -8,6 +8,7 @@ import { isFlightPage } from "./pageRoute.ts";
 import { dailyRewardIDs } from "../bridge/dailyRewards.ts";
 import { ShipStances } from "../bridge/shipStance.ts";
 import { FighterControls } from "../bridge/fighterControls.ts";
+import { ShipClones } from "../bridge/shipClones.ts";
 import { APPROACH_RANGE_M, KEEP_AT_RANGE_DEFAULT_M, ORBIT_DEFAULT_M } from "../bridge/movementWrites.ts";
 import { readCynoBeacons, travelToBeacon } from "../bridge/capitalNavigation.ts";
 import type { CynoBeaconStructure } from "../bridge/structures.ts";
@@ -5078,6 +5079,7 @@ export interface AppFlow {
   readonly shipEmblemsChanged: ReadableSignal<number>;
   readonly shipStances: ShipStances;
   readonly fighters: FighterControls;
+  readonly shipClones: ShipClones;
   enabledShipEmblems(shipID: number): Promise<ReadonlyMap<ShipEmblemKind, number>>;
   loadShipEmblemImages(kinds: readonly ShipEmblemKind[]): Promise<ShipEmblemImages>;
   loadShipEmblems(shipID: number, shipTypeID: number): Promise<ShipEmblemState>;
@@ -6827,6 +6829,24 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     return action;
   };
   const shipStances = new ShipStances(bridgeAsk, bridgeDo);
+  const shipClones = new ShipClones({
+    ask: bridgeAsk, act: bridgeDo,
+    prepare: ({ host, ship }) => resolveNamesNow([{ kind: "owner", id: host }, { kind: "evelocation", id: ship }]),
+    prompt: ({ host, ship }, price) => {
+      const offerer = nameCache.get(nameKey("owner", host)) ?? "Pilot " + host;
+      const shipname = nameCache.get(nameKey("evelocation", ship)) ?? "Ship " + ship;
+      const costs = price.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + " ISK";
+      const answer = askDialog("JumpCloneInstallationOffered", {
+        type: "dict", entries: [["offerer", offerer], ["shipname", shipname], ["costs", costs]],
+      }, offerer + " invites you to install a jump clone on " + shipname + " for " + costs + ". Accept?", "yesno", { defaultAnswer: "no" });
+      const id = dialogsSaidCount;
+      return { answer, close: () => dismissDialog(id) };
+    },
+    error: cause => {
+      const message = flightRefusalWords(cause);
+      if (!sayRefusalDialog(cause, message)) sayDialog("JumpCloneInstallationFailed", null, message);
+    },
+  });
   const fighters = new FighterControls({
     ask: bridgeAsk, act: bridgeDo, dialog: sayDialog,
     bay: async id => decodeShipBays((await api.getShipBays(id, callOptions, ["fighter"])).bays)
@@ -8573,6 +8593,9 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     insideMultiEvent = false,
   ): void {
     if (method && method.startsWith("OnFighter")) fighters.notice(method, args);
+    if (method && (method.startsWith("OnShipJumpClone") || method === "OnJumpCloneCacheInvalidated")) {
+      shipClones.notice(method, args);
+    }
     if (method === "OnStanceActive") {
       if (shipStances.onActive(args)) void loadFitting().catch(() => {});
       return;
@@ -15543,7 +15566,8 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
   // answer; true on Yes. With uiconst.OKCANCEL (answers "okcancel"): OK and Cancel, true on OK.
   const dialogAnswers = new Map<number, (yes: boolean) => void>();
   function askDialog(dialog: string, values: JsonValue | null, fallback: string, answers: "yesno" | "okcancel" = "yesno", prompt: Pick<SaidDialog, "defaultAnswer" | "suppressAnswer" | "bodyMarkup" | "pilotInControl"> = {}): Promise<boolean> {
-    const kept = prompt.pilotInControl ? null : dialogAnswerKept(dialog);
+    // An installation offer has a particular host, ship and price. Always ask the guest.
+    const kept = prompt.pilotInControl || dialog === "JumpCloneInstallationOffered" ? null : dialogAnswerKept(dialog);
     // A question's kept answer: Yes, or OK where the question is OK and Cancel (suppress=uiconst.ID_OK).
     // dialog_handler59-64: an explicit suppress argument overrides the saved result.
     if (kept !== null) return Promise.resolve(prompt.suppressAnswer !== undefined || kept === "yes" || kept === "ok");
@@ -37945,6 +37969,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
   function beginSessionClose(): void {
     if (sessionClosing) throw new Error("This pilot session is already being released.");
     sessionClosing = true;
+    shipClones.attach(null, null, null);
     retireInventoryPasswords();
     closeMedalDesigner();
     sessionCloseGeneration += 1;
@@ -45613,6 +45638,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     setShipDefaultSkin,
     shipEmblemsChanged: readonlySignal(shipEmblemsChanged),
     shipStances,
+    shipClones,
     fighters,
     async enabledShipEmblems(shipID) {
       return decodeEnabledShipEmblems(await bridgeAsk("shipCosmeticsMgr", "GetEnabledCosmetics", [shipID]));

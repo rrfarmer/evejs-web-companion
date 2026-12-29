@@ -130,6 +130,8 @@
   import Locations from "./Locations.svelte";
   import FpsMonitor from "./FpsMonitor.svelte";
   import CapitalNavigation from "./CapitalNavigation.svelte";
+  import ShipConfiguration from "./ShipConfiguration.svelte";
+  import { cloneFacility } from "../bridge/shipClones.ts";
   import { jumpDrive } from "../bridge/capitalNavigation.ts";
   import { availableInSystem } from "../play/systemLocations.ts";
   import FlyInventoryWindow from "./FlyInventoryWindow.svelte";
@@ -2171,6 +2173,20 @@
   let live: LivePark | null = null;
   let fighterWin = $state<JobDetailsWindow | null>(null);
   const fighterHull = $derived(stage === "game" && !controllingStructure ? $flight?.status?.shipID ?? null : null);
+  const cloneHull = $derived(fighterHull && $fitting?.activeShipID === fighterHull && cloneFacility($fitting.shipAttributes)
+    ? fighterHull : null);
+  let cloneLocation = "";
+  $effect(() => {
+    const pilot = $station?.online?.characterID ?? null;
+    const hull = stage === "game" && !controllingStructure ? $flight?.status?.shipID ?? null : null;
+    const system = $flight?.status?.inSpace ? $flight.status.solarSystemID : null;
+    const location = [pilot, hull, system].join("/");
+    session?.flow.shipClones.attach(pilot, hull, system);
+    if (cloneLocation && cloneLocation !== location) untrack(() => {
+      if (wins.some(win => win.id === "shipConfig")) closePlayWindow("shipConfig");
+    });
+    cloneLocation = location;
+  });
   const tubeCount = $derived(fighterHull && $fitting?.activeShipID === fighterHull
     ? Math.trunc($fitting?.shipAttributes?.[2216] ?? 0) : 0);
   $effect(() => {
@@ -3540,6 +3556,7 @@
    */
   const CLIENT_SIZES: Partial<Record<TabID, { w: number; h: number }>> = {
     capitalNavigation: { w: 690, h: 390 },
+    shipConfig: { w: 300, h: 400 },
     systemLocations: { w: 382, h: 270 }, fpsMonitor: { w: 360, h: 180 },
     newEdenStore: { w: 960, h: 620 },
     projectDiscovery: { w: 1268, h: 726 },
@@ -3578,6 +3595,7 @@
   };
   const FLIGHT_MINIMUMS: Partial<Record<TabID, { w: number; h: number }>> = {
     capitalNavigation: { w: 350, h: 200 },
+    shipConfig: { w: 300, h: 230 },
     systemLocations: { w: 220, h: 120 }, fpsMonitor: { w: 248, h: 140 },
     repairShop: { w: 350, h: 270 },
     // ListWindow.ShowList's minw 340 / minh 400 (both search windows natively 340 x 400, docked-search-windows-place.py)
@@ -3753,6 +3771,7 @@
   function open(tab: TabID, force = false) {
     if (tab === "systemLocations" && !locationSystem) return;
     if (tab === "capitalNavigation" && (!session?.store.flight.get().status?.shipID || controllingStructure)) return;
+    if (tab === "shipConfig" && !cloneHull) return;
     if (tab === "journal" && jobBoardMode === "full" && !force || tab === "jobBoard" && jobBoardMode === "disabled") return;
     if (tab === "hyperNet" && !hyperNetAvailable) return;
     if (tab === "projectDiscovery" && !discoveryAvailable) {
@@ -3884,6 +3903,7 @@
    */
   const CAPTION_LABELS: Partial<Record<TabID, string>> = {
     capitalNavigation: "UI/CapitalNavigation/CapitalNavigationWindow/CapitalNavigationLabel",
+    shipConfig: "UI/Ship/ShipConfig/ShipConfig",
     journal: "UI/Journal/JournalWindow/Caption",
     auraGuidance: "UI/Accessories/AuraGuidance/WindowTitle",
     newEdenStore: "UI/VirtualGoodsStore/VgsName",
@@ -4071,6 +4091,7 @@
   // them. OpenDirectionalScanner (Alt-D) and CmdRefreshDirectionalScan (V) are the space view's own.
   const WINDOW_COMMANDS: Record<string, TabID> = {
     OpenCapitalNavigation: "capitalNavigation",
+    OpenShipConfig: "shipConfig",
     ToggleCurrentSystemLocationWnd: "systemLocations", OpenFpsMonitor: "fpsMonitor",
     OpenFleet: "fleet", OpenManageRoute: "routeWindow", OpenMoonMining: "moonMining",
     ToggleProbeScanner: "scanner", OpenInventory: "inventory", OpenFitting: "fitting", OpenMail: "mail", OpenMarket: "market", OpenMarketOrders: "marketOrders",
@@ -6019,6 +6040,7 @@
       },
       droneFleetOrder: (kind, charID, ids) => void s.flow.droneFleetOrder(kind, charID, ids).catch((cause) => notify({ kind: "danger", title: "Drones", detail: cause instanceof Error ? cause.message : String(cause) })),
       openFitting: () => open("fitting"),
+      cloneCapable: id => id === cloneHull,
       jumpCapable: id => {
         const fit = s.store.fitting.get();
         return fit.activeShipID === id && !!jumpDrive(fit.shipAttributes);
@@ -7352,6 +7374,8 @@
             <FpsMonitor />
           {:else if win.id === "capitalNavigation"}
             <CapitalNavigation store={session.store} flow={session.flow} onMap={showSystemOnMap} />
+          {:else if win.id === "shipConfig"}
+            <ShipConfiguration store={session.store} flow={session.flow} />
           {:else if win.id === "systemLocations"}
             <Locations store={session.store} flow={session.flow} currentSystemOnly />
           {:else if win.id === "repairShop"}
