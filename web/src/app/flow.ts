@@ -49,7 +49,6 @@ import { readSafetyDeliveries, acceptSafetyRecovery, safetyWrapAncestor, safetyD
 import { INSURGENCY_FOB_TYPES, ZARZAKH_SYSTEM_ID, readSafetyDestination, readSafetyTargets, readSafetyWraps, type SafetyDestination, type SafetyWrap } from "../bridge/structureAssetSafety.ts";
 import { decodeShipBays, decodeShipBaysChecked } from "../bridge/shipBays.ts";
 import { CARGO_HOLD, SHIP_HOLDS, SHIP_HOLD_ATTRIBUTES, trackedShipHolds } from "../bridge/shipHolds.ts";
-import { decodeShipFighters, squadronsByTube } from "../bridge/shipFighters.ts";
 import { evaluateFit, PYTHON_EFFECT_ATTRIBUTES, usedWithTypeIDs, WARNING_TYPE_LISTS } from "../bridge/dogma/fittingWarnings.ts";
 import { usedWithCandidate, usedWithChargeGroups, usedWithPair } from "../bridge/dogma/chargeCompatibility.ts";
 import { fittingSkillLevels, fittingSkillRequirements, fittingSkillWarning, type FittingSkillRequirements, type FittingSkillWarning } from "../bridge/fittingSkills.ts";
@@ -12171,11 +12170,8 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       .catch(() => ({ bay: [], inSpace: [] }));
     const bay = droneRead.bay;
     const inSpace = droneRead.inSpace.map((drone) => ({ itemID: drone.itemID, typeID: drone.typeID as number }));
-    // The squadrons of its tubes, in them or out in space, as the client's ship fighter state holds them
-    // (fighterMgr.GetFightersForShip; clientDogmaLocation.GetFightersForTube: each tube's). None where unread.
-    const squadrons = await bridgeAsk("fighterMgr", "GetFightersForShip", [])
-      .then((answer) => squadronsByTube(decodeShipFighters(answer)))
-      .catch(() => []);
+    if (store.fitting.get().activeShipID !== shipID) return null;
+    const squadrons = await fighters.fittingSquadrons(shipID, store.fitting.get().shipAttributes);
     const typeIDs = [shipInfo.typeID, pilotTypeID, ...modules.map((module) => module.typeID), ...charges.map((charge) => charge.typeID), ...bay.map((stack) => stack.typeID), ...inSpace.map((drone) => drone.typeID), ...squadrons.map((squadron) => squadron.typeID)];
     const attributeIDs = [
       ...shipInfo.attributes.map((attribute) => attribute.attributeID),
@@ -19334,8 +19330,8 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     if (shipTypeID == null) return null;
     const [items, tubes] = await Promise.all([
       ghost ? simulatedShipItems(ghost) : shipID === null ? [] : listShip(bridgeAsk, shipID),
-      ghost ? [] : bridgeAsk("fighterMgr", "GetFightersForShip", [])
-        .then(answer => squadronsByTube(decodeShipFighters(answer))).catch(() => []),
+      ghost || shipID === null ? [] : fighters.fittingSquadrons(shipID,
+        store.fitting.get().activeShipID === shipID ? store.fitting.get().shipAttributes : undefined),
     ]);
     const typesAt = (flagID: number) => items.filter(item => item.flagID === flagID).map(item => item.typeID);
     const types = {

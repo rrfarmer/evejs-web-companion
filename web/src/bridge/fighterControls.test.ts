@@ -28,6 +28,41 @@ function make(overrides: Partial<FighterPorts> = {}) {
   return { ctrl, writes, dialogs, reads: () => reads };
 }
 
+test("fitting reads no roster for a hull without tubes and shares the carrier's live squadrons", async () => {
+  const { ctrl, reads } = make();
+  assert.deepEqual(await ctrl.fittingSquadrons(ship, { 283: 5 }), []);
+  assert.deepEqual(await ctrl.fittingSquadrons(ship, { 2216: 0 }), []);
+  assert.equal(reads(), 0);
+
+  const attaching = ctrl.attach(ship, 3, true);
+  const first = ctrl.fittingSquadrons(ship, { 2216: 3 });
+  await attaching;
+  assert.deepEqual((await first).map(s => s.itemID), [id, deployed]);
+  ctrl.notice("OnInSpaceSquadronSizeChanged", [deployed, 4]);
+  const rows = await ctrl.fittingSquadrons(ship, { 2216: 3 });
+  assert.deepEqual(rows.map(s => [s.tubeFlagID, s.squadronSize]), [[159, 9], [160, 4]]);
+  assert.equal(reads(), 1);
+});
+
+test("fitting discards an old carrier read after boarding a different ship", async () => {
+  let complete!: (answer: JsonValue) => void;
+  const { ctrl } = make({ ask: () => new Promise(resolve => { complete = resolve; }) });
+  const attaching = ctrl.attach(ship, 2, true);
+  const fitting = ctrl.fittingSquadrons(ship, { 2216: 2 });
+  await ctrl.attach(ship + 1, 0, true);
+  complete(read());
+  await attaching;
+  assert.deepEqual(await fitting, []);
+});
+
+test("fitting can read squadrons for a carrier before the tray attaches", async () => {
+  const { ctrl, reads } = make();
+  const rows = await ctrl.fittingSquadrons(ship, { 2216: 3 });
+  assert.deepEqual(rows.map(s => s.itemID), [id, deployed]);
+  assert.equal(ctrl.state.get().shipID, null);
+  assert.equal(reads(), 1);
+});
+
 test("tray selection respects Ctrl, reverse Shift ranges, gaps and the ship", async () => {
   const { ctrl } = make({ ask: async () => read([tube, [163, id + 9, firbolg, 9]], [outside]) });
   await ctrl.attach(ship, 5, true);

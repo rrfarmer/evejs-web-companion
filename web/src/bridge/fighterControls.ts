@@ -4,7 +4,7 @@ import { filetimeToUnixMs } from "./activity.ts";
 import type { FighterAbilitySlot } from "./dogma/fighters.ts";
 import { abilityArgs, abilityUpdate, cooldownRemaining, readAbilityStates, rearmAt, restrictedAbility, slotKey,
   type AbilityStates, type AimPoint, type FighterSlots } from "./fighterAbilities.ts";
-import { FIGHTER_TUBE_FLAGS } from "./dogma/fighters.ts";
+import { ATTRIBUTE_FIGHTER_TUBES, FIGHTER_TUBE_FLAGS } from "./dogma/fighters.ts";
 import { decodeShipFighters, squadronsByTube, type ShipSquadron } from "./shipFighters.ts";
 import { readDictEntry, readDictPairs, unwrapLong, type JsonValue } from "./wire.ts";
 import { createSignal, readonlySignal } from "../store/signals.ts";
@@ -148,8 +148,37 @@ export class FighterControls {
     if (shipID !== null) await this.refresh();
   }
 
+  private panelRead: Promise<void> | null = null;
+
+  /** Fitting uses the ship fighter state, including squadrons deployed in space.
+   * If the tray has not attached yet, a carrier can still need a direct read. */
+  async fittingSquadrons(shipID: number, attributes?: Readonly<Record<number, number | null>>): Promise<ShipSquadron[]> {
+    const generation = this.generation;
+    const state = this.state.get();
+    if (state.shipID === shipID) {
+      if (state.loading) await this.panelRead;
+      const active = this.state.get();
+      if (generation !== this.generation || active.loading || active.error) return [];
+      return active.tubes.flatMap(tube => tube.squadron ? [tube.squadron] : []);
+    }
+    if (state.shipID !== null || !positive(shipID)) return [];
+    // The fitted attributes omit zero-valued stats on many ships. Keep the
+    // fallback when the fitting read itself was unavailable.
+    if (attributes && Object.keys(attributes).length && !positive(attributes[ATTRIBUTE_FIGHTER_TUBES] ?? 0)) return [];
+    const answer = await this.ports.ask("fighterMgr", "GetFightersForShip", []).catch(() => null);
+    if (generation !== this.generation) {
+      return this.state.get().shipID === shipID ? this.fittingSquadrons(shipID, attributes) : [];
+    }
+    return squadronsByTube(decodeShipFighters(answer));
+  }
+
+  refresh(): Promise<void> {
+    this.panelRead = this.readPanel();
+    return this.panelRead;
+  }
+
   /** Always read both collections. A failed read disables affected orders instead of inventing empty tubes. */
-  async refresh(): Promise<void> {
+  private async readPanel(): Promise<void> {
     const { shipID } = this.state.get();
     if (!shipID) return;
     clearTimeout(this.refreshTimer);
