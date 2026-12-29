@@ -2696,9 +2696,8 @@
       // its dust: the docked ship's dirt time, asked of the server as the client's hangar asks it
       $effect(() => {
         // (the fitting's active ship: the flight is not read while docked)
-        const shipID = $fitting?.activeShipID ?? null;
-        const online = $station?.online;
-        if (!shipID || !(online?.stationID || online?.structureID) || shipID === online.structureID) {
+        const shipID = hangarCosmeticShip;
+        if (!shipID) {
           hangar.setDirt(null);
           return;
         }

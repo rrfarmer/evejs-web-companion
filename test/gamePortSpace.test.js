@@ -113,7 +113,7 @@ test("the bind is tried again a second later, ten times at most", async () => {
   assert.equal(gone.session.asked.filter((line) => line.startsWith("bind")).length, 2);
 });
 
-test("a drone of the pilot's left in space with no state asks for the whole state, and goes on asking while it stays so", async () => {
+test("an abandoned drone on a valid grid cannot request a reset and break unrelated target locks", async () => {
   const clock = { ms: 0 };
   const { session, space, state } = handTicked({}, { now: () => clock.ms });
   session.attributes = { charid: 90000001, shipid: undock.shipID };
@@ -133,121 +133,27 @@ test("a drone of the pilot's left in space with no state asks for the whole stat
   }
   space.park.OnDroneStateChange(kept, 90000001, undock.shipID, 0, 2454, 90000001, null);
   // Within the grace a state may still be on its way: nothing is asked.
-  state.frame();
-  clock.ms = 4999;
-  state.frame();
+  for (const ms of [0, 5000, 20000, 35000, 65000, 300000]) {
+    clock.ms = ms;
+    state.frame();
+  }
   assert.equal(asks(), 0);
-  // Past it, the whole state, and on record.
-  clock.ms = 5000;
-  state.frame();
-  assert.equal(asks(), 1);
-  assert.deepEqual(state.errors.map(([what]) => what), ["drone state"]);
-  assert.match(state.errors[0][1], new RegExp(`^1 of the pilot's drones .*\\(${lost}\\).*ask 1 of 3`));
-  // The park is not thrown away while the answer is on its way: an answer that never comes leaves the pilot flying.
-  assert.equal(space.park.validState, true);
-  // An answer that leaves the drone out is asked again, 15 s on, three times at that pace.
-  clock.ms = 19999;
-  state.frame();
-  assert.equal(asks(), 1);
-  clock.ms = 20000;
-  state.frame();
-  clock.ms = 35000;
-  state.frame();
-  assert.equal(asks(), 3);
-  // Then every 30 s for as long as it lasts (seen 2026-10-12: three asks spent in 36 s, eleven minutes blind).
-  clock.ms = 64999;
-  state.frame();
-  assert.equal(asks(), 3);
-  clock.ms = 65000;
-  state.frame();
-  assert.equal(asks(), 4);
-  assert.match(state.errors.at(-1)[1], /ask 4, every 30 s while it lasts/);
-  clock.ms = 95000;
-  state.frame();
-  assert.equal(asks(), 5);
-  // Given its state, then losing it again, it starts over: the grace first, then the quick asks.
-  space.park.OnDroneStateChange(lost, 90000001, undock.shipID, 0, 2454, 90000001, null);
-  state.frame();
-  space.park.stateByDroneID.delete(lost);
-  clock.ms = 96000;
-  state.frame();
-  clock.ms = 100999;
-  state.frame();
-  assert.equal(asks(), 5);
-  clock.ms = 101000;
-  state.frame();
-  assert.equal(asks(), 6);
-  assert.match(state.errors.at(-1)[1], /ask 1 of 3/);
-});
-
-test("a drone already without a state in the park's first state is lost: asked about three times, then left alone", async () => {
-  const clock = { ms: 0 };
-  const { session, space, state } = handTicked({}, { now: () => clock.ms });
-  session.attributes = { charid: 90000001, shipid: undock.shipID };
-  await space.start();
-  const slim = (fields) => new Map(Object.entries(fields));
-  const addDrone = (id) => {
-    space.park.ballpark.addBall({ id, isFree: true, mass: 5000, x: id % 10 });
-    space.park.slimItems.set(id, slim({ itemID: BigInt(id), typeID: 2183, groupID: 100, categoryID: 18, ownerID: 90000001 }));
-  };
-  // Signed in with a drone left out when the last session ended: the server states only the drones a ship controls,
-  // so the first state has its ball and slim item and no row for it. Put in as that state is applied.
-  const [lost, launched] = [9100000000011, 9100000000012];
-  const onTick = space.park.onTick.bind(space.park);
-  let first = true;
-  space.park.onTick = (time) => {
-    onTick(time);
-    if (first && space.park.validState) {
-      first = false;
-      addDrone(lost);
-    }
-  };
-  for (const notification of notifications(undock)) space.feed(notification);
-  state.tick();
-  state.sim += 1;
-  state.frame();
   assert.equal(space.park.validState, true);
   assert.equal(space.park.stateByDroneID.has(lost), false);
-  const asks = () => session.asked.filter((line) => line.endsWith("UpdateStateRequest")).length;
-  // The three asks, at the pace of any drone without a state, in case the first answer left it out.
-  for (const ms of [5000, 20000, 35000]) {
-    clock.ms = ms;
-    state.frame();
-  }
-  assert.equal(asks(), 3);
-  // Then no more: no ship controls it, and asking cannot change that. Said once.
-  for (const ms of [65000, 95000, 125000, 300000]) {
-    clock.ms = ms;
-    state.frame();
-  }
-  assert.equal(asks(), 3);
-  assert.equal(state.errors.length, 4);
-  assert.match(state.errors.at(-1)[1], new RegExp(`^1 of the pilot's drones .*first state \\(${lost}\\), after 3 asks: no ship controls them .*not asked about again$`));
-  // A drone launched since, and missing its state, is still asked about for as long as it lasts.
-  addDrone(launched);
-  for (const ms of [305000, 310000, 325000, 340000, 370000, 400000]) {
-    clock.ms = ms;
-    state.frame();
-  }
-  assert.equal(asks(), 8);
-  assert.match(state.errors.at(-1)[1], new RegExp(`^1 of the pilot's drones in space had no state \\(${launched}\\).*ask 5, every 30 s`));
-  // Reconnected, the lost one has a state; losing it again after that, it is asked about as any other drone.
-  space.park.OnDroneStateChange(lost, 90000001, undock.shipID, 0, 2183, 90000001, null);
-  space.park.OnDroneStateChange(launched, 90000001, undock.shipID, 0, 2183, 90000001, null);
-  clock.ms = 401000;
+  assert.equal(space.park.stateByDroneID.has(kept), true);
+  assert.equal(space.park.stateByDroneID.has(theirs), false);
+  assert.deepEqual(state.errors, []);
+
+  // Reconnecting and losing control again only change this drone's row.
+  space.park.OnDroneStateChange(lost, 90000001, undock.shipID, 0, 2454, 90000001, null);
+  assert.equal(space.park.stateByDroneID.get(lost).controllerID, undock.shipID);
+  space.park.OnDroneStateChange(lost, 0, 0, 0, 2454, 0, null);
   state.frame();
-  space.park.stateByDroneID.delete(lost);
-  clock.ms = 402000;
+  clock.ms += 60000;
   state.frame();
-  clock.ms = 407000;
-  state.frame();
-  assert.equal(asks(), 9);
-  assert.match(state.errors.at(-1)[1], new RegExp(`\\(${lost}\\).*ask 1 of 3`));
-  for (const ms of [422000, 437000, 467000]) {
-    clock.ms = ms;
-    state.frame();
-  }
-  assert.equal(asks(), 12);
+  assert.equal(asks(), 0);
+  assert.equal(space.park.stateByDroneID.has(lost), false);
+  assert.equal(space.park.stateByDroneID.has(kept), true);
 });
 
 test("a park is fed the session's ballpark updates and nothing else, and steps when ticked", async () => {
@@ -556,6 +462,31 @@ test("health is what the damage state says, with the shield brought forward by i
   for (const nothing of [null, undefined, [], [1, 2]]) assert.deepEqual(healthOf(nothing, 0), { shieldRatio: null, armorRatio: null, hullRatio: null });
 });
 
+test("EveSharper list damage on a locked object survives the park and the shared view projection", () => {
+  const park = undockedPark();
+  const target = [...park.ballpark.balls.keys()].find(id => id !== undock.shipID && park.slimItems.has(id));
+  assert.ok(target, "another grid object");
+  const view = () => projectSpace(park, { solarSystemID: SYSTEM, shipID: undock.shipID })
+    .entities.find(row => row.itemID === target);
+  const state = { type: "list", items: [[0.25, 1000, 134359116934190000n], 0.5, 0.75] };
+  park.flushState([[park.currentTime, ["OnDamageStateChange", [target, state]]]], false);
+  park.doPreTick();
+  const row = view();
+  assert.deepEqual([row?.shieldRatio, row?.armorRatio, row?.hullRatio], [0.25, 0.5, 0.75]);
+  park.tick();
+  assert.ok(Math.abs(view().shieldRatio - (1 - 0.5 / Math.E) ** 2) < 1e-12, "one second of shield recharge");
+  assert.equal(state.items[0][0], 0.25, "projection never mutates the received row");
+});
+
+test("the shield recharge tuple also accepts a list and bad values cannot emit NaN", () => {
+  const list = (...items) => ({ type: "list", items });
+  assert.equal(healthOf([list(0.25, 1000), 1, 1], 0).shieldRatio, 0.25);
+  assert.equal(healthOf(list(list(-0.25, 1000), 1, 1), 0).shieldRatio, 0);
+  for (const value of [list(), list(1, 2), { type: "list" }, { type: "dict", items: [1, 2, 3] }]) {
+    assert.deepEqual(healthOf(value, 0), { shieldRatio: null, armorRatio: null, hullRatio: null });
+  }
+});
+
 /** A park fed the first updates of the undock recording and ticked until the grid is whole. */
 function undockedPark() {
   const park = new Park();
@@ -565,7 +496,7 @@ function undockedPark() {
   return park;
 }
 
-test("the snapshot of a real grid: every ball that has a slim item, in the gateway's shape", () => {
+test("the snapshot of a real grid: every ball that has a slim item, with movement and affiliation data", () => {
   const park = undockedPark();
   const space = projectSpace(park, { solarSystemID: SYSTEM, shipID: undock.shipID });
   assert.deepEqual([space.inSpace, space.solarSystemID, space.shipID, space.sampledAtMs, space.entities.length], [true, SYSTEM, undock.shipID, park.currentTime * 1000, 95]);
@@ -578,14 +509,14 @@ test("the snapshot of a real grid: every ball that has a slim item, in the gatew
   // The pilot's own ship.
   assert.deepEqual(row(undock.shipID), {
     kind: "ship", itemID: undock.shipID, typeID: 588, groupID: 237, categoryID: 6, name: "Reaper", ownerID: undock.characterID,
-    radius: ball.radius, position: { ...ball.newPos }, velocity: { ...ball.newVel }, isSelf: true,
+    radius: ball.radius, position: { ...ball.newPos }, velocity: { ...ball.newVel }, isSelf: true, isFree: true, warFactionID: null,
     shieldRatio: 1, armorRatio: 1, hullRatio: 1,
     characterID: undock.characterID, corporationID: 1000044, allianceID: null, securityStatus: 0, maxVelocity: 341, mode: "GOTO",
     targetEntityID: null, capacitorRatio: null, isNpc: false, npcEntityType: null, hostileResponseThreshold: null, compressionFacility: null,
   });
   assert.deepEqual(space.ship, {
     itemID: undock.shipID, typeID: 588, name: "Reaper", characterID: undock.characterID, ownerID: undock.characterID,
-    mode: "GOTO", followRange: null, gotoPoint: { ...ball.goto }, alignTarget: null, warp: null, maxVelocity: 341, radius: ball.radius,
+    mode: "GOTO", speedFraction: 1, followRange: null, gotoPoint: { ...ball.goto }, alignTarget: null, warp: null, maxVelocity: 341, radius: ball.radius,
     position: { ...ball.newPos }, velocity: { ...ball.newVel }, shieldRatio: 1, armorRatio: 1, hullRatio: 1,
     capacitorRatio: null, shieldCapacity: null, armorCapacity: null, hullCapacity: null,
     // Dogma has not been asked: what only it knows is not known, which is null and not "none".
@@ -593,7 +524,8 @@ test("the snapshot of a real grid: every ball that has a slim item, in the gatew
   });
   // A station: no ship's fields, and the health the server sent for it.
   const station = row(60003760);
-  assert.deepEqual(Object.keys(station), ["kind", "itemID", "typeID", "groupID", "categoryID", "name", "ownerID", "radius", "position", "velocity", "isSelf", "shieldRatio", "armorRatio", "hullRatio"]);
+  assert.deepEqual(Object.keys(station), ["kind", "itemID", "typeID", "groupID", "categoryID", "name", "ownerID",
+    "corporationID", "allianceID", "warFactionID", "radius", "position", "velocity", "isSelf", "shieldRatio", "armorRatio", "hullRatio", "dunRotation"]);
   assert.deepEqual([station.kind, station.name, station.typeID, station.ownerID, station.isSelf, station.velocity], ["station", "Jita IV - Moon 4 - Caldari Navy Assembly Plant", 52678, 1000035, false, { x: 0, y: 0, z: 0 }]);
   // A moon has no health; a sentry gun's slim item has no name.
   const moon = row(40009081);
@@ -1137,24 +1069,28 @@ test("the pilot's own ship in warp: lining up or under way, the server's point, 
 
   park.ballpark.warpTo(undock.shipID, there.x, there.y, there.z, 20000, 3000);
   // The server has not said where the warp points (no WarpTo came through the park): no point, and no thing.
-  assert.deepEqual([ship(40000001).mode, ship(40000001).warp], ["WARP", { preparing: true, point: null, destinationID: null }]);
+  const ball = park.ballpark.ball(undock.shipID);
+  assert.deepEqual([ship(40000001).mode, ship(40000001).warp], ["WARP", {
+    preparing: true, effectStamp: -1, point: null, destinationID: null, destinationName: null, actualPoint: null,
+  }]);
   park.warpPoint = { ...there };
-  // Lining up: the effect stamp is negative until the warp proper begins.
-  assert.ok(park.ballpark.ball(undock.shipID).effectStamp < 0);
-  assert.deepEqual(ship(40000001).warp, { preparing: true, point: there, destinationID: 40000001 });
-  assert.notEqual(ship(40000001).warp.point, park.warpPoint, "a copy, not the park's own");
-  // Asked for the other thing, or nothing, or something not in the park: the warp is not aimed at it.
-  assert.deepEqual(ship(40000002).warp, { preparing: true, point: there, destinationID: null });
-  assert.deepEqual(ship(null).warp, { preparing: true, point: there, destinationID: null });
-  assert.deepEqual(ship(undefined).warp, { preparing: true, point: there, destinationID: null });
-  assert.deepEqual(ship(49999999).warp, { preparing: true, point: there, destinationID: null });
-  // The warp proper: no longer lining up.
-  park.ballpark.realWarp(park.ballpark.ball(undock.shipID));
-  assert.deepEqual(ship(40000001).warp, { preparing: false, point: there, destinationID: 40000001 });
+  const preparing = { preparing: true, effectStamp: -1, point: there, destinationName: null };
+  const matched = { ...preparing, destinationID: 40000001, actualPoint: there };
+  // Until a match, absent and off-course destinations do not acquire a position.
+  for (const other of [40000002, null, undefined, 49999999]) {
+    assert.deepEqual(ship(other).warp, { ...preparing, destinationID: null, actualPoint: null });
+  }
+  assert.deepEqual(ship(40000001).warp, matched);
+  assert.notEqual(ship(40000001).warp.point, park.warpPoint, "a copy of the server's point");
+  assert.deepEqual(ship(null).warp, matched, "the warp keeps its resolved destination");
+  park.ballpark.realWarp(ball);
+  assert.ok(ball.effectStamp >= 0);
+  assert.deepEqual(ship(40000001).warp, { ...matched, preparing: false, effectStamp: ball.effectStamp });
   // A warp that began on the very first tick has begun.
   park.ballpark.ball(undock.shipID).effectStamp = 0;
   assert.equal(ship(40000001).warp.preparing, false);
   // A destination given as a long is said as a number.
+  park.warpPoint = { ...there };
   assert.equal(ship(40000001n).warp.destinationID, 40000001);
 });
 

@@ -120,26 +120,30 @@ function kindOf(categoryID, groupID) {
   }
 }
 
+// EveSharper sends a PyList around the shield tuple. The client accepts either sequence in both places.
+const damageSequence = (value) => value?.type === "list" ? value.items : value;
+
 /**
  * eveInflight.damageStateValue.CalculateCurrentDamageStateValues: what is left
  * of shield, armour and hull, each as a fraction. A damage state is
  * ((shield, tau, when), armour, hull); the shield recharges on its own, so its
  * fraction is brought forward from when the state arrived.
  */
-function healthOf(damageState, secondsSince) {
+function healthOf(value, secondsSince) {
+  const damageState = damageSequence(value);
   if (!Array.isArray(damageState) || damageState.length < 3) return { shieldRatio: null, armorRatio: null, hullRatio: null };
   const ratio = (value) => {
     const n = number(value);
     return n === null ? null : Math.min(1, Math.max(0, n));
   };
   let shield = null;
-  const shieldValues = damageState[0];
+  const shieldValues = damageSequence(damageState[0]);
   if (Array.isArray(shieldValues)) {
     shield = number(shieldValues[0]);
     const tau = number(shieldValues[1]);
     if (shield !== null && tau !== null && tau > 0) {
       const eToX = Math.exp((-secondsSince * MS_PER_SECOND) / tau);
-      shield = (1.0 + (Math.sqrt(shield) - 1.0) * eToX) ** 2;
+      shield = (1.0 + (Math.sqrt(Math.max(0, shield)) - 1.0) * eToX) ** 2;
     }
   }
   return { shieldRatio: ratio(shield), armorRatio: ratio(damageState[damageState.length - 2]), hullRatio: ratio(damageState[damageState.length - 1]) };
