@@ -22,6 +22,7 @@
   import InfoPanelIncursions from "./InfoPanelIncursions.svelte";
   import InfoPanelInsurgency from "./InfoPanelInsurgency.svelte";
   import InfoPanelAchievement from "./InfoPanelAchievement.svelte";
+  import SessionTimeIndicator from "./SessionTimeIndicator.svelte";
   import { openJobBoard } from "./jobBoardRequests.ts";
   import { searchLocationsInWindow } from "./locationSearchRequests.ts";
   import { ALL_SEARCH_KINDS } from "../app/flow.ts";
@@ -186,6 +187,9 @@
 </script>
 
 <div class="ip-container">
+  {#if $flight.status?.sessionChange}
+    <SessionTimeIndicator sample={$flight.status.sessionChange} />
+  {/if}
   <div class="ip-iconbar" role="toolbar" tabindex="-1" ondragover={onBarDragOver} ondrop={onBarDrop} ondragleave={() => { dropAt = null; }}>
     {#if dropAt !== null}<span class="ip-dropline" style:left={`${dropAt * ICON_STEP - 2}px`}></span>{/if}
     {#each ICONS as b (b.id)}

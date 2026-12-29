@@ -64,6 +64,16 @@ export function isStation(itemID: number): boolean {
 
 import type { Ask } from "./ask.ts";
 import type { FlightNow } from "./movementWrites.ts";
+import { sessionTimeLeft } from "./sessionTimer.ts";
+import { refusalWords } from "./refusals.ts";
+
+// sessions.PerformSessionChange checks the simulation clock immediately before
+// the action. StructureDocking.Dock calls the service directly and skips this step.
+function requireSessionReady({ sessionChange }: FlightNow): void {
+  if (sessionChange && sessionTimeLeft(sessionChange, Date.now()) > 0) {
+    throw Object.assign(new Error(refusalWords("PerformSessionChangeInProgress")), { code: "SESSION_CHANGE_IN_PROGRESS" });
+  }
+}
 
 /** appConst.maxWormholeEnterDistance, in metres. */
 export const WORMHOLE_ENTRY_RANGE_M = 5_000;
@@ -80,6 +90,7 @@ export async function undock(act: Ask, flightNow: () => Promise<FlightNow>, igno
   const now = await flightNow();
   if (now.inSpace) throw new Error("The ship is already in space.");
   if (now.shipID === null) throw new Error("There is no ship to undock in.");
+  requireSessionReady(now);
   const structureID = now.structureID ?? null;
   if (structureID !== null) {
     await act("structureDocking", "Undock", [structureID, now.shipID === structureID ? null : now.shipID], { ignoreContraband });
@@ -100,6 +111,7 @@ export async function dock(act: Ask, flightNow: () => Promise<FlightNow>, statio
   const now = await flightNow();
   if (!now.inSpace) throw new Error("The ship is not in space; undock first.");
   if (now.shipID === null) throw new Error("There is no ship to dock.");
+  requireSessionReady(now);
   await act("beyonce", "CmdDock", [stationID, now.shipID]);
 }
 
@@ -138,6 +150,7 @@ export async function jump(act: Ask, flightNow: () => Promise<FlightNow>, fromGa
   const now = await flightNow();
   if (!now.inSpace) throw new Error("The ship is not in space; undock first.");
   if (now.shipID === null) throw new Error("There is no ship to jump.");
+  requireSessionReady(now);
   const farGate = Number.isSafeInteger(toGateID) && toGateID > 0 ? toGateID : 0;
   await act("beyonce", "CmdStargateJump", [fromGateID, farGate, now.shipID]);
 }
@@ -147,6 +160,7 @@ export async function enterWormhole(act: Ask, flightNow: () => Promise<FlightNow
   if (!Number.isSafeInteger(endpointID) || endpointID <= 0) throw new Error("That wormhole could not be identified.");
   const now = await flightNow();
   if (!now.inSpace) throw new Error("The ship is not in space; undock first.");
+  requireSessionReady(now);
   await act("wormholeMgr", "WormholeJump", [endpointID]);
 }
 
@@ -162,5 +176,6 @@ export async function jumpThroughJumpGate(act: Ask, flightNow: () => Promise<Fli
   if (!Number.isSafeInteger(structureID) || structureID <= 0) throw new Error("That jump gate could not be identified.");
   const now = await flightNow();
   if (!now.inSpace) throw new Error("The ship is not in space; undock first.");
+  requireSessionReady(now);
   await act("structureJumpBridgeMgr", "CmdJumpThroughStructureStargate", [structureID]);
 }

@@ -1,89 +1,7 @@
-// R31 — the server's refusal, in the player's language.
-//
-// ⚠ THIS IS THE ONLY PLACE A REFUSAL BECOMES WORDS. Every verb that can be
-// turned down routes through `refusalWords`/`describeRefusal`; nothing else in
-// the app is allowed to interpolate a raw server string into a sentence a
-// player reads. R9a — plain player language, never codes or jargon — was being
-// violated in the one place a player is most likely to look, and the fix has to
-// be a seam rather than a patch at each of the fifteen call sites.
-//
-// ── WHERE THIS VOCABULARY CAME FROM (measured, not invented) ────────────────
-//
-// R28 set the precedent: its skill-queue table is EXACTLY the gateway's own
-// eleven-code allowlist, pinned by a test. Movement has no such allowlist —
-// there are only two code tables in `evejsWebGatewayRuntime.js`
-// (PUBLIC_SKILL_QUEUE_ERROR_CODES and PUBLIC_PI_RESTART_ERROR_CODES) and BOTH
-// gate the offline character-command path, not `/call`. So the bound had to be
-// derived a different way, and it was derived like this:
-//
-//   1. WEB_CALL_ALLOWLIST (evejsWebGatewayRuntime.js:88) says which
-//      (service, method) pairs a browser can dispatch at all. For the verbs
-//      that can be refused in flight that is beyonce.Cmd* , dogmaIM.*,
-//      ship.Board/Undock/LaunchDrones/ScoopDrone and invbroker.*.
-//   2. Every `throwWrappedUserError("<Name>", …)` site inside the handlers
-//      those pairs reach was enumerated (beyonceService.js, dogmaService.js,
-//      shipService.js, structureDockingService.js) and attributed to its
-//      enclosing handler, so unreachable names were excluded rather than
-//      guessed at — Handle_InitiateModuleRepair, the
-//      overload / probe-launch / bookmark / fleet-bridge helpers and
-//      Handle_Scoop are all real UserError sites that this client CANNOT
-//      provoke, and none of them is in the table below.
-//      (Handle_CreateNewbieShip was listed with them and was never one: the
-//      Station panel's "Board corvette" has always reached it. Its three are
-//      in the table since 2026-10-10.)
-//      (officeManager's RentOffice is the page's own call since the same day,
-//      and its NotEnoughMoney is in the table with them. So is a fleet's
-//      leaving, on the fleet's object, and its FleetNotInFleet.)
-//      (The probe launch is the page's own call since 2026-10-13
-//      (bridge/scannerWrites.ts). Its helper refuses with two keys, NoCharges
-//      and DeniedShipChanged, which were in the table already, and otherwise
-//      in sentences of its own, which pass as they are.)
-//   3. That leaves the 32 bare codes and 2 localization labels in
-//      SERVER_REFUSALS. The list is asserted in refusals.test.ts.
-//
-// ── HOW A REFUSAL ARRIVES ──────────────────────────────────────────────────
-//
-// `readWrappedUserErrorRefusal` (evejsWebGatewayRuntime.js:1232) reads ONLY the
-// `info` and `notify` keys of the UserError dict and otherwise falls through to
-// the bare code. That produces exactly three shapes on the wire, and the table
-// is built around those three and nothing else:
-//
-//   a. PROSE — the handler's own sentence, e.g. "Your ship cannot warp while an
-//      active module is preventing movement." This is ALREADY plain player
-//      language and is passed through untouched. Translating it would be us
-//      talking over the server.
-//   b. A BARE CODE — e.g. `DockingApproach`, `TargetTooFar`. The dicts these
-//      carry (`distance`, `reason`, `remainingTime`) are dropped by the gateway,
-//      so the code is genuinely all we get.
-//   c. A LOCALIZATION TUPLE — `101,UI/Menusvc/MenuHints/NotWithingMaxJumpDist`.
-//      The `101,` prefix is NOT a protocol field: the handler throws
-//      `CustomInfo {info: [101, "UI/..."]}` and the gateway does
-//      `String(proseEntry[1])`, so a JS array is comma-joined on its way out.
-//      101 is `carbon.common.lib.const.UE_LOC`, retail's "this is a
-//      localization key" marker; the real client substitutes localized text for
-//      it and we have no such table, which is why the raw key reached the
-//      player. `Withing` is CCP's own typo and is reproduced faithfully here
-//      because matching the server's string is the whole job.
-//
-// Only TWO of these tuples can reach us — both from `_throwStargateJumpUserError`
-// (beyonceService.js:1701, :1706). The two other `[101, path]` tuples in eve.js
-// (ShipTooLarge, InsufficientRoles) sit under a `reason` key the gateway never
-// reads, so they arrive as a bare code with the label discarded.
-//
-// ── THE RULES THIS FILE OBEYS ──────────────────────────────────────────────
-//
-// • A refusal is NEVER swallowed. This changes the wording, never the fact that
-//   the action did not happen — every caller still renders a failure.
-// • Nothing is translated in the BFF. The raw server text keeps flowing over
-//   the wire unchanged (`src/server.js` passes CALL_REFUSED through untouched);
-//   this is a browser-side presentation concern, and putting it here is what
-//   keeps the wording inside reach of the tests that pin it.
-// • A reason is NEVER invented. Where the server's own meaning is a bare
-//   "it failed and here is no cause" — `DeniedTargetingAttemptFailed` is
-//   literally the `default:` arm of the targeting switch — the sentence says
-//   something true and non-specific instead of a confident guess.
-// • An UNRECOGNISED refusal still reads as a sentence. It is not dumped raw at
-//   the player; the raw text stays recoverable as `Refusal.detail`.
+// Flight, inventory and fitting refusals. The game port forwards the native
+// UserError key and arguments. Keep an unknown reason in the diagnostic detail
+// while giving the pilot a readable sentence. The shared dashboard also sends
+// historical gateway codes and a few stringified localization tuples.
 
 /** A server refusal, split into what the player reads and what a diagnostician needs. */
 export interface Refusal {
@@ -102,14 +20,10 @@ export interface Refusal {
 
 // --- The vocabulary ---------------------------------------------------------
 
-/**
- * eve.js's own refusal vocabulary, keyed by the exact string that arrives as the
- * CALL_REFUSED message. Two localization tuples, then the bare UserError codes
- * in alphabetical order. Each comment names the server-side condition the
- * wording is derived from, so a reader can check the sentence against the cause
- * rather than trusting it.
- */
+/** UserError names and localization tuples seen in CALL_REFUSED replies. */
 const SERVER_REFUSALS: Readonly<Record<string, string>> = Object.freeze({
+  PerformSessionChangeInProgress:
+    "A session change is in progress. Wait for the session timer to finish before trying again.",
   // beyonceService `_throwStargateJumpUserError` — TOO_FAR_FROM_STARGATE.
   "101,UI/Menusvc/MenuHints/NotWithingMaxJumpDist":
     "That gate is too far away to jump through. Get closer to it first.",
@@ -416,7 +330,9 @@ function errorCode(error: unknown): string {
  * legitimately close to a minute), never pause on the first one.
  */
 export function isSessionChangeSettling(error: unknown): boolean {
-  return errorCode(error) === "SESSION_CHANGE_IN_PROGRESS";
+  const code = errorCode(error);
+  return code === "SESSION_CHANGE_IN_PROGRESS" ||
+    (code === "CALL_REFUSED" && (error as { refusal?: { key?: unknown } }).refusal?.key === "PerformSessionChangeInProgress");
 }
 
 /**

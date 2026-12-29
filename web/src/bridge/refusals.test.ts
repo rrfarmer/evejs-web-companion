@@ -19,32 +19,13 @@ import {
   refusalWords,
 } from "./refusals.ts";
 
-// --- The vocabulary is the SERVER'S, pinned ---------------------------------
-
-/**
- * eve.js's own refusal vocabulary for the verbs a browser can dispatch.
- *
- * ⚠ THIS LIST IS NOT A WISH. It is the enumeration of every
- * `throwWrappedUserError("<Name>", …)` site inside the handlers reachable from
- * WEB_CALL_ALLOWLIST (evejsWebGatewayRuntime.js:88) — beyonce.Cmd*, dogmaIM.*,
- * ship.Board/Undock/LaunchDrones/ScoopDrone, invbroker.*, and the structure
- * docking service CmdDock reaches — plus the two localization tuples
- * `_throwStargateJumpUserError` emits under an `info` key
- * (beyonceService.js:1701, :1706), which are the only two that survive
- * `readWrappedUserErrorRefusal`'s info/notify filter.
- *
- * Names that exist in those files but are NOT reachable from this client are
- * deliberately absent, and their absence is the assertion:
- * Handle_InitiateModuleRepair (NotEnoughRepairMaterialToFinishAllRepairs),
- * the overload path (DontHaveThermoDynamicsSkill), the probe-launch and
- * warp-disrupt-field-generator paths and Handle_Scoop (ShpScoopSecureCC) are
- * all real UserError sites behind methods this client cannot call. (NotEnoughCargoSpace WAS here too, until the
- * docked hangar→ship-hold move made invbroker's copy of it reachable.)
- *
- * If eve.js widens the allowlist, this test fails and the table gets an entry —
- * which is the point.
- */
-const EVEJS_REFUSAL_VOCABULARY: readonly string[] = [
+// Every key with dedicated wording needs a readable message and a raw detail.
+// Keep the expected set independent of the browser table so accidental removals
+// and additions are visible in review.
+const FLIGHT_REFUSAL_KEYS: readonly string[] = [
+  "CannotMoveQuantityToGoalDeliveries",
+  "CannotMoveTypeToGoalDeliveries",
+  "PerformSessionChangeInProgress",
   // The two `CustomInfo {info: [101, "UI/..."]}` tuples, comma-joined on the
   // wire by `String(proseEntry[1])`.
   "101,UI/Menusvc/MenuHints/NotWithingMaxJumpDist",
@@ -110,10 +91,10 @@ const EVEJS_REFUSAL_VOCABULARY: readonly string[] = [
   "WarpDisrupted",
 ];
 
-test("the refusal table is EXACTLY eve.js's reachable vocabulary — no more, no fewer", () => {
+test("flight errors retain their reviewed messages across game port and gateway replies", () => {
   assert.deepEqual(
     [...SERVER_REFUSAL_KEYS].sort(),
-    [...EVEJS_REFUSAL_VOCABULARY].sort(),
+    [...FLIGHT_REFUSAL_KEYS].sort(),
   );
 });
 
@@ -240,7 +221,7 @@ test("a refusal with no text at all says so rather than showing nothing", () => 
 });
 
 test("the server's OWN sentence is passed through, not reworded over the top", () => {
-  // Over 130 eve.js handlers refuse with real prose via CustomNotify. Those are
+  // Some handlers reply with real prose via CustomNotify. Those are
   // already plain player language and this client must not talk over them.
   const prose = "Your ship cannot warp while an active module is preventing movement.";
   const refusal = describeRefusal(prose);

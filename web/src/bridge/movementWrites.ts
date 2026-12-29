@@ -256,6 +256,7 @@ export interface MeasuredIn {
 
 /** The pilot's flight now: in space or not, and in which ship and system where that is known. */
 export interface FlightNow {
+  readonly sessionChange?: import("./sessionTimer.ts").SessionChangeSample;
   readonly inSpace: boolean;
   readonly shipID: number | null;
   readonly solarSystemID: number | null;

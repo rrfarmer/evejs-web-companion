@@ -2030,6 +2030,7 @@ export interface FlightTransition {
 }
 
 export interface FlightStatus {
+  readonly sessionChange?: import("../bridge/sessionTimer.ts").SessionChangeSample;
   readonly inSpace: boolean;
   readonly docked: boolean;
   readonly solarSystemID: number | null;

@@ -11,6 +11,7 @@
 // `number`.
 
 import { unwrapLong, type JsonValue } from "./wire.ts";
+import { decodeSessionChange } from "./sessionTimer.ts";
 import type {
   FlightStatus,
   FlightTransition,
@@ -88,7 +89,9 @@ export function decodeFlightStatus(raw: JsonValue | undefined): FlightStatus {
   const inSpace = flight.inSpace === true;
   const stationID = idOrNull(flight.stationID);
   const structureID = idOrNull(flight.structureID);
+  const sessionChange = decodeSessionChange(flight.sessionChange);
   return {
+    ...(sessionChange && { sessionChange }),
     inSpace,
     // Trust the gateway's explicit `docked`, but fall back to a sound
     // derivation (out of space and at a station/structure) if it is absent.

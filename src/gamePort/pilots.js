@@ -2206,6 +2206,8 @@ function createGamePortPilots({
     session.onClientCall((call) => onClientCall(call, characterID));
     session.onGridClock?.((event) => {
       const delta = clock.followGrid(event, session.clockOffsetMs);
+      // sessions.py DoSimClockRebase keeps nextSessionChange in the same time domain as the grid.
+      if (delta && entry.sessionChangeTimer) entry.sessionChangeTimer.until += delta;
       if (delta && entry.space) entry.space.park.adjustTimes(delta);
       if (delta && entry.structureObserver) entry.structureObserver.space.park.adjustTimes(delta);
       if (entry.space && entry.spaceListeners.size) tellSpace(entry, false);
@@ -2338,6 +2340,15 @@ function createGamePortPilots({
       record(entry, carried);
     });
     session.onSessionChange((changes) => {
+      if (Object.keys(changes).length && session.attributes.charid) {
+        const value = keptGlobalConfig(entry).get("sessionChangeDelay");
+        const raw = textOf(value)?.trim();
+        const seconds = Number(wholeOf(value) ?? (raw && /^\d+$/.test(raw) ? raw : NaN));
+        const durationMs = Number.isInteger(seconds) && seconds >= 0 && seconds <= 2147483647 ? seconds * 1000 : 10000;
+        entry.sessionChangeTimer = durationMs ? { durationMs, until: clock.simTime() + durationMs } : null;
+      } else if (!session.attributes.charid) {
+        entry.sessionChangeTimer = null;
+      }
       if ("solarsystemid2" in changes) entry.localChat?.move(positive(session.attributes.solarsystemid2));
       keepDogmaWork(entry, entry.dogma.processSessionFreshness(changes, session.attributes.charid));
       // What the client's own services tell its object cache to forget on this change.
@@ -5456,6 +5467,19 @@ function createGamePortPilots({
     }
   }
 
+  // Sample the running clock. Reading status or changing the configured delay never extends a session.
+  function sessionChangeSample(entry) {
+    const timer = entry.sessionChangeTimer;
+    if (!timer) return undefined;
+    const remainingMs = Math.ceil(timer.until - entry.clock.simTime());
+    if (remainingMs <= 0) {
+      entry.sessionChangeTimer = null;
+      return undefined;
+    }
+    return { durationMs: timer.durationMs, remainingMs: Math.min(remainingMs, timer.durationMs),
+      sampledAtMs: now(), rate: entry.clock.clock.simDilation };
+  }
+
   async function readFlightStatus(bridgeSessionID, sessionFields = {}) {
     const entry = held(bridgeSessionID, sessionFields);
     const place = whereabouts(entry);
@@ -5465,8 +5489,10 @@ function createGamePortPilots({
       : dock && dock === attribute(entry, "baseID") ? "rolesAtBase" : "rolesAtOther";
     // menucheckers/sessionChecker.py: the seven division take bits at this dock.
     const divisionRoles = wholeOf(entry.session.attributes[divisionRoleField]) ?? 0n;
+    const sessionChange = sessionChangeSample(entry);
     return {
       flight: {
+        ...(sessionChange && { sessionChange }),
         inSpace: place.inSpace,
         docked: !place.inSpace && Boolean(place.stationID || place.structureID),
         solarSystemID: place.solarSystemID,

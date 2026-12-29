@@ -105,11 +105,14 @@ test("a warp with no range said is the autopilot's own call and one with a range
   await flow.warpTo(50001248);
 
   // autopilot.py 465: GetRemotePark().CmdWarpToStuffAutopilot(destinationID), as a pilot's write the page means.
-  assert.deepEqual(calls(requests), [{ service: "beyonce", method: "CmdWarpToStuffAutopilot", args: [50001248], kwargs: null, pilot: true, confirm: true }]);
+  assert.deepEqual(calls(requests), [
+    { service: "beyonce", method: "CmdWarpToStuffAutopilot", args: [50001248], kwargs: null, pilot: true, confirm: true },
+    { service: "keeper", method: "GetCurrentDungeonForCharacter", args: [], kwargs: null, pilot: true },
+  ]);
   assert.equal(store.flight.get().lastAction, "Warp");
   assert.equal(store.flight.get().actionError, null);
   // The pilot's flight was read before the order and after it: the step's answer is the flight read after.
-  assert.deepEqual(requests.map((request) => request.path).filter((path) => path.startsWith("/api/bridge/")), ["/api/bridge/flight/status", "/api/bridge/call", "/api/bridge/flight/status"]);
+  assert.deepEqual(requests.map((request) => request.path).filter((path) => path.startsWith("/api/bridge/")), ["/api/bridge/flight/status", "/api/bridge/call", "/api/bridge/flight/status", "/api/bridge/tale-data", "/api/bridge/call"]);
 
   // movementFunctions.py 452: CmdWarpToStuff('item', itemID, minRange=warpRange), with the range that was said.
   await flow.warpTo(50001248, 10000);
@@ -270,6 +273,21 @@ test("the flight status resolves system + station NAMES, cached across polls (R7
   assert.equal(resolveAfter, resolveBefore, "names are cached; the second poll issues no resolve calls");
 });
 
+test("changing pilots during departure retires the command before Undock can be sent", async () => {
+  const store = createClientStore();
+  const { fetch, requests } = undockingFetch(() => UNDOCKED);
+  const flow = createAppFlow(store, { fetch });
+  const change = async () => {
+    store.apply({ type: "character/online", station: null,
+      character: { characterID: 140000004, characterName: "Replacement", corporationID: 98000000,
+        stationID: 60003760, structureID: null, solarSystemID: 30000142 } });
+    return true;
+  };
+  await assert.rejects(flow.undock(change), { code: "SESSION_REQUEST_RETIRED" });
+  assert.equal(store.station.get().online?.characterID, 140000004);
+  assert.equal(calls(requests).some(call => call.method === "Undock"), false);
+});
+
 test("a lost session during a movement step unwinds to offline", async () => {
   const store = createClientStore();
   store.apply({
@@ -289,6 +307,24 @@ test("a lost session during a movement step unwinds to offline", async () => {
   );
   // The station slice was cleared (character/offline), unwinding to select.
   assert.equal(store.station.get().online, null);
+});
+
+test("an undock check returning session loss after a pilot change cannot take the new pilot offline", async () => {
+  const store = createClientStore();
+  const select = (characterID: number) => store.apply({
+    type: "character/online",
+    character: { characterID, characterName: "Test", stationID: 60003760, structureID: null, solarSystemID: 30000142, corporationID: 98000000 },
+    station: null,
+  });
+  select(140000003);
+  const { fetch, requests } = makeFakeFetch(() => {
+    select(140000004);
+    return { status: 404, body: { ok: false, error: "SESSION_NOT_FOUND", message: "Previous session gone." } };
+  });
+  const flow = createAppFlow(store, { fetch });
+  await assert.rejects(flow.undock(), { code: "SESSION_REQUEST_RETIRED" });
+  assert.equal(store.station.get().online?.characterID, 140000004);
+  assert.equal(calls(requests).some(call => call.method === "Undock"), false);
 });
 
 // ── undocking with contraband aboard ─────────────────────────────────────────

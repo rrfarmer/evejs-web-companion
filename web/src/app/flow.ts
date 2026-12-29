@@ -45407,22 +45407,38 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       // stays docked and nothing is reported as having failed.
       // The page's own call (bridge/placeChanges.ts), under the BFF's keeping of the session change.
       requireAutomationReady();
-      // undockingSvc.ExitDockableLocation: IsOkToUndockWithMissingCargo before the undock call (session.stationid only)
-      const undockStation = store.station.get().online?.stationID ?? null;
-      // undockQuestions.IsOkToUndock, in the client's order, for the questions the page can answer
-      const undockSystem = store.station.get().online?.solarSystemID ?? null;
-      const undockStructure = store.station.get().online?.structureID ?? null;
-      if (!await okToUndockWhileAttackerInFW()) return;
-      if (!await okToUndockFromUnfriendlyStructure(undockStructure)) return;
-      if (!await okToUndockInEnemyOccupiedSystem(undockStructure)) return;
-      if (!await okToUndockInHighSecWhileAtWar(undockSystem)) return;
-      if (!await okToUndockWithModulesLackingSkills()) return;
-      if (!await okToUndockWithCrimewatchTimers(undockSystem)) return;
-      if (!await okToUndockFromStructureInShipThatCannotRedock(undockStructure)) return;
-      if (!await okToUndockInHighSecIfMilitiaMember(undockStation, undockStructure, undockSystem)) return;
-      if (!await okToUndockStandingsRestriction(undockStation)) return;
-      if (undockStation !== null && !await okToUndockWithMissingCargo(undockStation)) return;
-      if (beforeDeparture && !await beforeDeparture()) return;
+      const current = flyingReadOptions().captureRequestGuard!();
+      const online = store.station.get().online;
+      const station = online?.stationID ?? null, structure = online?.structureID ?? null, system = online?.solarSystemID ?? null;
+      // undockQuestions.IsOkToUndock asks these in order. A prompt can outlive
+      // its pilot, so check the session again before proceeding to the next one.
+      const checks = [
+        okToUndockWhileAttackerInFW,
+        () => okToUndockFromUnfriendlyStructure(structure),
+        () => okToUndockInEnemyOccupiedSystem(structure),
+        () => okToUndockInHighSecWhileAtWar(system),
+        okToUndockWithModulesLackingSkills,
+        () => okToUndockWithCrimewatchTimers(system),
+        () => okToUndockFromStructureInShipThatCannotRedock(structure),
+        () => okToUndockInHighSecIfMilitiaMember(station, structure, system),
+        () => okToUndockStandingsRestriction(station),
+        ...(station === null ? [] : [() => okToUndockWithMissingCargo(station)]),
+        ...(beforeDeparture ? [beforeDeparture] : []),
+      ];
+      try {
+        for (const check of checks) {
+          const proceed = await check();
+          current();
+          if (!proceed) return;
+        }
+      } catch (error) {
+        current();
+        if (isSessionLost(error)) {
+          stopLiveStream();
+          store.apply({ type: "character/offline" });
+        }
+        throw error;
+      }
       let first: Promise<FlightStepResult> | null = orderedStep((flightNow) => undockCall(bridgeDo, flightNow, false));
       try {
         await first;
@@ -45432,6 +45448,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
           if (!(await askUser(error.message))) {
             return;
           }
+          current();
           first = null;
         }
         // Any other refusal is reported by runFlightStep below, from the same promise.

@@ -127,7 +127,7 @@ const onWarRegistry = (call) => call.objectID.startsWith(`N=${WAR_NODE}:`);
  * character on the session as the server's session change does.
  */
 function fakeSession({ answers = {}, userid = ACCOUNT, loginError = null, comesOnline = true, inSpace = false, handshakeAnswer = null, corpid = 1000044, allianceid = null, serverNow = 1_700_000_000_000 } = {}) {
-  const listeners = { notification: new Set(), sessionChange: new Set(), close: new Set(), clientCall: new Set() };
+  const listeners = { notification: new Set(), sessionChange: new Set(), gridClock: new Set(), close: new Set(), clientCall: new Set() };
   const session = {
     attributes: {},
     calls: [],
@@ -340,6 +340,8 @@ function fakeSession({ answers = {}, userid = ACCOUNT, loginError = null, comesO
     crimewatchObjects: 0,
     onNotification(listener) { listeners.notification.add(listener); return () => listeners.notification.delete(listener); },
     onSessionChange(listener) { listeners.sessionChange.add(listener); return () => listeners.sessionChange.delete(listener); },
+    onGridClock(listener) { listeners.gridClock.add(listener); return () => listeners.gridClock.delete(listener); },
+    gridClock(event) { for (const listener of listeners.gridClock) listener(event); },
     onClose(listener) { listeners.close.add(listener); return () => listeners.close.delete(listener); },
     onClientCall(listener) { listeners.clientCall.add(listener); return () => listeners.clientCall.delete(listener); },
     clientCalls: null,
@@ -765,7 +767,8 @@ test("the space snapshot and the flight status are read from the pilot's own bal
   hand.parks[0].tick();
   const { space, notifications } = await built.pilots.readSpaceSnapshot(handle);
   assert.deepEqual([space.inSpace, space.solarSystemID, space.shipID, space.entities.length], [true, SYSTEM, SHIP, 76]);
-  assert.deepEqual(notifications, [], "the ballpark's updates are not handed on as notifications");
+  assert.deepEqual(notifications.map(({ method, args }) => [method, args]),
+    [["OnDbuffUpdated", [SHIP, { type: "list", items: [] }]]], "only the ship's buff reset reaches the page, never raw grid updates");
   const own = space.entities.find((row) => row.isSelf);
   assert.deepEqual([own.itemID, own.kind, own.typeID, own.name, own.characterID, own.mode, own.maxVelocity], [SHIP, "ship", 588, "Reaper", PILOT, "GOTO", 341]);
   assert.deepEqual([space.ship.itemID, space.ship.mode, space.ship.position, space.ship.velocity], [SHIP, "GOTO", own.position, own.velocity]);
@@ -1446,7 +1449,7 @@ test("shutdown closes every pilot's connection", async () => {
 // ── where the pilot is ───────────────────────────────────────────────────────
 
 test("flight status while docked is the gateway's, with the ship's type as godma holds it", async () => {
-  const { pilots, session, handle } = await selected();
+  const { pilots, session, handle } = await selected({}, { now: () => DOGMA_T_MS });
   session.calls.length = 0;
   const { flight, notifications } = await pilots.readFlightStatus(handle, { userid: ACCOUNT });
   assert.deepEqual(flight, {
@@ -1454,6 +1457,8 @@ test("flight status while docked is the gateway's, with the ship's type as godma
     shipID: SHIP, shipTypeID: 588, shipGroupID: 237, shipIsCapsule: false, shipMode: null, shipSpeedFraction: null,
     // And what the gateway does not say: the roles the session has in its corporation, which the BFF keeps for itself.
     corpRole: "0",
+    corpHangarTakeMask: 0,
+    sessionChange: { durationMs: 10000, remainingMs: 10000, sampledAtMs: DOGMA_T_MS, rate: 1 },
     // And the corporation the session is in now (the stand-in's), which the BFF keeps for itself too.
     corporationID: 1000044,
   });
@@ -1464,6 +1469,48 @@ test("flight status while docked is the gateway's, with the ship's type as godma
   await pilots.readFlightStatus(handle, { userid: ACCOUNT });
   assert.deepEqual(session.boundCalls.filter((call) => call.method === "GetAllInfo").map((call) => call.args), [[true, true, null]]);
   assert.deepEqual(session.calls, []);
+});
+
+test("a clock rebase retains the session delay and only elapsed simulation time consumes it", async () => {
+  let now = DOGMA_T_MS;
+  const { pilots, session, handle } = await selected({}, { now: () => now });
+  const read = async () => (await pilots.readFlightStatus(handle)).flight.sessionChange;
+  now += 2000;
+  session.gridClock({ kind: "attach", master: 5, simTime: now + 300000, realTime: now, factor: 0.5 });
+  assert.deepEqual(await read(), { durationMs: 10000, remainingMs: 8000, sampledAtMs: now, rate: 0.5 });
+  now += 6000;
+  assert.equal((await read()).remainingMs, 5000);
+  session.gridClock({ kind: "detach", master: 5, realTime: now });
+  now += 5000;
+  assert.equal(await read(), undefined);
+});
+
+test("session changes start a pilot's simulation timer with the current delay, including zero, without restarting on reads", async () => {
+  let now = DOGMA_T_MS;
+  const { pilots, session, handle } = await selected({}, { now: () => now });
+  const read = async () => (await pilots.readFlightStatus(handle)).flight.sessionChange;
+  const setDelay = value => session.notify("OnGlobalConfigUpdated", [Buffer.from("sessionChangeDelay"), value]);
+  const changeShip = () => {
+    const was = session.attributes.shipid;
+    session.attributes.shipid = Number(was) + 1;
+    session.change({ shipid: [was, session.attributes.shipid] });
+  };
+  now += 2500;
+  setDelay(Buffer.from("3"));
+  assert.equal((await read()).remainingMs, 7500);
+  changeShip();
+  now += 1000;
+  assert.deepEqual(await read(), { durationMs: 3000, remainingMs: 2000, sampledAtMs: now, rate: 1 });
+  now += 2000;
+  assert.equal(await read(), undefined);
+  setDelay(0);
+  changeShip();
+  assert.equal(await read(), undefined);
+  setDelay(-3);
+  changeShip();
+  assert.equal((await read()).durationMs, 10000);
+  now += 10001;
+  assert.equal(await read(), undefined);
 });
 
 test("a capsule is a capsule by its group, and a new ship is asked about again", async () => {
