@@ -112,6 +112,41 @@ function dispatchEvidence(types, folder) {
   return evidence;
 }
 
+// A method word can belong to a different service, a reply decoder or a
+// dynamically selected call. Keep those weaker references separate from two
+// adjacent string arguments. Neither proves an action was sent or succeeded.
+function browserEvidence(pairs, folder = web) {
+  const sought = new Set(pairs);
+  const byMethod = new Map();
+  const result = Object.fromEntries(pairs.map(pair => [pair, { literalPair: [], methodOnly: [] }]));
+  for (const pair of pairs) {
+    const name = pair.split(".")[1];
+    if (!byMethod.has(name)) byMethod.set(name, []);
+    byMethod.get(name).push(pair);
+  }
+  for (const file of fs.readdirSync(folder, { recursive: true }).sort()) {
+    if (!/\.(ts|svelte)$/.test(file) || /(\.test\.|\.d\.ts$)/.test(file)) continue;
+    const code = read(path.join(folder, file)).replace(/\/\*[\s\S]*?\*\/|<!--[\s\S]*?-->|^[\t ]*\/\/.*$/gm,
+      comment => comment.replace(/[^\n]/g, " "));
+    const name = file.split(path.sep).join("/");
+    const locations = new Map();
+    const at = offset => name + ":" + code.slice(0, offset).split("\n").length;
+    for (const m of code.matchAll(/\(\s*["'](\w+)["']\s*,\s*["'](\w+)["']/g)) {
+      const pair = m[1] + "." + m[2];
+      const index = m.index + m[0].length - m[2].length - 2;
+      locations.set(index, pair);
+      if (sought.has(pair)) result[pair].literalPair.push(at(index));
+    }
+    for (const m of code.matchAll(/["'](\w+)["']/g)) {
+      const targets = byMethod.get(m[1]);
+      if (!targets || locations.has(m.index)) continue;
+      const site = at(m.index);
+      for (const pair of targets) result[pair].methodOnly.push(site);
+    }
+  }
+  return result;
+}
+
 function rpcIndex(types, folder) {
   if (!Array.isArray(types) || !types.some(t => t.calls?.length && t.name)) throw Error("Missing service metadata.");
   const exported = new Set();
@@ -152,6 +187,7 @@ function rpcIndex(types, folder) {
 if (require.main === module) {
   const [python, reportFile, services] = process.argv.slice(2);
   const report = { menu: compareMenus(python), commands: commandIndex(python), rpc: rpcIndex(JSON.parse(read(0).replace(/^\uFEFF/, "")), services) };
+  report.rpc.reviewSites = browserEvidence(report.rpc.needsReview);
   fs.writeFileSync(reportFile, JSON.stringify(report, null, 2) + "\n");
   console.log("Neocom IDs (including feature variants)", report.menu);
   const { byCategory, shortcutCount, menuDefinitions, noLiteral } = report.commands;
@@ -160,9 +196,14 @@ if (require.main === module) {
   console.log("Shortcut declarations", shortcutCount, "without a reference or rack handler",
     Object.values(byCategory).reduce((n, group) => n + group.unreferenced.length, 0));
   const rpc = report.rpc;
+  const refs = rpc.reviewSites;
+  const literals = Object.values(refs).filter(r => r.literalPair.length).length;
+  const words = Object.values(refs).filter(r => !r.literalPair.length && r.methodOnly.length).length;
+  console.log("Review sites in web/src", literals, "literal pairs,", words, "method words only,",
+    rpc.needsReview.length - literals - words, "without either reference.");
   console.log("RPC name matches", rpc.exactNameMatches, "of", rpc.compared, "after excluding known local and web-only helpers.");
   console.log("Different service", Object.keys(rpc.attributedViaOtherService).length, "source leads", Object.keys(rpc.sourceOnly).length, "unresolved", rpc.needsReview.length);
   console.log("This is an index of candidates for review. It cannot verify functional parity.");
   console.log("Local report", reportFile);
 }
-module.exports = { commandIndex, compareMenus, rpcIndex };
+module.exports = { commandIndex, compareMenus, rpcIndex, browserEvidence };

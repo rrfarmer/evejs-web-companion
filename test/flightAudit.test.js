@@ -5,7 +5,7 @@ const test = require("node:test");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const { rpcIndex } = require("../scripts/audit-flight");
+const { rpcIndex, browserEvidence } = require("../scripts/audit-flight");
 const { BASE_PILOT_CALLS, pilotCallSet } = require("../src/gamePort/callPolicy");
 const { GAME_PORT_ONLY_CALLS } = require("../src/gamePort/retailCalls");
 
@@ -44,4 +44,24 @@ test("the audit keeps exact matches, alternate bindings, manual leads and unreso
   assert.equal(report.exactNameMatches + Object.keys(report.attributedViaOtherService).length +
     Object.keys(report.sourceOnly).length + report.needsReview.length, report.compared);
   assert.equal(report.compared + report.webOnlyOrLocal.length, report.inventoried);
+});
+
+test("unresolved methods distinguish native pairs, dynamic calls and the same name on other services", t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "flight-source-"));
+  t.after(() => {
+    for (const file of ["shop.ts", "shop.test.ts", "Shop.svelte"]) fs.unlinkSync(path.join(dir, file));
+    fs.rmdirSync(dir);
+  });
+  fs.writeFileSync(path.join(dir, "shop.test.ts"), 'ask("LPSvc", "GetAvailableOffersFromCorp")');
+  fs.writeFileSync(path.join(dir, "Shop.svelte"), `<!-- ask("LPSvc", "GetAvailableOffersFromCorp") -->
+<script>const method = selected ? 'ClickedOnTile' : 'QuitHackingAttempt'</script>`);
+  fs.writeFileSync(path.join(dir, "shop.ts"), `/* ask("LPSvc", "GetAvailableOffersFromCorp") */
+// ask("LPSvc", "GetAvailableOffersFromCorp")
+await ask("LPStoreMgr", "GetAvailableOffersFromCorp")
+await ask('LPSvc',
+ 'GetLPExchangeRates', [])`);
+  const sites = browserEvidence(["LPSvc.GetAvailableOffersFromCorp", "LPSvc.GetLPExchangeRates", "hackingMgr.ClickedOnTile"], dir);
+  assert.deepEqual(sites["LPSvc.GetAvailableOffersFromCorp"], { literalPair: [], methodOnly: [] });
+  assert.deepEqual(sites["LPSvc.GetLPExchangeRates"], { literalPair: ["shop.ts:5"], methodOnly: [] });
+  assert.deepEqual(sites["hackingMgr.ClickedOnTile"], { literalPair: [], methodOnly: ["Shop.svelte:2"] });
 });
