@@ -19,23 +19,25 @@ test("starter protection uses a pilot owner even when the target has no pilot fi
   assert.equal(check({ systemID: 30100084, target: drone, safety: 0 }), "starter");
   assert.equal(check({ systemID: 30100085, target: drone, safety: 0 }), null);
   assert.equal(check({ systemID, target: { ownerID, categoryID: 87 }, relations: { ...relations, ownerGroup: () => "Character" } }), "starter");
-  assert.equal(check({ systemID, target: { ownerID, categoryID: 87 }, relations: { ...relations, ownerGroup: () => "Corporation" } }), "safety");
+  assert.equal(check({ systemID, target: { ownerID, categoryID: 87 }, relations: { ...relations, ownerGroup: () => "Corporation" } }), "criminal");
   assert.equal(check({ systemID, target: { ownerID: 1000032, groupID: 100 } }), null);
 });
 
 test("only offensive targeted actions are restricted, with different suspect and criminal consequences", () => {
-  assert.equal(check(), "safety");
-  assert.equal(check({ safety: 1 }), "safety");
+  assert.equal(check(), "criminal");
+  assert.equal(check({ safety: 1 }), "criminal");
   assert.equal(check({ safety: 0 }), null);
   assert.equal(check({ offensive: false }), null);
   assert.equal(check({ security: 0 }), null);
-  assert.equal(check({ security: .44 }), "safety");
+  assert.equal(check({ security: .44 }), "suspect");
   assert.equal(check({ security: .44, safety: 1 }), null);
-  assert.equal(check({ security: .44, safety: 1, target: { ...target, groupID: 29 } }), "safety");
+  assert.equal(check({ security: .44, safety: 1, target: { ...target, groupID: 29 } }), "criminal");
+  assert.equal(check({ security: .45, target: { ...target, groupID: 1246 } }), "suspect");
+  assert.equal(check({ target: { ownerID: 1000124, groupID: 15 }, security: .4 }), "suspect");
   assert.equal(check({ security: .45, safety: 1, target: { ...target, groupID: 1246 } }), null);
   assert.equal(check({ target: { ...target, groupID: 1247 } }), null);
-  assert.equal(check({ target: { ownerID: 1000125 } }), "safety");
-  assert.equal(check({ target: { ownerID: 1, groupID: 10 } }), "safety");
+  assert.equal(check({ target: { ownerID: 1000125 } }), "criminal");
+  assert.equal(check({ target: { ownerID: 1, groupID: 10 } }), "criminal");
   assert.equal(check({ target: { ownerID: 1000124, groupID: 15 }, security: .4, safety: 1 }), null);
 });
 
@@ -43,9 +45,9 @@ test("a duel, flags, outlaw status, faction enemies and ownership are distinct f
   for (const key of ["engagedWith", "criminals", "suspects"]) {
     assert.equal(check({ relations: { ...relations, [key]: new Set([ownerID]) } }), null);
   }
-  assert.equal(check({ relations: { ...relations, fleetMembers: new Set([ownerID]) } }), "safety");
+  assert.equal(check({ relations: { ...relations, fleetMembers: new Set([ownerID]) } }), "criminal");
   assert.equal(check({ target: { ...target, securityStatus: -4.96 } }), null);
-  assert.equal(check({ target: { ...target, securityStatus: -4.94 } }), "safety");
+  assert.equal(check({ target: { ...target, securityStatus: -4.94 } }), "criminal");
   assert.equal(check({ target: { ...target, warFactionID: 500004 }, relations: { ...relations, warFactionID: 500001 } }), null);
   assert.equal(check({ target: { ownerID: pilotID, categoryID: 18 } }), null);
 });
@@ -55,9 +57,9 @@ test("corporate friendly fire is checked for the same player corporation and exc
   const friendlyFire = { corporationID: corp, allowed: true };
   assert.deepEqual(check(same), { checkCorporation: corp });
   assert.equal(check({ ...same, friendlyFire }), null);
-  assert.equal(check({ ...same, friendlyFire: { ...friendlyFire, allowed: false } }), "safety");
-  assert.equal(check({ ...same, friendlyFire, security: .95 }), "safety");
-  assert.equal(check({ target: { ...target, corporationID: 1000124 }, relations: { ...relations, corporationID: 1000124 } }), "safety");
+  assert.equal(check({ ...same, friendlyFire: { ...friendlyFire, allowed: false } }), "criminal");
+  assert.equal(check({ ...same, friendlyFire, security: .95 }), "criminal");
+  assert.equal(check({ target: { ...target, corporationID: 1000124 }, relations: { ...relations, corporationID: 1000124 } }), "criminal");
 });
 
 test("a war is legal only in its combat interval and an incomplete war read leaves the decision to the server", () => {
@@ -66,8 +68,8 @@ test("a war is legal only in its combat interval and an incomplete war read leav
     retracted: null, mutual: false, openForAllies: false, allyIDs: [], allies: [], noOfAllies: null,
   }];
   assert.equal(check({ relations: { ...relations, wars } }), null);
-  assert.equal(check({ relations: { ...relations, wars, now: 60n } }), "safety");
-  assert.equal(check({ relations: { ...relations, wars, now: 40n } }), "safety");
+  assert.equal(check({ relations: { ...relations, wars, now: 60n } }), "criminal");
+  assert.equal(check({ relations: { ...relations, wars, now: 40n } }), "criminal");
   assert.equal(check({ relations: { ...relations, warsReady: false } }), null);
   assert.equal(check({ relations: undefined }), null);
 });

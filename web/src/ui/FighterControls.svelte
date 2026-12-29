@@ -87,6 +87,23 @@
     return !plan.module;
   }
 
+  function targetCheck(spec: FighterAbilitySlot, id: number, friendlyFire?: FighterSafetyInput["friendlyFire"]) {
+    return fighterSafety({
+      systemID: system, security, safety: store.flight.get().crimewatch?.states?.safetyLevel,
+      pilotID: store.station.get().online?.characterID, offensive: spec.offensiveTarget === true,
+      target: store.space.get().snapshot?.entities.find(row => row.itemID === id),
+      relations: spaceView()?.targetRelationships(), friendlyFire,
+    });
+  }
+
+  /** Hover uses the same current target as a click, without requesting corporation settings. */
+  function safetyWarning(spec: FighterAbilitySlot) {
+    const id = activeTargetID.get();
+    if (spec.targetMode !== "itemTargeted" || !id || !store.targeting.get().lockedTargetIDs.includes(id)) return null;
+    const issue = targetCheck(spec, id);
+    return issue === "criminal" || issue === "suspect" ? issue : null;
+  }
+
   async function useSlot(itemID: number, slot: number, spec: FighterAbilitySlot, group: boolean, explicit?: readonly number[]) {
     const current = controls, p = current.state.get();
     const stop = !!p.abilities.get(slotKey(itemID, slot))?.cycle;
@@ -111,25 +128,19 @@
         flow.sayDialog("CannotActivateAbilityRequiresTarget", values, "Select a locked target first.");
         return;
       }
-      const check = (friendlyFire?: FighterSafetyInput["friendlyFire"]) => fighterSafety({
-        systemID: system, security, safety: store.flight.get().crimewatch?.states?.safetyLevel,
-        pilotID: store.station.get().online?.characterID, offensive: spec.offensiveTarget === true,
-        target: store.space.get().snapshot?.entities.find(row => row.itemID === target),
-        relations: spaceView()?.targetRelationships(), friendlyFire,
-      });
-      let block = check();
+      let block = targetCheck(spec, target);
       if (block && typeof block === "object") {
         const corporationID = block.checkCorporation, origin = system;
         const read = await flow.corporationAggressionAt(corporationID).catch(() => null);
         if (system !== origin || current !== controls || current.state.get().shipID !== p.shipID ||
             activeTargetID.get() !== target || !store.targeting.get().lockedTargetIDs.includes(target)) return;
-        block = check({ corporationID, allowed: read?.settings ? friendlyFireAt(read.settings, read.readAt).legal : null });
+        block = targetCheck(spec, target, { corporationID, allowed: read?.settings ? friendlyFireAt(read.settings, read.readAt).legal : null });
       }
       if (block === "starter") {
         flow.sayDialog("CustomNotify", null, "You cannot attack another pilot in this starter system.");
         return;
       }
-      if (block === "safety") {
+      if (block === "criminal" || block === "suspect") {
         spaceView()?.safetyCheckFailed();
         flow.sayDialog("CannotActivateAbilityViolatesSafety", values, "Your safety setting prevents you from using this ability on that target.");
         return;
@@ -161,7 +172,7 @@
 </script>
 
 {#if legacy}
-  <LegacyFighters {flow} {store} {onBay} {sizes} {typeName} {label} {taskText} {useSlot} {now} {security} />
+  <LegacyFighters {flow} {store} {onBay} {sizes} {typeName} {label} {taskText} {useSlot} {safetyWarning} {now} {security} />
 {:else}
 <section class="fighter-controls" aria-label="Fighter squadrons" aria-busy={$panel.loading || $panel.busy}>
   <div class="stock-row">

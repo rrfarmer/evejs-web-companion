@@ -20,6 +20,8 @@ export function waitingForCharge(reload: ModuleReload | undefined, loadedTypeID:
 export interface ModuleTooltipRow {
   readonly icon: string | null;
   readonly iconSize: 24 | 26 | 34;
+  readonly iconTint?: string;
+  readonly wrapWidth?: number;
   /** AddTypeAndIcon's techIcon (uix.GetTechLevelIcon, 16 px at the type icon's top left): its picture and hint. */
   readonly tech?: { readonly src: string; readonly hint: string } | null;
   readonly text: string;

@@ -27,7 +27,7 @@ export interface FighterSafetyInput {
   friendlyFire?: { corporationID: number; allowed: boolean | null };
 }
 
-export type FighterSafetyResult = "starter" | "safety" | { checkCorporation: number } | null;
+export type FighterSafetyResult = "starter" | "criminal" | "suspect" | { checkCorporation: number } | null;
 
 /** fightersSvc.ActivateAbilitySlotsOnTarget and crimewatchSvc.CanAttackFreely.
  * Leave cases with missing relationship data to the authoritative command check. */
@@ -44,8 +44,9 @@ export function fighterSafety(input: FighterSafetyInput): FighterSafetyResult {
   if (band === SECURITY_CLASS.zero) return null;
   const high = band >= SECURITY_CLASS.high, group = target.groupID ?? 0;
   if (owner === 1 || isNpcOwner(owner)) {
-    if (owner === concord) return "safety";
-    return (group === 10 || group === 15) && (high || safety === 2) ? "safety" : null;
+    if (owner === concord) return "criminal";
+    if (group === 10 || group === 15) return high ? "criminal" : safety === 2 ? "suspect" : null;
+    return null;
   }
   if (!relations || !pilotID || group === siphon ||
       relations.criminals?.has(owner) || relations.suspects?.has(owner) || relations.engagedWith?.has(owner) ||
@@ -62,5 +63,5 @@ export function fighterSafety(input: FighterSafetyInput): FighterSafetyResult {
     if (relations.warsReady === false && target.corporationID !== corp && owner !== corp) return null;
   }
   const required = group === capsule || high && !suspectInHighSec.has(group) ? 0 : 1;
-  return safety > required ? "safety" : null;
+  return safety <= required ? null : required === 0 ? "criminal" : "suspect";
 }

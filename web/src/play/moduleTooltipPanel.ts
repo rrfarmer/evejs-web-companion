@@ -34,7 +34,12 @@ export function drawModuleTooltip(panel: HTMLDivElement, rows: readonly ModuleTo
   for (const row of rows) {
     const iconCell = document.createElement("div");
     Object.assign(iconCell.style, { width: "30px", minHeight: "30px", display: "grid", placeItems: "center" });
-    if (row.icon) {
+    if (row.icon && row.iconTint) {
+      const mark = document.createElement("span");
+      Object.assign(mark.style, { width: row.iconSize + "px", height: row.iconSize + "px",
+        background: row.iconTint, mask: "url(" + row.icon + ") center / contain no-repeat" });
+      iconCell.append(mark);
+    } else if (row.icon) {
       const icon = document.createElement("img");
       icon.src = row.icon;
       icon.alt = "";
@@ -55,6 +60,7 @@ export function drawModuleTooltip(panel: HTMLDivElement, rows: readonly ModuleTo
     const text = document.createElement("div");
     text.dataset.tipRow = "";
     Object.assign(text.style, { padding: "8px 4px", lineHeight: "18px" });
+    if (row.wrapWidth) text.style.maxWidth = row.wrapWidth + "px";
     if (row.header) {
       // AddRowWithIconAndText(minRowSize=24), the label at the foot
       iconCell.style.minHeight = "24px";

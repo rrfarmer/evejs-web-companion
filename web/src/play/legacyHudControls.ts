@@ -25,6 +25,7 @@ const H = "UI/Inflight/HUDOptions/";
 export const LEGACY_HUD_WORDS = [
   ...GAUGE_LABELS,
   H + "ClickToToggle", "UI/Inflight/ResetFighterPosition",
+  "UI/Crimewatch/SafetyLevel/ModuleRestrictionTooltip",
   H + "DisplaySensorOverlay", H + "DisplayZoomButtons", H + "BlinkCargo", H + "LockOverloadState", H + "ReleaseControl",
   "Tooltips/Hud/Scanners", "Tooltips/Hud/Scanners_description", ...scannerActions.map(a => a.path),
   "UI/Inflight/Options", "Tooltips/Hud/CargoHold", "UI/Inflight/ShowTacticalOverlay",
@@ -469,7 +470,7 @@ export class LegacyHudControls {
   private modulePanel: HTMLDivElement | null = null;
   private moduleTimer: ReturnType<typeof setTimeout> | null = null;
 
-  protected clearModuleTip(fade = false): void {
+  clearModuleTip(fade = false): void {
     if (this.moduleTimer !== null) clearTimeout(this.moduleTimer);
     this.moduleTimer = null;
     const panel = this.modulePanel;
@@ -480,38 +481,42 @@ export class LegacyHudControls {
     else panel.remove();
   }
 
+  /** Ability buttons and module slots share the same delayed, live panel. */
+  showRackTip(el: HTMLElement, read: () => readonly ModuleTooltipRow[], top = () => hudSettingNow("shipuialigntop")) {
+    this.clearModuleTip();
+    if (!hudSettingNow("showModuleTooltips")) return;
+    hideLabelShortcutTooltip();
+    let previous = "";
+    const refresh = () => {
+      if (!el.isConnected || !el.matches(":hover") || !hudSettingNow("showModuleTooltips")) {
+        this.clearModuleTip();
+        return;
+      }
+      const contents = read();
+      const key = JSON.stringify(contents);
+      const fresh = this.modulePanel === null;
+      const panel = this.modulePanel ??= document.createElement("div");
+      if (fresh) {
+        panel.className = "legacy-module-tooltip";
+        panel.setAttribute("role", "tooltip");
+      }
+      if (previous !== key) {
+        drawModuleTooltip(panel, contents);
+        previous = key;
+      }
+      placeModuleTooltip(panel, el, top());
+      if (fresh) fadePanelIn(panel);
+      this.moduleTimer = setTimeout(refresh, 1000);
+    };
+    this.moduleTimer = setTimeout(refresh, panelDelay(false, moduleTooltipDelay()));
+  }
+
   protected moduleTip(el: HTMLElement, current: () => HudModule): void {
-    el.addEventListener("mouseenter", () => {
-      this.clearModuleTip();
-      if (!hudSettingNow("showModuleTooltips")) return;
-      hideLabelShortcutTooltip();
-      let previous = "";
-      const refresh = () => {
-        if (!el.isConnected || !el.matches(":hover") || !hudSettingNow("showModuleTooltips")) {
-          this.clearModuleTip();
-          return;
-        }
-        const mod = current();
-        const rows = this.tooltipRows?.(mod);
-        const contents: readonly ModuleTooltipRow[] = rows?.length ? rows
-          : [{ icon: mod.icon, iconSize: 26, text: mod.name ?? "Module" }];
-        const key = JSON.stringify(contents);
-        const fresh = this.modulePanel === null;
-        const panel = this.modulePanel ??= document.createElement("div");
-        if (fresh) {
-          panel.className = "legacy-module-tooltip";
-          panel.setAttribute("role", "tooltip");
-        }
-        if (previous !== key) {
-          drawModuleTooltip(panel, contents);
-          previous = key;
-        }
-        placeModuleTooltip(panel, el, hudSettingNow("shipuialigntop"));
-        if (fresh) fadePanelIn(panel);
-        this.moduleTimer = setTimeout(refresh, 1000);
-      };
-      this.moduleTimer = setTimeout(refresh, panelDelay(false, moduleTooltipDelay()));
-    });
+    el.addEventListener("mouseenter", () => this.showRackTip(el, () => {
+      const mod = current();
+      const rows = this.tooltipRows?.(mod);
+      return rows?.length ? rows : [{ icon: mod.icon, iconSize: 26, text: mod.name ?? "Module" }];
+    }));
     el.addEventListener("mouseleave", () => this.clearModuleTip(true));
     el.addEventListener("contextmenu", () => this.clearModuleTip());
     el.addEventListener("dragstart", () => this.clearModuleTip());

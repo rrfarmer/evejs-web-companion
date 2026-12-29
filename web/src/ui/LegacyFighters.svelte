@@ -8,6 +8,7 @@
   import { cooldownRemaining, cycleRemaining, restrictedAbility, slotKey } from "../bridge/fighterAbilities.ts";
   import { fighterDashes, fighterGeometry, fighterInSpace, fighterPosition, tubeProgress, type FighterPosition } from "../play/legacyFighters.ts";
   import type { SpaceView } from "../play/spaceView.ts";
+  import type { ModuleTooltipRow } from "../play/moduleTooltip.ts";
   import { ContextMenu, type ContextEntry } from "../play/contextMenu.ts";
   import { hideLabelShortcutTooltip, showLabelShortcutTooltip, tooltipDue } from "../play/labelShortcutTooltip.ts";
   import { shortcutOf } from "../play/shortcutKeys.ts";
@@ -19,13 +20,14 @@
   import { squadronEffects } from "../play/fighterEwar.ts";
   import FighterEffects from "./FighterEffects.svelte";
 
-  let { flow, store, onBay, sizes, typeName, label, taskText, useSlot, now, security }: {
+  let { flow, store, onBay, sizes, typeName, label, taskText, useSlot, safetyWarning, now, security }: {
     flow: AppFlow; store: ClientStore; onBay: () => void;
     sizes: Readonly<Record<number, Readonly<Record<number, number>>>>;
     typeName: (typeID: number) => string;
     label: (id?: number | null) => string;
     taskText: Record<TubeTask, string>;
     useSlot: (itemID: number, slot: number, spec: FighterAbilitySlot, group: boolean) => Promise<void>;
+    safetyWarning: (spec: FighterAbilitySlot) => "criminal" | "suspect" | null;
     now: number; security: number | null;
   } = $props();
 
@@ -91,6 +93,7 @@
     if (!hud || !$panel.inSpace || !$panel.shipID) return;
     hud.showFighters(visible && !$detached, visible && $panel.shipSelected);
     if (!visible) {
+      risk = null;
       menu.close();
       hideLabelShortcutTooltip();
       lastFlag = null;
@@ -153,6 +156,51 @@
     tooltipDue(button, () => showLabelShortcutTooltip(button, text, cmd ? shortcutOf(cmd) : "",
       lines, $alignTop && !$detached ? "top" : "bottom", "wrap"));
   }
+  let risk = $state<{ key: string; level: "criminal" | "suspect" } | null>(null);
+
+  function abilityTip(event: MouseEvent, id: number, slot: number, spec: FighterAbilitySlot,
+    read: () => { title: string; details: readonly string[] }) {
+    const owner = hud;
+    if (!owner) return;
+    const button = event.currentTarget as HTMLButtonElement;
+    const updateWarning = () => {
+      const active = controls.state.get().abilities.get(slotKey(id, slot))?.cycle;
+      const level = active ? null : safetyWarning(spec);
+      risk = level ? { key: slotKey(id, slot), level } : null;
+      return level;
+    };
+    updateWarning();
+    owner.showRackTip(button, () => {
+      const { title, details } = read();
+      const state = controls.state.get().abilities.get(slotKey(id, slot));
+      const level = updateWarning();
+      const color = level === "criminal" ? "#dd0000" : "#fbb338";
+      const rows: ModuleTooltipRow[] = [{
+        icon: spec.iconFile ? clientTexture(spec.iconFile) : null, iconSize: 26,
+        text: "<b>" + title + "</b>", shortcut: shortcutOf("CmdActivateHighPowerSlot" + (slot + 1)),
+      }];
+      if (details.length) rows.push({ icon: null, iconSize: 24, text: details.join("\n"), wrapWidth: 300 });
+      if (state?.charges != null && spec.chargeCount != null) {
+        rows.push({ icon: null, iconSize: 24, text: "Charges", value: state.charges + " / " + spec.chargeCount });
+      }
+      if (level) {
+        const name = level === "criminal" ? "Criminal action" : "Suspect action";
+        const warning = owner.wordWith?.("UI/Crimewatch/SafetyLevel/ModuleRestrictionTooltip", { color })
+          || "Your safety setting prevents this attack.";
+        rows.push({
+          icon: clientTexture("res:/UI/Texture/Crimewatch/Crimewatch_SuspectCriminal.png"), iconSize: 24, iconTint: color,
+          text: "<color=#ff" + color.slice(1) + "><b>" + name + "</b></color>\n" + warning, wrapWidth: 300,
+        });
+      }
+      return rows;
+    }, () => $alignTop && !$detached);
+  }
+
+  function clearAbilityTip(fade = false) {
+    risk = null;
+    hud?.clearModuleTip(fade);
+  }
+
   function select(event: MouseEvent, tube: FighterTube) {
     hideLabelShortcutTooltip();
     if (!tube.squadron) { tubeMenu(event, tube); return; }
@@ -336,15 +384,19 @@
                     : target ? "Assigned target · " + (view()?.slimItemName(target) || target) : "Selected target · " + ($activeTargetName || "None")}
                   {@const details = [label(spec.tooltipTextID), restricted ? "Restricted in this system" : aim,
                     "Shift-click for matching selected squadrons"].filter(Boolean)}
+                  {@const warning = risk?.key === slotKey(squad.itemID, slot) ? risk.level : null}
                   <button class="ability" type="button" data-ability={slot} data-ability-target={target}
+                    data-safety={warning}
                     aria-label={title} aria-pressed={!!cycle} aria-describedby={"ability-hint-" + tube.flag + "-" + slot}
                     class:running={!!cycle} class:pending={!!state?.pending} class:cooling={!cycle && !!left}
                     style:bottom={slot * 50 + "px"} style:--progress={cycle && now ? (100 - 100 * remaining / cycle.duration) + "%" : "0%"}
-                    onmouseenter={e => tip(e, title, "CmdActivateHighPowerSlot" + (slot + 1), details)}
-                    onmouseleave={hideLabelShortcutTooltip}
+                    onmouseenter={e => abilityTip(e, squad.itemID, slot, spec, () => ({ title, details }))}
+                    onmouseleave={() => clearAbilityTip(true)}
                     disabled={locked || !state || !!state.pending || !cycle && (restricted || left > 0 || state.charges === 0)}
-                    onclick={e => { hideLabelShortcutTooltip(); void useSlot(squad.itemID, slot, spec, e.shiftKey); }}>
-                    <span hidden id={"ability-hint-" + tube.flag + "-" + slot}>{details.join(" · ")}</span>
+                    onclick={e => { clearAbilityTip(); void useSlot(squad.itemID, slot, spec, e.shiftKey); }}>
+                    <span hidden id={"ability-hint-" + tube.flag + "-" + slot}>{details.join(" · ")}
+                      {#if warning}{warning === "criminal" ? "Criminal" : "Suspect"} action blocked by safety{/if}
+                    </span>
                     {#if spec.iconFile}<img src={clientTexture(spec.iconFile)} alt="" />{:else}F{slot + 1}{/if}
                     {#if state?.charges != null}<b>{state.charges}</b>{/if}
                     {#if state?.pending}<span>…</span>
@@ -437,6 +489,13 @@
     mask: radial-gradient(circle, transparent 58%, black 60%);
   }
   .ability.running { box-shadow: 0 0 9px #71ce5a; }
+  .ability[data-safety="criminal"] { --risk: #dd0000; }
+  .ability[data-safety="suspect"] { --risk: #fbb338; }
+  .ability[data-safety]::before {
+    content: ""; position: absolute; inset: -6px; pointer-events: none;
+    background: radial-gradient(circle, transparent 16px, var(--risk) 21px);
+    mask: url("/client-res/ui/texture/classes/shipui/slotglow.png") center / 64px no-repeat;
+  }
   .ability.pending { animation: waiting .5s infinite alternate; }
   @keyframes waiting { to { filter: brightness(2); } }
   .ability.cooling { opacity: .95; }
