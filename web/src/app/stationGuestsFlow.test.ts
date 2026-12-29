@@ -1,13 +1,9 @@
-// Who is docked in the station, kept up to date on the page.
-//
-// The retail client's station service changes its own list of guests at each of the server's two notices
-// (station/base.py: OnCharNowInStation, OnCharNoLongerInStation). The page takes each as word that the list
-// changed and reads it again; on the game port the BFF answers that read from the list it keeps as the client
-// does, so nothing more is asked of the server.
+// Station guests are read on entry. Subsequent changes arrive with the row (station/base.py:86-97).
 
 import test from "node:test";
 import assert from "node:assert/strict";
 
+import { decodeFlightStatus } from "../bridge/flight.ts";
 import { createAppFlow } from "./flow.ts";
 import { createClientStore } from "../store/clientStore.ts";
 
@@ -23,7 +19,7 @@ interface PushSource {
 /** A docked pilot online with its live channel open. `guests` is what the station's guests read answers now. */
 async function docked() {
   const store = createClientStore();
-  const state = { guests: [[PILOT, 1000044, 0, 0]] as number[][], fail: false };
+  const state = { guests: [[PILOT, 1000044, 0, 0]] as number[][], fail: false, hold: null as Promise<void> | null };
   const asked: string[] = [];
   const fetchImpl = (async (input: unknown, init?: { method?: string; body?: unknown }) => {
     const path = String(input);
@@ -39,6 +35,7 @@ async function docked() {
         answer = { ok: false, error: "EVE_GATEWAY_UNREACHABLE", message: "The game server is unreachable." };
       } else {
         const result = body.service === "station" && body.method === "GetGuests" ? { type: "list", items: state.guests } : null;
+        if (result && state.hold) await state.hold;
         answer = { ok: true, service: body.service, method: body.method, result, notifications: [] };
       }
     }
@@ -60,33 +57,65 @@ async function docked() {
   const push = async (method: string, args: readonly unknown[]) => {
     sequence += 1;
     source.onmessage?.({ data: JSON.stringify({
-      source: "evejs-web-gateway", apiVersion: 1, type: "event", cursor: { epoch: "epoch-1", sequence },
+      source: "game-port", apiVersion: 1, type: "event", cursor: { epoch: "epoch-1", sequence },
       event: { kind: "notification", notification: { kind: "client", service: null, method, args, kwargs: null } },
     }) });
     await new Promise((resolve) => setTimeout(resolve, 25));
   };
   const guestIDs = () => store.station.get().guests.map((guest) => guest.characterID);
   const guestReads = () => asked.filter((call) => call === "station.GetGuests").length;
-  return { store, state, push, guestIDs, guestReads };
+  return { store, flow, state, push, guestIDs, guestReads };
 }
 
-test("told that a pilot has docked or left, the page reads the station's guests again and shows who is there", async () => {
-  const { state, push, guestIDs, guestReads } = await docked();
+const visitor = [140000003, 98000000, 99000000, 0];
+
+test("station arrivals and departures update the current lobby without another read", async () => {
+  const { store, push, guestIDs, guestReads } = await docked();
   assert.deepEqual([guestIDs(), guestReads()], [[PILOT], 1]);
-  state.guests = [[PILOT, 1000044, 0, 0], [140000003, 98000000, 99000000, 0]];
-  await push("OnCharNowInStation", [[140000003, 98000000, 99000000, 0]]);
-  assert.deepEqual([guestIDs(), guestReads()], [[PILOT, 140000003], 2]);
-  state.guests = [[PILOT, 1000044, 0, 0]];
-  await push("OnCharNoLongerInStation", [[140000003, 98000000, 99000000, 0]]);
-  assert.deepEqual([guestIDs(), guestReads()], [[PILOT], 3]);
+  await push("OnCharNowInStation", [{ type: "list", items: visitor }]);
+  await push("OnCharNowInStation", [[visitor[0], 1000044, null, null]]);
+  assert.deepEqual(guestIDs(), [PILOT, 140000003]);
+  assert.deepEqual(store.station.get().guests[1], {
+    characterID: 140000003, corporationID: 98000000, allianceID: 99000000, warFactionID: null,
+  });
+  await push("OnCharNoLongerInStation", [visitor]);
+  await push("OnCharNoLongerInStation", [visitor]);
+  assert.deepEqual([guestIDs(), guestReads()], [[PILOT], 1]);
 });
 
-test("another notice reads nothing of the station, and a read that fails leaves the guests as they were shown", async () => {
-  const { state, push, guestIDs, guestReads } = await docked();
-  await push("OnCharNowInSpace", [[140000003, 98000000, 99000000, 0]]);
-  await push("OnItemsChanged", [1, 2]);
+test("a late guest snapshot cannot undo a departure or drop a new visitor", async () => {
+  const { flow, state, push, guestIDs, guestReads } = await docked();
+  state.guests = [[PILOT, 1000044, 0, 0], visitor];
+  const other = [140000004, 1000044, 0, 0];
+  let release!: () => void;
+  state.hold = new Promise<void>(resolve => { release = resolve; });
+  const reading = flow.refreshStationPanel();
+  await push("OnCharNoLongerInStation", [visitor]);
+  await push("OnCharNowInStation", [other]);
+  release();
+  await reading;
+  assert.deepEqual([guestIDs(), guestReads()], [[PILOT, 140000004], 2]);
+});
+
+test("guest notices do not query the previous station in space, at a structure or offline", async () => {
+  const { store, push, guestIDs, guestReads } = await docked();
+  await push("OnCharNowInSpace", [visitor]);
+  await push("OnCharNowInStation", [[0, 1, 0, 0]]);
+  await push("OnCharNoLongerInStation", []);
+  for (const status of [decodeFlightStatus({ inSpace: true }), decodeFlightStatus({ docked: true, structureID: 1000000010000 })]) {
+    store.apply({ type: "flight/status", status });
+    await push("OnCharNowInStation", [visitor]);
+    assert.deepEqual(guestIDs(), [PILOT]);
+  }
+  store.apply({ type: "character/offline" });
+  await push("OnCharNowInStation", [visitor]);
   assert.equal(guestReads(), 1);
+});
+
+test("an explicit refresh that fails leaves the current guest list intact", async () => {
+  const { flow, state, push, guestIDs, guestReads } = await docked();
+  await push("OnCharNowInStation", [visitor]);
   state.fail = true;
-  await push("OnCharNowInStation", [[140000003, 98000000, 99000000, 0]]);
-  assert.deepEqual([guestIDs(), guestReads()], [[PILOT], 2]);
+  await flow.refreshStationPanel();
+  assert.deepEqual([guestIDs(), guestReads()], [[PILOT, 140000003], 2]);
 });

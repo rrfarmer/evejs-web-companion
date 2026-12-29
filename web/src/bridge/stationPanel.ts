@@ -45,32 +45,42 @@ export function decodeStationItemBits(result: JsonValue): StationServiceBits {
   };
 }
 
-/**
- * Decode the GetGuests list; rows without a positive charID are dropped. A guest's four are a list on
- * Tranquility ([charID, corpID, allianceID, warFactionID]); a tuple is read the same.
- */
+/** Station lists and individual arrival/departure notifications share the same guest row. */
+export function decodeStationGuest(row: unknown): StationGuest | null {
+  const fields = isListValue(row) ? row.items : row;
+  if (!Array.isArray(fields)) return null;
+  const characterID = readPositiveNumber(fields[0]);
+  if (characterID === null) return null;
+  return {
+    characterID,
+    corporationID: readPositiveNumber(fields[1]),
+    allianceID: readPositiveNumber(fields[2]),
+    warFactionID: readPositiveNumber(fields[3]),
+  };
+}
+
 export function decodeStationGuests(result: JsonValue): StationGuest[] {
-  if (!isListValue(result)) {
-    return [];
-  }
+  if (!isListValue(result)) return [];
   const guests: StationGuest[] = [];
-  for (const each of result.items) {
-    const item = isListValue(each) ? each.items : each;
-    if (!Array.isArray(item)) {
-      continue;
-    }
-    const characterID = readPositiveNumber(item[0]);
-    if (characterID === null) {
-      continue;
-    }
-    guests.push({
-      characterID,
-      corporationID: readPositiveNumber(item[1]),
-      allianceID: readPositiveNumber(item[2]),
-      warFactionID: readPositiveNumber(item[3]),
-    });
+  for (const row of result.items) {
+    const guest = decodeStationGuest(row);
+    if (guest) guests.push(guest);
   }
   return guests;
+}
+
+export interface StationGuestChange {
+  readonly guest: StationGuest;
+  readonly joined: boolean;
+}
+
+/** station/base.py 86-97 leaves existing guests alone on a duplicate arrival. */
+export function changeStationGuests(
+  guests: readonly StationGuest[], { guest, joined }: StationGuestChange,
+): readonly StationGuest[] {
+  const present = guests.some(row => row.characterID === guest.characterID);
+  if (present === joined) return guests;
+  return joined ? [...guests, guest] : guests.filter(row => row.characterID !== guest.characterID);
 }
 
 /**

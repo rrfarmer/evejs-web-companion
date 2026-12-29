@@ -33,6 +33,9 @@ import { parseHyperNetOfferUrl } from "../bridge/hyperNetOfferLink.ts";
 import { parseShipSkinrDesignUrl, parseShipSkinrListingUrl } from "../bridge/shipSkinrListingLink.ts";
 import { pageFetch } from "./pageFetch.ts";
 import {
+  changeStationGuests,
+  decodeStationGuest,
+  type StationGuestChange,
   getStationGuests,
   getStationItemBits,
   getStructureGuests,
@@ -1043,6 +1046,7 @@ import type {
   SpaceSnapshot,
   SurveyResult,
   SpaceVector,
+  StationGuest,
   StationOfficeQuote,
   StationStatic,
 } from "../store/types.ts";
@@ -9405,11 +9409,18 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       return;
     }
     if (method === "OnCharNowInStation" || method === "OnCharNoLongerInStation") {
-      // station/base.py: the client's own list of guests changes at each. The
-      // page takes it as word that the list changed, and reads the list again.
-      void getStationGuests(callOptions)
-        .then((guests) => store.apply({ type: "station/guests", guests }))
-        .catch(() => {});
+      // The notice already has the full row. Asking for guests here can reach the
+      // server after our own Undock when two pilots leave together.
+      const { online, guests } = store.station.get();
+      if (!online?.stationID || online.structureID || dockedNow() !== online.stationID) return;
+      const guest = decodeStationGuest(args[0]);
+      if (!guest) return;
+      const change = { guest, joined: method === "OnCharNowInStation" };
+      for (const read of pendingGuestReads) {
+        if (read.pilot === online.characterID && read.station === online.stationID) read.changes.push(change);
+      }
+      const next = changeStationGuests(guests, change);
+      if (next !== guests) store.apply({ type: "station/guests", guests: next });
       return;
     }
     if (method === "OnCharacterEnteredStructure" || method === "OnCharacterLeftStructure") {
@@ -10075,6 +10086,9 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     }
   }
 
+  // Preserve arrivals and departures that race the station's initial snapshot.
+  const pendingGuestReads = new Set<{ pilot: number; station: number; changes: StationGuestChange[] }>();
+
   async function refreshStationPanel(): Promise<void> {
     const online = store.station.get().online;
     // Character selection and resuming a held pilot can both start in space.
@@ -10124,10 +10138,13 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     // (src/gamePort/pilots.js, lobbyRead). The page read only whether the answer was the cached envelope, and nothing
     // showed it.)
     const labels = ["GetStationItemBits", "GetGuests"] as const;
+    const read = { pilot: online.characterID, station: dock, changes: [] as StationGuestChange[] };
+    pendingGuestReads.add(read);
     const [bits, guests] = await Promise.allSettled([
       getStationItemBits(callOptions),
       getStationGuests(callOptions),
     ]);
+    pendingGuestReads.delete(read);
     assertCurrent?.();
 
     const failures = [bits, guests]
@@ -10147,7 +10164,10 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     }
     if (!stillDocked()) return;
     if (bits.status === "fulfilled") store.apply({ type: "station/bits", bits: bits.value });
-    if (guests.status === "fulfilled") store.apply({ type: "station/guests", guests: guests.value });
+    if (guests.status === "fulfilled") {
+      const current = read.changes.reduce<readonly StationGuest[]>(changeStationGuests, guests.value);
+      store.apply({ type: "station/guests", guests: current });
+    }
 
     // Otherwise keep whatever succeeded and surface the rest (null clears a
     // stale error after a clean refresh). Never throw here.
