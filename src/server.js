@@ -3,6 +3,8 @@
 const config = require("./config");
 const { flightHeaders, flightNavigation, localImage } = require("./localFlight");
 const { characterOrigins, characterArguments } = require("./gamePort/characterOrigins");
+const { createPortraitCatalog, creationPortrait, portraitLightSettings, validPortraitFrame, publishCreationPortrait } = require("./clientData/creationPortrait");
+const { updatePortrait } = require("./gamePort/portraitUpdate");
 const { loyaltyCatalogue } = require("./gamePort/loyaltyCatalogue");
 const express = require("express");
 const fs = require("fs");
@@ -480,6 +482,10 @@ const clientNotificationFormats = options.clientNotificationFormats || createCli
 // The retail client's own pictures, by their res: path, from the same install
 // (src/clientData/clientTextures.js).
 const clientTextures = options.clientTextures || createClientTextures({ clientRoot: config.clientRoot });
+const portraitCatalog = createPortraitCatalog({
+  table: name => clientBuiltData.table(name), graphics: () => staticData.buildJsonlIndex("graphics.jsonl"),
+  fileFor: clientTextures.fileFor, backdrop: portraitBackdrop,
+});
 const seasonalCampaignDefinitions = createSeasonalCampaignDefinitions({
   filePath: options.seasonalCampaignsPath || config.seasonalCampaignsPath,
 });
@@ -6054,6 +6060,20 @@ function creationBodyID(value) {
 }
 
 // ⚠ EXTRA-CARE (creates a whole character) — confirm-gated.
+// Before a pilot exists the creator can only offer free, locally available resources.
+app.get("/api/bridge/character/creation-portrait", requireAuth, async (req, res, next) => {
+  if (!config.localFlight) return res.status(404).end();
+  try {
+    const bloodlineID = Number(req.query.bloodlineID);
+    const origin = characterOrigins(staticData).bloodlines.find(row => row.bloodlineID === bloodlineID);
+    if (!origin || !["0", "1"].includes(req.query.genderID)) {
+      return res.status(400).json({ ok: false, error: "ORIGIN_INVALID", message: "Choose a bloodline and gender." });
+    }
+    const { options } = await portraitCatalog({ ...origin, genderID: Number(req.query.genderID) });
+    res.json({ ok: true, options });
+  } catch (error) { next(error); }
+});
+
 // POST /api/bridge/character/create-with-doll
 //   { name, raceID, genderID, bloodlineID?, ancestryID?, schoolID?, confirm: true }
 //
@@ -6162,14 +6182,23 @@ app.post("/api/bridge/character/create-with-doll", requireAuth, async (req, res,
       }
       schoolID = school.schoolID;
     }
+    const origin = { raceID, bloodlineID: bloodline.bloodlineID, genderID };
+    const shot = body.portrait != null && nativeCreation && config.localFlight && requestedBloodlineID
+      ? creationPortrait(await portraitCatalog(origin), body.portrait) : null;
+    if (body.portrait != null && !shot) {
+      return res.status(400).json({ ok: false, error: "INVALID_PORTRAIT", message: "Capture a new portrait for this pilot." });
+    }
     const args = nativeCreation
-      ? characterArguments({ name, raceID, bloodlineID: bloodline.bloodlineID, genderID, ancestryID, schoolID })
+      ? characterArguments({ name, ...origin, ancestryID, schoolID, doll: shot?.doll, portrait: shot?.portrait })
       : [name, bloodline.bloodlineID, genderID, ancestryID, null, null, 0];
     const outcome = await characterCreation.create(req, name,
       () => accountLevelCall(req, "charUnboundMgr", "CreateCharacterWithDoll", args));
     const characterID = Number(outcome.result) || 0;
+    const portraitPublished = shot && await publishCreationPortrait(outcome, shot.bytes,
+      (service, method, args) => accountLevelCall(req, service, method, args));
     res.json({
       ok: true,
+      ...(shot ? { portraitPublished } : {}),
       applied: characterID > 0,
       result: outcome.result ?? null,
       characterID: characterID > 0 ? characterID : null,
@@ -19126,7 +19155,7 @@ app.get("/api/bridge/character/skin-tones", requireAuth, async (req, res, next) 
     const id = skinToneID(appearance, skinLocations);
     const editable = skinLocations.length > 0 && (id === 0 || choices.some(choice => choice.id === id)) &&
       appearanceWithSkinTone(appearance ?? null, skinLocations, id) !== null;
-    res.json({ ok: true, skinToneID: id, choices: editable ? choices : [],
+    res.json({ ok: true, hasAppearance: appearance != null, skinToneID: id, choices: editable ? choices : [],
       complexionID: portraitModifierID(appearance, complexion.location), complexions: complexion.styles });
   } catch (error) { next(error); }
 });
@@ -19389,7 +19418,8 @@ app.post("/api/bridge/character/portrait", requireAuth, async (req, res, next) =
     leftProstheticID = null, rightProstheticID = null,
     leftArmTattooID = null, rightArmTattooID = null,
     robeHood = null, waistTuck = null, bootTuck = null,
-    initialFrame = null, resculpt = false, faceSculpts = [], bodySliders = null, bodySculpts = [] } = req.body;
+    initialFrame = null, reframe = null, lighting = null,
+    resculpt = false, faceSculpts = [], bodySliders = null, bodySculpts = [] } = req.body;
   if (typeof resculpt !== "boolean") {
     return res.status(400).json({ ok: false, error: "INVALID_RESCULPT_MODE", message: "Reopen Character Recustomization." });
   }
@@ -19413,14 +19443,14 @@ app.post("/api/bridge/character/portrait", requireAuth, async (req, res, next) =
   if (fieldOfView !== null && (typeof fieldOfView !== "number" || !Number.isFinite(fieldOfView) || fieldOfView < 0.2 || fieldOfView > 1.5)) {
     return res.status(400).json({ ok: false, error: "INVALID_PORTRAIT_ZOOM", message: "Choose a valid portrait zoom." });
   }
-  const portraitPoint = value => Array.isArray(value) && value.length === 3 &&
-    value.every(n => typeof n === "number" && Number.isFinite(n) && Math.abs(n) <= 10);
-  if (initialFrame !== null) {
-    const { position, target } = initialFrame;
-    const distance = portraitPoint(position) && portraitPoint(target) ? Math.hypot(...position.map((n, i) => n - target[i])) : 0;
-    if (fieldOfView === null || distance < 0.1 || distance > 5) {
-      return res.status(400).json({ ok: false, error: "INVALID_PORTRAIT_FRAME", message: "Wait for the portrait preview to finish loading." });
-    }
+  const frame = initialFrame ?? reframe;
+  if ((reframe !== null && (!config.localFlight || initialFrame !== null)) ||
+      (frame !== null && (fieldOfView === null || !validPortraitFrame(frame)))) {
+    return res.status(400).json({ ok: false, error: "INVALID_PORTRAIT_FRAME", message: "Wait for the portrait preview to finish loading." });
+  }
+  const lights = config.localFlight && lighting !== null ? portraitLightSettings(portraitCatalog.lighting(), lighting) : null;
+  if (lighting !== null && !lights) {
+    return res.status(400).json({ ok: false, error: "INVALID_PORTRAIT_LIGHTING", message: "Choose an available lighting setup." });
   }
   if (skinTone !== null && (!Number.isSafeInteger(skinTone?.id) || skinTone.id < 0 ||
       (skinTone.gender !== "female" && skinTone.gender !== "male"))) {
@@ -19514,15 +19544,20 @@ app.post("/api/bridge/character/portrait", requireAuth, async (req, res, next) =
     const initial = !resculpt && initialFrame !== null && state === 2;
     const full = initial || resculpt;
     const hasPortrait = Number.isSafeInteger(portrait?.backgroundID);
+    // A provisioned pilot can have normal customization rights and no portrait.
+    // Confirm both records over the game port. A missing image alone never unlocks base edits.
+    const firstLimited = config.localFlight && state === 0 && !hasPortrait && initialFrame !== null && !resculpt;
     const validMode = resculpt ? state === 1 && (hasPortrait || initialFrame !== null)
-      : initial || (state === 0 && initialFrame === null && hasPortrait);
+      : initial || firstLimited || (state === 0 && initialFrame === null && hasPortrait);
     if (!validMode) {
       return res.status(409).json({ ok: false, error: "PORTRAIT_REQUIRED", message: "Reopen Character Recustomization to read your current appearance." });
     }
     if (!full && (faceSculpts.length || bodyEdits.length || bodySculpts.length)) {
       return res.status(409).json({ ok: false, error: "RESCULPT_REQUIRED", message: "Sculpting requires a full resculpt." });
     }
-    if (!full && (skinTone || complexion || agingID !== null || frecklesID !== null || scarringID !== null)) {
+    const existing = config.localFlight ? await call("paperDollServer", "GetMyPaperDollData", [held.characterID]) : null;
+    const createDoll = initial || (firstLimited && existing?.result === null);
+    if (!full && !createDoll && (skinTone || complexion || agingID !== null || frecklesID !== null || scarringID !== null)) {
       return res.status(409).json({ ok: false, error: "RESCULPT_REQUIRED", message: "Changing base skin requires a full resculpt." });
     }
     let appearance = null;
@@ -19539,12 +19574,12 @@ app.post("/api/bridge/character/portrait", requireAuth, async (req, res, next) =
     let bootLocation;
     let sculptLocations;
     const apparelToConfirm = [];
-    if (full || skinTone || complexion || hairID !== null || hairColor !== null || hairDarkness !== null || beardID !== null || eyes ||
+    if (full || createDoll || skinTone || complexion || hairID !== null || hairColor !== null || hairDarkness !== null || beardID !== null || eyes ||
         presetEdits.length || makeupEdits.length ||
         requestedApparel.length || requestedBodyDetails.length || robeHood !== null || waistTuck !== null || bootTuck !== null) {
       const [{ skinLocations: locations, choices, complexion: nativeComplexion }, { result: current }] = await Promise.all([
         skinTone || complexion ? dockedSkinTones(call, held.characterID, (skinTone ?? complexion).gender) : { skinLocations: [], choices: [] },
-        call("paperDollServer", "GetMyPaperDollData", [held.characterID]),
+        existing ?? call("paperDollServer", "GetMyPaperDollData", [held.characterID]),
       ]);
       skinLocations = locations;
       const wantedTone = skinTone?.id ?? 0;
@@ -19554,7 +19589,7 @@ app.post("/api/bridge/character/portrait", requireAuth, async (req, res, next) =
       if (initial && current != null) return res.status(409).json({ ok: false, error: "APPEARANCE_ALREADY_EXISTS", message: "Reopen Character Recustomization to read your saved appearance." });
       if (resculpt && current == null) return res.status(409).json({ ok: false, error: "APPEARANCE_UNAVAILABLE", message: "Your saved appearance could not be read." });
       if (resculpt) appearance = current;
-      if (initial || (skinTone && skinToneID(current, skinLocations) !== wantedTone)) {
+      if (createDoll || (skinTone && skinToneID(current, skinLocations) !== wantedTone)) {
         appearance = appearanceWithSkinTone(current ?? null, skinLocations, wantedTone);
         if (!appearance) return res.status(409).json({ ok: false, error: "APPEARANCE_UNAVAILABLE", message: "This pilot’s saved appearance cannot be edited here." });
       }
@@ -19734,15 +19769,24 @@ app.post("/api/bridge/character/portrait", requireAuth, async (req, res, next) =
       return res.status(409).json({ ok: false, error: "LOCATION_CHANGED", message: "Dock to edit your portrait." });
     }
     const cameraFieldOfView = fieldOfView ?? portrait?.cameraFieldOfView;
-    if (appearance || portrait?.backgroundID !== backgroundID || portrait?.cameraFieldOfView !== cameraFieldOfView) {
-      const camera = initialFrame ? { cameraPosition: initialFrame.position, cameraPoi: initialFrame.target } : {};
-      const updated = { type: "dict", entries: Object.entries({ ...portrait, ...camera, backgroundID, cameraFieldOfView }) };
-      await call("paperDollServer", full ? "UpdateExistingCharacterFull" : "UpdateExistingCharacterLimited",
-        [held.characterID, appearance, updated, !initial], full ? { flush: true } : null);
+    if (appearance || frame || lights || portrait?.backgroundID !== backgroundID || portrait?.cameraFieldOfView !== cameraFieldOfView) {
+      if (config.localFlight) {
+        const info = full ? (await call("charMgr", "GetPublicInfo", [held.characterID])).result : null;
+        const gender = readMailKeyVal(info, "gender");
+        await updatePortrait(call, { characterID: held.characterID, full, dollExists: existing.result != null,
+          appearance: appearance ?? existing.result, portrait: { ...portrait, ...lights, backgroundID, cameraFieldOfView },
+          frame, gender: typeof gender === "boolean" ? Number(gender) : gender });
+      } else {
+        const camera = frame ? { cameraPosition: frame.position, cameraPoi: frame.target } : {};
+        const updated = { type: "dict", entries: Object.entries({ ...portrait, ...camera, backgroundID, cameraFieldOfView }) };
+        await call("paperDollServer", full ? "UpdateExistingCharacterFull" : "UpdateExistingCharacterLimited",
+          [held.characterID, appearance, updated, !initial], full ? { flush: true } : null);
+      }
       const saved = await readPortrait();
-      const initialFrameSaved = !initialFrame || ["X", "Y", "Z"].every((axis, index) =>
-        saved?.[`camera${axis}`] === initialFrame.position[index] && saved?.[`cameraPoi${axis}`] === initialFrame.target[index]);
-      if (saved?.backgroundID !== backgroundID || saved.cameraFieldOfView !== cameraFieldOfView || !initialFrameSaved) {
+      const frameSaved = !frame || ["X", "Y", "Z"].every((axis, index) =>
+        saved?.[`camera${axis}`] === frame.position[index] && saved?.[`cameraPoi${axis}`] === frame.target[index]);
+      const lightsSaved = !lights || Object.entries(lights).every(([key, value]) => saved?.[key] === value);
+      if (saved?.backgroundID !== backgroundID || saved.cameraFieldOfView !== cameraFieldOfView || !frameSaved || !lightsSaved) {
         return res.status(409).json({ ok: false, error: "PORTRAIT_UNCONFIRMED", message: "The portrait changes could not be confirmed." });
       }
       if (appearance) {
@@ -19810,7 +19854,7 @@ app.get("/api/client-data/portrait-backgrounds", requireAuth, async (_req, res, 
       const resource = portraitBackdrop(row);
       return resource && row.typeID == null ? [{ id: Number(key), isDds: resource.endsWith(".dds") }] : [];
     });
-    res.json({ ok: true, backgrounds });
+    res.json({ ok: true, backgrounds, ...(config.localFlight ? portraitCatalog.lighting() : {}) });
   } catch (error) { next(error); }
 });
 

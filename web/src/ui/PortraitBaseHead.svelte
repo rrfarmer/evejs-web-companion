@@ -23,10 +23,13 @@
   import { loadPortraitBackdrop } from "../three/portraitBackdrop.ts";
   import { bindPortraitIdle, type PortraitAdditiveLayer, type PortraitIdle } from "../three/portraitIdle.ts";
   import { capturePointer } from "./pointerCapture.ts";
+  import type { PortraitLight } from "../app/creationPortrait.ts";
 
   let { model, backdropUrl, backdropIsDds = false, bloodlineID, framing, fieldOfView, characterPreview = false, suspended = false, apparelFocus, apparelPreviewTypeID,
     hasSkinTones = false, skinColors, complexion, hairstyle, hairTints, outfit, robeHood = 0, waistTuck = 0, bootTuck = 0,
-    apparel, morphs, piercings, iris, makeup, facialHairScale, previewHair, onOutfitMorphs }: {
+    apparel, morphs, piercings, iris, makeup, facialHairScale, previewHair, onOutfitMorphs, studioLights, orbit }: {
+    studioLights?: readonly PortraitLight[];
+    orbit?: { yaw: number; pitch: number; offset: number };
     model: "female" | "male";
     backdropUrl?: string;
     backdropIsDds?: boolean;
@@ -190,10 +193,39 @@
   fill.position.set(2, 0.6, -2);
   const portraitLights = [key, fill, new THREE.HemisphereLight(0xe2eefa, 0x544447, 1.1)];
   scene.add(...portraitLights);
+  function setLamp(lamp: THREE.SpotLight, spec: PortraitLight): void {
+    lamp.name = spec.name;
+    lamp.position.set(spec.position[0], spec.position[1], -spec.position[2]);
+    lamp.target.position.copy(lamp.position)
+      .add(new THREE.Vector3(spec.direction[0], spec.direction[1], -spec.direction[2]));
+    lamp.color.setRGB(...spec.color);
+    // Convert the local rig to Three's distance attenuation and exposure.
+    lamp.intensity = 6;
+    lamp.distance = spec.radius;
+    lamp.angle = THREE.MathUtils.degToRad(spec.outer);
+    lamp.penumbra = THREE.MathUtils.clamp(1 - spec.inner / spec.outer, 0, 1);
+  }
+  $effect(() => {
+    const active = renderer, settings = studioLights;
+    if (!active || !settings?.length || mannequin) return;
+    const lamps = settings.map(spec => {
+      const lamp = new THREE.SpotLight();
+      setLamp(lamp, spec);
+      return lamp;
+    });
+    scene.remove(...portraitLights);
+    for (const lamp of lamps) scene.add(lamp, lamp.target);
+    drawPortrait(active);
+    return () => {
+      for (const lamp of lamps) { scene.remove(lamp, lamp.target); lamp.dispose(); }
+      scene.add(...portraitLights);
+    };
+  });
   const loader = new GLTFLoader();
 
   export function readPortraitFrame(): PortraitFrame | null {
-    if (display !== "ready" || backdropDisplay !== "ready" || (visibleHairstyle && hairDisplay !== "ready")) return null;
+    if (display !== "ready" || backdropDisplay !== "ready" || (visibleHairstyle && hairDisplay !== "ready") ||
+        (outfit && outfitDisplay !== "ready")) return null;
     const native = ({ x, y, z }: THREE.Vector3): PortraitFrame["position"] => [x, y, -z];
     return { position: native(camera.position), target: native(cameraTarget) };
   }
@@ -203,6 +235,7 @@
     if (!active || !readPortraitFrame()) throw new Error("Wait for the portrait preview to finish loading.");
     const jpegPrefix = "data:image/jpeg;base64,";
     // portraitMaker writes a 512px square snapshot. The live preview uses a smaller drawing buffer.
+    const previousSize = active.getSize(new THREE.Vector2());
     active.setSize(512, 512, false);
     try {
       drawPortrait(active);
@@ -212,7 +245,7 @@
       }
       throw new Error("The portrait could not be encoded as a JPEG.");
     } finally {
-      active.setSize(384, 384, false);
+      active.setSize(previousSize.x, previousSize.y, false);
       drawPortrait(active);
     }
   }
@@ -413,16 +446,7 @@
       if (request.signal.aborted) return;
       for (const spec of lights) {
         const lamp = spec.name === "FrontMain" ? light : new THREE.SpotLight();
-        lamp.name = spec.name;
-        lamp.position.set(spec.position[0], spec.position[1], -spec.position[2]);
-        lamp.target.position.copy(lamp.position)
-          .add(new THREE.Vector3(spec.direction[0], spec.direction[1], -spec.direction[2]));
-        lamp.color.setRGB(...spec.color);
-        // Preview.red supplies the colors and cone geometry. Three uses its own light attenuation and exposure.
-        lamp.intensity = 6;
-        lamp.distance = spec.radius;
-        lamp.angle = THREE.MathUtils.degToRad(spec.outer);
-        lamp.penumbra = 1 - spec.inner / spec.outer;
+        setLamp(lamp, spec);
         if (lamp !== light) supplementalLights.push(lamp);
       }
       scene.remove(...portraitLights);
@@ -1204,7 +1228,7 @@
   });
 
   function startDrag(event: PointerEvent): void {
-    if (!outfit || (event.button !== 0 && event.button !== 2)) return;
+    if (!outfit || orbit || (event.button !== 0 && event.button !== 2)) return;
     stopApparelEntry();
     drag = { id: event.pointerId, x: event.clientX, y: event.clientY, pan: event.button === 2 };
     previewVerticalPanCursor = characterPreview && event.button === 2;
@@ -1267,7 +1291,7 @@
   }
 
   function wheel(event: WheelEvent): void {
-    if (!outfit) return;
+    if (!outfit || orbit) return;
     event.preventDefault();
     stopApparelEntry();
     const amount = event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? canvas.clientHeight : 1);
@@ -1305,7 +1329,7 @@
       colors?.forEach((rgb, index) => tint.portraitSkinColors.value[index]!.setRGB(...rgb, THREE.SRGBColorSpace));
     }
     const center = bounds.getCenter(new THREE.Vector3());
-    if (outfit) {
+    if (outfit && !orbit) {
       if (!fullBodyBounds) {
         display = "ready";
         return;
@@ -1355,8 +1379,13 @@
       const size = bounds.getSize(new THREE.Vector3());
       const distance = Math.max(size.x, size.y) * 2.15 + size.z * 0.5;
       const lensScale = fov === undefined ? 1 : Math.tan(THREE.MathUtils.degToRad(16)) / Math.tan(0.15);
-      camera.position.set(center.x, center.y, center.z - distance * lensScale);
+      const azimuth = THREE.MathUtils.degToRad(orbit?.yaw ?? 0);
+      const elevation = THREE.MathUtils.degToRad(orbit?.pitch ?? 0);
+      const radius = distance * lensScale;
       cameraTarget.copy(center);
+      cameraTarget.y += (orbit?.offset ?? 0) * size.y;
+      camera.position.set(center.x + Math.sin(azimuth) * Math.cos(elevation) * radius,
+        cameraTarget.y + Math.sin(elevation) * radius, center.z - Math.cos(azimuth) * Math.cos(elevation) * radius);
       camera.lookAt(cameraTarget);
     }
     camera.fov = fov === undefined ? 32 : THREE.MathUtils.radToDeg(fov);
@@ -2018,7 +2047,7 @@
   oncontextmenu={event => { if (outfit) event.preventDefault(); }}
   hidden={display !== "ready" || (Boolean(outfit) && outfitDisplay !== "ready") || previewIdleLoading ||
     (Boolean(backdropUrl) && backdropDisplay === "loading")} role="img"
-  aria-label={outfit ? "Full-body character preview" : (model === "female" ? "Female base head" : "Male base head") + (backdropUrl ? " with selected backdrop" : "")}></canvas>
+  aria-label={orbit ? "Pilot portrait" : outfit ? "Full-body character preview" : (model === "female" ? "Female base head" : "Male base head") + (backdropUrl ? " with selected backdrop" : "")}></canvas>
 {#if outfit && (display !== "ready" || outfitDisplay !== "ready" || previewIdleLoading)}
   <p role="status">{display === "unavailable" || outfitDisplay === "unavailable" ? "This character preview could not be displayed." : "Loading character preview…"}</p>
 {:else if display !== "ready"}

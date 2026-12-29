@@ -22,10 +22,10 @@ function characterOrigins(data) {
   return { races, bloodlines, schools };
 }
 
-// ccSvc.CreateCharacterWithDoll. This form supplies no custom doll or portrait.
-// Both are optional on EveSharper. No QA starting system override is sent.
-function characterArguments({ name, raceID, bloodlineID, genderID, ancestryID, schoolID }) {
-  return [name, raceID, bloodlineID, genderID, ancestryID || NO_ANCESTRY, null, null, schoolID, null, null];
+// ccSvc.CreateCharacterWithDoll. Both appearance fields are optional on
+// EveSharper. No QA starting system override is sent.
+function characterArguments({ name, raceID, bloodlineID, genderID, ancestryID, schoolID, doll = null, portrait = null }) {
+  return [name, raceID, bloodlineID, genderID, ancestryID || NO_ANCESTRY, doll, portrait, schoolID, null, null];
 }
 
 module.exports = { characterOrigins, characterArguments };

@@ -26,6 +26,7 @@ const { dds32Png } = require("./dds32Png");
 const TEXTURE_PATH = /^res:\/ui\/texture\/[a-z0-9_./-]+\.(?:png|jpg)$/;
 const MISSION_ART_PATH = /^res:\/ui\/netres\/mission_content\/[a-z0-9_]+\.(?:png|jpg)$/;
 const PORTRAIT_BACKDROP = /^res:\/ui\/texture\/charactercreation\/(?:background|backdrops)\/[a-z0-9_-]+\.dds$/;
+const PORTRAIT_LIGHT = /^res:\/graphics\/character\/global\/paperdollsettings\/light(?:settings|colors)\/[a-z]+\.black$/;
 // The new HUD's own art (hud/common/hudConst: res:/UI/HUD/background.png, medallion_bg.png, capacitor_00.png, ...).
 const HUD_PATH = /^res:\/ui\/hud\/[a-z0-9_]+\.png$/;
 const FACTION_FONT_PATH = /^res:\/ui\/fonts\/factions\/[a-z]+\/[a-z0-9_-]+\.ttf$/;
@@ -61,7 +62,7 @@ function createClientTextures({ clientRoot = null, readFile = fs.readFileSync } 
     const complexion = /^res:\/graphics\/character\/(female|male)\/paperdoll\/skintype\/(?:aa|ak|an|ca|cc|cd|gg|gi|gjm|mb|ms|mv)\/(?:c(?:[1-9]|1[0-4])\.color|types\/skintype_[fm]_[a-z]+_(?:0[1-9]|1[0-4])\.type)$/.test(asked);
     const hairColor = /^res:\/graphics\/character\/(female|male)\/paperdoll\/hair\/colors\/\d{2}_(a|bc)\.color$/.test(asked);
     if (!(TEXTURE_PATH.test(asked) || MISSION_ART_PATH.test(asked) || PORTRAIT_BACKDROP.test(asked) || skinTone || complexion || hairColor ||
-        isPortraitApparelType(asked) || isPortraitPreviewHairType(asked) || isPortraitEyeResource(asked) || isPortraitMakeupResource(asked) ||
+      PORTRAIT_LIGHT.test(asked) || isPortraitApparelType(asked) || isPortraitPreviewHairType(asked) || isPortraitEyeResource(asked) || isPortraitMakeupResource(asked) ||
         isPortraitAugmentationType(asked) || isPortraitSleeveType(asked) || isPortraitHeadScarType(asked) || isPortraitTuckMetadata(asked) ||
         HUD_PATH.test(asked) || RENDER_PATH.test(asked) || HOLO_PATH.test(asked) || FACTION_FONT_PATH.test(asked) ||
         UI_FONT_PATH.test(asked) || LOADING_WHEEL_PATH.test(asked) || SHIP_PATTERN_MASK.test(asked) || asked === PLANET_RESOURCE_PATTERN) ||

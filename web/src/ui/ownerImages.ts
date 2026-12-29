@@ -1,4 +1,13 @@
 import { isFlightPage } from "../app/pageRoute.ts";
+import { SvelteMap } from "svelte/reactivity";
+
+// A confirmed upload changes all sizes for one owner. Existing portrait readers update without reloading the flight session.
+const portraitRevisions = new SvelteMap<number, number>();
+
+export function portraitPublished(characterID: number): void {
+  if (!isFlightPage() || !Number.isSafeInteger(characterID) || characterID <= 0) return;
+  portraitRevisions.set(characterID, Math.max(Date.now(), (portraitRevisions.get(characterID) ?? 0) + 1));
+}
 
 // An owner's picture from the image server the game server names (eve/client/script/ui/services/evePhotosvc.py): the
 // global config's 'imageserverurl', which a client has from its login (GetImageServerURL, 714 to 718), and
@@ -37,7 +46,9 @@ const PORTRAIT_SIZES = [32, 64, 128, 256, 512] as const;
 /** photo.GetPortrait(charID, size) (371 to 395): FindBestPortraitSize's size, the image server's .jpg at it. */
 export function portraitUrl(imageServer: string | null, characterID: number, size: number): string | null {
   const best: number = PORTRAIT_SIZES.find((each) => each >= size) ?? 512;
-  return remoteImageUrl(imageServer, "Character", characterID, best, ".jpg");
+  const url = remoteImageUrl(imageServer, "Character", characterID, best, ".jpg");
+  const revision = url && isFlightPage() ? portraitRevisions.get(characterID) : undefined;
+  return revision ? `${url}?v=${revision}` : url;
 }
 
 /** GetPortraitDefaultIcon (416 to 421): the silhouette the client shows where the image server has no portrait. */

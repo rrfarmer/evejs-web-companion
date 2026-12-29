@@ -2383,6 +2383,8 @@ const RETAIL_CALLS = Object.freeze({
   "air_npe.get_air_npe_checkpoint_for_player": same("storylines/client/airnpe.py", "Get the active pilot's AIR tutorial checkpoint"),
   // ── character selection (made by the transport itself) ────────────────────
   "charUnboundMgr.GetCharacterSelectionData": same(`${CHAR_SELECT}`, "no arguments"),
+  "charUnboundMgr.UpdateCharacterGender": same(`${CC_SVC}:115-118`,
+    "Stage the selected model for the owned pilot before a full appearance save."),
   "charUnboundMgr.GetCharacterLockType": same(`${CHAR_SELECT}:695`, "GetCharacterLockType(charID)"),
   "charUnboundMgr.SelectCharacterID": same(`${CHAR_SELECT}:713`, "SelectCharacterID(charID, secondChoiceID, skipTutorial)"),
 
@@ -2401,7 +2403,7 @@ const RETAIL_CALLS = Object.freeze({
     `${CC_SVC}:97`,
     (args, kwargs) => args.length === 10 && args[8] === null && !Object.keys(kwargs).length
       ? {} : { status: "differs", note: "The compatibility gateway accepts a legacy signature without a race or school choice." },
-    "The ten native fields include race and school. Custom appearance and portrait data are still absent from the web form.",
+    "The ten native fields include race, school and optional appearance and portrait metadata. A local snapshot follows only after a confirmed new character ID.",
   ), [0]),
 
   // ── saved fittings ─────────────────────────────────────────────────────────

@@ -4,6 +4,7 @@
   // schools are offered for the current race. The server validates names.
   import {
     loadCharCreationInfo,
+    loadCreationPortrait,
     rollRandomCharacterName,
     validateCharacterName,
     loadCharacterCreationState,
@@ -11,6 +12,7 @@
   } from "../app/api.ts";
   import { BridgeCallError } from "../bridge/callMethod.ts";
   import { creationNeedsRecovery } from "../app/characterCreationSafety.ts";
+  import { emptyAlbum, type PortraitAlbum } from "../app/creationPortrait.ts";
   import {
     bloodlineChoicesForRace,
     bloodlineForAncestry,
@@ -74,10 +76,23 @@
     [8, { faction: 500004, color: "#88d0ba" }],
   ]);
   const empireColor = $derived(empireArt.get(raceID)?.color ?? "#9bd4e7");
+  let albums = $state.raw<Record<string, PortraitAlbum>>({});
+  const identity = $derived(`${bloodline?.bloodlineID}:${genderID}`);
+  const album = $derived(albums[identity] ?? emptyAlbum());
+  const shot = $derived(album.shots[album.active]);
+  let editing = $state(false);
+  let createdWithoutImage = $state<number | null>(null);
+  function openStudio() {
+    return Promise.all([import("./PortraitStudio.svelte"), loadCreationPortrait(bloodline!.bloodlineID, genderID, flow.requestOptions())]);
+  }
+  function usePortrait(saved: PortraitAlbum): void {
+    albums = { ...albums, [identity]: saved };
+    editing = false;
+  }
   // Require the account/slot read and a positive name verdict. The BFF repeats
   // these checks at creation time and never retries an ambiguous dispatch.
   const canCreate = $derived(
-    !creating && !uncertain && creationState !== null && creationState.freeSlots > 0 && !creationState.pendingName &&
+    !editing && createdWithoutImage === null && !creating && !uncertain && creationState !== null && creationState.freeSlots > 0 && !creationState.pendingName &&
       trimmedName.length > 0 && raceID > 0 && nameCode === 1 && (!tables?.schools || !!school),
   );
 
@@ -219,8 +234,10 @@
         ...(bloodline ? { bloodlineID: bloodline.bloodlineID } : {}),
         ...(ancestryID > 0 ? { ancestryID } : {}),
         ...(school ? { schoolID: school.schoolID } : {}),
+        ...(flight && shot ? { portrait: shot } : {}),
       });
-      onCreated(created.characterID);
+      if (created.portraitPublished === false && created.characterID) createdWithoutImage = created.characterID;
+      else onCreated(created.characterID);
     } catch (cause) {
       uncertain = creationNeedsRecovery(cause);
       error =
@@ -248,6 +265,25 @@
 </script>
 
 <section class:panel={!flight} class:flight-creator={flight} style:--empire-color={flight ? empireColor : undefined}>
+  {#if flight && createdWithoutImage !== null}
+    <div class="creator-body" role="status">
+      <h2>{trimmedName} was created</h2>
+      <p>The portrait upload could not be confirmed. You can publish the image from Character Customization in Station Services.</p>
+      <button type="button" class="primary" onclick={() => onCreated(createdWithoutImage)}>Return to characters</button>
+    </div>
+  {:else if flight && editing && bloodline}
+    {#await openStudio()}
+      <div class="creator-body" role="status">Loading local appearance choices…</div>
+    {:then [{ default: Studio }, options]}
+      <Studio {options} {album} title={`${race?.raceName ?? ""} · ${bloodline.bloodlineName}`}
+        onCancel={() => editing = false} onUse={usePortrait} />
+    {:catch cause}
+      <div class="creator-body">
+        <p class="error" role="alert">{panelErrorWords(cause)}</p>
+        <button type="button" onclick={() => editing = false}>Back to identity</button>
+      </div>
+    {/await}
+  {:else}
   <header class:panel-head={!flight} class:creator-header={flight}>
     {#if flight}
       <div>
@@ -439,10 +475,18 @@
             </div>
           {/if}
           {#if flight}
-            <p class="customization-note">
-              <strong>Customize later</strong>
-              You can customize your character’s appearance later in Station Services.
-            </p>
+            <div class="customization-note">
+              {#if shot}<img src={`data:image/jpeg;base64,${shot.jpeg}`} alt="Selected portrait" width="72" height="72" />{/if}
+              <div>
+                <button type="button" class="studio-link" disabled={!bloodline || creating || uncertain || !!creationState?.pendingName}
+                  onclick={() => editing = true}>{shot ? "Edit portrait" : "Customize appearance"}</button>
+                {#if shot}
+                  <button class="clear-shot" type="button" disabled={creating} onclick={() => usePortrait(emptyAlbum())}>Clear portraits</button>
+                {:else}
+                  <span>Or customize later in Station Services.</span>
+                {/if}
+              </div>
+            </div>
           {/if}
           <div class="create-actions">
             {#if !flight}
@@ -470,6 +514,7 @@
       {/if}
     {/if}
   </div>
+  {/if}
 </section>
 
 <style>
@@ -593,7 +638,11 @@
   .starting-ship span, .starting-ship strong { display: block; }
   .starting-ship div > span { color: #aebfce; font-size: .72rem; }
   .customization-note { margin: 1rem 0; padding: .65rem .8rem; border-left: 2px solid var(--empire-color); background: #0e1821; color: #c2d0db; }
-  .customization-note strong { display: block; color: #f1f6fa; margin-bottom: .16rem; }
+  .customization-note { display: flex; align-items: center; gap: 12px; }
+  .customization-note span { display: block; font-size: .8rem; margin-top: 6px; }
+  .studio-link { color: var(--empire-color); border: 1px solid #536878; background: #192833; padding: 7px 10px; }
+  .clear-shot { display: block; padding: 4px 0; margin-top: 3px; border: 0; background: transparent; color: #b9ccda; font-size: .8rem; }
+  .studio-link:hover, .clear-shot:hover { color: white; text-decoration: underline; }
   .identity-card .create-actions { margin-top: auto; }
   .identity-card .create-actions .primary { flex: 1; }
   .identity-card .create-actions button { min-height: 42px; }

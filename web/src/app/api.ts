@@ -514,6 +514,8 @@ export async function markDroneRecoveryReady(checkID: string, options: ApiOption
 // the BFF holds none; the picker read and the create write have their own
 // account-level BFF routes (see accountLevelCall in src/server.js).
 
+import type { CreationOptions, CreationShot, LightSettings, PortraitScenes } from "./creationPortrait.ts";
+
 /** What the create screen asks for. Everything not named here the server rolls. */
 export interface CreateCharacterRequest {
   readonly name: string;
@@ -525,10 +527,12 @@ export interface CreateCharacterRequest {
   /** Omit to have the server roll one within the bloodline. */
   readonly ancestryID?: number;
   readonly schoolID?: number;
+  readonly portrait?: CreationShot;
 }
 
 export interface CreateCharacterResult {
   readonly characterID: number | null;
+  readonly portraitPublished?: boolean;
   /** What the rolls landed on, so the screen can say what it made. */
   readonly bloodlineID: number | null;
   readonly ancestryID: number | null;
@@ -566,12 +570,14 @@ export async function createCharacter(
       ...(request.bloodlineID ? { bloodlineID: request.bloodlineID } : {}),
       ...(request.ancestryID ? { ancestryID: request.ancestryID } : {}),
       ...(request.schoolID ? { schoolID: request.schoolID } : {}),
+      ...(request.portrait ? { portrait: request.portrait } : {}),
       confirm: true,
     },
     options,
   );
   return {
     characterID: asNumberOrNull(data.characterID),
+    ...(typeof data.portraitPublished === "boolean" ? { portraitPublished: data.portraitPublished } : {}),
     bloodlineID: asNumberOrNull(data.bloodlineID),
     ancestryID: asNumberOrNull(data.ancestryID),
   };
@@ -6074,18 +6080,32 @@ export interface PaintToolData {
    * [STATE_VULNERABLE_ACTIVE]; null where the client's graphic has none or was unread). */
   readonly structures: readonly { readonly typeID: number; readonly graphicID: number | null; readonly stateObjectDna?: string | null }[];
 }
+export async function loadCreationPortrait(bloodlineID: number, genderID: number, options: ApiOptions): Promise<CreationOptions> {
+  const response = await getJson(`/api/bridge/character/creation-portrait?bloodlineID=${bloodlineID}&genderID=${genderID}`, options);
+  const catalog = response.options as unknown as CreationOptions;
+  if (catalog?.bloodlineID !== bloodlineID || catalog.model !== (genderID === 0 ? "female" : "male") ||
+      !catalog.lights?.length || !catalog.lightColors?.length || !catalog.backgrounds?.length || !catalog.complexions?.length ||
+      !catalog.eyes?.length || !catalog.brows?.length || !catalog.hairColors?.primary?.length || !catalog.hairColors?.secondary?.length ||
+      !catalog.clothing?.topmiddle?.length || !catalog.clothing?.feet?.length || !catalog.clothing?.bottomouter?.length) {
+    throw new Error("This origin has no complete portrait catalog.");
+  }
+  return catalog;
+}
+
 export interface PortraitBackground {
   readonly id: number;
   readonly isDds: boolean;
 }
 
-export async function loadPortraitBackgrounds(options: ApiOptions = {}): Promise<readonly PortraitBackground[]> {
+export async function loadPortraitScenes(options: ApiOptions = {}): Promise<PortraitScenes & { backgrounds: readonly PortraitBackground[] }> {
   const data = await getJson("/api/client-data/portrait-backgrounds", options);
-  return (Array.isArray(data.backgrounds) ? data.backgrounds : []).flatMap(entry => {
+  const backgrounds = (Array.isArray(data.backgrounds) ? data.backgrounds : []).flatMap(entry => {
     if (!entry || typeof entry !== "object" || Array.isArray(entry)) return [];
     const id = entry.id;
     return typeof id === "number" && Number.isSafeInteger(id) ? [{ id, isDds: entry.isDds === true }] : [];
   });
+  return { backgrounds, lights: Array.isArray(data.lights) ? data.lights as unknown as PortraitScenes["lights"] : [],
+    lightColors: Array.isArray(data.lightColors) ? data.lightColors as unknown as PortraitScenes["lightColors"] : [] };
 }
 
 export type PortraitHead = "female" | "male";
@@ -6572,7 +6592,7 @@ export async function loadPortraitHairstyles(options: ApiOptions = {}):
 }
 
 export async function loadPortraitSkinTones(gender: PortraitHead, options: ApiOptions = {}):
-    Promise<{ skinToneID: number; choices: readonly PortraitSkinTone[]; complexionID: number; complexions: readonly PortraitComplexion[] }> {
+    Promise<{ hasAppearance: boolean; skinToneID: number; choices: readonly PortraitSkinTone[]; complexionID: number; complexions: readonly PortraitComplexion[] }> {
   const data = await getJson(`/api/bridge/character/skin-tones?gender=${gender}`, options);
   const choices = (Array.isArray(data.choices) ? data.choices : []).flatMap(row => {
     if (!row || !Number.isSafeInteger(row.id) || typeof row.name !== "string" ||
@@ -6584,7 +6604,7 @@ export async function loadPortraitSkinTones(gender: PortraitHead, options: ApiOp
     const palette = portraitComplexion(value, gender);
     return palette ? [palette] : [];
   });
-  return { skinToneID: asNumberOrNull(data.skinToneID) ?? 0, choices,
+  return { hasAppearance: data.hasAppearance !== false, skinToneID: asNumberOrNull(data.skinToneID) ?? 0, choices,
     complexionID: asNumberOrNull(data.complexionID) ?? 0, complexions };
 }
 
@@ -6650,7 +6670,7 @@ export async function savePortrait(draft: DockedBodyDetailEdits & { backgroundID
     eyebrowsID?: number | null;
     apparelIDs?: Partial<Record<DockedApparelSlot, number>>;
     robeHood?: number | null; waistTuck?: number | null; bootTuck?: number | null;
-    dockedLocationID: number; initialFrame?: PortraitFrame; resculpt?: boolean;
+  dockedLocationID: number; initialFrame?: PortraitFrame; reframe?: PortraitFrame; lighting?: LightSettings; resculpt?: boolean;
     faceSculpts?: readonly PortraitSculptEdit[]; bodySliders?: Partial<BodySculptSliders> | null;
     bodySculpts?: readonly PortraitSculptEdit[] }, options: ApiOptions = {}): Promise<void> {
   await postJson("/api/bridge/character/portrait", { ...draft, confirm: true }, options);

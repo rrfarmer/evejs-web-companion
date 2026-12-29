@@ -31,6 +31,12 @@ Open the [built flight page](http://127.0.0.1:26500/fly) or [Vite flight page](h
 
 The browser's Network tab should show only 127.0.0.1, including the image service. The bridge reads the world's clock on the same game connection as the pilot's other messages. A missing overview or a dropped connection during undock warrants checking the bridge and world logs together.
 
+## Check a portrait
+
+* Before creating a new pilot, choose **Customize appearance**. Pick the clothing, camera, lighting and backdrop. F1 through F4 select the four shot slots. **Use portrait** returns to the identity form. The new pilot is created only when the form is confirmed.
+* For an existing pilot, dock and open **Character Recustomization** in Station Services. Use the Camera, Hair, Face and Clothing panels. **Save appearance** or **Save portrait** commits the settings. **Publish portrait** sends the rendered JPEG. Use it to retry a failed image upload without creating a second pilot.
+* Reopen the editor to check the saved model and camera. Check the local chat image and the sidebar after publishing. All images come from the local resources and EveSharper’s loopback image service.
+
 ## Test identity
 
 `init` grants the local account EveSharper’s in-game Operator role. This is a personal test world. Leave the operator account and its Windows-protected credential on this machine. The grant does not change Windows permissions.

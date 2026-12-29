@@ -1,5 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
+  import { isFlightPage } from "../app/pageRoute.ts";
+  const fly = isFlightPage();
   import { dockedApparelSlots, dockedBodyDetailSlots, portraitApparelSlots, portraitPiercingSlots, readCapturePortrait, supportedSculptRegions,
     type BodySculptSliders, type DockedApparelSlot, type PortraitApparel, type PortraitHairTints, type PortraitMakeup,
     type DockedBodyDetailEdits, type PortraitMakeupSelection, type PortraitSculptEdit } from "../app/api.ts";
@@ -8,9 +10,11 @@
   import { plainText } from "../bridge/clientWords.ts";
   import { clientTexture } from "./skillGroupIcons.ts";
   import OwnerPicture from "./OwnerPicture.svelte";
-  import { portraitDefaultPath, portraitUrl } from "./ownerImages.ts";
+  import { portraitDefaultPath, portraitPublished, portraitUrl } from "./ownerImages.ts";
   import PortraitBackdrop from "./PortraitBackdrop.svelte";
   import PortraitBaseHead from "./PortraitBaseHead.svelte";
+  import PortraitLightingControls from "./PortraitLightingControls.svelte";
+  import { lightsFor, turnPortrait } from "../app/creationPortrait.ts";
 
   let { store, flow, registerBeforeClose }: { store: ClientStore; flow: AppFlow;
     registerBeforeClose?: (guard: () => Promise<boolean>) => () => void;
@@ -32,6 +36,14 @@
   let options = $state.raw<Awaited<ReturnType<AppFlow["readDockedPortraitOptions"]>> | null>(null);
   let selected = $state<number | undefined>();
   let fieldOfView = $state(0.3);
+  let yaw = $state(0);
+  let pitch = $state(0);
+  let rise = $state(0);
+  let lightID = $state(0);
+  let lightColorID = $state(0);
+  let lightIntensity = $state(0.5);
+  const panels = ["Camera", "Hair", "Face", "Clothing", "Sculpt"] as const;
+  let panel = $state<typeof panels[number]>("Camera");
   let skinToneID = $state(0);
   let complexionID = $state(0);
   let hairID = $state(0);
@@ -91,6 +103,7 @@
   let saving = $state(false);
   let publishing = $state(false);
   let portraitView = $state<ReturnType<typeof PortraitBaseHead>>();
+  const cameraReady = $derived(Boolean(portraitView?.readPortraitFrame()));
   let saveStatus = $state("");
   const undoHistoryLabel = "UI/Login/CharacterCreation/UndoHistory";
   let appearanceHistory = $state.raw<readonly ReturnType<typeof readDraft>[]>([]);
@@ -99,7 +112,8 @@
   const url = $derived(backdrop ? `/client-res/portrait-background/${backdrop.id}` : "");
   const initial = $derived(options?.state === 2);
   const resculpt = $derived(options?.state === 1);
-  const canEditBaseSkin = $derived(initial || resculpt);
+  const firstPortrait = $derived(initial || (fly && options?.state === 0 && options.backgroundID === null));
+  const canEditBaseSkin = $derived(initial || resculpt || Boolean(options?.starter));
   const faceRegion = $derived(options?.faceSculpts.find(region => region.id === faceRegionID));
   const faceSculpts = $derived(Object.values(faceEdits));
   const bodySculpts = $derived(Object.values(bodyRegionEdits));
@@ -154,9 +168,18 @@
     saveStatus = "";
   }
   const canPublish = $derived(options?.state === 0 && options.backgroundID !== null);
-  const canSave = $derived(canPublish || ((initial || resculpt) && pilotHead !== null));
-  const needsFrame = $derived(initial || (resculpt && !options?.framing));
-  const reviewPortrait = $derived(needsFrame && showOutfit);
+  const canSave = $derived(canPublish || ((firstPortrait || resculpt) && pilotHead !== null));
+  const needsFrame = $derived(firstPortrait || (resculpt && !options?.framing));
+  const moved = $derived(yaw !== 0 || pitch !== 0 || rise !== 0);
+  const reviewPortrait = $derived((needsFrame || moved) && showOutfit && Boolean(outfit));
+  const previewFrame = $derived(options?.framing ? turnPortrait(options.framing, yaw, pitch, rise / 100) : null);
+  const lighting = $derived({ lightID, lightColorID, lightIntensity });
+  const studioLights = $derived(options && lightsFor(options.scenes, lighting));
+  const lightsChanged = $derived(Boolean(options && studioLights && (
+    options.lighting ? lightID !== options.lighting.lightID || lightColorID !== options.lighting.lightColorID ||
+      lightIntensity !== options.lighting.lightIntensity :
+      firstPortrait || lightID !== options.scenes.lights[0]?.id || lightColorID !== options.scenes.lightColors[0]?.id ||
+      lightIntensity !== 0.5)));
   const zoomChanged = $derived(Boolean(pilotHead && options?.framing && fieldOfView !== options.framing.fieldOfView));
   const skinTone = $derived(options?.skinTones.find(tone => tone.id === skinToneID));
   const complexion = $derived(options?.complexions.find(tone => tone.id === complexionID));
@@ -325,7 +348,7 @@
   function receiveOutfitMorphs(names: ReadonlySet<string>): void {
     outfitCatalog = { key: outfitCatalogKey, names };
   }
-  const hasChanges = $derived(initial || selected !== options?.backgroundID || zoomChanged || skinChanged || complexionChanged || hairChanged ||
+  const hasChanges = $derived(firstPortrait || selected !== options?.backgroundID || moved || lightsChanged || zoomChanged || skinChanged || complexionChanged || hairChanged ||
     hairColorChanged || hairDarknessChanged || beardChanged || eyebrowsChanged || eyesChanged ||
     headScarChanged || skinDetails.some(control => control.changed) || makeupControls.some(control => control.changed) || bodyDetails.some(control => control.changed) ||
     hoodChanged || waistChanged || bootChanged || faceSculpts.length > 0 ||
@@ -342,7 +365,8 @@
 
   function readDraft() {
     return {
-      selected, fieldOfView, skinToneID, complexionID, hairID, primaryID, secondaryID, hairDarkness,
+      selected, fieldOfView, yaw, pitch, rise, lightID, lightColorID, lightIntensity,
+      skinToneID, complexionID, hairID, primaryID, secondaryID, hairDarkness,
       beardID, eyebrowsID, eyeStyleID, eyeColorID, headScarID, robeHood, waistTuck, bootTuck,
       selection: { ...selection }, skinDetailDraft: { ...skinDetailDraft }, makeupDraft: $state.snapshot(makeupDraft),
       faceEdits, bodyRegionEdits, bodyEdits, bodyDetailDraft: { ...bodyDetailDraft },
@@ -366,13 +390,14 @@
   function restoreDraft(index: number): void {
     const draft = appearanceHistory[index];
     if (!draft || busy || index === historyIndex) return;
-    ({ selected, fieldOfView, skinToneID, complexionID, hairID, primaryID, secondaryID, hairDarkness,
+    ({ selected, fieldOfView, yaw, pitch, rise, lightID, lightColorID, lightIntensity,
+      skinToneID, complexionID, hairID, primaryID, secondaryID, hairDarkness,
       beardID, eyebrowsID, eyeStyleID, eyeColorID, headScarID, robeHood, waistTuck, bootTuck,
       faceEdits, bodyRegionEdits, bodyEdits } = draft);
     Object.assign(selection, draft.selection);
     Object.assign(skinDetailDraft, draft.skinDetailDraft);
     Object.assign(bodyDetailDraft, draft.bodyDetailDraft);
-    for (const kind of makeupKinds) makeupDraft[kind] = { ...draft.makeupDraft[kind] };
+    for (const kind of makeupKinds) Object.assign(makeupDraft[kind], draft.makeupDraft[kind]);
     historyIndex = index;
     saveStatus = "";
   }
@@ -406,17 +431,21 @@
       options = data;
       faceRegionID = data.faceSculpts[0]?.id ?? 0;
       selected = data.backgrounds.find(entry => entry.id === data.backgroundID)?.id ?? data.backgrounds[0]?.id;
-      fieldOfView = data.framing?.fieldOfView ?? 0.3;
+      const starter = data.starter;
+      fieldOfView = data.framing?.fieldOfView ?? starter?.fieldOfView ?? 0.3;
+      lightID = data.lighting?.lightID ?? data.scenes.lights[0]?.id ?? 0;
+      lightColorID = data.lighting?.lightColorID ?? data.scenes.lightColors[0]?.id ?? 0;
+      lightIntensity = data.lighting?.lightIntensity ?? 0.5;
       skinToneID = data.skinToneID;
-      complexionID = data.complexionID;
-      hairID = data.hairID;
-      primaryID = data.hairColor.primaryID;
-      secondaryID = data.hairColor.secondaryID;
-      hairDarkness = data.hairDarkness;
+      complexionID = starter?.skin ?? data.complexionID;
+      hairID = starter?.hair ?? data.hairID;
+      primaryID = starter?.primary ?? data.hairColor.primaryID;
+      secondaryID = starter?.secondary ?? data.hairColor.secondaryID;
+      hairDarkness = starter?.hairDarkness ?? data.hairDarkness;
       beardID = data.beardID;
-      eyebrowsID = data.eyebrows?.styleID ?? 0;
-      eyeStyleID = data.eyes?.styleID ?? 0;
-      eyeColorID = data.eyes?.colorID ?? 0;
+      eyebrowsID = starter?.brows ?? data.eyebrows?.styleID ?? 0;
+      eyeStyleID = starter?.eyes ?? data.eyes?.styleID ?? 0;
+      eyeColorID = starter?.eyeColor ?? data.eyes?.colorID ?? 0;
       for (const kind of skinDetailKinds) skinDetailDraft[kind] = data[kind]?.styleID ?? 0;
       headScarID = data.headScar?.styleID ?? 0;
       for (const kind of makeupKinds) {
@@ -424,6 +453,9 @@
         makeupDraft[kind] = { styleID, colorID, secondaryID: secondaryID ?? 0, weight, gloss };
       }
       for (const slot of dockedApparelSlots) selection[slot] = data.clothing?.slots[slot].id ?? 0;
+      if (starter) for (const slot of ["topmiddle", "bottomouter", "feet"] as const) {
+        if (data.clothing?.slots[slot].choices.some(c => c.id === starter[slot])) selection[slot] = starter[slot];
+      }
       robeHood = data.clothing?.robeHood ?? 0;
       waistTuck = data.clothing?.waistTuck ?? 0;
       bootTuck = data.clothing?.bootTuck ?? 0;
@@ -442,12 +474,13 @@
       saveStatus = "";
       return;
     }
-    const initialFrame = needsFrame ? portraitView?.readPortraitFrame() : undefined;
-    if (needsFrame && !initialFrame) {
+    const frame = needsFrame || moved ? portraitView?.readPortraitFrame() : undefined;
+    if ((needsFrame || moved) && !frame) {
       saveStatus = "Wait for the portrait preview to finish loading.";
       return;
     }
-    const framing = initialFrame ? { ...initialFrame, fieldOfView } :
+    const initialFrame = needsFrame ? frame : undefined;
+    const framing = frame ? { ...frame, fieldOfView } :
       options.framing && zoomChanged ? { ...options.framing, fieldOfView } : options.framing;
     const eyes = eyesChanged ? { styleID: eyeStyleID, colorID: eyeColorID } : null;
     const skinDetailEdits: Partial<Record<`${SkinDetailKind}ID`, number>> = {};
@@ -465,7 +498,8 @@
     saving = true;
     saveStatus = "";
     try {
-      await flow.saveDockedPortrait({ backgroundID, fieldOfView: initialFrame || zoomChanged ? fieldOfView : null,
+      await flow.saveDockedPortrait({ backgroundID, fieldOfView: frame || zoomChanged ? fieldOfView : null,
+        reframe: !needsFrame && frame ? frame : undefined, lighting: lightsChanged ? lighting : undefined,
         skinToneID: skinChanged && !complexionChanged ? skinToneID : null, complexionID: complexionChanged ? complexionID : null,
         hairID: hairChanged ? hairID : null,
         hairColor: hairColorChanged ? { primaryID, secondaryID } : null,
@@ -498,7 +532,8 @@
           canBootTuck: legwearCanBootTuck, bootTuck: adjustableBoot ? bootTuck : apparelIDs.feet ? 0 : clothing.bootTuck } };
       }
       if (complexionChanged) skinToneID = 0;
-      options = { ...options, state: 0, backgroundID, framing, skinToneID, complexionID, hairID, hairColor: { primaryID, secondaryID },
+      options = { ...options, state: 0, starter: null, backgroundID, framing, lighting: lightsChanged ? lighting : options.lighting,
+        skinToneID, complexionID, hairID, hairColor: { primaryID, secondaryID },
         hairDarkness, beardID, beardStyle: beardStyle ?? null, morphs: savedMorphs,
         headScar: options.headScar ? { ...options.headScar, styleID: headScarID } : null, headScarLayer,
         eyes: eyes && options.eyes ? { ...options.eyes, ...eyes } : options.eyes, iris: iris ?? null,
@@ -511,6 +546,7 @@
         const edit = makeupEdits[kind], saved = options[kind];
         if (edit && saved) options = { ...options, [kind]: { ...saved, ...edit }, [`${kind}Layer`]: layer };
       }
+      yaw = pitch = rise = 0;
       faceEdits = {};
       bodyEdits = {};
       bodyRegionEdits = {};
@@ -525,12 +561,14 @@
   }
 
   async function publishPortrait(): Promise<void> {
-    if (!portraitView || !canPublish || busy || hasChanges || (hairID !== 0 && !chosenHair)) return;
+    if (!portraitView || !canPublish || busy || hasChanges || !cameraReady || characterID == null || (hairID !== 0 && !chosenHair)) return;
+    const owner = characterID;
     publishing = true;
     saveStatus = "";
     try {
       const jpeg = portraitView.capturePortrait();
       await flow.publishDockedPortraitImage(jpeg);
+      portraitPublished(owner);
       currentImage = `data:image/jpeg;base64,${jpeg}`;
       saveStatus = "Portrait published.";
     } catch (error) {
@@ -541,38 +579,36 @@
   }
 </script>
 
-<div class="recustomization" data-window="characterRecustomization" data-appearance-state={options?.state} onchange={rememberDraft}>
+<div class="recustomization" data-window="characterRecustomization" data-appearance-state={options?.state}
+  onchange={() => { saveStatus = ""; rememberDraft(); }}>
   <div class="identity">
-    <h2>Current portrait</h2>
-    <OwnerPicture name="Current pilot" {urls} size={152} />
-    {#if options?.backgroundID != null}<p>Saved backdrop {options.backgroundID}</p>{/if}
-    {#if initial}<p>Choose your appearance and save it before publishing a portrait.</p>{/if}
-    {#if resculpt}<p>Saving your resculpt completes the certificate. You can close the editor and resume later.</p>{/if}
+    <OwnerPicture name="Current pilot" {urls} size={54} />
+    <div>
+      <h2>Current portrait</h2>
+      {#if resculpt}<p>Saving your resculpt completes the certificate. You can close the editor and resume later.</p>
+      {:else if firstPortrait}<p>Save your appearance before publishing a portrait.</p>
+      {:else if options?.backgroundID != null}<p>Saved backdrop {options.backgroundID}</p>{/if}
+    </div>
   </div>
   <div class="preview">
-    <label>Preview
-      <select bind:value={preview} disabled={busy}>
-        <option value="backdrop">{pilotHead ? "Portrait preview" : "Portrait backdrops"}</option>
-        <option value="female">Female base head</option>
-        <option value="male">Male base head</option>
-      </select>
-    </label>
-    {#if preview !== "backdrop"}
-      <div class="image"><PortraitBaseHead model={preview} /></div>
-    {:else if options?.backgrounds.length}
-      <label>Portrait backdrop
-        <select bind:value={selected} disabled={busy} onchange={() => { saveStatus = ""; }}>
-          {#each options.backgrounds as entry (entry.id)}
-            <option value={entry.id}>Backdrop {entry.id}</option>
-          {/each}
+    <div class="mode">
+      <label>Preview
+        <select bind:value={preview} disabled={busy}>
+          <option value="backdrop">{pilotHead ? "Portrait preview" : "Portrait backdrops"}</option>
+          <option value="female">Female base head</option>
+          <option value="male">Male base head</option>
         </select>
       </label>
-      {#if pilotHead && outfit}
-        <button class="appearance-choice" type="button" disabled={busy} onclick={() => { showOutfit = !showOutfit; }}>
+      {#if preview === "backdrop" && pilotHead && outfit}
+        <button type="button" disabled={busy} onclick={() => { showOutfit = !showOutfit; }}>
           {showOutfit ? "Show portrait" : "Show outfit"}
         </button>
       {/if}
-      <div class="image" class:outfit-preview={showOutfit}>
+    </div>
+    {#if preview !== "backdrop"}
+      <div class="image"><PortraitBaseHead model={preview} /></div>
+    {:else if options?.backgrounds.length}
+      <div class="image" class:outfit-preview={showOutfit && Boolean(outfit)}>
         {#if showOutfit && pilotHead && outfit}
           <PortraitBaseHead model={pilotHead} bloodlineID={options.bloodlineID} {outfit} {apparel} {bootTuck} waistTuck={adjustableWaist ? waistTuck : 0} robeHood={adjustableHood ? robeHood : 0}
             hairstyle={chosenHair?.style} {hairTints} {hasSkinTones} skinColors={skinTone?.colors} {complexion}
@@ -580,7 +616,9 @@
             onOutfitMorphs={(initial || resculpt) ? receiveOutfitMorphs : undefined} />
         {:else if pilotHead && backdrop}
           <PortraitBaseHead bind:this={portraitView} model={pilotHead} backdropUrl={url} backdropIsDds={backdrop.isDds}
-            bloodlineID={options.bloodlineID} framing={options.framing} {fieldOfView}
+            bloodlineID={options.bloodlineID} framing={previewFrame} {fieldOfView}
+            {outfit} {bootTuck} waistTuck={adjustableWaist ? waistTuck : 0} robeHood={adjustableHood ? robeHood : 0}
+            studioLights={studioLights ?? undefined} orbit={{ yaw, pitch, offset: -0.14 + rise / 30 }}
             {hasSkinTones} skinColors={skinTone?.colors} {complexion} hairstyle={chosenHair?.style} {hairTints} {apparel}
             {makeup} {facialHairScale} {morphs} {piercings} {iris} />
         {:else if backdrop?.isDds}
@@ -602,325 +640,405 @@
               disabled={busy || historyIndex >= appearanceHistory.length - 1} onclick={() => restoreDraft(historyIndex + 1)}>›</button>
           </fieldset>
         {/if}
-        {#if (initial || resculpt) && faceRegion}
-          <fieldset class="sculpt-controls face-sculpt">
-            <legend>Face sculpt</legend>
-            <label>Face region
-              <select bind:value={faceRegionID} disabled={busy}>
-                {#each options.faceSculpts as region (region.id)}
-                  <option value={region.id}>{faceRegionLabel(region.prefix)}</option>
-                {/each}
-              </select>
-            </label>
-            {#each faceRegion.axes as axis (axis.axis)}
-              {@const regionID = faceRegion.id}
-              <label>{faceAxisLabels[axis.axis]}
-                <input type="range" min={axis.min} max={axis.max} step="any" disabled={busy}
-                  data-face-axis={axis.axis} value={faceEdits[faceEditKey(regionID, axis.axis)]?.value ?? axis.value}
-                  onchange={event => editRegion(false, regionID, axis.axis, event.currentTarget.valueAsNumber, axis.value)} />
-              </label>
-            {/each}
-          </fieldset>
-        {/if}
-        {#if (initial || resculpt) && options.bodySculpt && outfit}
-          {@const body = options.bodySculpt}
-          <fieldset class="sculpt-controls body-sculpt">
-            <legend>Body shape</legend>
-            {#each (["muscularity", "weight"] as const) as slider (slider)}
-              <label>{plainText($words.templates[bodyLabels[slider]] ?? "") || (slider === "weight" ? "Weight" : "Muscularity")}
-                <input type="range" min="0" max="1" step="any" disabled={busy} data-body-slider={slider}
-                  value={bodyEdits[slider] ?? body[slider]}
-                  onchange={event => editBody(slider, event.currentTarget.valueAsNumber, body[slider])} />
-              </label>
-            {/each}
-          </fieldset>
-        {/if}
-        {#if (initial || resculpt) && showOutfit && bodyRegion}
-          <fieldset class="sculpt-controls body-regions">
-            <legend>Body sculpt</legend>
-            <label>Body region
-              <select value={bodyRegion.id} disabled={busy} onchange={event => { bodyRegionID = Number(event.currentTarget.value); }}>
-                {#each bodyRegions as region (region.id)}
-                  <option value={region.id}>{faceRegionLabel(region.prefix)}</option>
-                {/each}
-              </select>
-            </label>
-            {#each bodyRegion.axes as axis (axis.axis)}
-              {@const regionID = bodyRegion.id}
-              <label>{faceAxisLabels[axis.axis]}
-                <input type="range" min={axis.min} max={axis.max} step="any" disabled={busy}
-                  data-body-axis={axis.axis} value={bodyRegionEdits[faceEditKey(regionID, axis.axis)]?.value ?? axis.value}
-                  onchange={event => editRegion(true, regionID, axis.axis, event.currentTarget.valueAsNumber, axis.value)} />
-              </label>
-            {/each}
-          </fieldset>
-        {/if}
-        {#each apparelChoices as { slot, group, optional } (slot)}
-          <label class="appearance-choice">{slotLabels[slot]}
-            <select value={selection[slot]} disabled={busy} onchange={event => chooseApparel(slot, Number(event.currentTarget.value))}>
-              {#if optional}<option value={0}>None</option>{/if}
-              {#if !optional && selection[slot] === 0 && group.id}<option value={0} disabled>No selection</option>{/if}
-              {#if (!optional || group.id) && !group.choices.some(choice => choice.id === group.id)}
-                <option value={group.id}>{group.id ? "Saved selection" : "No saved selection"}</option>
-              {/if}
-              {#each group.choices as choice (choice.id)}<option value={choice.id}>{choice.name}</option>{/each}
-            </select>
-          </label>
-        {/each}
-        {#if adjustableWaist}
-          <label class="appearance-choice">Waist
-            <select bind:value={waistTuck} disabled={busy} onchange={() => { saveStatus = ""; }}>
-              <option value={0}>Untucked</option>
-              <option value={1}>Tucked</option>
-            </select>
-          </label>
-        {/if}
-        {#if adjustableBoot}
-          <label class="appearance-choice">Boot tuck
-            <select bind:value={bootTuck} disabled={busy} onchange={() => { saveStatus = ""; }}>
-              <option value={0}>Inside boots</option>
-              <option value={1}>Outside boots</option>
-            </select>
-          </label>
-        {/if}
-        {#if adjustableHood}
-          <label class="appearance-choice">Hood
-            <select bind:value={robeHood} disabled={busy} onchange={() => { saveStatus = ""; }}>
-              <option value={0}>Down</option>
-              <option value={1}>Up</option>
-              {#if coveredHood}<option value={2}>Covered</option>{/if}
-            </select>
-          </label>
-        {/if}
-        {#each bodyDetails as { slot, saved, id, label, sleeve, accessibleName } (slot)}
-          {#if saved && (saved.choices.length || (sleeve && saved.id))}
-          <label class="appearance-choice">{plainText($words.templates[label.key] ?? "") || label.name}
-            <select aria-label={accessibleName} value={id} disabled={busy} onchange={event => {
-              bodyDetailDraft[slot] = Number(event.currentTarget.value);
-              if (slot !== "faceAugmentation" && outfit) showOutfit = true;
-              saveStatus = "";
-            }}>
-              <option value={0}>None</option>
-              {#if saved.id && !saved.choices.some(choice => choice.id === saved?.id)}
-                <option value={saved.id} disabled>Saved {accessibleName.toLowerCase()}</option>
-              {/if}
-              {#each saved.choices as choice (choice.id)}<option value={choice.id}>{choice.name}</option>{/each}
-            </select>
-          </label>
-          {/if}
-        {/each}
-        {#if options.eyes?.styles.length}
-          <label class="appearance-choice">Eyes
-            <select value={eyeStyleID} disabled={busy} onchange={event => {
-              eyeStyleID = Number(event.currentTarget.value);
-              const palettes = options?.eyes?.styles.find(style => style.id === eyeStyleID)?.palettes;
-              if (!palettes?.some(palette => palette.id === eyeColorID)) eyeColorID = palettes?.[0]?.id ?? 0;
-              saveStatus = "";
-            }}>
-              {#if !eyeStyle}<option value={eyeStyleID} disabled>Saved eyes</option>{/if}
-              {#each options.eyes.styles as style (style.id)}
-                <option value={style.id}>{style.name}</option>
-              {/each}
-            </select>
-          </label>
-          {#if eyeStyle}
-            <label class="appearance-choice">Eye color
-              <select bind:value={eyeColorID} disabled={busy} onchange={() => { saveStatus = ""; }}>
-                {#if !eyePalette}<option value={eyeColorID} disabled>Saved color</option>{/if}
-                {#each eyeStyle.palettes as palette (palette.id)}
-                  <option value={palette.id}>{palette.name}</option>
-                {/each}
-              </select>
-            </label>
-          {/if}
-        {/if}
-        {#each skinDetails as { kind, styles, id, index } (kind)}
-          {#if canEditBaseSkin && styles.length}
-            <label class="appearance-choice">{skinDetailLabels[kind]}
-              <input type="range" min="0" max={styles.length} step="1" value={index + 1}
-                aria-valuetext={index >= 0 ? `Style ${index + 1}` : id ? "Saved style" : "None"}
-                disabled={busy} oninput={event => {
-                  skinDetailDraft[kind] = styles[event.currentTarget.valueAsNumber - 1]?.id ?? 0;
-                  saveStatus = "";
-                }} />
-            </label>
-          {/if}
-        {/each}
-        {#if pilotHead && options.headScar && (options.headScar.styles.length || options.headScar.styleID)}
-          <label class="appearance-choice">Head scar
-            <select value={headScarID} disabled={busy} onchange={event => {
-              headScarID = Number(event.currentTarget.value);
-              showOutfit = false;
-              saveStatus = "";
-            }}>
-              <option value={0}>None</option>
-              {#if headScarID && !headScarChoice}<option value={headScarID} disabled>Saved head scar</option>{/if}
-              {#each options.headScar.styles as style (style.id)}
-                <option value={style.id}>{style.name}</option>
-              {/each}
-            </select>
-          </label>
-        {/if}
-        {#each makeupControls as { kind, saved, style, palette, secondary, title, label, canEdit, hasGloss } (kind)}
-          {#if pilotHead && saved?.styles.length}
-            <label class="appearance-choice">{title}
-              <select value={makeupDraft[kind].styleID} disabled={busy} onchange={event => chooseMakeupStyle(kind, Number(event.currentTarget.value))}>
-                <option value={0}>None</option>
-                {#if makeupDraft[kind].styleID && !style}<option value={makeupDraft[kind].styleID} disabled>Saved makeup</option>{/if}
-                {#each saved.styles as choice (choice.id)}
-                  <option value={choice.id}>{choice.name}</option>
-                {/each}
-              </select>
-            </label>
-            {#if style}
-              {#if style.palettes.length > 1 || !palette}
-                <label class="appearance-choice">{label} color
-                  <select bind:value={makeupDraft[kind].colorID} disabled={busy} onchange={() => { saveStatus = ""; }}>
-                    {#if !palette}<option value={makeupDraft[kind].colorID} disabled>Saved color</option>{/if}
-                    {#each style.palettes as choice (choice.id)}
-                      <option value={choice.id}>{choice.name}</option>
-                    {/each}
-                  </select>
-                </label>
-              {/if}
-              {#if style.secondaryPalettes.length}
-                <label class="appearance-choice">{label} secondary color
-                  <select bind:value={makeupDraft[kind].secondaryID} disabled={busy} onchange={() => { saveStatus = ""; }}>
-                    {#if !secondary}<option value={makeupDraft[kind].secondaryID} disabled>Saved secondary color</option>{/if}
-                    {#each style.secondaryPalettes as choice (choice.id)}
-                      <option value={choice.id}>{choice.name}</option>
-                    {/each}
-                  </select>
-                </label>
-              {/if}
-              <label class="appearance-choice">{label} intensity
-                <input type="range" min="0" max="1" step="0.01" bind:value={makeupDraft[kind].weight} disabled={busy || !canEdit}
-                  oninput={() => { saveStatus = ""; }} />
-              </label>
-              {#if hasGloss}
-                <label class="appearance-choice">{label} gloss
-                  <input type="range" min="0" max="1" step="0.01" bind:value={makeupDraft[kind].gloss} disabled={busy || !palette}
-                    oninput={() => { saveStatus = ""; }} />
-                </label>
-              {/if}
-            {/if}
-          {/if}
-        {/each}
-        {#if pilotHead && options.hairstyles.length}
-          <label class="appearance-choice">Hairstyle
-            <select bind:value={hairID} disabled={busy} onchange={() => { saveStatus = ""; }}>
-              <option value={0}>Default</option>
-              {#if options.hairID !== 0 && !options.hairstyles.some(style => style.id === options?.hairID)}
-                <option value={options.hairID}>Saved hairstyle</option>
-              {/if}
-              {#each options.hairstyles as style (style.id)}<option value={style.id}>{style.name}</option>{/each}
-            </select>
-          </label>
-        {/if}
-        {#if acceptsHairColor && options.hairColors.primary.length}
-          <label class="appearance-choice">Hair color
-            <select bind:value={primaryID} disabled={busy} onchange={() => { saveStatus = ""; }}>
-              <option value={0}>Default</option>
-              {#if primaryID && !primary}<option value={primaryID}>Saved color</option>{/if}
-              {#each options.hairColors.primary as color (color.id)}
-                <option value={color.id}>{color.name}</option>
-              {/each}
-            </select>
-            {#if primary}<span class="hair-color-sample" aria-hidden="true"
-              style:background-color={`rgb(${primary.colors[0].map(value => value * 255).join(" ")})`}></span>{/if}
-          </label>
-        {/if}
-        {#if acceptsHairColor && options.hairColors.secondary.length}
-          <label class="appearance-choice">Hair accent
-            <select bind:value={secondaryID} disabled={busy} onchange={() => { saveStatus = ""; }}>
-              <option value={0}>Default</option>
-              {#if secondaryID && !secondary}<option value={secondaryID}>Saved accent</option>{/if}
-              {#each options.hairColors.secondary as color (color.id)}
-                <option value={color.id}>{color.name}</option>
-              {/each}
-            </select>
-            {#if secondary}<span class="hair-color-sample" aria-hidden="true"
-              style:background-color={`rgb(${secondary.colors[1].map(value => value * 255).join(" ")})`}></span>{/if}
-          </label>
-        {/if}
-        {#if options.eyebrows?.styles.length}
-          <label class="appearance-choice">{plainText($words.templates[eyebrowStyleLabel] ?? "") || "Eyebrows"}
-            <select bind:value={eyebrowsID} disabled={busy} onchange={() => { saveStatus = ""; }}>
-              <option value={0}>None</option>
-              {#if eyebrowsID && !eyebrowStyle}<option value={eyebrowsID} disabled>Saved eyebrows</option>{/if}
-              {#each options.eyebrows.styles as style, i (style.id)}
-                <option value={style.id}>Style {i + 1}</option>
-              {/each}
-            </select>
-          </label>
-        {/if}
-        {#if options.beards.length}
-          <label class="appearance-choice">{plainText($words.templates[beardLabel] ?? "") || "Facial Hair"}
-            <select bind:value={beardID} disabled={busy} onchange={() => { saveStatus = ""; }}>
-              <option value={0}>None</option>
-              {#if options.beardID && !options.beards.some(style => style.id === options?.beardID)}
-                <option value={options.beardID}>Saved facial hair</option>
-              {/if}
-              {#each options.beards as style (style.id)}<option value={style.id}>{style.name}</option>{/each}
-            </select>
-          </label>
-        {/if}
-        {#if (acceptsHairColor || beardStyle?.startsWith("beard_")) && hairDarkness !== null}
-          <label class="appearance-choice">{darknessLabel}
-            <input type="range" min="0" max="1" step="any" value={hairDarkness} disabled={busy}
-              oninput={event => { hairDarkness = event.currentTarget.valueAsNumber; saveStatus = ""; }} />
-          </label>
-        {/if}
-        {#if canEditBaseSkin && options.complexions.length}
-          <label class="skin-tone">Skin tone
-            <select bind:value={complexionID} disabled={busy} onchange={() => { saveStatus = ""; }}>
-              {#if !complexion}<option value={complexionID} disabled>{skinToneID ? "Saved skin tone" : "Current complexion"}</option>{/if}
-              {#each options.complexions as tone (tone.id)}<option value={tone.id}>{tone.name}</option>{/each}
-            </select>
-            {#if complexion}<span class="hair-color-sample" aria-hidden="true"
-              style:background-color={`rgb(${complexion.swatch.map(value => value * 255).join(" ")})`}></span>{/if}
-          </label>
-        {:else if canEditBaseSkin && hasSkinTones}
-          <label class="skin-tone">Skin tone
-            <select bind:value={skinToneID} disabled={busy} onchange={() => { saveStatus = ""; }}>
-              <option value={0}>Bloodline base</option>
-              {#each options.skinTones as tone (tone.id)}<option value={tone.id}>{tone.name}</option>{/each}
-            </select>
-          </label>
-        {/if}
-        {#if pilotHead && (initial || resculpt || options.framing)}
-          <label class="zoom">Zoom
-            <input type="range" min="-1.5" max="-0.2" step="0.001" value={-fieldOfView} disabled={busy}
-              oninput={event => { fieldOfView = -event.currentTarget.valueAsNumber; saveStatus = ""; }} />
-          </label>
-        {/if}
         <div class="portrait-actions">
-          <button type="button" disabled={busy || !backdrop || (!hasChanges && !resculpt)} onclick={savePortrait}>
-            {saving ? "Saving…" : reviewPortrait ? "Review portrait" : resculpt ? "Save resculpt" : initial ? "Save appearance" : "Save portrait"}
+          <button type="button" disabled={busy || !backdrop || (!hasChanges && !resculpt) ||
+            ((needsFrame || moved) && !reviewPortrait && !cameraReady)} onclick={savePortrait}>
+            {saving ? "Saving…" : reviewPortrait ? "Review portrait" : resculpt ? "Save resculpt" : firstPortrait ? "Save appearance" : "Save portrait"}
           </button>
           {#if pilotHead && canPublish}
-            <button type="button" disabled={busy || hasChanges || !portraitView || (hairID !== 0 && !chosenHair)} onclick={publishPortrait}>
+            <button type="button" disabled={busy || hasChanges || !cameraReady || (hairID !== 0 && !chosenHair)} onclick={publishPortrait}>
               {publishing ? "Publishing…" : "Publish portrait"}
             </button>
           {/if}
         </div>
-        {#if saveStatus}<p role="status">{saveStatus}</p>{/if}
       {/if}
+      {#if saveStatus}<p role="status">{saveStatus}</p>{/if}
     {:else}
       <p role="status">{failed || options ? "Portrait backdrops are unavailable." : "Reading portrait backdrops…"}</p>
     {/if}
   </div>
+  {#if preview === "backdrop" && options?.backgrounds.length}
+    {#if canSave}
+      <div class="panels" aria-label="Appearance tools">
+        {#each panels as name}
+          {#if name !== "Sculpt" || initial || resculpt}
+            <button type="button" disabled={busy} aria-pressed={name === panel} onclick={() => {
+              panel = name;
+              if (name === "Clothing" && outfit) showOutfit = true;
+              else if (name !== "Sculpt") showOutfit = false;
+            }}>{name}</button>
+          {/if}
+        {/each}
+      </div>
+    {/if}
+    <div class="tools">
+      <section hidden={panel !== "Camera" && canSave}>
+        <label>Portrait backdrop
+          <select bind:value={selected} disabled={busy} onchange={() => { saveStatus = ""; }}>
+            {#each options.backgrounds as entry (entry.id)}
+              <option value={entry.id}>Backdrop {entry.id}</option>
+            {/each}
+          </select>
+        </label>
+        {#if canSave}
+          {#if pilotHead && (firstPortrait || resculpt || options.framing)}
+            <label class="zoom">Zoom
+              <input type="range" min="-1.5" max="-0.2" step="0.001" value={-fieldOfView} disabled={busy}
+                oninput={event => { fieldOfView = -event.currentTarget.valueAsNumber; saveStatus = ""; }} />
+            </label>
+          {/if}
+          {#if fly && pilotHead && (needsFrame || options.framing)}
+            <label>Camera rotation
+              <input aria-label="Camera rotation" type="range" min="-65" max="65" bind:value={yaw} disabled={busy} />
+              <output>{yaw}°</output>
+            </label>
+            <label>Camera elevation
+              <input aria-label="Camera elevation" type="range" min="-25" max="25" bind:value={pitch} disabled={busy} />
+              <output>{pitch}°</output>
+            </label>
+            <label>Vertical adjustment
+              <input aria-label="Vertical adjustment" type="range" min="-6" max="6" bind:value={rise} disabled={busy} />
+              <output>{rise} cm</output>
+            </label>
+            <button class="reset" type="button" disabled={busy || (!moved && !zoomChanged)} onclick={() => {
+              yaw = pitch = rise = 0;
+              fieldOfView = options?.framing?.fieldOfView ?? 0.3;
+              rememberDraft();
+            }}>Restore camera</button>
+          {/if}
+          {#if pilotHead && studioLights}
+            <fieldset class="sculpt-controls lights">
+              <legend>Lighting</legend>
+              <PortraitLightingControls scenes={options.scenes} compact disabled={busy} bind:lightID bind:lightColorID bind:lightIntensity />
+            </fieldset>
+          {/if}
+        {/if}
+      </section>
+      {#if canSave}
+        <section hidden={panel !== "Sculpt"}>
+          {#if (initial || resculpt) && faceRegion}
+            <fieldset class="sculpt-controls face-sculpt">
+              <legend>Face sculpt</legend>
+              <label>Face region
+                <select bind:value={faceRegionID} disabled={busy}>
+                  {#each options.faceSculpts as region (region.id)}
+                    <option value={region.id}>{faceRegionLabel(region.prefix)}</option>
+                  {/each}
+                </select>
+              </label>
+              {#each faceRegion.axes as axis (axis.axis)}
+                {@const regionID = faceRegion.id}
+                <label>{faceAxisLabels[axis.axis]}
+                  <input type="range" min={axis.min} max={axis.max} step="any" disabled={busy}
+                    data-face-axis={axis.axis} value={faceEdits[faceEditKey(regionID, axis.axis)]?.value ?? axis.value}
+                    onchange={event => editRegion(false, regionID, axis.axis, event.currentTarget.valueAsNumber, axis.value)} />
+                </label>
+              {/each}
+            </fieldset>
+          {/if}
+          {#if (initial || resculpt) && options.bodySculpt && outfit}
+            {@const body = options.bodySculpt}
+            <fieldset class="sculpt-controls body-sculpt">
+              <legend>Body shape</legend>
+              {#each (["muscularity", "weight"] as const) as slider (slider)}
+                <label>{plainText($words.templates[bodyLabels[slider]] ?? "") || (slider === "weight" ? "Weight" : "Muscularity")}
+                  <input type="range" min="0" max="1" step="any" disabled={busy} data-body-slider={slider}
+                    value={bodyEdits[slider] ?? body[slider]}
+                    onchange={event => editBody(slider, event.currentTarget.valueAsNumber, body[slider])} />
+                </label>
+              {/each}
+            </fieldset>
+          {/if}
+          {#if (initial || resculpt) && showOutfit && bodyRegion}
+            <fieldset class="sculpt-controls body-regions">
+              <legend>Body sculpt</legend>
+              <label>Body region
+                <select value={bodyRegion.id} disabled={busy} onchange={event => { bodyRegionID = Number(event.currentTarget.value); }}>
+                  {#each bodyRegions as region (region.id)}
+                    <option value={region.id}>{faceRegionLabel(region.prefix)}</option>
+                  {/each}
+                </select>
+              </label>
+              {#each bodyRegion.axes as axis (axis.axis)}
+                {@const regionID = bodyRegion.id}
+                <label>{faceAxisLabels[axis.axis]}
+                  <input type="range" min={axis.min} max={axis.max} step="any" disabled={busy}
+                    data-body-axis={axis.axis} value={bodyRegionEdits[faceEditKey(regionID, axis.axis)]?.value ?? axis.value}
+                    onchange={event => editRegion(true, regionID, axis.axis, event.currentTarget.valueAsNumber, axis.value)} />
+                </label>
+              {/each}
+            </fieldset>
+          {/if}
+        </section>
+        <section hidden={panel !== "Clothing"}>
+          {#each apparelChoices as { slot, group, optional } (slot)}
+            <label class="appearance-choice">{slotLabels[slot]}
+              <select value={selection[slot]} disabled={busy} onchange={event => chooseApparel(slot, Number(event.currentTarget.value))}>
+                {#if optional}<option value={0}>None</option>{/if}
+                {#if !optional && selection[slot] === 0 && group.id}<option value={0} disabled>No selection</option>{/if}
+                {#if (!optional || group.id) && !group.choices.some(choice => choice.id === group.id)}
+                  <option value={group.id}>{group.id ? "Saved selection" : "No saved selection"}</option>
+                {/if}
+                {#each group.choices as choice (choice.id)}<option value={choice.id}>{choice.name}</option>{/each}
+              </select>
+            </label>
+          {/each}
+          {#if adjustableWaist}
+            <label class="appearance-choice">Waist
+              <select bind:value={waistTuck} disabled={busy} onchange={() => { saveStatus = ""; }}>
+                <option value={0}>Untucked</option>
+                <option value={1}>Tucked</option>
+              </select>
+            </label>
+          {/if}
+          {#if adjustableBoot}
+            <label class="appearance-choice">Boot tuck
+              <select bind:value={bootTuck} disabled={busy} onchange={() => { saveStatus = ""; }}>
+                <option value={0}>Inside boots</option>
+                <option value={1}>Outside boots</option>
+              </select>
+            </label>
+          {/if}
+          {#if adjustableHood}
+            <label class="appearance-choice">Hood
+              <select bind:value={robeHood} disabled={busy} onchange={() => { saveStatus = ""; }}>
+                <option value={0}>Down</option>
+                <option value={1}>Up</option>
+                {#if coveredHood}<option value={2}>Covered</option>{/if}
+              </select>
+            </label>
+          {/if}
+          {#each bodyDetails as { slot, saved, id, label, sleeve, accessibleName } (slot)}
+            {#if saved && (saved.choices.length || (sleeve && saved.id))}
+            <label class="appearance-choice">{plainText($words.templates[label.key] ?? "") || label.name}
+              <select aria-label={accessibleName} value={id} disabled={busy} onchange={event => {
+                bodyDetailDraft[slot] = Number(event.currentTarget.value);
+                if (slot !== "faceAugmentation" && outfit) showOutfit = true;
+                saveStatus = "";
+              }}>
+                <option value={0}>None</option>
+                {#if saved.id && !saved.choices.some(choice => choice.id === saved?.id)}
+                  <option value={saved.id} disabled>Saved {accessibleName.toLowerCase()}</option>
+                {/if}
+                {#each saved.choices as choice (choice.id)}<option value={choice.id}>{choice.name}</option>{/each}
+              </select>
+            </label>
+            {/if}
+          {/each}
+        </section>
+        <section hidden={panel !== "Face"}>
+          {#if canEditBaseSkin && options.complexions.length}
+            <label class="skin-tone">Skin tone
+              <select bind:value={complexionID} disabled={busy} onchange={() => { saveStatus = ""; }}>
+                {#if !complexion}<option value={complexionID} disabled>{skinToneID ? "Saved skin tone" : "Current complexion"}</option>{/if}
+                {#each options.complexions as tone (tone.id)}<option value={tone.id}>{tone.name}</option>{/each}
+              </select>
+              {#if complexion}<span class="hair-color-sample" aria-hidden="true"
+                style:background-color={`rgb(${complexion.swatch.map(value => value * 255).join(" ")})`}></span>{/if}
+            </label>
+          {:else if canEditBaseSkin && hasSkinTones}
+            <label class="skin-tone">Skin tone
+              <select bind:value={skinToneID} disabled={busy} onchange={() => { saveStatus = ""; }}>
+                <option value={0}>Bloodline base</option>
+                {#each options.skinTones as tone (tone.id)}<option value={tone.id}>{tone.name}</option>{/each}
+              </select>
+            </label>
+          {/if}
+          {#if options.eyes?.styles.length}
+            <label class="appearance-choice">Eyes
+              <select value={eyeStyleID} disabled={busy} onchange={event => {
+                eyeStyleID = Number(event.currentTarget.value);
+                const palettes = options?.eyes?.styles.find(style => style.id === eyeStyleID)?.palettes;
+                if (!palettes?.some(palette => palette.id === eyeColorID)) eyeColorID = palettes?.[0]?.id ?? 0;
+                saveStatus = "";
+              }}>
+                {#if !eyeStyle}<option value={eyeStyleID} disabled>Saved eyes</option>{/if}
+                {#each options.eyes.styles as style (style.id)}
+                  <option value={style.id}>{style.name}</option>
+                {/each}
+              </select>
+            </label>
+            {#if eyeStyle}
+              <label class="appearance-choice">Eye color
+                <select bind:value={eyeColorID} disabled={busy} onchange={() => { saveStatus = ""; }}>
+                  {#if !eyePalette}<option value={eyeColorID} disabled>Saved color</option>{/if}
+                  {#each eyeStyle.palettes as palette (palette.id)}
+                    <option value={palette.id}>{palette.name}</option>
+                  {/each}
+                </select>
+              </label>
+            {/if}
+          {/if}
+          {#each skinDetails as { kind, styles, id, index } (kind)}
+            {#if canEditBaseSkin && styles.length}
+              <label class="appearance-choice">{skinDetailLabels[kind]}
+                <input type="range" min="0" max={styles.length} step="1" value={index + 1}
+                  aria-valuetext={index >= 0 ? `Style ${index + 1}` : id ? "Saved style" : "None"}
+                  disabled={busy} oninput={event => {
+                    skinDetailDraft[kind] = styles[event.currentTarget.valueAsNumber - 1]?.id ?? 0;
+                    saveStatus = "";
+                  }} />
+              </label>
+            {/if}
+          {/each}
+          {#if pilotHead && options.headScar && (options.headScar.styles.length || options.headScar.styleID)}
+            <label class="appearance-choice">Head scar
+              <select value={headScarID} disabled={busy} onchange={event => {
+                headScarID = Number(event.currentTarget.value);
+                showOutfit = false;
+                saveStatus = "";
+              }}>
+                <option value={0}>None</option>
+                {#if headScarID && !headScarChoice}<option value={headScarID} disabled>Saved head scar</option>{/if}
+                {#each options.headScar.styles as style (style.id)}
+                  <option value={style.id}>{style.name}</option>
+                {/each}
+              </select>
+            </label>
+          {/if}
+          {#each makeupControls as { kind, saved, style, palette, secondary, title, label, canEdit, hasGloss } (kind)}
+            {#if pilotHead && saved?.styles.length}
+              <label class="appearance-choice">{title}
+                <select value={makeupDraft[kind].styleID} disabled={busy} onchange={event => chooseMakeupStyle(kind, Number(event.currentTarget.value))}>
+                  <option value={0}>None</option>
+                  {#if makeupDraft[kind].styleID && !style}<option value={makeupDraft[kind].styleID} disabled>Saved makeup</option>{/if}
+                  {#each saved.styles as choice (choice.id)}
+                    <option value={choice.id}>{choice.name}</option>
+                  {/each}
+                </select>
+              </label>
+              {#if style}
+                {#if style.palettes.length > 1 || !palette}
+                  <label class="appearance-choice">{label} color
+                    <select bind:value={makeupDraft[kind].colorID} disabled={busy} onchange={() => { saveStatus = ""; }}>
+                      {#if !palette}<option value={makeupDraft[kind].colorID} disabled>Saved color</option>{/if}
+                      {#each style.palettes as choice (choice.id)}
+                        <option value={choice.id}>{choice.name}</option>
+                      {/each}
+                    </select>
+                  </label>
+                {/if}
+                {#if style.secondaryPalettes.length}
+                  <label class="appearance-choice">{label} secondary color
+                    <select bind:value={makeupDraft[kind].secondaryID} disabled={busy} onchange={() => { saveStatus = ""; }}>
+                      {#if !secondary}<option value={makeupDraft[kind].secondaryID} disabled>Saved secondary color</option>{/if}
+                      {#each style.secondaryPalettes as choice (choice.id)}
+                        <option value={choice.id}>{choice.name}</option>
+                      {/each}
+                    </select>
+                  </label>
+                {/if}
+                <label class="appearance-choice">{label} intensity
+                  <input type="range" min="0" max="1" step="0.01" bind:value={makeupDraft[kind].weight} disabled={busy || !canEdit}
+                    oninput={() => { saveStatus = ""; }} />
+                </label>
+                {#if hasGloss}
+                  <label class="appearance-choice">{label} gloss
+                    <input type="range" min="0" max="1" step="0.01" bind:value={makeupDraft[kind].gloss} disabled={busy || !palette}
+                      oninput={() => { saveStatus = ""; }} />
+                  </label>
+                {/if}
+              {/if}
+            {/if}
+          {/each}
+        </section>
+        <section hidden={panel !== "Hair"}>
+          {#if pilotHead && options.hairstyles.length}
+            <label class="appearance-choice">Hairstyle
+              <select bind:value={hairID} disabled={busy} onchange={() => { saveStatus = ""; }}>
+                <option value={0}>Default</option>
+                {#if options.hairID !== 0 && !options.hairstyles.some(style => style.id === options?.hairID)}
+                  <option value={options.hairID}>Saved hairstyle</option>
+                {/if}
+                {#each options.hairstyles as style (style.id)}<option value={style.id}>{style.name}</option>{/each}
+              </select>
+            </label>
+          {/if}
+          {#if acceptsHairColor && options.hairColors.primary.length}
+            <label class="appearance-choice">Hair color
+              <select bind:value={primaryID} disabled={busy} onchange={() => { saveStatus = ""; }}>
+                <option value={0}>Default</option>
+                {#if primaryID && !primary}<option value={primaryID}>Saved color</option>{/if}
+                {#each options.hairColors.primary as color (color.id)}
+                  <option value={color.id}>{color.name}</option>
+                {/each}
+              </select>
+              {#if primary}<span class="hair-color-sample" aria-hidden="true"
+                style:background-color={`rgb(${primary.colors[0].map(value => value * 255).join(" ")})`}></span>{/if}
+            </label>
+          {/if}
+          {#if acceptsHairColor && options.hairColors.secondary.length}
+            <label class="appearance-choice">Hair accent
+              <select bind:value={secondaryID} disabled={busy} onchange={() => { saveStatus = ""; }}>
+                <option value={0}>Default</option>
+                {#if secondaryID && !secondary}<option value={secondaryID}>Saved accent</option>{/if}
+                {#each options.hairColors.secondary as color (color.id)}
+                  <option value={color.id}>{color.name}</option>
+                {/each}
+              </select>
+              {#if secondary}<span class="hair-color-sample" aria-hidden="true"
+                style:background-color={`rgb(${secondary.colors[1].map(value => value * 255).join(" ")})`}></span>{/if}
+            </label>
+          {/if}
+          {#if options.eyebrows?.styles.length}
+            <label class="appearance-choice">{plainText($words.templates[eyebrowStyleLabel] ?? "") || "Eyebrows"}
+              <select bind:value={eyebrowsID} disabled={busy} onchange={() => { saveStatus = ""; }}>
+                <option value={0}>None</option>
+                {#if eyebrowsID && !eyebrowStyle}<option value={eyebrowsID} disabled>Saved eyebrows</option>{/if}
+                {#each options.eyebrows.styles as style, i (style.id)}
+                  <option value={style.id}>Style {i + 1}</option>
+                {/each}
+              </select>
+            </label>
+          {/if}
+          {#if options.beards.length}
+            <label class="appearance-choice">{plainText($words.templates[beardLabel] ?? "") || "Facial Hair"}
+              <select bind:value={beardID} disabled={busy} onchange={() => { saveStatus = ""; }}>
+                <option value={0}>None</option>
+                {#if options.beardID && !options.beards.some(style => style.id === options?.beardID)}
+                  <option value={options.beardID}>Saved facial hair</option>
+                {/if}
+                {#each options.beards as style (style.id)}<option value={style.id}>{style.name}</option>{/each}
+              </select>
+            </label>
+          {/if}
+          {#if (acceptsHairColor || beardStyle?.startsWith("beard_")) && hairDarkness !== null}
+            <label class="appearance-choice">{darknessLabel}
+              <input type="range" min="0" max="1" step="any" value={hairDarkness} disabled={busy}
+                oninput={event => { hairDarkness = event.currentTarget.valueAsNumber; saveStatus = ""; }} />
+            </label>
+          {/if}
+        </section>
+      {/if}
+    </div>
+  {/if}
 </div>
 
 <style>
-  .recustomization { display: grid; grid-template-columns: minmax(160px, 0.8fr) minmax(175px, 1.2fr); gap: 20px; padding: 16px; }
-  .identity, .preview { min-width: 0; }
-  h2 { margin: 0 0 12px; font-size: 14px; }
-  p { margin: 10px 0; color: #abb8b3; font-size: 13px; line-height: 1.45; }
+  .recustomization {
+    display: grid; grid-template-columns: minmax(0, 1.12fr) minmax(0, 1fr); grid-template-rows: auto auto minmax(0, 1fr);
+    gap: 10px 18px; box-sizing: border-box; height: 100%; min-height: 332px; padding: 12px;
+  }
+  .preview { grid-area: 1 / 1 / -1 / 2; display: flex; align-items: center; flex-direction: column; min-width: 0; min-height: 0; }
+  .identity { grid-area: 1 / 2; display: flex; align-items: center; gap: 12px; }
+  .panels { grid-area: 2 / 2; display: flex; flex-wrap: wrap; gap: 3px; }
+  .panels button { flex: 1 1 auto; padding: 6px; border: 0; border-bottom: 2px solid transparent; }
+  .panels button[aria-pressed=true] { border-color: #73d3e7; color: #baf5ff; background: #26879a36; }
+  .tools { grid-area: 3 / 2; overflow: auto; min-width: 0; padding-right: 6px; }
+  .mode { display: flex; align-items: center; width: 100%; margin-bottom: 10px; gap: 6px; flex-wrap: wrap; }
+  .mode label { flex: 1; min-width: 110px; margin: 0; }
+  .mode button { padding: 6px; }
+  .reset { margin-bottom: 6px; }
+  h2 { margin: 0; font-size: 14px; }
+  p { margin: 4px 0 0; color: #abb8b3; font-size: 13px; line-height: 1.35; }
   label { display: flex; align-items: center; gap: 8px; margin: 0 0 10px; font-size: 13px; }
+  output { min-width: 4ch; text-align: right; font-variant-numeric: tabular-nums; }
   select { min-width: 0; max-width: 100%; flex: 1; }
-  .image { display: grid; background: #101716; aspect-ratio: 1; width: 100%; max-width: 332px; }
+  .image { display: grid; background: #101716; aspect-ratio: 1; min-height: 0; width: auto; height: 100%; max-width: 100%; }
   .outfit-preview { aspect-ratio: 4 / 5; }
+  .image :global(canvas) { min-height: 0; min-width: 0; }
+  .appearance-history, .portrait-actions { box-sizing: border-box; width: 100%; }
+  .portrait-actions button { flex: auto; }
   img { width: 100%; aspect-ratio: 1; object-fit: contain; }
   .appearance-history { display: flex; align-items: center; gap: 8px; min-width: 0; margin: 10px 0; padding: 4px 8px 8px; border: 1px solid var(--border); }
   .appearance-history legend { font-size: 12px; }
@@ -929,6 +1047,12 @@
   .zoom, .skin-tone, .appearance-choice { margin-top: 10px; }
   .hair-color-sample { width: 16px; height: 16px; border: 1px solid var(--border); }
   .sculpt-controls { min-width: 0; margin: 10px 0; padding: 8px 10px 0; border: 1px solid var(--border); }
+  .lights { padding-bottom: 12px; }
   label input[type="range"] { flex: 1; min-width: 0; }
-  @media (max-width: 520px) { .recustomization { gap: 12px; padding: 10px; } }
+  @media (max-width: 580px) {
+    .recustomization { gap: 6px; padding: 4px; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    label { flex-wrap: wrap; }
+    select { flex-basis: 100%; }
+    .identity { gap: 4px; flex-wrap: wrap; }
+  }
 </style>

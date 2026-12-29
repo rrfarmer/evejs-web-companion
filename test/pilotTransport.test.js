@@ -255,6 +255,18 @@ test("only what the retail client asks before a character is chosen is asked for
   assert.equal(gamePort.calls.length, 0);
 });
 
+test("a newly created pilot's photograph can be published on the account line before selection", async () => {
+  const gateway = recorder("gateway");
+  const gamePort = withAccountCall();
+  const seam = createPilotTransport({ gateway, gamePort, transportFor: byName });
+  const account = { accountID: 4, userName: "test" };
+  const args = [42, Buffer.from([0xff, 0xd8, 0xff, 0xd9]).toJSON()];
+  assert.deepEqual(seam.accountCall("photoUploadSvc", "Upload", args, null, account), { via: "gameport" });
+  assert.deepEqual(gamePort.calls[0].args, ["photoUploadSvc", "Upload", args, null, { userid: 4, userName: "test" }]);
+  await assert.rejects(seam.accountCall("photoUploadSvc", "Other", args, null, account), { code: "CALL_NOT_ALLOWED" });
+  assert.deepEqual([gateway.calls.length, gamePort.calls.length], [0, 1]);
+});
+
 test("what the account may redeem is asked before a character is chosen, and nothing else of that service", async () => {
   const gateway = recorder("gateway");
   const gamePort = withAccountCall();

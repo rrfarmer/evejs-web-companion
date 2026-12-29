@@ -5,6 +5,7 @@
 // it stays framework-agnostic and unit-testable under node:test.
 
 import { isFlightPage } from "./pageRoute.ts";
+import { initialSettings, savedLights, type LightSettings, type PortraitScenes, type PortraitSettings } from "./creationPortrait.ts";
 import { dailyRewardIDs } from "../bridge/dailyRewards.ts";
 import { ShipStances } from "../bridge/shipStance.ts";
 import { FighterControls } from "../bridge/fighterControls.ts";
@@ -2351,6 +2352,9 @@ export interface TypeColumnFacts {
 }
 
 export interface DockedPortraitOptions {
+  readonly starter: PortraitSettings | null;
+  readonly scenes: PortraitScenes;
+  readonly lighting: LightSettings | null;
   readonly state: number | null;
   readonly bloodlineID: number | null;
   readonly backgroundID: number | null;
@@ -2402,6 +2406,8 @@ export interface PortraitFraming extends api.PortraitFrame {
 }
 
 interface DockedPortraitDraft extends api.DockedBodyDetailEdits {
+  readonly lighting?: LightSettings;
+  readonly reframe?: api.PortraitFrame;
   readonly backgroundID: number;
   readonly fieldOfView: number | null;
   readonly skinToneID: number | null;
@@ -11417,22 +11423,24 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     const characterID = store.station.get().online?.characterID;
     if (place === null || characterID == null) throw new Error("Dock to open character recustomization.");
     const head = portraitHeadFor(characterID);
-    const [state, backgrounds, portrait, bloodlineID, skin, hair, clothing] = await Promise.all([
+    const [state, scenes, portrait, bloodlineID, skin, hair, clothing] = await Promise.all([
       bridgeAsk("charMgr", "GetPaperdollState", []),
-      api.loadPortraitBackgrounds(callOptions),
+      api.loadPortraitScenes(callOptions),
       bridgeAsk("paperDollServer", "GetPaperDollPortraitDataFor", [characterID]).catch(() => null),
       readCharacterBloodline(bridgeAsk, characterID).catch(() => null),
       head ? api.loadPortraitSkinTones(head, callOptions).catch(() => null) : null,
       head ? api.loadPortraitHairstyles(callOptions).catch(() => null) : null,
       head ? api.loadDockedApparel(head, callOptions).catch(() => null) : null,
     ]);
-    const [savedAppearance, sculpts] = await Promise.all([
+    const rows = Array.isArray(portrait) && isListValue(portrait[0]) ? portrait[0].items : [];
+    const [savedAppearance, sculpts, starter] = await Promise.all([
       state === 0 || state === 1 ? api.loadCharacterPreviewAppearance(characterID, callOptions).catch(() => null) : null,
       (state === 1 || state === 2) && head ? api.loadPortraitSculptControls(head, callOptions).catch(() => null) : null,
+      isFlightPage() && (state === 2 || state === 0) && !rows.length && skin?.hasAppearance === false && bloodlineID && head
+        ? api.loadCreationPortrait(bloodlineID, head === "female" ? 0 : 1, callOptions).then(initialSettings).catch(() => null) : null,
     ]);
     current();
     if (dockedNow() !== place) throw new Error("The docked location changed.");
-    const rows = Array.isArray(portrait) && isListValue(portrait[0]) ? portrait[0].items : [];
     const backgroundID = readRowField(rows[0], "backgroundID");
     const real = (key: string) => unwrapReal(readRowField(rows[0], key));
     const cameraVector = (prefix: string): PortraitFraming["position"] | null => {
@@ -11449,7 +11457,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       bodySculpt: sculpts?.body ?? null,
       bodyRegions: sculpts?.bodyRegions ?? [],
       backgroundID: typeof backgroundID === "number" && Number.isSafeInteger(backgroundID) ? backgroundID : null,
-      backgrounds,
+      starter, backgrounds: scenes.backgrounds, scenes, lighting: savedLights(scenes, real),
       skinToneID: skin?.skinToneID ?? 0,
       skinTones: skin?.choices ?? [],
       complexionID: skin?.complexionID ?? 0,

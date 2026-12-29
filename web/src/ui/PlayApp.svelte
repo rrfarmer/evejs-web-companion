@@ -3516,21 +3516,15 @@
     return () => { current = false; };
   });
   // the character sheet button's portrait: the pilot's (photo.GetPortrait at 64), as the Selected Item window gets one
+  const portraitServer = $derived(session?.flow.imageServer);
   $effect(() => {
     const s = session, nc = neocomInst;
     if (!s || !nc) return;
-    // photo.GetPortrait asks the image server the login named (GetImageServerURL): asked for here, and the portrait drawn
-    // again as it comes - until then (or where none is named) the default silhouette
     s.flow.loadImageServer();
-    const paint = () => {
-      const id = s.store.character.get().selectedCharacterID;
-      // ButtonCharacterIcon.UpdateIcon: photo.GetPortrait(session.charid, 256)
-      const silhouette = clientTexture(portraitDefaultPath(256));
-      nc.setPortrait(id ? portraitUrl(s.flow.imageServer.get(), id, 256) ?? silhouette : null, silhouette);
-    };
-    const stopCharacter = s.store.character.subscribe(paint);
-    const stopServer = s.flow.imageServer.subscribe(paint);
-    return () => { stopCharacter(); stopServer(); };
+    // ButtonCharacterIcon.UpdateIcon draws the 256 px photo on login and after a new portrait is published.
+    const id = $characters?.selectedCharacterID;
+    const silhouette = clientTexture(portraitDefaultPath(256));
+    nc.setPortrait(id ? portraitUrl($portraitServer ?? null, id, 256) ?? silhouette : null, silhouette);
   });
 
   // the skills button: the skill queue's head, its gauges again each second (ButtonSkills.UpdateThread)
@@ -3645,7 +3639,7 @@
     academyShips: { w: 1280, h: 688 },
     shipTree: { w: 1055, h: 720 }, reprocessing: { w: 600, h: 400 }, insurance: { w: 400, h: 560 }, lpStore: { w: 837, h: 580 },
     securityOffice: { w: 528, h: 332 },
-    characterRecustomization: { w: 610, h: 442 },
+    characterRecustomization: { w: 784, h: 596 },
   };
   const FLIGHT_MINIMUMS: Partial<Record<TabID, { w: number; h: number }>> = {
     capitalNavigation: { w: 350, h: 200 },
