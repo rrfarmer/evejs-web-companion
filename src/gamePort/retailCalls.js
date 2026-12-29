@@ -2352,6 +2352,11 @@ function scanProbes(given) {
 
 const RETAIL_CALLS = Object.freeze({
   "shipStanceMgr.SetShipStance": same("eve/client/script/ui/inflight/shipstance.py:31", "SetShipStance(shipID, stanceID) on the service by name."),
+  "fighterMgr.LoadFightersToTube": same("eve/client/script/parklife/fightersSvc.py:102", "Load the bay stack by item ID into the specified tube flag."),
+  "fighterMgr.UnloadTubeToFighterBay": same("eve/client/script/parklife/fightersSvc.py:107", "Unload the specified tube flag to the active ship's fighter bay."),
+  "fighterMgr.LaunchFightersFromTubes": same("eve/client/script/parklife/fightersSvc.py:115", "One Python list of ready tube flags."),
+  "fighterMgr.RecallFightersToTubes": same("eve/client/script/parklife/fightersSvc.py:136", "One Python list of deployed squadron item IDs."),
+  "fighterMgr.ExecuteMovementCommandOnFighters": same("eve/client/script/parklife/fightersSvc.py:95", "Deployed fighter IDs, the movement order and its positional arguments."),
   "bountyProxy.GetBounties": reshaped("eve/client/script/ui/shared/bountySvc.py:148", bountyTargets(false), "Send the distinct owners as a set."),
   "bountyProxy.GetBountiesAndKillRights": reshaped("eve/client/script/ui/shared/bountySvc.py:292", bountyTargets(true), "Owner set and character list."),
   "shipCosmeticsMgr.GetEnabledCosmetics": same("shipcosmetics/client/fittingsgateway/quasar.py:35", "GetEnabledCosmetics(shipID)"),

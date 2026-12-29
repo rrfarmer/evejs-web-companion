@@ -435,6 +435,33 @@ async function selected(sessionOptions, pilotOptions) {
   return { ...built, session: built.session, outcome, handle: outcome.bridgeSessionID };
 }
 
+test("fighter orders keep tube flags and squadron IDs distinct and use confirmed service calls", async () => {
+  const { isBridgeWritePair, isPageWritePair } = require("../src/bridgeCallPolicy");
+  const listOf = (...items) => ({ type: "list", items });
+  const orders = [
+    ["LoadFightersToTube", [1990000400, 159], [[159, 1990000400], [1.1, 159], [1, 158], [1, 164]]],
+    ["UnloadTubeToFighterBay", [163], [[158], [164], [159, 160], ["159"]]],
+    ["LaunchFightersFromTubes", [listOf(159, 161)], [[[159]], [listOf()], [listOf(164)], [listOf(159, 159)]]],
+    ["RecallFightersToTubes", [listOf(1990000400)], [[[1990000400]], [listOf(false)], [listOf(1, 2, 3, 4, 5, 6)]]],
+    ["ExecuteMovementCommandOnFighters", [listOf(1990000400), "ORBIT", SHIP, 1500],
+      [[listOf(12), "STOP", 12], [listOf(12), "FOLLOW", SHIP, -1], [listOf(12), "GOTO_POINT", [0, 1]], [listOf(12), "unknown"]]],
+  ];
+  const answers = Object.fromEntries(orders.map(([method]) => ["fighterMgr." + method, true]));
+  const { pilots, session, handle } = await selected({ answers }, { allowed: new Set(Object.keys(answers)) });
+  for (const [method, args, invalid] of orders) {
+    assert.ok(isBridgeWritePair("fighterMgr", method));
+    assert.ok(isPageWritePair("fighterMgr", method));
+    const call = (a, kw = null) => pilots.callMethod("fighterMgr", method, a, kw, FIELDS, handle);
+    for (const bad of [[], ...invalid]) await assert.rejects(call(bad), { code: "CALL_INVALID" });
+    await assert.rejects(call(args, { extra: true }), { code: "CALL_INVALID" });
+    assert.equal((await call(args)).result, true);
+  }
+  assert.deepEqual(session.calls.filter(c => c.service === "fighterMgr"), [
+    { service: "fighterMgr", method: "GetFightersForShip", args: [], kwargs: null },
+    ...orders.map(([method, args]) => ({ service: "fighterMgr", method, args, kwargs: null })),
+  ]);
+});
+
 test("tactical mode is a confirmed write on the active ship, by service name with two numbers", async () => {
   const pair = "shipStanceMgr.SetShipStance";
   const { isBridgeWritePair, isPageWritePair } = require("../src/bridgeCallPolicy");

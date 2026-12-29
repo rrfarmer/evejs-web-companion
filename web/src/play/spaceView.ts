@@ -278,7 +278,7 @@ export interface SpaceViewOptions {
   /** xmppChatSvc.Invite(charID): the Selected Item portrait's chat bubble (CharIcon.OnChatButton). */
   startConversation?: (characterID: number) => void;
   /** stateSvc's selected state changed (an object selected, or none): for the panels that show it (the drone entries). */
-  onSelectionChange?: (itemID: number | null) => void;
+  onSelectionChange?: (itemID: number | null, additive: boolean) => void;
   overviewNotice?: (text: string) => void;
   overviewAsk?: (dialog: string, fallback: string) => Promise<boolean>;
   overviewSay?: (dialog: string, fallback: string) => void;
@@ -1536,6 +1536,11 @@ export class SpaceView {
     const wreckOf = e.wreckTypeID !== undefined ? this.names?.types[String(e.wreckTypeID)]?.[0] ?? null : null;
     if (wreckOf) return `${wreckOf} Wreck`;
     const located = this.actions.locationName?.(e.itemID) ?? null;
+    // The location service has no proper name for a deployed squadron or
+    // drone. Keep an actual player name, otherwise show the visible type.
+    if ((e.kind === "fighter" || e.kind === "drone") && (located === "Unnamed item" || located === "Unknown location")) {
+      return typeName ?? e.name ?? e.kind;
+    }
     // eveCfg._GetCelestialNameDataFromLocalRow: a stargate is named by UI/Locations/LocationStargateFormatter,
     // "{[location]destinationSystemID.rawName}" - its destination alone (the server's row says "Stargate (X)").
     if (located && e.groupID === 10) return /^Stargate \((.+)\)$/.exec(located)?.[1] ?? located;
@@ -2634,7 +2639,7 @@ export class SpaceView {
       this.trackObject(itemID);
     }
     this.selected = itemID;
-    this.options.onSelectionChange?.(itemID);
+    this.options.onSelectionChange?.(itemID, this.clickMods.ctrl && performance.now() - this.clickMods.at <= 1000);
     // overviewWindow.OnScrollSelectionChange and inSpaceBracket.OnClick:
     // a selected object becomes the active target when it is already locked.
     if (itemID !== null && this.locked.has(itemID)) this.activeTarget = itemID;

@@ -974,6 +974,11 @@ const FLEET_BOSS_WRITES = ["fleetObjectHandler.RejectJoinRequest", "fleetObjectH
 const FLEET_HIERARCHY_WRITES = ["ChangeWingName", "ChangeSquadName", "SetAutoJoinSquadID", "LoadFleetSetup"].map(method => `fleetObjectHandler.${method}`);
 const PAGE_WRITE_PAIR_KEYS = Object.freeze([
   "shipStanceMgr.SetShipStance",
+  "fighterMgr.LoadFightersToTube",
+  "fighterMgr.UnloadTubeToFighterBay",
+  "fighterMgr.LaunchFightersFromTubes",
+  "fighterMgr.RecallFightersToTubes",
+  "fighterMgr.ExecuteMovementCommandOnFighters",
   ...FLEET_PARTICIPATION_CALLS,
   ...FLEET_CONFIGURATION_WRITES,
   ...FLEET_BOSS_WRITES,

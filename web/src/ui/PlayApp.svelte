@@ -126,6 +126,7 @@
   import { METENOX_TYPE_ID, type AutoMoonMiner, type MoonMaterialBay } from "../bridge/autoMoonMining.ts";
   import PlayInfoPanels from "./PlayInfoPanels.svelte";
   import FlyDronesWindow from "./FlyDronesWindow.svelte";
+  import FighterControlsWindow from "./FighterControls.svelte";
   import FlyInventoryWindow from "./FlyInventoryWindow.svelte";
   import FilterCreationWindow from "./FilterCreationWindow.svelte";
   import type { InventoryFilter } from "../bridge/inventoryFilters.ts";
@@ -2163,6 +2164,21 @@
   }
 
   let live: LivePark | null = null;
+  let fighterWin = $state<JobDetailsWindow | null>(null);
+  const fighterHull = $derived(stage === "game" && !controllingStructure ? $flight?.status?.shipID ?? null : null);
+  const tubeCount = $derived(fighterHull && $fitting?.activeShipID === fighterHull
+    ? Math.trunc($fitting?.shipAttributes?.[2216] ?? 0) : 0);
+  $effect(() => {
+    const id = docked ? "fighterStation" : "fighterFlight";
+    void session?.flow.fighters.attach(fighterHull, tubeCount, !docked);
+    if (!session || !fighterHull || !tubeCount) { fighterWin = null; return; }
+    const { w, h } = flightDesktopSize();
+    const rect = keptPlace(id) ?? {
+      x: Math.max(54, Math.round(w * (docked ? .45 : .38) - 190)), y: Math.min(68, Math.max(0, h - 310)),
+      w: Math.min(408, w - 54), h: Math.min(h, (docked ? 150 : 186) + 34 * Math.min(5, tubeCount)),
+    };
+    fighterWin = { id, ...rect, z: 7, minimized: false };
+  });
   $effect(() => {
     const ship = stage === "game" && !docked && !controllingStructure ? $flight?.status : null;
     const duration = ship && $fitting?.activeShipID === ship.shipID ? $fitting?.shipAttributes?.[1985] : null;
@@ -2555,6 +2571,14 @@
 
   // The hangar's ship and the Neocom while docked.
   let hangarHost = $state<HTMLDivElement | null>(null);
+  // Flight and fitting settle separately after a ship change. The cosmetic
+  // service only accepts the current hull. Avoid re-reading it on every tick.
+  const hangarCosmeticShip = $derived.by(() => {
+    const id = $flight?.status?.shipID;
+    const online = $station?.online;
+    return docked && online && (online.stationID || online.structureID) && id &&
+      id !== online.structureID && id === $fitting?.activeShipID ? id : null;
+  });
   let neocomHost = $state<HTMLDivElement | null>(null);
   $effect(() => {
     if (!hangarHost) return;
@@ -2567,20 +2591,19 @@
     const comingTimer = setInterval(() => { hangarComing = hangar.hangarComing(); }, 400);
     const stop = $effect.root(() => {
       $effect(() => {
-        const shipID = $flight?.status?.shipID ?? $fitting?.activeShipID;
+        const shipID = hangarCosmeticShip;
         if (shipID) void session?.flow.loadShipSkinrApplied(shipID).catch(() => {});
       });
       let previousEmblemShip: number | null = null;
       $effect(() => {
-        const shipID = $flight?.status?.shipID ?? $fitting?.activeShipID ?? null;
-        const online = $station?.online;
+        const shipID = hangarCosmeticShip;
         const flow = session?.flow;
         void $shipEmblemsChanged;
         if (shipID !== previousEmblemShip) {
           previousEmblemShip = shipID;
           hangar.setEmblems({});
         }
-        if (!flow || !online || !shipID || !(online.stationID || online.structureID) || shipID === online.structureID) return;
+        if (!flow || !shipID) return;
         let current = true;
         void flow.enabledShipEmblems(shipID).then(enabled => current ? flow.loadShipEmblemImages([...enabled.keys()]) : {})
           .then(images => { if (current) hangar.setEmblems(images); }).catch(() => {});
@@ -4459,6 +4482,7 @@
   function playWindowCommand(cmd: string): boolean {
     const s = session;
     if (!s || planetInMode) return false;
+    if (s.flow.fighters.command(cmd)) return true;
     const inventory = dockedInventoryCommand(cmd);
     if (inventory) { dockedWindow(inventory); return true; }
     const hold = activeHoldCommand(cmd);
@@ -6436,7 +6460,10 @@
       entryWarpHistory: enteringSpace ?? undefined,
       recordCameraTask: s.flow.recordCameraTask,
       overviewPilotID: s.store.station.get().online?.characterID,
-      onSelectionChange: (id) => (spaceSelected = id),
+      onSelectionChange: (id, additive) => {
+        spaceSelected = id;
+        if (id !== null) s.flow.fighters.selectObject(id, additive);
+      },
       portrait: (characterID) => portraitUrl(s.flow.imageServer.get(), characterID, 64) ?? clientTexture(portraitDefaultPath(64)),
       pilotName: (characterID) => {
         const name = resolvedName(s.store.names.get().resolved, "owner", characterID, "");
@@ -7231,6 +7258,21 @@
     <!-- not the each block's only child: an each that is the only child of its element is emptied by clearing the
          element, which would take the space view's own windows (the overview, Selected Item, ...) kept in it too -->
     <span class="fly-windows-anchor" hidden></span>
+    {#if session && fighterWin && planetInMode === null}
+      {@const fw = fighterWin}
+      {#if fw.minimized}
+        <button type="button" class="restore-fighters" onclick={() => { fw.minimized = false; fw.z = topZ() + 1; activeWinKey = fw.id; }}>Fighter tubes</button>
+      {:else}
+        <DesktopWindow win={fw} title="Fighter tubes" frame="small" killable={false}
+          focused={activeWinKey === fw.id} minWidth={312} minHeight={164}
+          onFocus={() => { fw.z = topZ() + 1; activeWinKey = fw.id; }} onClose={() => {}}
+          onToggleMinimize={() => { fw.minimized = true; activeWinKey = null; }}
+          onMove={(x, y) => Object.assign(fw, { x, y })} onResizeRect={rect => Object.assign(fw, rect)}
+          onGeometryCommit={() => keepPlace(fw)}>
+          <FighterControlsWindow store={session.store} flow={session.flow} onBay={() => toggleBay("fighter", "Fighter bay")} />
+        </DesktopWindow>
+      {/if}
+    {/if}
     {#snippet marketOrderTabs()}{#if session}<MarketOrdersHeader part="tabs" id="marketOrders" store={session.store} flow={session.flow} offers={windowActions("marketOrders")} />{/if}{/snippet}
     {#each wins as win (win.id)}
       <ErrorBoundary name={tabLabel(win.id)}>
@@ -7471,6 +7513,7 @@
   .fly-sovhub { position: fixed; inset: 0; z-index: 30; pointer-events: none; }
   .fly-sovhub > :global(*) { pointer-events: auto; }
   .fly-windows { position: fixed; inset: 0; pointer-events: none; z-index: 20; }
+  .restore-fighters { position: absolute; left: 50%; top: 8px; z-index: 9; color: #dae9ed; font: inherit; border: 1px solid #60787f; padding: 5px 12px; background: #141a1ee8; }
   .fly-invitations, .fly-trades { --char-bar-h: 0px; }
   .fly-fade { position: fixed; inset: 0; background: #000; pointer-events: none; z-index: 15; opacity: 0; }
   /* the layer's windows take the pointer; the info windows' own full-size layer does not (its windows do) */

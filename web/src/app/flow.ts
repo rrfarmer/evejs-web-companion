@@ -7,6 +7,8 @@
 import { isFlightPage } from "./pageRoute.ts";
 import { dailyRewardIDs } from "../bridge/dailyRewards.ts";
 import { ShipStances } from "../bridge/shipStance.ts";
+import { FighterControls } from "../bridge/fighterControls.ts";
+import { APPROACH_RANGE_M, KEEP_AT_RANGE_DEFAULT_M, ORBIT_DEFAULT_M } from "../bridge/movementWrites.ts";
 import { getCharacterSelectionData } from "../bridge/characterSelection.ts";
 import { SHIP_SKINR_GATEWAY, decodeShipSkinrCapacity, decodeShipSkinrDesign, decodeShipSkinrEntries, decodeShipSkinrEntry,
   decodeShipSkinrEarlyPricing, shipSkinrSequencingCapacity, type ShipSkinrDesign, type ShipSkinrEarlyPrice,
@@ -5071,6 +5073,7 @@ export interface AppFlow {
   setShipDefaultSkin(typeID: number, skin: ShipDefaultSkin | null): void;
   readonly shipEmblemsChanged: ReadableSignal<number>;
   readonly shipStances: ShipStances;
+  readonly fighters: FighterControls;
   enabledShipEmblems(shipID: number): Promise<ReadonlyMap<ShipEmblemKind, number>>;
   loadShipEmblemImages(kinds: readonly ShipEmblemKind[]): Promise<ShipEmblemImages>;
   loadShipEmblems(shipID: number, shipTypeID: number): Promise<ShipEmblemState>;
@@ -6807,6 +6810,16 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
   const bridgeDo: Ask = (service, method, args, kwargs, of) => service === "invbroker" && of != null
     ? inventoryPasswordScope().act(service, method, args, kwargs, of) : rawBridgeDo(service, method, args, kwargs, of);
   const shipStances = new ShipStances(bridgeAsk, bridgeDo);
+  const fighters = new FighterControls({
+    ask: bridgeAsk, act: bridgeDo, dialog: sayDialog,
+    bay: async id => decodeShipBays((await api.getShipBays(id, callOptions, ["fighter"])).bays)
+      .find(b => b.key === "fighter")?.items ?? null,
+    refusal: error => {
+      const message = flightRefusalWords(error);
+      sayRefusalDialog(error, message);
+      return message;
+    },
+  });
 
   async function writeAccessGroupMembers(method: string, args: JsonValue[]): Promise<void> {
     const result = await bridgeDo("ownerGroupManager", method, args);
@@ -8475,6 +8488,10 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
    */
   function oneItemChanged(args: readonly unknown[]): void {
     inventoryMoves.itemChanged(args[0], args[1]);
+    const carrier = fighters.state.get().shipID;
+    if (carrier && itemChangeLocations(args)?.includes(carrier) &&
+        (Number(readRowField(args[0] as JsonValue, "flagID")) === 158 ||
+          readDictPairs(args[1]).some(([key, flag]) => Number(key) === 4 && Number(flag) === 158))) fighters.invalidate();
     const refineryID = dockedStructureID();
     // The native scheduler watches the structure's fuel bay, including changes to an existing stack.
     if (refineryID !== null && store.flight.get().status?.shipID === refineryID
@@ -8537,6 +8554,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     receivedAtMs: number,
     insideMultiEvent = false,
   ): void {
+    if (method && method.startsWith("OnFighter")) fighters.notice(method, args);
     if (method === "OnStanceActive") {
       if (shipStances.onActive(args)) void loadFitting().catch(() => {});
       return;
@@ -21011,7 +21029,12 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
 
   /** The ship sent to a point by the page's own call (bridge/movementWrites.ts), held to where the point was measured. */
   async function flyToPoint(position: SpaceVector, shipID: number, solarSystemID: number): Promise<void> {
-    await goToPoint(bridgeDo, async () => decodeFlightStatus((await api.getFlightStatus(callOptions)).flight), position, { shipID, solarSystemID });
+    if (fighters.navigation().ids.length) {
+      const current = store.flight.get().status;
+      if (current?.shipID !== shipID || current.solarSystemID !== solarSystemID) return;
+    }
+    await fighters.move(["GOTO_POINT", [position.x, position.y, position.z]], () =>
+      goToPoint(bridgeDo, async () => decodeFlightStatus((await api.getFlightStatus(callOptions)).flight), position, { shipID, solarSystemID }));
   }
 
   /**
@@ -45355,18 +45378,24 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     },
 
     async approach(destinationID, range = null) {
-      cancelSystemNavigation();
-      await runFlightStep("Approach", () => orderedStep((flightNow) => approachCall(bridgeDo, flightNow, destinationID, range)));
+      await fighters.move(["FOLLOW", destinationID, range ?? APPROACH_RANGE_M], async () => {
+        cancelSystemNavigation();
+        await runFlightStep("Approach", () => orderedStep((flightNow) => approachCall(bridgeDo, flightNow, destinationID, range)));
+      });
     },
 
     async keepAtRange(targetID, range = null) {
-      cancelSystemNavigation();
-      await runFlightStep("Keep at range", () => orderedStep((flightNow) => keepAtRangeCall(bridgeDo, flightNow, targetID, range)));
+      await fighters.move(["FOLLOW", targetID, Math.max(APPROACH_RANGE_M, range ?? KEEP_AT_RANGE_DEFAULT_M)], async () => {
+        cancelSystemNavigation();
+        await runFlightStep("Keep at range", () => orderedStep((flightNow) => keepAtRangeCall(bridgeDo, flightNow, targetID, range)));
+      });
     },
 
     async orbit(targetID, range = null) {
-      cancelSystemNavigation();
-      await runFlightStep("Orbit", () => orderedStep((flightNow) => orbitCall(bridgeDo, flightNow, targetID, range)));
+      await fighters.move(["ORBIT", targetID, range ?? ORBIT_DEFAULT_M], async () => {
+        cancelSystemNavigation();
+        await runFlightStep("Orbit", () => orderedStep((flightNow) => orbitCall(bridgeDo, flightNow, targetID, range)));
+      });
     },
 
     async alignTo(targetID) {
@@ -45554,6 +45583,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     setShipDefaultSkin,
     shipEmblemsChanged: readonlySignal(shipEmblemsChanged),
     shipStances,
+    fighters,
     async enabledShipEmblems(shipID) {
       return decodeEnabledShipEmblems(await bridgeAsk("shipCosmeticsMgr", "GetEnabledCosmetics", [shipID]));
     },

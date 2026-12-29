@@ -25,22 +25,28 @@ function sequence(value: JsonValue | undefined): readonly JsonValue[] | null {
 
 function whole(value: JsonValue | undefined): number | null {
   const read = unwrapLong(value);
-  return read === null ? null : Number(read);
+  return read !== null && read > 0n && Number.isSafeInteger(Number(read)) ? Number(read) : null;
 }
 
 /** GetFightersForShip's answer: the squadrons in the tubes and in space; null where it is no such answer. */
 export function decodeShipFighters(result: JsonValue | undefined): { readonly inTubes: readonly ShipSquadron[]; readonly inSpace: readonly ShipSquadron[] } | null {
   const parts = sequence(result);
   if (!parts || parts.length < 2) return null;
-  const rows = (value: JsonValue | undefined): ShipSquadron[] =>
-    (sequence(value) ?? []).flatMap((entry) => {
+  const rows = (value: JsonValue | undefined): ShipSquadron[] | null => {
+    const items = sequence(value);
+    if (!items) return null;
+    const result: ShipSquadron[] = [];
+    for (const entry of items) {
       const fields = sequence(entry);
-      if (!fields || fields.length < 4) return [];
+      if (!fields || fields.length < 4) return null;
       const [tubeFlagID, itemID, typeID, squadronSize] = fields.slice(0, 4).map(whole);
-      if (tubeFlagID == null || itemID == null || typeID == null || squadronSize == null) return [];
-      return [{ tubeFlagID, itemID, typeID, squadronSize }];
-    });
-  return { inTubes: rows(parts[0]), inSpace: rows(parts[1]) };
+      if (tubeFlagID == null || itemID == null || typeID == null || squadronSize == null || !FIGHTER_TUBE_FLAGS.includes(tubeFlagID)) return null;
+      result.push({ tubeFlagID, itemID, typeID, squadronSize });
+    }
+    return result;
+  };
+  const inTubes = rows(parts[0]), inSpace = rows(parts[1]);
+  return inTubes && inSpace ? { inTubes, inSpace } : null;
 }
 
 /**
