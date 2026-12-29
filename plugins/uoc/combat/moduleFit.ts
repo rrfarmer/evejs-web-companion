@@ -1,7 +1,7 @@
 /** Fit-derived module identities used by the existing fighter. IDs come from
  * PilotFlying's warmed native group classifier, never from an operator role. */
 export type ModuleSlot = {
-  family: "high" | "mid" | "low" | "rig" | "subsystem";
+  family: "high" | "mid" | "low" | "rig" | "subsystem" | "service";
   index: number;
   module: { itemID: number; typeID: number; online: boolean } | null;
 };
@@ -91,6 +91,7 @@ export function combatFitModules(
     seen = new Set<number>(),
     seenSlots = new Set<string>();
   for (const slot of slots) {
+    if (slot?.family === "service") continue;
     if (
       !slot ||
       !Object.hasOwn(bases, slot.family) ||

@@ -374,7 +374,7 @@ export interface MutationOutcome {
 // --- R12 Ship fitting ------------------------------------------------------
 
 /** The slot families a fitting window groups modules into. */
-export type SlotFamily = "high" | "mid" | "low" | "rig" | "subsystem";
+export type SlotFamily = "high" | "mid" | "low" | "rig" | "subsystem" | "service";
 
 /** A module sitting in a slot. Named in the UI by typeID via the name cache. */
 /** What is loaded in a module right now — a round of ammunition, a crystal. */
@@ -389,6 +389,8 @@ export interface LoadedCharge {
 export interface FittedModule {
   readonly itemID: number;
   readonly typeID: number;
+  /** Corporation owning a structure service, used when disabling or removing it. */
+  readonly ownerID?: number | null;
   readonly groupID: number | null;
   /** True when the server reports this module as currently online. */
   readonly online: boolean;
@@ -473,6 +475,11 @@ export interface FittingState {
    * inventory, as the server sent it; null where unread).
    */
   readonly bayReadout?: { readonly shipID: number; readonly kind: "fighter" | "drone"; readonly capacity: number; readonly used: number | null } | null;
+  readonly structureFigures?: {
+    readonly fuelPerDay: number;
+    readonly fighterSquadrons: { readonly full: number; readonly partial: number };
+    readonly fighterDps: number;
+  } | null;
   /** The active ship's fitting warnings as the page reckoned them (bridge/dogma/fittingWarnings.ts evaluateFit). */
   readonly warnings?: readonly FitWarning[];
   /** Its skill warning (bridge/fittingSkills.ts); null where a fact it goes by is not held. */
@@ -517,6 +524,7 @@ export interface FittingState {
     /** The squadrons in the tubes at their full size and short of it (GetFullAndPartialSquadrons). */
     readonly fighterSquadrons: { readonly full: number; readonly partial: number };
     /** The squadrons in the tubes' damage a second (GetTotalFighterDps). */
+    readonly fuelPerDay?: number;
     readonly fighterDps: number;
     /** A structure simulated: its window shows the Fighters section in the drones' place (HasDronePanel false). */
     readonly structure: boolean;

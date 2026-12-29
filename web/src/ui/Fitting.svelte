@@ -259,6 +259,8 @@
 
   /** The slots shown: the simulation's while the window simulates the ship, the ship's own otherwise. */
   const shownSlots = $derived.by(() => ($fitting.simulation ? $fitting.simulation.slots : $fitting.slots));
+  const structureFit = $derived($fitting.simulation?.structure ??
+    ($flightState.status?.structureID != null && $flightState.status.structureID === $fitting.activeShipID));
 
   /**
    * The play page's windows (PlayApp's "retailChrome" context): the client's own ring - fittingLayout.py's base, the
@@ -310,8 +312,8 @@
     if (!retail) return [];
     const out: { family: SlotFamily; index: number; x: number; y: number; angle: number }[] = [];
     for (const family of SLOT_FAMILY_ORDER) {
+      if (family === "service" ? !structureFit : family === "subsystem" && structureFit) continue;
       const have = slotsOfFamily(shownSlots, family).length;
-      // (every group's every flag, the subsystems' too on a hull without them: FittingController's slotsByGroups)
       for (let index = have; index < CLIENT_GROUP_FLAGS[family]; index++) {
         const p = clientSlotPlacement(family, index);
         out.push({ family, index, x: (p.x / CLIENT_BASE) * 100, y: (p.y / CLIENT_BASE) * 100, angle: p.angleDegrees });
@@ -355,9 +357,10 @@
   }
 
   /** The empty slot's icon (slot.py: 81_64_7 high, _6 mid, _5 low, _8 rig; subsystems' by flag, turned 180°). */
-  const EMPTY_SLOT_ICON: Record<SlotFamily, string> = { high: "81_64_7", mid: "81_64_6", low: "81_64_5", rig: "81_64_8", subsystem: "81_64_11" };
+  const EMPTY_SLOT_ICON: Record<SlotFamily, string> = { high: "81_64_7", mid: "81_64_6", low: "81_64_5", rig: "81_64_8", subsystem: "81_64_11", service: "" };
   const SUBSYSTEM_ICONS = ["81_64_11", "81_64_10", "81_64_12", "81_64_13"];
   function emptyIcon(family: SlotFamily, index: number): string {
+    if (family === "service") return "/client-res/ui/texture/classes/fitting/stationserviceslot.png";
     const name = family === "subsystem" ? SUBSYSTEM_ICONS[index] ?? EMPTY_SLOT_ICON.subsystem : EMPTY_SLOT_ICON[family];
     return `/client-res/ui/texture/icons/${name}.png`;
   }
@@ -741,6 +744,9 @@
     "UI/Fitting/FittingWindow/InertiaModifier": "{[numeric]value, decimalPlaces=4} times",
     "UI/Fitting/FittingWindow/AlignTime": "{[numeric]value, decimalPlaces=2} seconds",
     "UI/Fitting/FittingWindow/WarpSpeed": "{distText} a second",
+    "UI/Fitting/FittingWindow/Fuel": "Fuel",
+    "UI/Fitting/FittingWindow/FuelPerDay": "{[numeric]unitsPerDay, useGrouping} units per day",
+    "UI/Fitting/StructureServices": "Structure services",
   };
   $effect(() => {
     if (!$fitting.activeShipID) return;
@@ -1249,8 +1255,8 @@
         }
       }
     }
-    for (const row of fittableRows()) {
-      refs.push({ kind: "type", id: row.row.typeID });
+    for (const place of inventoryPlaces) {
+      for (const row of place.rows) refs.push({ kind: "type", id: row.typeID });
     }
     // The simulated drone bay's, cargo hold's and fighter bay's types and the tubes' squadrons, named in their pickers.
     for (const entry of [...($fitting.simulation?.drones ?? []), ...($fitting.simulation?.cargo ?? []), ...($fitting.simulation?.fighterBayTypes ?? [])]) {
@@ -1269,15 +1275,15 @@
     const rows: { row: InventoryItemRow; source: "hangar" | "cargo" }[] = [];
     // In a simulation a charge, a drone and a fighter go into the ghost too (FitAmmoToLocation, TryFitModuleToOneSlot,
     // TryFit's fakeFighters).
-    const takes = (categoryID: number | null): boolean =>
-      isFittableRow(categoryID) || ($fitting.simulation !== null && $fitting.simulation !== undefined && (categoryID === 8 || categoryID === 18 || categoryID === 87));
+    const takes = ({ categoryID, groupID }: InventoryItemRow): boolean =>
+      isFittableRow(categoryID, structureFit, groupID) || ($fitting.simulation !== null && $fitting.simulation !== undefined && (categoryID === 8 || categoryID === 18 || categoryID === 87));
     for (const row of $inventory.hangar.rows) {
-      if (takes(row.categoryID)) {
+      if (takes(row)) {
         rows.push({ row, source: "hangar" });
       }
     }
     for (const row of $inventory.cargo.rows) {
-      if (takes(row.categoryID)) {
+      if (takes(row)) {
         rows.push({ row, source: "cargo" });
       }
     }
@@ -1505,6 +1511,7 @@
 
   // Simulate Fitting (ghostFittingSvc): while the window simulates the ship, its figures are the simulation's.
   const simulation = $derived.by(() => $fitting.simulation ?? null);
+  const serviceStats = $derived(structureFit ? (simulation ?? $fitting.structureFigures) : null);
   const canPersonalize = $derived(activeShipTypeID !== null && $fitting.activeShipID !== null &&
     Boolean($station.online?.stationID || $station.online?.structureID));
   let personalization = $state(false);
@@ -2556,6 +2563,10 @@
    */
   const cargoBayText = $derived.by<string>(() => {
     const cap = $inventory.cargo.capacity;
+    if (structureFit && !simulation) {
+      const used = sentNumber(cap?.used);
+      return `${used === null ? "—" : formatNumeric(used, { useGrouping: true, decimalPlaces: 1 })} ${simulationWord("UI/Fitting/FittingWindow/CubicMeters")}`;
+    }
     const capacity = stats.bays.cargoCapacity.known ? stats.bays.cargoCapacity.value : cap?.capacity ?? null;
     return capacity === null ? "Unavailable" : holdReadout(sentNumber(cap?.used), capacity);
   });
@@ -3254,12 +3265,14 @@
   ];
 
   /** The inventory panel's holds (invPanel: the item hangar where docked, the ship's cargo hold). */
+  function offeredInFit(row: InventoryItemRow): boolean {
+    return isFittableRow(row.categoryID, structureFit, row.groupID) || isChargeRow(row.categoryID) ||
+      row.categoryID === 87 || (!structureFit && row.categoryID === 18);
+  }
   const inventoryPlaces = $derived([
-    { source: "hangar" as const, name: HANGAR_NAME, icon: "res:/UI/Texture/WindowIcons/itemHangar.png", rows: $inventory.hangar.rows.filter((row) => FITTING_CATEGORIES.includes(row.categoryID ?? -1)) },
-    { source: "cargo" as const, name: "Cargo hold", icon: "res:/UI/Texture/WindowIcons/cargo.png", rows: $inventory.cargo.rows.filter((row) => FITTING_CATEGORIES.includes(row.categoryID ?? -1)) },
+    { source: "hangar" as const, name: HANGAR_NAME, icon: "res:/UI/Texture/WindowIcons/itemHangar.png", rows: $inventory.hangar.rows.filter(offeredInFit) },
+    { source: "cargo" as const, name: structureFit ? "Ammo Hold" : "Cargo hold", icon: "res:/UI/Texture/WindowIcons/cargo.png", rows: $inventory.cargo.rows.filter(offeredInFit) },
   ]);
-  /** Modules, charges, drones, subsystems, structure modules and fighters. */
-  const FITTING_CATEGORIES: readonly number[] = [7, 8, 18, 32, 66, 87];
 
   // The holds' figures at the bottom left (minihangar.CargoSlots: the use, then the capacity and m3).
   let simDronesOpen = $state(false);
@@ -3278,7 +3291,7 @@
     };
     const DRONES = { name: "Drone bay", icon: "res:/UI/Texture/WindowIcons/dronebay.png" };
     const FIGHTERS = { name: offenseWord("UI/Fitting/FittingWindow/FighterBay"), icon: "res:/UI/Texture/WindowIcons/dronebay.png" };
-    const CARGO = { kind: "cargo", name: "Cargo hold", icon: "res:/UI/Texture/WindowIcons/ships.png", warning: slotWarningColor(5) };
+    const CARGO = { kind: "cargo", name: structureFit ? "Ammo Hold" : "Cargo hold", icon: "res:/UI/Texture/WindowIcons/ships.png", warning: slotWarningColor(5) };
     if (simulation) {
       const cargo = { ...CARGO, ...lines(holdReadout(simulation.holdUse.cargo, stats.bays.cargoCapacity.known ? stats.bays.cargoCapacity.value : simulation.cargoCapacity.capacity)), open: only("cargo", clickSimulatedCargo), drop: dropOnSimulatedCargo };
       const bay = simulation.fighterBay
@@ -3287,7 +3300,7 @@
       return [cargo, bay];
     }
     const bay = realBayReadout;
-    const kind = bay?.kind ?? "drone";
+    const kind = bay?.kind ?? (structureFit ? "fighter" : "drone");
     return [
       { ...CARGO, ...lines(cargoBayText), open: () => openShipHold("cargo"), drop: (event: DragEvent) => dropOnRealHold(event, { kind: "cargo" }) },
       {
@@ -3685,6 +3698,21 @@
       {/if}
     </details>
 
+    {#if structureFit}
+      <details class="fit-sec" open={!retail} data-fit-fuel>
+        <summary class="fit-sec-head">
+          <span class="fit-sec-name">{shipWord("UI/Fitting/FittingWindow/Fuel")}</span>
+          <span class="fit-sec-headline">{serviceStats?.fuelPerDay == null ? "—" : shipWord("UI/Fitting/FittingWindow/FuelPerDay", { unitsPerDay: serviceStats.fuelPerDay })}</span>
+        </summary>
+        <div class="fit-sec-body">
+          {#each shownSlots.filter(s => s.family === "service" && s.module) as slot (slot.index)}
+            <p class="note">{moduleName(slot.module!.typeID)} · {slot.module!.online ? "Online" : "Offline"}</p>
+          {:else}
+            <p class="note">No service modules fitted.</p>
+          {/each}
+        </div>
+      </details>
+    {:else}
     <details class="fit-sec" open={!retail}>
       <summary class="fit-sec-head" data-ui-pointer={FITTING_POINTERS.navigation}>
         <span class="fit-sec-name">Navigation</span>
@@ -3728,19 +3756,22 @@
       </div>
       {/if}
     </details>
+    {/if}
 
-    {#if simulation?.structure}
+    {#if structureFit}
       <!-- A structure's fighter panel in the drones' place (statsPanel.GetMenuData: the drones' panel where the
            controller has one, else the fighters'; fighterPanel.UpdateFighterStats and SetFighterDpsText): the squadrons
            in the tubes' damage a second, how many are full and how many short of full. -->
       <details class="fit-sec" open={!retail}>
         <summary class="fit-sec-head" data-ui-pointer={FITTING_POINTERS.fighters}>
           <span class="fit-sec-name">{offenseWord("UI/Common/Fighters")}</span>
-          <span class="fit-sec-headline">{offenseWord("UI/Fitting/FittingWindow/DpsLabel", { dps: simulation.fighterDps })}</span>
+          <span class="fit-sec-headline">{serviceStats ? offenseWord("UI/Fitting/FittingWindow/DpsLabel", { dps: serviceStats.fighterDps }) : "—"}</span>
         </summary>
         <div class="fit-sec-body">
-          <p class="note">{offenseWord("UI/Fitting/FittingWindow/NumFullSquadrons", { numSquadrons: simulation.fighterSquadrons.full })}</p>
-          <p class="note">{offenseWord("UI/Fitting/FittingWindow/NumPartialSquadrons", { numSquadrons: simulation.fighterSquadrons.partial })}</p>
+          {#if serviceStats}
+          <p class="note">{offenseWord("UI/Fitting/FittingWindow/NumFullSquadrons", { numSquadrons: serviceStats.fighterSquadrons.full })}</p>
+          <p class="note">{offenseWord("UI/Fitting/FittingWindow/NumPartialSquadrons", { numSquadrons: serviceStats.fighterSquadrons.partial })}</p>
+          {:else}<p class="note">Squadron data unavailable.</p>{/if}
         </div>
       </details>
     {:else}
@@ -4296,9 +4327,12 @@
                 </svg>
                 <div class="fit-base" aria-hidden="true" style="--tex: url('/client-res/ui/texture/classes/fitting/fittingbase_overlay.png'); --tint: rgba(255,255,255,0.39)"></div>
                 {#each absentPlaces as place (`${place.family}:${place.index}`)}
-                  <div class="fit-socket-absent" aria-hidden="true" style={`left: ${place.x}%; top: ${place.y}%; --turn: ${place.angle}deg`}>
+                  <div class="fit-socket-absent" class:family-service={place.family === "service"} aria-hidden="true" style={`left: ${place.x}%; top: ${place.y}%; --turn: ${place.angle}deg`}>
                   </div>
                 {/each}
+                {#if structureFit}
+                  <span class="structure-services-label">{shipWord("UI/Fitting/StructureServices")}</span>
+                {/if}
               {:else}
                 <div class="fit-ring-guide" aria-hidden="true"></div>
               {/if}

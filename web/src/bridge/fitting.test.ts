@@ -20,6 +20,8 @@ import {
   isFittableRow,
   planFittingApply,
   slotsOfFamily,
+  slotFlagOf,
+  isSlotFlag,
 } from "./fitting.ts";
 import type { JsonValue } from "./wire.ts";
 
@@ -241,9 +243,34 @@ test("slots come back in fitting-window order, and every family is labelled", ()
   }
 });
 
+test("structure service slots come from attribute 2056 and the eight service flags", () => {
+  const slots = buildSlots(slotList([packedRow({ itemID: 8765, typeID: 35894, categoryID: 66, flagID: 165 })]),
+    shipInfo({ 2056: 3 }), { type: "list", items: [8765] });
+  assert.deepEqual(slots.map(s => [s.family, s.index, s.module?.typeID ?? null, s.module?.online ?? false]), [
+    ["service", 0, null, false], ["service", 1, 35894, true], ["service", 2, null, false],
+  ]);
+  assert.equal(slotFlagOf("service", 7), 171);
+  assert.equal(slotFlagOf("service", 8), null);
+  assert.equal(isSlotFlag(164), true);
+  assert.equal(isSlotFlag(171), true);
+  assert.equal(isSlotFlag(163), false);
+  assert.equal(isSlotFlag(172), false);
+  assert.equal(buildSlots(emptySet(), shipInfo({ 2056: 99 }), null).length, 8);
+});
+
+test("a structure offers Standup modules separately from charges and core installation", () => {
+  assert.equal(isFittableRow(66, true, 1562), true);
+  assert.equal(isFittableRow(66, true, 4086), false);
+  assert.equal(isFittableRow(66), false);
+  assert.equal(isFittableRow(8, true), false);
+  assert.equal(isChargeRow(8), true);
+  assert.equal(isFittableRow(7, true), false);
+  assert.equal(isFittableRow(32, true), false);
+});
+
 // --- what can be fitted -----------------------------------------------------
 
-test("only modules and subsystems are offered as fittable", () => {
+test("only modules and subsystems are offered on a ship", () => {
   assert.equal(isFittableRow(7), true, "a module");
   assert.equal(isFittableRow(32), true, "a subsystem");
   assert.equal(isFittableRow(8), false, "a charge");

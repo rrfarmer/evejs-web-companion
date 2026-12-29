@@ -164,6 +164,121 @@ const inventoryCalls = (requests: readonly Recorded[]) =>
 
 // --- the read ---------------------------------------------------------------
 
+// StructureFittingServiceSlotController checks permission even when a guest can control the structure.
+async function controlledService(typeID: number, role = "2048", ownerID = 98000001) {
+  const store = createClientStore();
+  const flight = { inSpace: false, docked: true, solarSystemID: 30000142, stationID: null, structureID: 9001,
+    shipID: 9001, shipMode: null, shipSpeedFraction: null, shipTypeID: 35832, shipIsCapsule: false };
+  store.apply({ type: "character/online", station: null, character: {
+    characterID: 90000001, characterName: "Synthetic Pilot", stationID: null, structureID: 9001,
+    solarSystemID: 30000142, corporationID: 98000001, corpRole: role,
+  } });
+  store.apply({ type: "flight/status", status: flight });
+  let serviceID = 7010;
+  let online = true;
+  const { fetch, requests } = makeFakeFetch(respondOk((path, _, body) => {
+    if (path === "/api/bridge/fitting") return { status: 200, body: fittingPanel({
+      stationID: null, slots: { type: "list", items: serviceID ? [
+        packedRow({ itemID: serviceID, ownerID, locationID: 9001, flagID: 164, categoryID: 66, groupID: 1321, typeID }),
+      ] : [] },
+      shipInfo: shipInfo({ 2056: 3 }), online: { type: "list", items: online ? [serviceID] : [] },
+    }) };
+    if (path === "/api/bridge/call") {
+      if (body.method === "TakeModuleOffline") online = false;
+      if (body.method === "Add") serviceID = 0;
+      if (body.method === "GetNumClonesInPilotsStructure") return { status: 200, body: { ok: true, service: body.service, method: body.method, result: 3, notifications: [] } };
+    }
+    return null;
+  }));
+  const flow = createAppFlow(store, { fetch });
+  await flow.loadFitting();
+  const prompt = async () => {
+    for (let i = 0; i < 20 && !flow.dialogsSaid.get().length; ++i) await new Promise(resolve => setTimeout(resolve, 0));
+    const dialog = flow.dialogsSaid.get()[0];
+    assert.ok(dialog, store.fitting.get().actionError ?? "Expected a structure service dialog");
+    return dialog;
+  };
+  const writes = () => requests.filter(r => ["Add", "TakeModuleOffline"].includes(String(r.body.method))).map(r => r.body);
+  return { flow, store, flight, prompt, requests, writes, replace() { serviceID++; } };
+}
+
+test("offlining the final cloning service asks with clone count and respects Cancel", async () => {
+  const { flow, prompt, requests, writes } = await controlledService(35894);
+  const work = flow.setModuleOnline(7010, false);
+  const dialog = await prompt();
+  assert.equal(dialog.dialog, "AskOfflineCloneStructureService");
+  assert.equal(dialog.defaultAnswer, "no");
+  assert.equal(requests.filter(r => r.body.method === "GetNumClonesInPilotsStructure").length, 1);
+  assert.match(JSON.stringify(dialog.values), /"numClones",3/);
+  assert.match(JSON.stringify(dialog.values), /last online service/);
+  flow.answerDialog(dialog.n, false);
+  await work;
+  assert.deepEqual(writes(), []);
+});
+
+test("a service is removed on the structure inventory only after a fresh selection check", async () => {
+  const { flow, prompt, writes } = await controlledService(35878);
+  const work = flow.unfitModule(7010);
+  const dialog = await prompt();
+  assert.equal(dialog.dialog, "AskRemoveIndustryStructureService");
+  flow.answerDialog(dialog.n, true);
+  await work;
+  assert.deepEqual(writes(), [
+    { service: "invbroker", method: "Add", args: [7010, 9001], kwargs: { qty: null, flag: 4 }, pilot: true, confirm: true, of: 9001 },
+  ]);
+});
+
+test("control alone cannot disable or remove another corporation's services", async () => {
+  for (const [role, owner] of [["0", 98000001], ["2048", 98000002]] as const) {
+    const { flow, prompt, writes } = await controlledService(35892, role, owner);
+    await flow.unfitModule(7010);
+    assert.equal((await prompt()).dialog, "CrpAccessDenied");
+    await flow.setModuleOnline(7010, false);
+    assert.deepEqual(writes(), []);
+  }
+});
+
+test("dragging out a service cannot bypass its confirmation or change its destination", async () => {
+  const { flow, prompt, writes } = await controlledService(35892);
+  const declined = flow.unloadModuleToPlace(7010, { kind: "hangar" });
+  const dialog = await prompt();
+  assert.equal(dialog.dialog, "AskRemoveMarketStructureService");
+  flow.answerDialog(dialog.n, false);
+  await declined;
+  await assert.rejects(flow.unloadModuleToPlace(7010, { kind: "deliveries" }), /item hangar/);
+  await assert.rejects(flow.unloadModuleToCargo(7010), /item hangar/);
+  assert.deepEqual(writes(), []);
+  const approved = flow.unloadModuleToPlace(7010, { kind: "hangar" });
+  flow.answerDialog((await prompt()).n, true);
+  await approved;
+  assert.deepEqual(writes(), [
+    { service: "invbroker", method: "Add", args: [7010, 9001], kwargs: { qty: null, flag: 4 }, pilot: true, confirm: true, of: 9001 },
+  ]);
+});
+
+test("a service toggled from the rack also checks the last service and clone count", async () => {
+  const { flow, prompt, writes } = await controlledService(35894);
+  const work = flow.setRackModuleOnline(7010, false);
+  const question = await prompt();
+  assert.equal(question.dialog, "AskOfflineCloneStructureService");
+  assert.match(question.fallback, /Low Power/);
+  flow.answerDialog(question.n, false);
+  await work;
+  assert.deepEqual(writes(), []);
+});
+
+test("a service replaced during confirmation is left in place", async () => {
+  const { flow, prompt, replace, writes } = await controlledService(35892);
+  const work = flow.unfitModule(7010);
+  const dialog = await prompt();
+  assert.equal(dialog.dialog, "AskRemoveMarketStructureService");
+  replace();
+  flow.answerDialog(dialog.n, true);
+  await assert.rejects(work, /selection changed/);
+  assert.deepEqual(writes(), []);
+});
+
+
 test("loadFitting decodes the slots and the resource readings into the store", async () => {
   const store = createClientStore();
   const { fetch } = makeFakeFetch(respondOk());
@@ -250,7 +365,15 @@ test("a module is fitted into a slot as the client fits it: the ship's own inven
 });
 
 test("a module fitted to no slot of the ship's is the client's MultiAdd, with the server to pick", async () => {
-  const { flow, requests } = await dockedFlow(respondOk());
+  const { flow, requests, store } = await dockedFlow(respondOk(path =>
+    path.startsWith("/api/client-data/dogma-types") ? { status: 200, body: { ok: true, available: true, types: {
+      3634: { typeID: 3634, groupID: 53, categoryID: 7, effects: [12], attributes: [], requiredSkills: [] },
+    } } } : null));
+  store.apply({ type: "inventory/loaded", stationID: 60003760, activeShipID: 9001,
+    hangar: { rows: [], capacity: null, error: null },
+    cargo: { capacity: null, error: null, rows: [{ itemID: 7100, typeID: 3634, groupID: 53, categoryID: 7,
+      quantity: 1, singleton: false, locationID: 9001, ownerID: 90000001, flagID: 5, volume: 5 }] },
+  });
 
   await flow.fitModule(7100, "cargo", "auto");
 

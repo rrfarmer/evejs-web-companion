@@ -557,6 +557,7 @@ import { CARGO_DEPOSIT_FLAGS, decodeAutoMoonDetails, decodeAutoMoonQuantities, F
   METENOX_CONTROL_SETTING, METENOX_DRILL_SLOT, METENOX_DRILL_TYPE_ID, METENOX_FUEL_FLAG, METENOX_GAS_TYPE_ID, METENOX_TYPE_ID,
   type AutoMoonDetails, type AutoMoonMiner, type MoonMaterialBay } from "../bridge/autoMoonMining.ts";
 import { readStructureCargo, changeStructureCargo, fittedFighterCapacity, checkedStructureRows, structureBayVolume, type StructureCargo, type StructureOrder } from "../bridge/structureCargo.ts";
+import { missingStructureCharges, serviceQuestion, serviceSelection, structureFuelPerDay, structureService, type ServiceChange } from "../bridge/structureFitting.ts";
 import { decodeCargoScan, decodeShipScan, groupShipScanHardware, type CargoScanResult, type ShipScanGroup, type ShipScanResult } from "../bridge/scannerResults.ts";
 import { basicMiningScan, INTEGRATED_MINING_SCANNER, miningScanInWarp, miningSurveyDepletion, type MiningScanTypeFacts } from "../bridge/miningScanResults.ts";
 import {
@@ -7753,7 +7754,106 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
   const slotWithFlag = (flagID: number): FittingSlot | null =>
     store.fitting.get().slots.find((slot) => slotFlagOf(slot.family, slot.index) === flagID) ?? null;
   /** Each slot family's fitting effect, its GetPowerType: hiPower, medPower, loPower, rigSlot, subSystem. */
-  const POWER_EFFECT_OF_FAMILY: Readonly<Record<SlotFamily, number>> = { high: 12, mid: 13, low: 11, rig: 2663, subsystem: 3772 };
+  /** StructureFittingServiceSlotController checks the owner and role before asking the pilot.
+   * An open prompt may span a control handover or a second module going offline. */
+  async function confirmServiceChange(itemID: number, action: ServiceChange): Promise<boolean> {
+    const fitting = store.fitting.get();
+    const module = structureService(fitting.slots, itemID);
+    if (!module) return true;
+    const shipID = fitting.activeShipID;
+    const selection = serviceSelection(fitting.slots, itemID);
+    const current = callOptions.captureRequestGuard!();
+    const allowed = () => {
+      current();
+      const pilot = store.station.get().online;
+      const flight = store.flight.get().status;
+      if (shipID === null || !flight?.docked || flight.structureID !== shipID || flight.shipID !== shipID ||
+          store.fitting.get().activeShipID !== shipID || serviceSelection(store.fitting.get().slots, itemID) !== selection) {
+        throw new Error("The controlled structure or its services changed. Review the fitting again.");
+      }
+      if (!pilot || pilot.corporationID !== module.ownerID || !hasMoonStationManagerRole(pilot.corpRole ?? null)) {
+        const reason = templateWords("UI/Corporations/AccessRestrictions/InsufficientRoles", {}, "You need the owning corporation's Station Manager role.");
+        sayDialog("CrpAccessDenied", { type: "dict", entries: [["reason", reason]] }, reason);
+        return false;
+      }
+      return true;
+    };
+    if (!allowed()) return false;
+    const entries: [string, JsonValue][] = [];
+    let cloneCount: number | null = null;
+    if (module.typeID === 35894) {
+      const count = await bridgeAsk("jumpCloneSvc", "GetNumClonesInPilotsStructure", []);
+      cloneCount = count == null ? null : Number(unwrapLong(count));
+      if (cloneCount !== null && Number.isSafeInteger(cloneCount) && cloneCount >= 0) entries.push(["numClones", cloneCount]);
+      if (!allowed()) return false;
+    }
+    const lastOnline = module.online && fitting.slots.filter(s => s.family === "service" && s.module?.online).length === 1;
+    const warning = action === "Offline" && lastOnline
+      ? templateWords("UI/Structures/OfflineLastServiceModuleWarning", {}, "This is the last online service. The structure may enter Low Power.") : "";
+    if (action === "Offline") entries.push(["extraWarningText", warning ? warning + "<br>" : ""]);
+    const question = action === "Offline" ? "Take this service offline?" : "Remove this service from the structure?";
+    const fallback = [warning, cloneCount == null ? "" : `Clones in this structure: ${cloneCount}.`, question].filter(Boolean).join(" ");
+    if (!await askDialog(serviceQuestion(module.typeID, action), { type: "dict", entries }, fallback, "yesno", { defaultAnswer: "no" })) return false;
+    if (!allowed()) return false;
+    const fresh = await api.loadFitting(callOptions);
+    if (!allowed()) return false;
+    if (fresh.activeShipID !== shipID || fresh.errors.slots || fresh.errors.online ||
+        serviceSelection(buildSlots(fresh.slots, fresh.shipInfo, fresh.online), itemID) !== selection) {
+      throw new Error("The service selection changed. Refresh Fitting before trying again.");
+    }
+    return true;
+  }
+
+  async function removeStructureService(itemID: number, destination: InventoryPlace["kind"] = "hangar"): Promise<void> {
+    if (destination !== "hangar") throw new Error("Unfit the structure service to the item hangar first.");
+    if (!await confirmServiceChange(itemID, "Remove")) return;
+    const { shipID } = ammoSession();
+    await runFittingAction(async () => {
+      await bridgeDo("invbroker", "Add", [itemID, shipID], { qty: null, flag: 4 }, shipID);
+      return { applied: !(await fittedNow()).has(itemID) };
+    });
+  }
+
+  async function setModuleOnline(itemID: number, online: boolean): Promise<void> {
+    // ⚠ NOT runFittingAction. That helper decides "declined" from the api
+    // verb's `applied` flag, and setModuleOnline returns VOID — so its check
+    // was dead code and an online/offline toggle that quietly did nothing
+    // reported success. The online state IS in the re-read, so use it.
+    const wasOnline = moduleOnlineState(itemID);
+    try {
+      // The page's own call (bridge/dogmaWrites.ts), as a fitting slot of the client's makes it: the ship the
+      // module is in, which is the ship this fitting is of, and the module.
+      const shipID = store.fitting.get().activeShipID;
+      if (shipID === null) throw new Error("The ship that module is fitted to is not known yet. Reload the fitting and try again.");
+      if (!online && structureService(store.fitting.get().slots, itemID) && !await confirmServiceChange(itemID, "Offline")) return;
+      await setModuleOnlineCall(bridgeDo, shipID, itemID, online);
+    } catch (error) {
+      if (isSessionLost(error)) {
+        stopLiveStream();
+        store.apply({ type: "character/offline" });
+        throw error;
+      }
+      // Put up as the client puts up a UserError (OnlineModule and OfflineModule let theirs through to its
+      // handler), save EffectAlreadyActive2 on putting one online, which OnlineModule lets go without a word.
+      const message = errorWords(error);
+      store.apply({ type: "fitting/action-error", message, said: sayRefusalDialog(error, message, online ? ONLINE_SILENT : NONE_SILENT) });
+      return;
+    }
+    await loadFitting();
+    const nowOnline = moduleOnlineState(itemID);
+    // Unknown either side is not a decline — only a module we could read
+    // before AND after, that did not move, earns the message.
+    if (wasOnline !== null && nowOnline !== null && nowOnline !== online) {
+      store.apply({
+        type: "fitting/action-error",
+        message: online
+          ? "The server accepted that and the module is still offline, and gave no reason."
+          : "The server accepted that and the module is still online, and gave no reason.",
+      });
+    }
+  }
+
+  const POWER_EFFECT_OF_FAMILY: Readonly<Record<SlotFamily, number>> = { high: 12, mid: 13, low: 11, rig: 2663, subsystem: 3772, service: 6306 };
   async function approveRigFitting(place: FittingPlace): Promise<boolean> {
     const status = store.flight.get().status;
     const group = status?.shipID === place.shipID ? status.shipGroupID : null;
@@ -7784,7 +7884,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     await runFittingAction(() => fitModuleCall(bridgeDo, fittedNow, place, row.itemID, source, slot));
   }
 
-  const POWER_WORDS: Readonly<Record<SlotFamily, string>> = { high: "high", mid: "medium", low: "low", rig: "rig", subsystem: "subsystem" };
+  const POWER_WORDS: Readonly<Record<SlotFamily, string>> = { high: "high", mid: "medium", low: "low", rig: "rig", subsystem: "subsystem", service: "service" };
   /**
    * ItemDoesntFitPower, as the slot's AddRealItem says it of a module whose fitting effect is not the slot's: the
    * item, and the two effects' names (dogma_data.get_effect_display_name).
@@ -11262,6 +11362,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     if (fitting.activeShipID !== store.inventory.get().activeShipID) throw new Error("The active ship's fitting changed.");
     const slot = fitting.slots.find(slot => slot.module?.itemID === (source.kind === "fittedModule" ? source.itemID : source.moduleID));
     if (!slot?.module || slot.present === false) throw new Error("That module is no longer fitted to this ship.");
+    if (slot.family === "service") throw new Error("Unfit the structure service to the item hangar first.");
     if (source.kind === "fittedCharge") {
       if (slotFlagOf(slot.family, slot.index) !== source.flagID || slot.module.charge?.typeID !== source.typeID) throw new Error("That charge is no longer loaded in this slot.");
     } else if (slot.module.typeID !== source.typeID) throw new Error("That fitted module changed.");
@@ -11975,6 +12076,9 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       modules.push({ key: String(item.itemID), typeID: item.typeID, flagID: item.flagID, online, instance: instanceOf(item.itemID) });
     }
     // The pilot's security status as the ship's row carries it (pilotSecurityStatus).
+    if (shipInfo.categoryID === 65 && store.fitting.get().activeShipID === shipID) {
+      charges.push(...missingStructureCharges(store.fitting.get().slots, modules, charges));
+    }
     const security = shipInfo.attributes.find((attribute) => attribute.attributeID === 2610)?.value;
     // The drone bay's stacks, which the client's dogma location loads with the ship's other items
     // (LoadItemsInLocation: invCache's list of the ship, the drone bay a valid flag).
@@ -12146,6 +12250,12 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     // GetAccurateAttributeValue: docked, the location's own; in space, godma's where godma holds the item.
     const accurate = (item: DogmaItem, attributeID: number): number =>
       (docked ? undefined : godmaRows.get(item.key)?.get(attributeID)) ?? reckoned.location.value(item, attributeID);
+    const fighterDps = totalFighterDps(reckoned.location, reckoned.ship, fighterAbilitiesOf, accurate);
+    const structureFigures = reckoned.ship.categoryID === 65 ? {
+      fuelPerDay: structureFuelPerDay(reckoned.ship, accurate, godmaRows),
+      fighterSquadrons: fullAndPartialSquadrons(reckoned.location, reckoned.ship),
+      fighterDps,
+    } : null;
     const figures = panelFigures({
       location: reckoned.location,
       ship: reckoned.ship,
@@ -12167,7 +12277,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
         value: (item, attributeID) => reckoned.location.value(item, attributeID),
       }, dronesOut),
       // GetTotalFighterDps of the location's tubes, their figures as GetAccurateAttributeValue gives them.
-      fighterDps: totalFighterDps(reckoned.location, reckoned.ship, fighterAbilitiesOf, accurate),
+      fighterDps,
     });
     // The fighter bay's readout, or the drone bay's where the hull has none (fittingWnd.ContructDroneAndFighterIcons:
     // HasFighterBay, GetAccurateAttributeValue(fighterCapacity)): its use as the ship's inventory gives it
@@ -12253,7 +12363,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
         drones: dronesByType,
       };
     }
-    store.apply({ type: "fitting/reckoned", shipID, ...figures, bayReadout, warnings, skillWarning });
+    store.apply({ type: "fitting/reckoned", shipID, ...figures, structureFigures, bayReadout, warnings, skillWarning });
   }
 
   // What the warnings go by that the static data does not hold, read once a type: each fitted type's warning lists
@@ -12691,6 +12801,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       squadronSlots: simulatedSquadronSlots(simulation.simulated),
       fighterBayTypes: simulatedFighterBayTypes(simulation.simulated),
       structure: ship.categoryID === 65,
+      fuelPerDay: ship.categoryID === 65 ? structureFuelPerDay(ship, (item, id) => location.value(item, id)) : undefined,
       fighterDps: totalFighterDps(location, ship, fighterAbilitiesOf, (item, attributeID) => location.value(item, attributeID)),
     });
   }
@@ -43996,12 +44107,14 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     },
 
     async unfitModule(itemID) {
+      if (structureService(store.fitting.get().slots, itemID)) return removeStructureService(itemID);
       // The slot's module with its charge (GetCharge), and the ship's banks.
       const module = store.fitting.get().slots.find((slot) => slot.module?.itemID === itemID)?.module ?? null;
       await runFittingAction(() => unfitModuleCall(bridgeDo, fittedNow, ammoSession(), { itemID, charged: module?.charge != null }, heldWeaponBanks(), askClearGroup));
     },
 
     async unloadModuleToCargo(itemID) {
+      if (structureService(store.fitting.get().slots, itemID)) return removeStructureService(itemID, "cargo");
       await runFittingAction(() => unloadModuleToCargoCall(bridgeDo, fittedNow, ammoSession(), itemID, heldWeaponBanks(), askClearGroup));
     },
 
@@ -44083,6 +44196,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     },
 
     async unloadModuleToPlace(itemID, place) {
+      if (structureService(store.fitting.get().slots, itemID)) return removeStructureService(itemID, place.kind);
       // (The corporation's hangar asks first, AddItems 505 to 509.)
       if (place.kind === "corp" && !(await askOneWayMove())) return;
       const destination = await moduleDestinationOf(place);
@@ -44227,6 +44341,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     },
 
     async setRackModuleOnline(moduleID, online) {
+      if (structureService(store.fitting.get().slots, moduleID)) return setModuleOnline(moduleID, online);
       // _ChangeOnline (823 to 846): an offline asked first, a Yes kept (suppress=uiconst.ID_YES); then the module's
       // online effect, Activate() (godma.Activate(itemID, "online", None, 0)) or Deactivate(). (A module in a bank asks
       // another question, but the menu gives a bank's master no such entry, and a slave no button.)
@@ -44582,43 +44697,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     changeSimulatedSlots(flagIDs, change) {
       changeSimulatedSlots(flagIDs, change);
     },
-    async setModuleOnline(itemID, online) {
-      // ⚠ NOT runFittingAction. That helper decides "declined" from the api
-      // verb's `applied` flag, and setModuleOnline returns VOID — so its check
-      // was dead code and an online/offline toggle that quietly did nothing
-      // reported success. The online state IS in the re-read, so use it.
-      const wasOnline = moduleOnlineState(itemID);
-      try {
-        // The page's own call (bridge/dogmaWrites.ts), as a fitting slot of the client's makes it: the ship the
-        // module is in, which is the ship this fitting is of, and the module.
-        const shipID = store.fitting.get().activeShipID;
-        if (shipID === null) throw new Error("The ship that module is fitted to is not known yet. Reload the fitting and try again.");
-        await setModuleOnlineCall(bridgeDo, shipID, itemID, online);
-      } catch (error) {
-        if (isSessionLost(error)) {
-          stopLiveStream();
-          store.apply({ type: "character/offline" });
-          throw error;
-        }
-        // Put up as the client puts up a UserError (OnlineModule and OfflineModule let theirs through to its
-        // handler), save EffectAlreadyActive2 on putting one online, which OnlineModule lets go without a word.
-        const message = errorWords(error);
-        store.apply({ type: "fitting/action-error", message, said: sayRefusalDialog(error, message, online ? ONLINE_SILENT : NONE_SILENT) });
-        return;
-      }
-      await loadFitting();
-      const nowOnline = moduleOnlineState(itemID);
-      // Unknown either side is not a decline — only a module we could read
-      // before AND after, that did not move, earns the message.
-      if (wasOnline !== null && nowOnline !== null && nowOnline !== online) {
-        store.apply({
-          type: "fitting/action-error",
-          message: online
-            ? "The server accepted that and the module is still offline, and gave no reason."
-            : "The server accepted that and the module is still online, and gave no reason.",
-        });
-      }
-    },
+    setModuleOnline,
 
     async loadAmmo(requestedModuleIDs, chargeItemIDs, source) {
       return loadAmmoNow(requestedModuleIDs, chargeItemIDs, source);

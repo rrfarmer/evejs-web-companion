@@ -4955,6 +4955,12 @@ const ALL_SLOT_FLAGS = Object.freeze([
   ...SLOT_FAMILY_FLAGS.subsystem,
 ]);
 
+// StructureFittingController has a separate group of service slots and no subsystems.
+const STRUCTURE_SLOT_FLAGS = Object.freeze([
+  ...SLOT_FAMILY_FLAGS.low, ...SLOT_FAMILY_FLAGS.mid, ...SLOT_FAMILY_FLAGS.high,
+  92, 93, 94, 164, 165, 166, 167, 168, 169, 170, 171,
+]);
+
 // The ship's resource attributes (CPU / powergrid / capacitor / calibration)
 // ride back in the raw ShipGetInfo result and are decoded browser side, like
 // every other retail-shaped read here — see web/src/bridge/fitting.ts for the
@@ -4989,7 +4995,8 @@ async function shipAsGodmaHoldsIt(held) {
 async function readFittedSlots(held, sessionID, shipID, godma) {
   const spec = cargoBindSpec(held, shipID);
   if (!godma || shipID === held.structureID) {
-    return boundCall(held, sessionID, spec, "ListByFlags", [ALL_SLOT_FLAGS], null);
+    const flags = shipID === held.structureID ? STRUCTURE_SLOT_FLAGS : ALL_SLOT_FLAGS;
+    return boundCall(held, sessionID, spec, "ListByFlags", [flags], null);
   }
   const answer = await boundCall(held, sessionID, spec, "List", [], null);
   const items = inventoryListItems(answer.result, null);

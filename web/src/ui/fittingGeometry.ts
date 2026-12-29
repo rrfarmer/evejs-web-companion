@@ -42,7 +42,8 @@ export interface FamilyArc {
  * neighbours in the same family, and the three families would stop reading as
  * three families.
  */
-export const FAMILY_ARCS: Readonly<Record<SlotFamily, FamilyArc>> = {
+type RingFamily = Exclude<SlotFamily, "service">;
+export const FAMILY_ARCS: Readonly<Record<RingFamily, FamilyArc>> = {
   high: { centreDegrees: 0, spanDegrees: 100, radiusFraction: 1 },
   mid: { centreDegrees: 120, spanDegrees: 100, radiusFraction: 1 },
   low: { centreDegrees: 240, spanDegrees: 100, radiusFraction: 1 },
@@ -124,6 +125,12 @@ export function placeFamily(
   count: number,
   radiusPercent: number,
 ): readonly SocketPlacement[] {
+  if (family === "service") {
+    return Array.from({ length: Math.min(8, count) }, (_, index) => {
+      const p = serviceSlotPlacement(index);
+      return { family, index, angleDegrees: 0, xPercent: p.x * 100 / CLIENT_BASE, yPercent: p.y * 100 / CLIENT_BASE };
+    });
+  }
   const arc = FAMILY_ARCS[family];
   const radius = radiusPercent * arc.radiusFraction;
   return arcAngles(arc, count).map((angleDegrees, index) => {
@@ -148,7 +155,7 @@ export function layoutSockets(
   radiusPercent = OUTER_RADIUS_PERCENT,
 ): readonly SocketPlacement[] {
   const placements: SocketPlacement[] = [];
-  for (const family of Object.keys(FAMILY_ARCS) as SlotFamily[]) {
+  for (const family of [...Object.keys(FAMILY_ARCS), "service"] as SlotFamily[]) {
     placements.push(...placeFamily(family, slotCounts[family] ?? 0, radiusPercent));
   }
   return placements;
@@ -164,16 +171,22 @@ export function layoutSockets(
 
 /** SLOTGROUP_LAYOUT_ARCS: [start, length] in degrees, by ShipFittingController.SLOTGROUPS' index (0 high, 1 mid, 2 low,
  * 3 subsystem, 4 rig). */
-export const CLIENT_SLOT_ARCS: Readonly<Record<SlotFamily, readonly [number, number]>> = {
+export const CLIENT_SLOT_ARCS: Readonly<Record<RingFamily, readonly [number, number]>> = {
   high: [-35, 82], mid: [54, 82], low: [143, 82], subsystem: [233, 51], rig: [287, 31],
 };
 /** How many flags each group holds (inventorycommon hiSlotFlags 8, medSlotFlags 8, loSlotFlags 8, rigSlotFlags 3, subsystemSlotFlags 4). */
-export const CLIENT_GROUP_FLAGS: Readonly<Record<SlotFamily, number>> = { high: 8, mid: 8, low: 8, rig: 3, subsystem: 4 };
+export const CLIENT_GROUP_FLAGS: Readonly<Record<SlotFamily, number>> = { high: 8, mid: 8, low: 8, rig: 3, subsystem: 4, service: 8 };
 /** The base's size and the slots' radius and size in it (SlotAdder at scale 1). */
 export const CLIENT_BASE = 640, CLIENT_SLOT_RADIUS = 239, CLIENT_SLOT_WIDTH = 44, CLIENT_SLOT_HEIGHT = 54;
 
+/** FittingServiceCont uses eight 44px cells, 4px apart, below the ring. */
+function serviceSlotPlacement(index: number) {
+  return { x: CLIENT_BASE / 2 + (index - 3.5) * 48, y: 600, angleDegrees: 0 };
+}
+
 /** Where the client puts a group's index-th flag: its centre (in the 640 base, from the top left) and its angle. */
 export function clientSlotPlacement(family: SlotFamily, index: number): { x: number; y: number; angleDegrees: number } {
+  if (family === "service") return serviceSlotPlacement(index);
   const [start, length] = CLIENT_SLOT_ARCS[family];
   const angleDegrees = start + (length / CLIENT_GROUP_FLAGS[family]) * index;
   return clientRingPoint(angleDegrees, CLIENT_SLOT_RADIUS);
@@ -181,6 +194,7 @@ export function clientSlotPlacement(family: SlotFamily, index: number): { x: num
 
 /** AcademyFittingPreview has larger frames at radius 252 with an extra four pixels of arc spacing. */
 export function academySlotPlacement(family: SlotFamily, index: number): { x: number; y: number; angleDegrees: number } {
+  if (family === "service") return serviceSlotPlacement(index);
   const radius = 252;
   const [start, length] = CLIENT_SLOT_ARCS[family];
   const angleDegrees = start + (length / CLIENT_GROUP_FLAGS[family] + 4 / radius * 180 / Math.PI) * index;
@@ -229,6 +243,7 @@ export function countByFamily(
     low: 0,
     rig: 0,
     subsystem: 0,
+    service: 0,
   };
   for (const slot of slots) {
     counts[slot.family] += 1;

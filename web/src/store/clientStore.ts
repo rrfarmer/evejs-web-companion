@@ -1470,14 +1470,14 @@ export function createClientStore(): ClientStore {
       case "fitting/reckoned": {
         const current = fitting.get();
         if (current.activeShipID !== event.shipID) break;
-        fitting.set({ ...current, resources: event.resources, stats: event.stats, statsFrom: "page", bayReadout: event.bayReadout, warnings: event.warnings, skillWarning: event.skillWarning });
+        fitting.set({ ...current, resources: event.resources, stats: event.stats, statsFrom: "page", bayReadout: event.bayReadout, structureFigures: event.structureFigures, warnings: event.warnings, skillWarning: event.skillWarning });
         break;
       }
       case "fitting/simulated": {
         const current = fitting.get();
         fitting.set({
           ...current,
-          simulation: { shipID: event.shipID, shipTypeID: event.shipTypeID, name: event.name, changed: event.changed, resources: event.resources, stats: event.stats, moduleStates: event.moduleStates, moduleKinds: event.moduleKinds, slots: event.slots, drones: event.drones, cargo: event.cargo, cargoCapacity: event.cargoCapacity, fighterBay: event.fighterBay, holdUse: event.holdUse, warnings: event.warnings, skillWarning: event.skillWarning, fighterSquadrons: event.fighterSquadrons, fighterDps: event.fighterDps, structure: event.structure, fighterTubes: event.fighterTubes, squadronSlots: event.squadronSlots, fighterBayTypes: event.fighterBayTypes },
+          simulation: { shipID: event.shipID, shipTypeID: event.shipTypeID, name: event.name, changed: event.changed, resources: event.resources, stats: event.stats, moduleStates: event.moduleStates, moduleKinds: event.moduleKinds, slots: event.slots, drones: event.drones, cargo: event.cargo, cargoCapacity: event.cargoCapacity, fighterBay: event.fighterBay, holdUse: event.holdUse, warnings: event.warnings, skillWarning: event.skillWarning, fighterSquadrons: event.fighterSquadrons, fighterDps: event.fighterDps, fuelPerDay: event.fuelPerDay, structure: event.structure, fighterTubes: event.fighterTubes, squadronSlots: event.squadronSlots, fighterBayTypes: event.fighterBayTypes },
         });
         break;
       }

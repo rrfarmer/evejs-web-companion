@@ -8101,6 +8101,12 @@
     content: ""; position: absolute; inset: -7.4% -18.2%; pointer-events: none;
     background: url('/client-res/ui/texture/classes/fitting/moduleframe.png') center / 100% 100% no-repeat; }
   .fly-windows :global(.fit-ring.retail .fit-socket-absent) { opacity: 0.05; pointer-events: none; }
+  .fly-windows :global(.fit-ring.retail .family-service) { height: var(--slot-w); }
+  .fly-windows :global(.fit-ring.retail .family-service::before) {
+    inset: 0; background-image: url('/client-res/ui/texture/classes/fitting/stationserviceslotframe.png'); }
+  .fly-windows :global(.fit-ring.retail .structure-services-label) {
+    position: absolute; top: 97.5%; left: 50%; transform: translateX(-50%);
+    color: var(--color-text); white-space: nowrap; font-size: 12px; pointer-events: none; }
   /* baseSlot Hilite: the frame at 0.3, 0.5 under the mouse or picked; a simulated module's state hides it for the fill
      (slotActive / slotPassive / slotOverheated, padded as the frame, in fittingScreen's OFFLINE (0.5, 0.5, 0.5, 0.3),
      ONLINE 0.6 grey, ACTIVE (0.55, 0.87, 0.13), OVERHEATED (1, 0.17, 0.15)); an offline module's icon at 0.25

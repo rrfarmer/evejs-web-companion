@@ -18,6 +18,7 @@
 import { activeDroneBandwidth, activeDroneDps, type DroneReading } from "./drones.ts";
 import { academyChargeAllowed, usedWithPair } from "./chargeCompatibility.ts";
 import { loadSimulatedShip, type Brain, type DogmaItem, type DogmaLocation, type DogmaStatic, type SimulatedCharge } from "./location.ts";
+import type { SlotFamily } from "../../store/types.ts";
 import { ACTIVE, activateOnLoading, eatingFitErrors, OFFLINE, offlineSlots, ONLINE, setModuleState } from "./moduleStates.ts";
 import { intDictOrder } from "../py27DictOrder.ts";
 import type { PyNumber } from "../pyNumbers.ts";
@@ -1171,26 +1172,27 @@ export function simulateFitData(
  * their flags; and a slot it no longer has that still holds a module (a subsystem taken away), which the client draws
  * with its module (slot.UpdateFitting: enabled where it has a module).
  */
-export function simulatedSlotLayout(simulation: SimulatedShip): { readonly family: "high" | "mid" | "low" | "rig" | "subsystem"; readonly index: number; readonly flagID: number; readonly present: boolean }[] {
+export function simulatedSlotLayout(simulation: SimulatedShip): { readonly family: SlotFamily; readonly index: number; readonly flagID: number; readonly present: boolean }[] {
   const { location, ship } = simulation;
   const count = (attributeID: number, most: number) => Math.max(0, Math.min(most, Math.trunc(location.value(ship, attributeID))));
-  const layout: { family: "high" | "mid" | "low" | "rig" | "subsystem"; index: number; flagID: number; present: boolean }[] = [];
-  const add = (family: "high" | "mid" | "low" | "rig" | "subsystem", first: number, total: number) => {
+  const layout: { family: SlotFamily; index: number; flagID: number; present: boolean }[] = [];
+  const add = (family: SlotFamily, first: number, total: number) => {
     for (let index = 0; index < total; index += 1) layout.push({ family, index, flagID: first + index, present: true });
   };
   add("high", 27, count(ATTRIBUTE_HI_SLOTS, 8));
   add("mid", 19, count(ATTRIBUTE_MED_SLOTS, 8));
   add("low", 11, count(ATTRIBUTE_LOW_SLOTS, 8));
   add("rig", 92, count(ATTRIBUTE_RIG_SLOTS, 3));
-  add("subsystem", 125, count(ATTRIBUTE_MAX_SUBSYSTEMS, 4));
-  const families: readonly (readonly ["high" | "mid" | "low" | "rig", number, number])[] = [["high", 27, 34], ["mid", 19, 26], ["low", 11, 18], ["rig", 92, 94]];
+  if (ship.categoryID === 65) add("service", 164, count(ATTRIBUTE_SERVICE_SLOTS, 8));
+  else add("subsystem", 125, count(ATTRIBUTE_MAX_SUBSYSTEMS, 4));
+  const families: readonly (readonly [SlotFamily, number, number])[] = [["high", 27, 34], ["mid", 19, 26], ["low", 11, 18], ["rig", 92, 94], ["service", 164, 171]];
   for (const item of fittedModules(simulation)) {
     const flag = item.flagID;
     const family = flag === null ? undefined : families.find(([, first, last]) => flag >= first && flag <= last);
     if (flag === null || family === undefined || layout.some((slot) => slot.flagID === flag)) continue;
     layout.push({ family: family[0], index: flag - family[1], flagID: flag, present: false });
   }
-  const order = ["high", "mid", "low", "rig", "subsystem"];
+  const order = ["high", "mid", "low", "rig", "subsystem", "service"];
   layout.sort((a, b) => order.indexOf(a.family) - order.indexOf(b.family) || a.index - b.index);
   return layout;
 }

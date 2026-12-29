@@ -12,6 +12,7 @@ import {
   PREFERRED_STEP_DEGREES,
   academySlotPlacement,
   arcAngles,
+  clientSlotPlacement,
   countByFamily,
   layoutSockets,
   placeFamily,
@@ -68,7 +69,7 @@ test("spacing is the preferred step until the arc is full, then compresses", () 
 });
 
 test("no arc ever spills outside its own span", () => {
-  for (const family of Object.keys(FAMILY_ARCS) as SlotFamily[]) {
+  for (const family of Object.keys(FAMILY_ARCS) as (keyof typeof FAMILY_ARCS)[]) {
     const arc = FAMILY_ARCS[family];
     for (let count = 1; count <= 8; count += 1) {
       for (const angle of arcAngles(arc, count)) {
@@ -116,6 +117,7 @@ test("every socket stays inside the layout box", () => {
     low: 8,
     rig: 3,
     subsystem: 5,
+    service: 8,
   };
   for (const socket of layoutSockets(counts, 40)) {
     assert.ok(socket.xPercent >= 0 && socket.xPercent <= 100, "x stays on the board");
@@ -240,7 +242,15 @@ test("countByFamily counts a decoded fit's slots", () => {
     { family: "mid" as const },
     { family: "rig" as const },
   ];
-  assert.deepEqual(countByFamily(slots), { high: 2, mid: 1, low: 0, rig: 1, subsystem: 0 });
+  assert.deepEqual(countByFamily(slots), { high: 2, mid: 1, low: 0, rig: 1, subsystem: 0, service: 0 });
+});
+
+test("service slots form a separate row and do not displace the ship racks", () => {
+  const points = Array.from({ length: 8 }, (_, i) => clientSlotPlacement("service", i));
+  assert.deepEqual(points.map(p => p.x), [152, 200, 248, 296, 344, 392, 440, 488]);
+  assert.ok(points.every(p => p.y === 600 && p.angleDegrees === 0));
+  assert.deepEqual(layoutSockets({ high: 4, service: 3 }).filter(s => s.family === "high"), layoutSockets({ high: 4 }));
+  assert.equal(layoutSockets({ service: 10 }).length, 8);
 });
 
 test("the socket order within a family matches slot order", () => {

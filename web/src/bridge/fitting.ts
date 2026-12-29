@@ -25,11 +25,8 @@ import type {
 } from "../store/types.ts";
 
 /**
- * Slot flag families (inventorycommon/const.py), mirroring the BFF's own map
- * and the server's SLOT_FAMILY_FLAGS. These are the SERVER's ranges (rig
- * 92-99, subsystem 125-132), which are wider than the retail client's own
- * lists (92-94 / 125-128); the server clamps each family to the ship's real
- * slot count, so the wider range never invents a slot.
+ * inventorycommon.const reserves flags 164–171 for structure services. The
+ * ship and structure reads share the equipment and rig flag ranges.
  */
 const SLOT_FAMILY_FLAGS: Readonly<Record<SlotFamily, readonly number[]>> = {
   high: [27, 28, 29, 30, 31, 32, 33, 34],
@@ -37,6 +34,7 @@ const SLOT_FAMILY_FLAGS: Readonly<Record<SlotFamily, readonly number[]>> = {
   low: [11, 12, 13, 14, 15, 16, 17, 18],
   rig: [92, 93, 94, 95, 96, 97, 98, 99],
   subsystem: [125, 126, 127, 128, 129, 130, 131, 132],
+  service: [164, 165, 166, 167, 168, 169, 170, 171],
 };
 
 /** The inventory flag of one slot, or null past the family's range. */
@@ -105,6 +103,7 @@ export const SLOT_FAMILY_ORDER: readonly SlotFamily[] = [
   "low",
   "rig",
   "subsystem",
+  "service",
 ];
 
 /** Player-facing family names — plain language, never "flag 27". */
@@ -114,6 +113,7 @@ export const SLOT_FAMILY_LABELS: Readonly<Record<SlotFamily, string>> = {
   low: "Low slots",
   rig: "Rigs",
   subsystem: "Subsystems",
+  service: "Structure services",
 };
 
 /**
@@ -136,6 +136,7 @@ const ATTR = {
   slotsLow: 12,
   slotsRig: 1137,
   slotsSubsystem: 1366,
+  slotsService: 2056,
 } as const;
 
 /** Which attribute carries each family's slot COUNT (how many to draw). */
@@ -145,6 +146,7 @@ const SLOT_COUNT_ATTRIBUTE: Readonly<Record<SlotFamily, number>> = {
   low: ATTR.slotsLow,
   rig: ATTR.slotsRig,
   subsystem: ATTR.slotsSubsystem,
+  service: ATTR.slotsService,
 };
 
 function toNumberOrNull(value: JsonValue | undefined): number | null {
@@ -183,6 +185,7 @@ function unwrapRowList(result: JsonValue): JsonValue {
 interface RawFittedRow {
   readonly itemID: number | readonly [number, number, number];
   readonly locationID: number;
+  readonly ownerID: number | null;
   readonly typeID: number;
   readonly groupID: number | null;
   readonly flagID: number;
@@ -233,7 +236,7 @@ function decodeFittedRows(result: JsonValue): RawFittedRow[] {
     const itemID = sublocation ?? numericID;
     if ((sublocation !== null || Number.isSafeInteger(numericID) && numericID > 0) && flagID > 0) {
       rows.push({
-        itemID, locationID, typeID,
+        itemID, locationID, typeID, ownerID: toNumberOrNull(fields.ownerID),
         groupID: toNumberOrNull(fields.groupID),
         flagID,
         // categoryID rides only as far as buildSlots, which uses it to tell a
@@ -405,6 +408,7 @@ export function buildSlots(
       const module: FittedModule | null = row && typeof row.itemID === "number"
         ? {
             itemID: row.itemID,
+          ...(family === "service" ? { ownerID: row.ownerID } : {}),
             typeID: row.typeID,
             groupID: row.groupID,
             online: online.has(row.itemID),
@@ -470,14 +474,10 @@ export function slotsOfFamily(
   return slots.filter((slot) => slot.family === family);
 }
 
-/**
- * Whether an inventory row is a module a player could try to fit: a Module
- * (category 7) or a Subsystem (category 32). Charges, drones and ships are
- * not offered — the panel only lists what "Fit" could plausibly act on, and
- * the SERVER remains the authority on whether any particular fit is legal.
- */
-export function isFittableRow(categoryID: number | null): boolean {
-  return categoryID === 7 || categoryID === 32;
+/** Ship and StructureFittingController.IsFittableType have separate equipment
+ * lists. Charges use Load and quantum cores go into the core room. */
+export function isFittableRow(categoryID: number | null, structure = false, groupID?: number | null): boolean {
+  return structure ? categoryID === 66 && groupID !== 4086 : categoryID === 7 || categoryID === 32;
 }
 
 /**

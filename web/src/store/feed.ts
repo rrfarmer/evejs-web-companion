@@ -48,6 +48,7 @@ import type {
   SurveyResult,
   FittingResources,
   FittingSlot,
+  FittingState,
   FleetAction,
   ScannerCenterState,
   IndustryBlueprintRow,
@@ -286,6 +287,7 @@ export type FeedEvent =
       readonly shipID: number;
       readonly resources: FittingResources;
       readonly stats: ShipStats;
+      readonly structureFigures?: FittingState["structureFigures"];
       readonly bayReadout: { readonly shipID: number; readonly kind: "fighter" | "drone"; readonly capacity: number; readonly used: number | null } | null;
       readonly warnings: readonly FitWarning[];
       readonly skillWarning: FittingSkillWarning | null;
@@ -310,6 +312,7 @@ export type FeedEvent =
       readonly warnings: readonly FitWarning[];
       readonly skillWarning: FittingSkillWarning | null;
       readonly fighterSquadrons: { readonly full: number; readonly partial: number };
+      readonly fuelPerDay?: number;
       readonly fighterDps: number;
       readonly structure: boolean;
       readonly fighterTubes: readonly { readonly flagID: number; readonly number: number; readonly present: boolean; readonly squadron: { readonly typeID: number; readonly size: number; readonly max: number; readonly role: number } | null }[];
