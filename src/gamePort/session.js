@@ -2,7 +2,7 @@
 
 // ── A game-port session: the connection the retail client holds ─────────────
 //
-// One of these is one login on the eve.js game port (26000), kept open, doing
+// One of these is one login on the game port (26000), kept open, doing
 // on the wire what the retail client (build 3724492) does. It is written from
 // the client's own source and checked against what a real server sends back:
 //
@@ -52,9 +52,8 @@ const decodeGamePort = buffer => marshalDecode(buffer, GAME_PORT_DECODE_OPTIONS)
 /**
  * What the client says it is. From the client's start.ini and GPS.py.
  *
- * `build` must match what the SERVER expects, or Authenticate is refused with
- * HANDSHAKE_INCOMPATIBLEBUILD before any call is made. EveJS moves its side with
- * tools/ClientUpdate/pins.json (targets.handshake.build); keep this equal to it.
+ * EveSharper checks the build against its supported release. The offline
+ * profile uses the same build as the supplied client resource folder.
  * Checked against installed build 3724492: start.ini build/version/codename/
  * region as below, and GPS.py __HANDSHAKE_SECRET_KEY still 170472, machoVersion
  * still 496 -- only the build moved from 3698585.
@@ -499,8 +498,7 @@ class GamePortSession {
   /**
    * Log in as `userName`, the way the client's login screen does.
    *
-   * `password` is whatever was typed. eve.js does not check it, but the client
-   * still hashes it and sends the hash, so we do too.
+   * Use the credentials entered for the local account.
    */
   async login(userName, password = "") {
     // The login screen asks where it stands in the queue before the player has

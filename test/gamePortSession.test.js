@@ -452,36 +452,43 @@ async function gatewayOrigins(clientRoot) {
   }
 }
 
-for (const [version, build] of [[24.01, 3396210], [24.02, 3724492]]) {
-  test(`installed V${version} identifies both GamePort exchanges, credentials and the public gateway`, { timeout: 5000 }, async context => {
-    const clientRoot = installedClient(context, build);
-    const rewrite = (frame, index) => version === 24.02 && (index === 0 || index === 2) ? v2402Version(frame) : frame.bytes;
-    for (const options of [{ clientRoot }, { clientRoot, client: null }]) {
-      const { transport } = await loggedIn(context, { replay: { rewrite }, session: options });
-      for (const index of [0, 2]) {
-        const reply = marshalDecodeExact(inflated(transport.sent[index]));
-        assert.deepEqual(reply.slice(0, 5), [170472, 496, 0, version, build]);
-        assert.equal(text(reply[5]), `V${version}@ccp`);
-      }
-      const [, credentials] = marshalDecodeExact(inflated(transport.sent[5]));
-      assert.equal(dictGet(credentials, "boot_build"), build);
-      assert.equal(dictGet(credentials, "boot_version"), version);
-      assert.equal(text(dictGet(credentials, "boot_codename")), `V${version}`);
+test("installed V24.02 identifies both GamePort exchanges and the public gateway", { timeout: 5000 }, async context => {
+  const version = 24.02, build = 3724492;
+  const clientRoot = installedClient(context, build);
+  const rewrite = (frame, index) => index === 0 || index === 2 ? v2402Version(frame) : frame.bytes;
+  for (const options of [{ clientRoot }, { clientRoot, client: null }]) {
+    const { transport } = await loggedIn(context, { replay: { rewrite }, session: options });
+    for (const index of [0, 2]) {
+      const reply = marshalDecodeExact(inflated(transport.sent[index]));
+      assert.deepEqual(reply.slice(0, 5), [170472, 496, 0, version, build]);
+      assert.equal(text(reply[5]), `V${version}@ccp`);
     }
-    const origin = `eve-desktop-client/${build} V${version}`;
-    assert.deepEqual(await gatewayOrigins(clientRoot), [origin, origin]);
-  });
-}
-
-test("an installed client refuses the other supported release before sending a frame", async context => {
-  for (const build of [3396210, 3724492]) {
-    const transport = replayTransport({ rewrite: (frame, i) => build === 3396210 && i === 0 ? v2402Version(frame) : frame.bytes });
-    const session = new GamePortSession({ transport, clientRoot: installedClient(context, build), ...recordingSessionOptions() });
-    await assert.rejects(session.login(fixture.accountName, ""), error =>
-      error.code === "HANDSHAKE_INCOMPATIBLERELEASE" && error.message.includes("3396210") && error.message.includes("3724492"));
-    assert.equal(transport.sent.length, 0);
-    assert.equal(transport.closed, true);
+    const [, credentials] = marshalDecodeExact(inflated(transport.sent[5]));
+    assert.equal(dictGet(credentials, "boot_build"), build);
+    assert.equal(dictGet(credentials, "boot_version"), version);
+    assert.equal(text(dictGet(credentials, "boot_codename")), `V${version}`);
   }
+  const origin = `eve-desktop-client/${build} V${version}`;
+  assert.deepEqual(await gatewayOrigins(clientRoot), [origin, origin]);
+});
+
+test("V24.01 is a historical replay only and cannot select the installed profile", context => {
+  const clientRoot = installedClient(context, 3396210);
+  const transport = replayTransport();
+  assert.throws(() => new GamePortSession({ transport, clientRoot }), { code: "CLIENT_PROFILE_UNAVAILABLE" });
+  assert.throws(() => createPublicGateway({ clientRoot }), { code: "CLIENT_PROFILE_UNAVAILABLE" });
+  assert.equal(transport.sent.length, 0);
+  assert.equal(transport.closed, true);
+});
+
+test("the installed build refuses a server advertising the previous release before sending a frame", async context => {
+  const build = 3724492;
+  const transport = replayTransport();
+  const session = new GamePortSession({ transport, clientRoot: installedClient(context, build), ...recordingSessionOptions() });
+  await assert.rejects(session.login(fixture.accountName, ""), error =>
+    error.code === "HANDSHAKE_INCOMPATIBLERELEASE" && error.message.includes("3396210") && error.message.includes("3724492"));
+  assert.equal(transport.sent.length, 0);
+  assert.equal(transport.closed, true);
 });
 
 test("a missing or unsupported installed build fails closed and an explicit profile keeps its identity", context => {
@@ -497,10 +504,11 @@ test("a missing or unsupported installed build fails closed and an explicit prof
   const client = { ...RETAIL_CLIENT, version: 24.02, codename: "V24.02", build: 3724492 };
   assert.equal(new GamePortSession({ transport: {}, clientRoot: null, client }).client, client);
   assert.equal(new GamePortSession({ transport: {}, clientRoot: installedClient(context, client.build), client }).client, client);
-  assert.throws(() => new GamePortSession({ transport: {}, clientRoot: installedClient(context, 3396210), client }), { code: "CLIENT_PROFILE_MISMATCH" });
+  const previous = { ...client, version: 24.01, codename: "V24.01", build: 3396210 };
+  assert.throws(() => new GamePortSession({ transport: {}, clientRoot: installedClient(context, client.build), client: previous }), { code: "CLIENT_PROFILE_MISMATCH" });
 });
 
-test("with no installed client, the session is the client of the SDE build eve.js serves (V24.02, 3724492)", () => {
+test("with no installed client, the session uses the companion's pinned build (V24.02, 3724492)", () => {
   const client = new GamePortSession({ transport: {}, clientRoot: null }).client;
   assert.deepEqual([client.codename, client.version, client.build], ["V24.02", 24.02, 3724492]);
 });
