@@ -11,6 +11,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const { createGodmaPrimeChannel } = require("../src/gamePort/godmaPrimeChannel");
+const { createPilotInventory } = require("../src/gamePort/pilotInventory");
 const { ATTRIBUTE, CHARGED, DGM_TAU_CONSTANT, EFFECT_CATEGORY, EFFECT_ONLINE, chargeValue, createPilotDogma, filetimeNow } = require("../src/gamePort/pilotDogma");
 const flight = require("./fixtures/dogmaFlight.json");
 const { answers, notifications } = require("./helpers/destinyRecording");
@@ -507,6 +508,52 @@ function loaded(rows, { shipState, activeShipID = 5001n } = {}) {
 }
 const bankState = (banks) => [attrs([]), attrs([]), attrs(Object.entries(banks).map(([master, slaves]) => [BigInt(master), { type: "list", items: slaves.map(BigInt) }])), attrs([])];
 const near = (actual, expected) => assert.ok(Math.abs(actual - expected) < 1e-9, `${actual} is not ${expected}`);
+
+test("a full ship listing keeps both banked magazines through volleys, reloads and unloading", async () => {
+  const inventory = createPilotInventory({
+    rowFields: row => row?.fields,
+    session: () => ({ charid: PILOT, shipid: 5001, corprole: 0n }),
+    sublocationsFor: id => dogma.sublocationsFor(id),
+  });
+  const dogma = createPilotDogma({
+    characterID: PILOT, now: () => HEALTH_T,
+    typeFacts: type => type === 222 ? { categoryID: 8, groupID: 85 } : null,
+    onItemChange: (row, change) => inventory.itemChanged(row, change),
+  });
+  const hull = { itemID: 5001, ownerID: PILOT, typeID: 16240, locationID: DRONE_SYSTEM, flagID: 0, groupID: 420, categoryID: 6 };
+  const guns = [27, 28].map(flagID => ({ itemID: 100 + flagID, ownerID: PILOT, typeID: 561, locationID: 5001, flagID, groupID: 74, categoryID: 7 }));
+  const entry = item => [BigInt(item.itemID), kv({ itemID: BigInt(item.itemID), invItem: row7(item),
+    time: HEALTH_T, attributes: attrs([]), activeEffects: attrs([]) })];
+  const magazines = guns.map(gun => [5001n, gun.flagID, 222]);
+  dogma.loadAllInfo(kv({ shipInfo: attrs([entry(hull), ...guns.map(entry), ...magazines.map(itemID =>
+    [itemID, kv({ itemID, time: HEALTH_T, attributes: attrs([[805, 200]]), activeEffects: attrs([]) })])]) }));
+  assert.deepEqual(dogma.sublocationsFor(5002), []);
+  const key = inventory.keyOf(5001, null);
+  await inventory.binding(key, "ship");
+  let reads = 0;
+  const read = async () => { reads++; return { type: "list", items: guns.map(row7) }; };
+  const loaded = async () => (await inventory.list(key, null, read)).items.filter(row => row.fields.categoryID === 8)
+    .map(row => [row.fields.flagID, row.fields.quantity, row.fields.ownerID]).sort();
+  assert.deepEqual(await loaded(), [[27, 200, PILOT], [28, 200, PILOT]]);
+  const push = async (tick, counts) => {
+    const when = HEALTH_T + BigInt(tick);
+    await dogma.feed({ method: "OnMultiEvent", args: [{ type: "list", items: counts.map((quantity, i) =>
+      [change(magazines[i], 805, when, quantity), when]) }] });
+  };
+  await push(1, [198, 198]);
+  assert.deepEqual(await loaded(), [[27, 198, null], [28, 198, null]]);
+  await push(2, [200, 200]);
+  await push(1, [198, 198]);
+  assert.deepEqual(await loaded(), [[27, 200, null], [28, 200, null]]);
+  await push(3, [0, 199]);
+  assert.deepEqual(await loaded(), [[28, 199, null]]);
+  assert.equal(reads, 1);
+  inventory.drop(key);
+  await inventory.binding(key, "ship");
+  const items = (await inventory.listByFlags(key, [27, 28], read)).items;
+  assert.deepEqual(items.filter(row => row.fields.categoryID === 8).map(row => row.fields.itemID), [magazines[1]]);
+  assert.equal(reads, 2);
+});
 
 test("the ship's health is what is left of each of its three, as godma has them", () => {
   const readings = (changes) => loaded([shipRow(5001, withAttributes(changes))]).shipReadings(5001);

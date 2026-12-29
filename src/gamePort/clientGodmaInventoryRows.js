@@ -12,6 +12,10 @@ function createClientGodmaInventoryRows({ runtime, owner, module, assertCurrent,
     return typeof scalar === "bigint" && scalar >= BigInt(Number.MIN_SAFE_INTEGER) && scalar <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(scalar) : scalar;
   };
   return Object.freeze({
+    sublocation(cells) {
+      assertCurrent();
+      return wireRows.sublocation(owner.getAttr("read_warm").call(Buffer.from("sublocrd")), cells);
+    },
     forManager(scope) {
       const manager = scope.manager;
       // Operand aliases live only for this synchronous admission operation,

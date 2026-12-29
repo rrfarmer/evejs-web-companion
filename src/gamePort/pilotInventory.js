@@ -85,7 +85,7 @@ const dictOf = (value) => new Map(value && Array.isArray(value.entries) ? value.
  * `rowFields(row)` reads an inventory row's fields by name. `session()` answers the pilot's session as the client
  * reads it: { stationid, charid, corpid, shipid, corprole (a BigInt) }.
  */
-function createPilotInventory({ rowFields, session, createItemHeader = null, askItemDescriptor = null }) {
+function createPilotInventory({ rowFields, session, createItemHeader = null, askItemDescriptor = null, sublocationsFor = () => [] }) {
   let itemHeader = null, preparingItemHeader = null;
   // Without the native header (the JS path), invCache.GetItemHeader's one remote demand all the same:
   // invbroker.GetItemDescriptor, made where a container's listing first needs the header, as the native storage's
@@ -196,6 +196,11 @@ function createPilotInventory({ rowFields, session, createItemHeader = null, ask
       if (fields === null) continue;
       container.items.set(itemKey(fields.itemID), row);
       container.listed.add(fields.flagID, row);
+    }
+    // A loaded magazine is keyed by (ship, flag, type). It does not mark an
+    // otherwise unread flag as listed (invCacheContainer.List and ListByFlags).
+    for (const row of sublocationsFor(container.location)) {
+      container.items.set(itemKey(fieldsOf(row).itemID), row);
     }
   };
 

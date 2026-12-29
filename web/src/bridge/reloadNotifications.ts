@@ -101,8 +101,7 @@ function multiEventEvents(args: readonly unknown[]): readonly (readonly unknown[
 /**
  * The OnGodmaShipEffect notices inside an OnMultiEvent, each as its arguments,
  * in the order godma takes them. In space the server sends a module's effect
- * starting and stopping this way (runtime/dogmaEvents.js): riding a destiny
- * update, or alone when the tick has none.
+ * starting and stopping inside a destiny update or in a standalone event.
  */
 export function shipEffectsInMultiEvent(
   method: string | null,
@@ -117,8 +116,7 @@ export function shipEffectsInMultiEvent(
 /**
  * The round counts a notice tells of: an OnModuleAttributeChanges batch, one
  * OnModuleAttributeChange, or the changes inside an OnMultiEvent. In space the
- * server sends them the last way (runtime/dogmaEvents.js, each change its own
- * event), so a page that read only the batch saw no shot fired.
+ * server can report each change separately inside the same event.
  */
 export function decodeChargeQuantityChanges(
   method: string | null,

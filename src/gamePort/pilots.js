@@ -2163,6 +2163,7 @@ function createGamePortPilots({
       /** The client's inventory cache: each container bound, by its key, with what it has listed (pilotInventory.js). */
       inventory: createPilotInventory({
         rowFields, session: () => inventorySession(entry),
+        sublocationsFor: locationID => entry.dogma.sublocationsFor(locationID),
         createItemHeader: typeof createNativeClientInventoryHeader === "function" ? async () => createNativeClientInventoryHeader({
           staticService: await entry.dogma.initializeNativeClientStaticConstructor(),
           getItemDescriptor: () => run(entry, "invbroker", "GetItemDescriptor", () => session.call("invbroker", "GetItemDescriptor", [])),

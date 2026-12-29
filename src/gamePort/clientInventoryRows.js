@@ -11,6 +11,9 @@ const { GODMA_NATIVE_ROW } = require("./clientGodmaFreshness");
  */
 function createClientInventoryRows({ runtime, rows, descriptors, assertCurrent }) {
   const headers = new WeakMap(), objects = new WeakMap(), failures = new WeakMap(), converting = new WeakSet();
+  // Godma constructs sublocrd from itemrd. It lives on this pilot's heap and
+  // has no decoded wire header. Keep its identity while a guard holds rows.
+  const sublocationHeaders = new Map();
   const builtins = runtime.values.global("__builtin__");
   function value(wire, kind) {
     if (wire && typeof wire === "object") {
@@ -80,10 +83,11 @@ function createClientInventoryRows({ runtime, rows, descriptors, assertCurrent }
   }
   function project(native) {
     assertCurrent();
-    const header = native.getAttr("__header__"), wire = descriptors.provenance(header).wire;
+    const header = native.getAttr("__header__"), local = sublocationHeaders.get(header);
+    const wire = local ? null : descriptors.provenance(header).wire;
     const names = header.getAttr("Keys").call(), virtual = header.getAttr("_virtual");
     const count = Number(names.getAttr("__len__").call().scalar), physical = count - (virtual.kind === "NoneType" ? 0 : Number(virtual.getAttr("__len__").call().scalar));
-    const fields = {}, values = [], columns = wire.header[1][0];
+    const fields = {}, values = [], columns = local ?? wire.header[1][0];
     for (let i = 0; i < count; i++) {
       const name = names.getItem(BigInt(i)).scalar.toString();
       const get = () => projectValue(native.getAttr(name));
@@ -99,7 +103,18 @@ function createClientInventoryRows({ runtime, rows, descriptors, assertCurrent }
     const tuple = marshalDecode(encodeClient([wire]), { preserveNumberKinds: true });
     return value(tuple[0], getDecodedNumberKind(tuple, 0));
   }
-  return Object.freeze({ materialize, project, argument, projectValue });
+  function sublocation(header, cells) {
+    assertCurrent();
+    if (!sublocationHeaders.has(header)) {
+      const columns = cells.map((_, i) => {
+        const column = header.getItem(BigInt(i));
+        return [column.getItem(0n).scalar.toString(), Number(column.getItem(1n).scalar)];
+      });
+      sublocationHeaders.set(header, columns);
+    }
+    return project(rows.create(header, argument({ type: "list", items: cells })));
+  }
+  return Object.freeze({ materialize, project, argument, projectValue, sublocation });
 }
 
 module.exports = { createClientInventoryRows };

@@ -4887,20 +4887,15 @@ app.get("/api/bridge/station/offices", requireAuth, async (req, res, next) => {
 // cargo (5) flag. So `fit` and `unfit` are literally invbroker.Add through the
 // same boundCall + handle cache, and this section adds no new bind machinery.
 //
-//   read  slots      ship binding . ListByFlags(<every slot flag>)
-//   read  resources  dogmaIM.ShipGetInfo()        [top level, no bind]
-//   read  online     dogmaIM.ShipOnlineModules()  [top level, no bind]
+//   read  slots      active ship inventory List() plus Godma sublocations
+//   read  resources  ship attributes held since the GetAllInfo prime
+//   read  online     active effects held by Godma
 //   fit              ship binding . Add(moduleID, sourceID, {flag:<slot>})  [the page's own call; no route]
 //   unfit            hangar/ship binding . Add(moduleID, shipID, {flag:4|5})  [the page's own call; no route]
 //   online/offline   dogmaIM.SetModuleOnline / TakeModuleOffline  [the page's own call; no route]
 //   remove a rig     ship binding . DestroyFitting(rigID)  -- DESTRUCTIVE
 //
-// The browser NEVER sends a slot flagID. It addresses a slot by FAMILY and
-// INDEX ("the third high slot"), and this module is the only place that knows
-// the numbers — which is what keeps raw flagIDs out of browser JS entirely.
-
-// Slot flag families (inventorycommon/const.py; mirrored server-side by
-// services/fitting/liveFittingState.js SLOT_FAMILY_FLAGS).
+// Slot flag families (inventorycommon/const.py).
 const SLOT_FAMILY_FLAGS = Object.freeze({
   high: Object.freeze([27, 28, 29, 30, 31, 32, 33, 34]),
   mid: Object.freeze([19, 20, 21, 22, 23, 24, 25, 26]),
@@ -4948,10 +4943,25 @@ async function shipAsGodmaHoldsIt(held) {
   };
 }
 
-// The whole fitting panel: what is in every slot, the ship's resource
-// attributes, and which modules are online. The three reads are INDEPENDENT
-// (Promise.allSettled) so one failed read never blanks the rest — R2's rule,
-// as the inventory and rewards routes apply it.
+// ClientDogmaLocation.LoadItemsInLocation lists the whole active hull. An
+// explicit slot read can also return the physical stack used by inventory
+// actions. Its numeric ID does not receive the tuple's quantity changes.
+async function readFittedSlots(held, sessionID, shipID, godma) {
+  const spec = cargoBindSpec(held, shipID);
+  if (!godma || shipID === held.structureID) {
+    return boundCall(held, sessionID, spec, "ListByFlags", [ALL_SLOT_FLAGS], null);
+  }
+  const answer = await boundCall(held, sessionID, spec, "List", [], null);
+  const items = inventoryListItems(answer.result, null);
+  if (!items) return answer;
+  const fitted = items.filter(row => {
+    const fields = row?.fields ?? row;
+    return ALL_SLOT_FLAGS.includes(Number(fields?.flagID)) &&
+      (Number(fields.categoryID) !== 8 || Array.isArray(fields.itemID));
+  });
+  return { ...answer, result: { type: "list", items: fitted } };
+}
+
 app.get("/api/bridge/fitting", requireAuth, async (req, res, next) => {
   const held = requireHeldBridgeSession(req, res);
   if (!held) {
@@ -4966,9 +4976,7 @@ app.get("/api/bridge/fitting", requireAuth, async (req, res, next) => {
       Promise.reject(Object.assign(new Error("No active ship."), { code: "NO_ACTIVE_SHIP" }));
     const godma = shipID ? await shipAsGodmaHoldsIt(held) : null;
     const [slots, shipInfo, online] = await Promise.allSettled([
-      shipID
-        ? boundCall(held, req.webSessionID, cargoBindSpec(held, shipID), "ListByFlags", [ALL_SLOT_FLAGS], null)
-        : noShip(),
+      shipID ? readFittedSlots(held, req.webSessionID, shipID, godma) : noShip(),
       !shipID ? noShip() : godma ? godma.shipInfo : heldTopLevelCall(held, req.webSessionID, "dogmaIM", "ShipGetInfo", [], null),
       !shipID ? noShip() : godma ? godma.online : heldTopLevelCall(held, req.webSessionID, "dogmaIM", "ShipOnlineModules", [], null),
     ]);
@@ -7362,7 +7370,7 @@ app.get("/api/bridge/assets", requireAuth, async (req, res, next) => {
 });
 
 /**
- * Per-TYPE charge fitment for every fitted module in a ListByFlags result:
+ * Per-type charge fitment for every fitted module in the inventory result:
  * `{typeID: {size, groups}}`.
  *
  * Mirrors readTypeVolumes below — a property of the TYPE, read from static

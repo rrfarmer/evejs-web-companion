@@ -1219,10 +1219,33 @@ function createPilotDogma({
       effects.delete(id);
       rows.delete(id);
     }
+    onItemChange(sublocationRow(itemKey, null, newValue), { type: "dict", entries: [[IX_STACKSIZE, oldValue]] });
+  }
+
+  function sublocationRow(itemKey, ownerID, quantity) {
+    const [shipID, flagID, typeID] = itemKey;
     const facts = typeFacts(number(typeID)) ?? {};
-    const values = [itemKey, typeID, null, shipID, flagID, newValue, facts.groupID ?? null, facts.categoryID ?? null, null];
+    const values = [itemKey, typeID, ownerID, shipID, flagID, quantity, facts.groupID ?? null, facts.categoryID ?? null, null];
+    if (nativeInventoryRows) return nativeInventoryRows.sublocation(values);
     const fields = Object.fromEntries(SUBLOCATION_COLUMNS.map(([name], index) => [name, values[index]]));
-    onItemChange({ type: "packedrow", header: null, columns: SUBLOCATION_COLUMNS, values, fields }, { type: "dict", entries: [[IX_STACKSIZE, oldValue]] });
+    return { type: "packedrow", header: null, columns: SUBLOCATION_COLUMNS, values, fields };
+  }
+
+  // invCacheContainer.List and ListByFlags add subloc.invItem from the loaded
+  // location after taking the real rows. Unlike a quantity notice, this first
+  // row carries its location's owner (godma.GetAttribute, invItem).
+  function sublocationsFor(locationID) {
+    const location = key(locationID), held = rows.get(location);
+    if (!held) return [];
+    const ownerID = rowFields(fieldsOf(held.row).get("invItem"))?.ownerID;
+    if (ownerID == null) return [];
+    const result = [];
+    for (const [id, item] of identity) {
+      if (typeof id !== "string" || item.locationID !== location) continue;
+      const quantity = attribute(id, ATTRIBUTE.QUANTITY);
+      if (quantity > 0) result.push(sublocationRow(rows.get(id).itemID, ownerID, quantity));
+    }
+    return result;
   }
 
   /**
@@ -1655,6 +1678,7 @@ function createPilotDogma({
     onlineModule,
     onlineModules,
     chargeIn,
+    sublocationsFor,
     /** What a held item is: its type, or null for one godma was not told of. */
     typeOf: (itemID) => identity.get(key(itemID))?.typeID ?? null,
     /** What a held item is and where: { typeID, groupID, categoryID, flagID, locationID }, or null for one godma was not told of. */

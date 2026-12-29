@@ -427,12 +427,10 @@ export function buildSlots(
 const ATTRIBUTE_QUANTITY = 805;
 
 /**
- * A loaded charge as the client's fitting slot has it: from dogma, not the inventory. The slot's charge is its
- * dogmaChargeItem (fittingSlotController.py 123, GetCharge), a sublocation (shipID, flagID, typeID) whose count is
- * attribute 805 (godma.GetSubLocation, godma.py 1817). On the game port the ship's ListByFlags is answered from the
- * BFF's inventory cache, which has no row for a charge loaded after it was listed, so buildSlots alone left a loaded
- * gun "Nothing loaded" after every re-read. A fitted module the rows gave no charge takes the one dogma holds at its
- * flag; a charge the rows or the server's notices gave is kept as it is.
+ * The active ship's inventory includes Godma's (shipID, flagID, typeID)
+ * sublocations. If the listing preceded the prime, fill empty slots from
+ * attribute 805 in GetAllInfo. Keep counts already received from the live
+ * inventory or a later notice (fittingSlotController.GetCharge).
  */
 export function withDogmaCharges(
   slots: readonly FittingSlot[],
