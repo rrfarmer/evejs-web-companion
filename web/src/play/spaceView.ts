@@ -27,6 +27,7 @@ import type { WarpHullLighting } from "../three/warpHullLighting.ts";
 import { shiftGpuParticles } from "../three/gpuParticles.ts";
 import { useFarBoosters } from "../three/boosterVolumetric.ts";
 import { celestialModel, systemCelestials, setPlanetEnvironment, type CelestialItem } from "../three/celestialModel.ts";
+import { planetDestinations, type OrbitRow } from "./planetMenu.ts";
 import { ShipHud, type HudModule } from "./shipHud.ts";
 import { formatTemplate, plainText } from "../bridge/clientWords.ts";
 import { selectedItemTimerText } from "./selectedItemTimers.ts";
@@ -137,6 +138,7 @@ export interface Entity {
   /** Its slim item's corporation (spaceProjection), or null. */
   corporationID?: number | null;
   ownerID?: number | null;
+  planetID?: number | null;
   characterID?: number | null;
   allianceID?: number | null;
   warFactionID?: number | null;
@@ -289,6 +291,7 @@ export interface SpaceViewOptions {
   ownerTickers?: (corporationID: number | null, allianceID: number | null) => { corporation: string | null; alliance: string | null };
   /** A solar system's security status (the star map's), null where not known. */
   systemSecurity?: (solarSystemID: number) => number | null;
+  systemOrbits?: (solarSystemID: number) => Promise<readonly OrbitRow[] | null>;
   overviewRelationships?: (entities: readonly Entity[]) => OverviewRelationships | undefined;
   /** The overview's Tag, Corporation, Alliance, Faction and Militia words (see Overview's hooks). */
   overviewAffiliation?: (rows: readonly Entity[], columns: ReadonlySet<string>) => ((e: Entity) => OverviewAffiliation) | null;
@@ -6046,24 +6049,22 @@ export class SpaceView {
     if (droneChanges.length) { out.push(null, ...droneChanges, ...scoops); scoops.length = 0; }
     if (group === 7 && this.options.viewPlanet) out.push({ path: "UI/PI/Common/ViewInPlanetMode", label: word("UI/PI/Common/ViewInPlanetMode", "View Planetary Industry"), icon: I("enter_planet_view"), run: () => void this.options.viewPlanet?.(id) });
     if (group === 7) {
-      // OfferMoonMenuOptions / GetMoons: "Moons", each "Moon N" (UI/Inflight/Submenus/MoonX by its orbit index) with the
-      // moon's own menu, a click on it a warp there; none, PlanetHasNoMoons. The planet's moons are the celestials
-      // numbered after it, before the next planet (the static data's order); the index is the name's.
-      const ents = this.snapshot?.entities ?? [];
-      const nextPlanet = Math.min(...ents.filter((x) => x.groupID === 7 && x.itemID > id).map((x) => x.itemID), Infinity);
-      const moons = ents.filter((x) => x.groupID === 8 && x.itemID > id && x.itemID < nextPlanet)
-        .map((m) => ({ m, n: Number(/(\d+)\s*$/.exec(this.nameOf(m))?.[1] ?? 0) })).sort((a, b) => a.n - b.n);
-      // (Moons and the Customs Office a group of their own after View Planetary Industry: read through gridcheck)
+      const { moons, office, skyhook } = planetDestinations(id, this.snapshot?.entities ?? [], this.orbits);
       out.push(null);
-      out.push({ path: "UI/Menusvc/MoonsMenuOption", label: word("UI/Menusvc/MoonsMenuOption", "Moons"), icon: null,
-        sub: moons.length ? moons.map(({ m, n }) => ({ label: word("UI/Inflight/Submenus/MoonX", `Moon ${n}`, { moonNumber: n }),
-          run: run("Warp", () => this.actions.warpTo(m.itemID, defaultDistance("WarpTo"))), sub: this.contextEntries(m) }))
-          : [{ label: word("UI/Menusvc/PlanetHasNoMoons", "This planet has no moons"), run: () => {} }] });
-      // OfferCustomsOfficeMenu / GetCustomsOfficeMenu: the planet's customs office (EveJS numbers it 1,200,000,000,000
-      // past the planet) with its own menu, a click on it a warp there
-      const poco = ents.find((x) => x.itemID === 1_200_000_000_000 + id);
-      if (poco) out.push({ path: "UI/PI/Common/CustomsOffice", label: word("UI/PI/Common/CustomsOffice", "Customs Office"),
-        run: run("Warp", () => this.actions.warpTo(poco.itemID, defaultDistance("WarpTo"))), sub: this.contextEntries(poco) });
+      const moonLabel = word("UI/Menusvc/MoonsMenuOption", "Moons");
+      out.push({ path: "UI/Menusvc/MoonsMenuOption", label: moonLabel, icon: null,
+        disabled: moons === null ? "Moon orbits are unavailable for this system" : null,
+        sub: moons?.length ? moons.map(({ entity, itemID, index }) => ({
+          label: word("UI/Inflight/Submenus/MoonX", `Moon ${index}`, { moonNumber: index }),
+          run: run("Warp", () => this.actions.warpTo(itemID, defaultDistance("WarpTo"))),
+          ...(entity ? { sub: this.contextEntries(entity) } : {}),
+        })) : [{ label: word("UI/Menusvc/PlanetHasNoMoons", "This planet has no moons"), run: () => {} }] });
+      const orbital = (item: Entity | undefined, path: string, fallback: string) => {
+        if (item) out.push({ path, label: word(path, fallback),
+          run: run("Warp", () => this.actions.warpTo(item.itemID, defaultDistance("WarpTo"))), sub: this.contextEntries(item) });
+      };
+      orbital(office, "UI/PI/Common/CustomsOffice", "Customs Office");
+      orbital(skyhook, "UI/OrbitalSkyhook/OrbitalSkyhook", "Orbital Skyhook");
     }
     // _CelestialMenu's fleet broadcasts (in the client's listing after the rest): Broadcast: Target (OfferBroadcastTarget:
     // not the pilot's own ship, within maxFleetBroadcastTargetDistance), Warp to and Align to (OfferBroadcastWarpTo: not
@@ -6215,6 +6216,7 @@ export class SpaceView {
   }
 
   private sceneFor: number | null = null;
+  private orbits: readonly OrbitRow[] | null = null;
   /** The system's reflection cube, filtered (loadScene). */
   private sceneEnv: THREE.WebGLRenderTarget | null = null;
   private reflectionSky: THREE.Texture | null = null;
@@ -6253,6 +6255,10 @@ export class SpaceView {
   private async loadScene(solarSystemID: number): Promise<void> {
     this.sceneFor = solarSystemID;
     this.skyDone = false;
+    this.orbits = null;
+    void this.options.systemOrbits?.(solarSystemID).then(rows => {
+      if (!this.stopped && this.sceneFor === solarSystemID) this.orbits = rows;
+    }).catch(() => {});
     try { await this.readScene(solarSystemID); } finally { if (this.sceneFor === solarSystemID) this.skyDone = true; }
   }
 

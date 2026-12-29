@@ -300,10 +300,15 @@ test("the ship's warp decodes when it says whether the ship is lining up, and is
       entities: [],
       ship: { itemID: 9001, typeID: 606, ...(warp === undefined ? {} : { warp }) },
     } as unknown as JsonValue).ship!;
-  assert.deepEqual(ship({ preparing: true, point: { x: 1, y: 2, z: 3 }, destinationID: 40009089 }).warp, { preparing: true, point: { x: 1, y: 2, z: 3 }, destinationID: 40009089 });
-  assert.deepEqual(ship({ preparing: false, point: null, destinationID: null }).warp, { preparing: false, point: null, destinationID: null });
-  // A point missing a coordinate is no point; a destination that is no id is none.
-  assert.deepEqual(ship({ preparing: false, point: { x: 1, y: 2 }, destinationID: "moon" }).warp, { preparing: false, point: null, destinationID: null });
+  const aligning = { preparing: true, point: { x: 1, y: 2, z: 3 }, destinationID: 40009089 };
+  const unknown = { preparing: false, point: null, destinationID: null, destinationName: null, actualPoint: null };
+  assert.deepEqual(ship(aligning).warp, { ...aligning, destinationName: null, actualPoint: null });
+  assert.deepEqual(ship({ preparing: false, point: null, destinationID: null }).warp, unknown);
+  const warping = { ...aligning, preparing: false, destinationName: "Moon 2", actualPoint: { x: -1, y: 3, z: 4 }, effectStamp: 334 };
+  assert.deepEqual(ship(warping).warp, warping);
+  assert.deepEqual(ship({
+    preparing: false, point: { x: 1, y: 2 }, destinationID: "moon", actualPoint: { x: 3 }, destinationName: 42, effectStamp: 2.5,
+  }).warp, unknown);
   // Absent (the gateway's snapshot), null, or not saying whether it is lining up: nothing.
   assert.equal(ship(undefined).warp, null);
   assert.equal(ship(null).warp, null);
