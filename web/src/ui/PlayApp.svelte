@@ -5047,6 +5047,13 @@
     if (cmd === "CmdCycleFleetBroadcastScope") { s.flow.cycleBroadcastScope(); return true; }
     if (docked) return false;
     const say = (title: string) => (cause: unknown) => notify({ kind: "danger", title, detail: cause instanceof Error ? cause.message : String(cause) });
+    // eveCommands.CmdToggleAutopilot only operates in space. The HUD,
+    // the destination menu and Ctrl+S must switch the same run.
+    if (cmd === "CmdToggleAutopilot") {
+      if (s.flow.autopilotOn.get()) s.flow.deactivateAutopilot();
+      else void s.flow.activateAutopilot().catch(say("Autopilot"));
+      return true;
+    }
     const stance = stanceCommands.find(mode => mode.command === cmd);
     if (stance) {
       void s.flow.shipStances.change(stance.id).catch(say("Tactical modes"));
@@ -5421,6 +5428,12 @@
     if (cmd === "CmdQuitGame") {
       e.preventDefault();
       void quitGame();
+      return;
+    }
+    if (cmd === "CmdToggleAutopilot") {
+      if (e.defaultPrevented) return;
+      e.preventDefault();
+      if (!e.repeat && !systemMenu && !document.querySelector('.client-dialog, [aria-modal="true"]')) spaceCommand(cmd);
       return;
     }
     if (e.repeat && (dockedInventoryCommand(cmd) || activeHoldCommand(cmd) || WINDOW_COMMANDS[cmd] || cmd === "CmdOpenNewMessage" || cmd === "OpenSeason" ||
@@ -6803,11 +6816,7 @@
       },
       autopilotOn: () => s.flow.autopilotOn.get(),
       runCommand: (cmd) => {
-        // LeftSideButtonAutopilot / the new HUD's autopilot button: autoPilot.SetOn, or SetOff where it is on
-        if (cmd === "CmdToggleAutopilot") {
-          if (s.flow.autopilotOn.get()) s.flow.deactivateAutopilot();
-          else void s.flow.activateAutopilot().catch(() => {});
-        } else if (cmd === "ToggleNewHud") {
+        if (cmd === "ToggleNewHud") {
           setHudSetting("shipHudNew_preview", false);
           location.reload();
         } else if (cmd === "OpenDamageAlertSettings") {

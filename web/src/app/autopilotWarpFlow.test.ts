@@ -18,6 +18,8 @@ import { createClientStore } from "../store/clientStore.ts";
 
 const ALPHA = 30000001;
 const BRAVO = 30000002;
+const ORIGIN = 60000004;
+const DROPOFF = 60000019;
 const GATE = 50000112;
 const FAR_GATE = 50000211;
 const SHIP = 9001;
@@ -32,7 +34,7 @@ const GRAPH = {
 const IN_SPACE = { inSpace: true, docked: false, solarSystemID: ALPHA, stationID: null, structureID: null, shipID: SHIP, shipMode: "STOP", shipSpeedFraction: 0 };
 
 /** A pilot in space in Alpha with Bravo's gate `metres` from its hull, and a BFF that says what it was asked. */
-function harness(metres: number) {
+function harness(metres: number, onPlan?: () => Promise<void>, docked = false) {
   const store = createClientStore();
   const asked: Record<string, unknown>[] = [];
   const paths: string[] = [];
@@ -43,7 +45,14 @@ function harness(metres: number) {
     let answer: unknown = { ok: true, result: null, notifications: [] };
     if (path === "/api/map/graph") answer = GRAPH;
     if (path.startsWith("/api/map/resolve/")) answer = { ok: true, id: BRAVO, kind: "system", solarSystemID: BRAVO, systemName: "Bravo" };
-    if (path === "/api/bridge/flight/status") answer = { ok: true, flight: IN_SPACE, notifications: [] };
+    if (path === "/api/map/resolve/" + DROPOFF) {
+      // SetWaypoint reads the station type first. The planner then resolves the route.
+      if (paths.filter((entry) => entry === path).length > 1) await onPlan?.();
+      answer = { ok: true, id: DROPOFF, stationID: DROPOFF, stationTypeID: 1531, stationName: "Pier", kind: "station", solarSystemID: BRAVO, systemName: "Bravo" };
+    }
+    if (path === "/api/bridge/flight/status") answer = {
+      ok: true, flight: docked ? { ...IN_SPACE, inSpace: false, docked, stationID: ORIGIN } : IN_SPACE, notifications: [],
+    };
     if (path === "/api/bridge/space/snapshot") answer = { ok: true, notifications: [], space: {
       inSpace: true, solarSystemID: ALPHA, shipID: SHIP, sampledAtMs: Date.now(),
       ship: { itemID: SHIP, typeID: 670, radius: SHIP_RADIUS_M, position: { x: 0, y: 0, z: 0 }, velocity: { x: 0, y: 0, z: 0 }, mode: "STOP" },
@@ -64,7 +73,7 @@ function harness(metres: number) {
     flow.abortRoute();
     return outcome;
   };
-  return { asked, paths, firstOrder };
+  return { asked, paths, firstOrder, flow, store };
 }
 
 const order = (method: string, args: readonly unknown[]) => ({ service: "beyonce", method, args, kwargs: null, pilot: true, confirm: true });
@@ -79,6 +88,100 @@ test("the autopilot warps to a far gate by the client's autopilot's own call, an
     // The pilot's flight was read before the order, and no route of a warp's was asked.
     assert.ok(pilot.paths.indexOf("/api/bridge/flight/status") < pilot.paths.indexOf("/api/bridge/call"));
     assert.deepEqual(pilot.paths.filter((path) => path.startsWith("/api/bridge/flight/warp")), []);
+  }
+});
+
+function onboard(docked = false, onPlan?: () => Promise<void>) {
+  const h = harness(5_000_000_000, onPlan, docked);
+  h.store.apply({
+    type: "character/online",
+    character: {
+      characterID: 140000051, characterName: "Courier", stationID: docked ? ORIGIN : null,
+      structureID: null, solarSystemID: ALPHA, corporationID: 1000002,
+    },
+    station: null,
+  });
+  return h;
+}
+
+test("a courier uses the HUD autopilot, keeps the waypoint on stop, and can resume", async () => {
+  const { flow, store, paths } = onboard();
+  try {
+    await flow.setAutopilotToDropoff(DROPOFF);
+    assert.equal(flow.autopilotOn.get(), true);
+    assert.equal(store.travel.get().status, "running");
+    assert.equal(store.travel.get().destinationStationID, DROPOFF);
+    assert.deepEqual(flow.waypoints.get(), [DROPOFF]);
+    const plans = () => paths.filter((path) => path.endsWith("resolve/" + DROPOFF)).length;
+    const before = plans();
+    await flow.setAutopilotToDropoff(DROPOFF);
+    assert.equal(plans(), before, "no second run to the same place");
+    flow.deactivateAutopilot();
+    assert.equal(flow.autopilotOn.get(), false);
+    assert.equal(store.travel.get().status, "aborted");
+    assert.deepEqual(flow.waypoints.get(), [DROPOFF]);
+    await flow.activateAutopilot();
+    assert.equal(store.travel.get().status, "running");
+    assert.equal(flow.autopilotOn.get(), true);
+    flow.abortRoute();
+    assert.equal(flow.autopilotOn.get(), false);
+  } finally {
+    flow.abortRoute();
+  }
+});
+
+function heldPlan() {
+  let release!: () => void;
+  let arrived!: () => void;
+  const ready = new Promise<void>((resolve) => { arrived = resolve; });
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  return { ready, release, async wait() { arrived(); await held; } };
+}
+
+test("only an explicit courier departure can start in station, and cancelling while planning prevents departure", async () => {
+  const gate = heldPlan();
+  const { flow, store, asked } = onboard(true, gate.wait);
+  await flow.activateAutopilot();
+  assert.equal(flow.autopilotOn.get(), false);
+  const pending = flow.setAutopilotToDropoff(DROPOFF);
+  try {
+    await gate.ready;
+    assert.equal(flow.autopilotOn.get(), true);
+    flow.deactivateAutopilot();
+    gate.release();
+    await pending;
+    assert.equal(store.travel.get().status, "idle");
+    assert.equal(store.travel.get().failureReason, null);
+    assert.deepEqual(asked.filter((request) => request.confirm === true), []);
+  } finally {
+    gate.release();
+    flow.abortRoute();
+  }
+});
+
+test("a cancelled planner cannot start or turn off a replacement route to the very same station", async () => {
+  const first = heldPlan();
+  const second = heldPlan();
+  let n = 0;
+  const { flow, store } = onboard(false, () => (++n === 1 ? first : second).wait());
+  const pending = flow.setAutopilotToDropoff(DROPOFF);
+  try {
+    await first.ready;
+    flow.deactivateAutopilot();
+    const newer = flow.activateAutopilot();
+    await second.ready;
+    first.release();
+    await pending;
+    assert.equal(store.travel.get().status, "idle");
+    assert.equal(flow.autopilotOn.get(), true);
+    second.release();
+    await newer;
+    assert.equal(store.travel.get().status, "running");
+    assert.equal(flow.autopilotOn.get(), true);
+  } finally {
+    first.release();
+    second.release();
+    flow.abortRoute();
   }
 });
 

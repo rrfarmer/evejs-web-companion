@@ -36870,7 +36870,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     if (next === undefined) return;
     const place = pilotPlace();
     if (place.stationID !== null || place.structureID !== null) return;
-    startAutopilotRun(next);
+    void startAutopilotRun(next).catch(() => undefined);
   }
   /** The settings as a window follows them: what is kept for the pilot at the helm, read on the first look. */
   const routeSettingsView: ReadableSignal<StoredAutopilotSettings> = {
@@ -37301,26 +37301,34 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     if (place.stationID !== null || place.structureID !== null) return;
     const status = store.travel.get().status;
     if (autopilotStarting || status === "running" || status === "paused") return;
-    startAutopilotRun(next);
+    void startAutopilotRun(next).catch(() => undefined);
   }
 
-  /** The autopilot's run to a waypoint: planned from where the ship is, and off where none could be planned. */
-  function startAutopilotRun(destinationID: number): void {
-    autopilotTarget = destinationID;
-    autopilotStarting = true;
-    void startRoute(destinationID).then((outcome) => {
-      if (!outcome.started && autopilotSignal.get()) {
-        autopilotSignal.set(false);
-        sayAutopilot("AutoPilotDisabled");
-      }
-    }).catch(() => undefined).finally(() => {
-      autopilotStarting = false;
-    });
-  }
-  /** A route being planned for the autopilot: no second is started meanwhile. */
-  let autopilotStarting = false;
-  /** The waypoint the autopilot's run flies to. */
+  // A cancelled planner must never publish a route, even if the pilot
+  // re-enables the same waypoint before the old map read returns.
+  let autopilotStarting: symbol | null = null;
   let autopilotTarget: number | null = null;
+  autopilotSignal.subscribe((on) => {
+    if (!on) {
+      autopilotStarting = null;
+      autopilotTarget = null;
+    }
+  });
+
+  async function startAutopilotRun(destinationID: number): Promise<void> {
+    const request = Symbol();
+    autopilotStarting = request;
+    autopilotTarget = destinationID;
+    let started = false;
+    try {
+      started = (await startRoute(destinationID, request)).started;
+    } finally {
+      if (autopilotStarting === request) {
+        autopilotStarting = null;
+        if (!started) deactivateAutopilot();
+      }
+    }
+  }
 
   /**
    * The structures the structure directory has answered for (structureDirectory.py GetStructureInfo, 33 to 39: asked
@@ -37352,7 +37360,10 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
    * a system is put on the list at once.
    */
   async function setWaypointAs(destinationID: number, clearOthers: boolean): Promise<void> {
+    const pilot = onlineCharacterID();
+    const generation = sessionCloseGeneration;
     const facts = await destinationFacts(destinationID);
+    if (pilot !== onlineCharacterID() || generation !== sessionCloseGeneration || sessionClosing) return;
     const made = withWaypoint(heldWaypoints(), destinationID, { clearOthers }, pilotPlace(), destinationValid(destinationID, facts));
     if ("refused" in made) {
       sayAutopilot(made.refused);
@@ -37430,42 +37441,34 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     const next = heldWaypoints()[0];
     if (next === undefined) {
       autopilotSignal.set(false);
-      autopilotTarget = null;
       autopilot?.abort();
       sayAutopilot("AutoPilotDisabledNoPathSet");
       return;
     }
     if (next === autopilotTarget) return;
     const place = pilotPlace();
-    if (place.stationID !== null || place.structureID !== null) return;
-    startAutopilotRun(next);
+    if (place.stationID !== null || place.structureID !== null) {
+      if (autopilotStarting) deactivateAutopilot();
+      return;
+    }
+    void startAutopilotRun(next).catch(() => undefined);
   }
 
-  async function activateAutopilot(): Promise<void> {
-    // SetOn (84 to 116): once, in a ship (the route panel offers no tick to a docked pilot); then said.
+  // Only the explicit courier departure action includes undocking.
+  // The HUD and its shortcut still operate in space.
+  async function activateAutopilot(departStation = false): Promise<void> {
     const place = pilotPlace();
-    if (autopilotSignal.get() || place.stationID !== null || place.structureID !== null) return;
+    if (autopilotSignal.get() || (!departStation && (place.stationID !== null || place.structureID !== null))) return;
+    const first = heldWaypoints()[0];
     autopilotSignal.set(true);
     sayAutopilot("AutoPilotEnabled");
-    const first = heldWaypoints()[0];
     if (first === undefined) {
       // Update (290 to 293): with no route it switches itself off.
       autopilotSignal.set(false);
       sayAutopilot("AutoPilotDisabledNoPathSet");
       return;
     }
-    autopilotStarting = true;
-    autopilotTarget = first;
-    let outcome: RouteStartOutcome;
-    try {
-      outcome = await startRoute(first);
-    } finally {
-      autopilotStarting = false;
-    }
-    if (!outcome.started && autopilotSignal.get()) {
-      autopilotSignal.set(false);
-      sayAutopilot("AutoPilotDisabled");
-    }
+    await startAutopilotRun(first);
   }
 
   function deactivateAutopilot(): void {
@@ -37497,15 +37500,14 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     }
   });
 
-  async function startRoute(destinationID: number): Promise<RouteStartOutcome> {
+  async function startRoute(destinationID: number, request?: symbol): Promise<RouteStartOutcome> {
     const generation = sessionCloseGeneration;
     const holdsEndedAtStart = pluginHoldsEnded;
     store.apply({ type: "travel/plan-error", message: null });
 
-    // Every plan failure BOTH writes the travel slice (the Travel panel's
-    // surface) AND returns `started: false` — see RouteStartOutcome.
+    const cancelled = () => request !== undefined && request !== autopilotStarting;
     function planFailed(reason: string, cause?: unknown): RouteStartOutcome {
-      store.apply({ type: "travel/plan-error", message: reason });
+      if (!cancelled()) store.apply({ type: "travel/plan-error", message: reason });
       return { started: false, reason, cause };
     }
     try { requirePilotFlyable(); } catch (error) {
@@ -37587,6 +37589,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
 
     const destinationStationID = structure?.id ?? (destination.kind === "station" ? destination.stationID : null);
     const destinationName = structure?.name ?? (destination.kind === "station" ? destination.stationName : destination.systemName);
+    if (cancelled()) return { started: false, reason: "Autopilot planning cancelled." };
     if (generation !== sessionCloseGeneration || sessionClosing)
       return { started: false, reason: "This pilot session was released while planning the route." };
     if (holdsEndedAtStart !== pluginHoldsEnded) {
@@ -43200,7 +43203,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     setDestination,
     addWaypoint,
     clearWaypoints,
-    activateAutopilot,
+    activateAutopilot: () => activateAutopilot(),
     deactivateAutopilot,
     retryDroneRecovery,
     requireAutomationReady,
@@ -45913,11 +45916,11 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       // map's SetWaypoint with the others cleared), so the route panel says where the run goes; arriving takes it off
       // again (waypointsArrived). Run without it, the panel said "No Destination" over the route being flown.
       await setWaypointAs(dropoffStationID, true);
-      // An autopilot already on in space took the new destination itself (autopilotRouteChanged): no second run.
-      if (autopilotSignal.get() && autopilotTarget === dropoffStationID) return;
-      // Reuse the R5b route solver + browser autopilot: startRoute resolves the
-      // dropoff station -> its solar system and runs the decide-loop.
-      await startRoute(dropoffStationID);
+      // A route already running picks up the change in autopilotRouteChanged.
+      // A refused or already reached destination must never fly an older route.
+      if (heldWaypoints()[0] === dropoffStationID && !autopilotSignal.get()) {
+        await activateAutopilot(true);
+      }
     },
 
     loadFlightStatus,
@@ -46673,7 +46676,8 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     },
 
     abortRoute() {
-      autopilot?.abort();
+      if (autopilotSignal.get()) deactivateAutopilot();
+      else autopilot?.abort();
     },
 
     conversations,

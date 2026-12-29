@@ -37,9 +37,11 @@ function atFrozenClock<T>(body: () => T): T {
   }
 }
 
-function fakeFlow(): unknown {
+function fakeFlow(flyingTo?: number): unknown {
   const stores = new Map<PropertyKey, unknown>([
     ["imageServer", createSignal(null)],
+    ["autopilotOn", createSignal(flyingTo !== undefined)],
+    ["waypoints", createSignal(flyingTo === undefined ? [] : [flyingTo])],
     ["ownerLogos", createSignal(null)],
   ]);
   return new Proxy({}, { get: (_, key) => stores.get(key) ?? (async () => {}) });
@@ -64,6 +66,7 @@ const TEMPLATES: Record<string, string | null> = {
 };
 
 function panel(options: {
+  flyingTo?: number;
   words: boolean | "none of them";
   talking: boolean;
   buttons?: readonly number[];
@@ -186,7 +189,7 @@ function panel(options: {
     store.apply({ type: "words/loaded", available: true, templates: Object.fromEntries(Object.keys(TEMPLATES).map((key) => [key, null])) });
   }
   // Ignore scoped stylesheet hashes while checking the window's own classes.
-  return atFrozenClock(() => render(Panel as never, { props: { store, flow: fakeFlow() } } as never).body).replace(/\s+svelte-[a-z0-9]+(?=\s|")/g, "");
+  return atFrozenClock(() => render(Panel as never, { props: { store, flow: fakeFlow(options.flyingTo) } } as never).body).replace(/\s+svelte-[a-z0-9]+(?=\s|")/g, "");
 }
 
 /** The text of each journal line, in order. */
@@ -405,6 +408,17 @@ test("with the client's words the objectives pane is drawn, in its order, with t
   );
   // The page's own courier table is not drawn beside it.
   assert.doesNotMatch(body, /Courier briefing/);
+});
+
+test("only the courier route currently being flown has a stop button", () => {
+  const courier = (flyingTo: number) => paneOf(panel({
+    words: true, paneWords: true, talking: true, buttons: [6, 11],
+    objectives: decodeObjectives(COURIER_OFFERED_GATEWAY), flyingTo,
+  })) as string;
+  assert.match(courier(60000019), /Stop autopilot/);
+  assert.doesNotMatch(courier(60000019), /Set autopilot to dropoff/);
+  assert.match(courier(60000004), /Set autopilot to dropoff/);
+  assert.doesNotMatch(courier(60000004), /Stop autopilot/);
 });
 
 test("an accepted courier has its package's buttons beside the transport; an offer has none", () => {

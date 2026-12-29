@@ -1511,7 +1511,8 @@ export function createAutopilot(deps: AutopilotDeps): AutopilotController {
       return "Warping";
     }
     if (action.kind === "approach") {
-      return "Approaching gate";
+      if (action.gateID !== plan?.destinationStationID) return "Approaching gate";
+      return plan.destinationKind === "structure" ? "Approaching structure" : "Approaching station";
     }
     if (action.kind === "jump") {
       return "Jumping";

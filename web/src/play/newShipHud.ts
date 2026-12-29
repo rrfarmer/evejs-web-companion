@@ -332,6 +332,7 @@ export class NewShipHud {
   readonly cameraButton = document.createElement("button");
   private autopilotOn = false;
   private readonly autopilotRing = document.createElement("div");
+  private readonly autopilotButton = document.createElement("button");
   private readonly autopilotDisc = document.createElement("div");
   private readonly autopilotHalo = document.createElement("div");
   private readonly autopilotGlow = document.createElement("div");
@@ -983,8 +984,10 @@ export class NewShipHud {
   private buildButtons(): void {
     const [cx, cy] = MEDALLION_CENTRE;
     // the autopilot: a 20 px dark disc, a 1 px ring at r 11 (white 0.1, FOCUS_BLUE engaged or hovered), the glyph
-    const ap = document.createElement("button");
+    const ap = this.autopilotButton;
     ap.type = "button";
+    ap.setAttribute("aria-label", this.word("Tooltips/Hud/Autopilot") ?? "Autopilot");
+    ap.setAttribute("aria-pressed", String(this.autopilotOn));
     ap.addEventListener("mouseenter", () => { void playUiEvent("ui_button_soft1_play"); this.due(() => this.showCommandTooltip(ap, "CmdToggleAutopilot")); });
     ap.addEventListener("mouseleave", () => this.closeTooltip());
     Object.assign(ap.style, { position: "absolute", left: `${cx - 69 - 12}px`, top: `${cy - 78 - 12}px`, width: "24px", height: "24px", padding: "0", border: "0", background: "transparent", pointerEvents: "auto", cursor: "pointer", display: "grid", placeItems: "center" });
@@ -1353,6 +1356,7 @@ export class NewShipHud {
   setAutopilot(on: boolean): void {
     if (on === this.autopilotOn) return;
     this.autopilotOn = on;
+    this.autopilotButton.setAttribute("aria-pressed", String(on));
     this.syncAutopilot();
   }
 

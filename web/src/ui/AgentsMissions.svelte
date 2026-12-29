@@ -74,6 +74,8 @@
   const skills = store.skills;
   // svelte-ignore state_referenced_locally
   const imageServer = flow.imageServer;
+  const autopilotOn = flow.autopilotOn;
+  const waypoints = flow.waypoints;
   // svelte-ignore state_referenced_locally
   const logos = flow.ownerLogos;
   // Where the pilot's session is now: the marks beside a mission's objectives go by it (bridge/sessionPlace.ts).
@@ -596,6 +598,20 @@
   });
 </script>
 
+{#snippet courierRoute(stationID: number | null | undefined)}
+  {#if stationID != null && $autopilotOn && $waypoints[0] === stationID}
+    <button type="button" onclick={() => flow.deactivateAutopilot()}>Stop autopilot</button>
+  {:else}
+    <button
+      type="button"
+      disabled={busy || stationID == null || place.locationID === stationID}
+      onclick={() => stationID != null && run(() => flow.setAutopilotToDropoff(stationID))}
+    >
+      Set autopilot to dropoff
+    </button>
+  {/if}
+{/snippet}
+
 {#snippet journalLine(mission: JournalMission)}
   <li>
     <span class="journal-line">{missionLabel(mission)}</span>
@@ -881,13 +897,7 @@
               >
                 {transport.cargo?.hasCargo ? (objectives?.completionStatus === 1 ? "Package ready" : "Package in cargo") : "Load package into ship"}
               </button>
-              <button
-                type="button"
-                disabled={busy || transport.dropoff?.locationID == null || place.locationID === transport.dropoff.locationID}
-                onclick={() => run(() => flow.setAutopilotToDropoff(transport.dropoff!.locationID as number))}
-              >
-                Set autopilot to dropoff
-              </button>
+              {@render courierRoute(transport.dropoff?.locationID)}
             </p>
           {/if}
         {/if}
@@ -922,18 +932,13 @@
             flow.loadPackageIntoShip(
               briefing!.cargoTypeID as number,
               (briefing!.cargoQuantity ?? 1) as number,
+              conversationAgentID ?? undefined,
             ),
           )}
       >
         Load package into ship
       </button>
-      <button
-        type="button"
-        disabled={busy || briefing.destinationLocationID === null}
-        onclick={() => run(() => flow.setAutopilotToDropoff(briefing!.destinationLocationID as number))}
-      >
-        Set autopilot to dropoff
-      </button>
+      {@render courierRoute(briefing.destinationLocationID)}
     </p>
     <p class="note">
       Load the package into the active ship, autopilot to the dropoff station,

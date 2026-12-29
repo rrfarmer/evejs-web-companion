@@ -1335,7 +1335,7 @@ test("a measured run flies the route with no refusal: warp, approach, jump, warp
   // call has to be chosen from the measurement alone.
   const mock = makeMock({ dockRefusals: 0, jumpRangeRefusals: 0 });
   const grid = { gate: 4_000_000_000, station: 4_000_000_000 };
-  const { deps } = makeDeps(mock);
+  const { deps, progress } = makeDeps(mock);
   const controller = createAutopilot({
     ...deps,
     warp: async (dest: number) => {
@@ -1372,6 +1372,10 @@ test("a measured run flies the route with no refusal: warp, approach, jump, warp
   await drive(controller, 120);
 
   assert.equal(controller.snapshot().status, "arrived");
+  assert.deepEqual(
+    [...new Set(progress.map(p => p.phase).filter(phase => phase?.startsWith("Approaching ")))],
+    ["Approaching gate", "Approaching station"],
+  );
   const sequence = mock.calls.map((c) => c.m);
   assert.deepEqual(
     sequence,
