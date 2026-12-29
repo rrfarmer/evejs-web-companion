@@ -34,7 +34,9 @@ The browser's Network tab should show only 127.0.0.1, including the image servic
 ## Check a portrait
 
 * Before creating a new pilot, choose **Customize appearance**. Pick the clothing, camera, lighting and backdrop. F1 through F4 select the four shot slots. **Use portrait** returns to the identity form. The new pilot is created only when the form is confirmed.
+* If you skip the studio at creation, select the pilot on the roster. Pick a body type, take a photo and choose **Save appearance**. Select the pilot again to enter. Returning to the roster before saving leaves the pilot available to finish later.
 * For an existing pilot, dock and open **Character Recustomization** in Station Services. Use the Camera, Hair, Face and Clothing panels. **Save appearance** or **Save portrait** commits the settings. **Publish portrait** sends the rendered JPEG. Use it to retry a failed image upload without creating a second pilot.
+* For a full resculpt, right-click a Pilot's Body Resculpt Certificate in the item hangar and choose **Activate Resculpt Certificate**. Confirmation consumes one certificate. Open **Sculpt** in Character Recustomization to edit the current model. **Change body type** starts a fresh model with the same bloodline. Review the portrait before **Save resculpt**. Backing out leaves the active resculpt available.
 * Reopen the editor to check the saved model and camera. Check the local chat image and the sidebar after publishing. All images come from the local resources and EveSharper’s loopback image service.
 
 ## Test identity

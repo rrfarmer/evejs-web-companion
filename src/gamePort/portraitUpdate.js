@@ -35,12 +35,16 @@ function outgoingDoll(appearance, full) {
 async function updatePortrait(call, { characterID, appearance, portrait, frame, full, gender, dollExists }) {
   const args = [characterID, outgoingDoll(appearance, full), portraitValue(portrait, frame), dollExists];
   if (full) {
-    if (!appearance || ![0, 1].includes(gender)) throw new Error("The pilot’s saved model could not be confirmed.");
-    await call("charUnboundMgr", "UpdateCharacterGender", [characterID, gender]);
-    await call("paperDollServer", "UpdateExistingCharacterFull", args, { flush: true });
+    await saveFullAppearance(call, args, gender);
   } else {
     await call("paperDollServer", "UpdateExistingCharacterLimited", args);
   }
 }
 
-module.exports = { portraitValue, updatePortrait };
+async function saveFullAppearance(call, args, gender) {
+  if (!args[1] || ![0, 1].includes(gender)) throw new Error("The pilot’s saved model could not be confirmed.");
+  await call("charUnboundMgr", "UpdateCharacterGender", [args[0], gender]);
+  await call("paperDollServer", "UpdateExistingCharacterFull", args, { flush: true });
+}
+
+module.exports = { portraitValue, updatePortrait, saveFullAppearance };

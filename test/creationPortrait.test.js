@@ -4,6 +4,7 @@ const assert = require("node:assert/strict");
 const { creationPortrait, portraitLightSettings, publishCreationPortrait, validPortraitFrame } = require("../src/clientData/creationPortrait");
 const { characterArguments } = require("../src/gamePort/characterOrigins");
 const { updatePortrait } = require("../src/gamePort/portraitUpdate");
+const { finishAppearance } = require("../src/characterCreation");
 const { encodeClient } = require("../src/gamePort/clientMarshal");
 const { marshalDecodeExact } = require("../src/gameProtocol/marshal");
 const { wireToBridgeJson } = require("../src/gamePort/bridgeJson");
@@ -118,6 +119,64 @@ test("full saves stage the confirmed model before sending the appearance with fl
   assert.deepEqual(seen[1][2][1], doll);
   assert.equal(seen[1][2][3], false);
   assert.deepEqual(seen[1][3], { flush: true });
+});
+
+function avatarCase(state, { station = false, after = 0, owner = "test", uploaded = true, pilot = 42, wrongGender = false } = {}) {
+  const seen = [];
+  const keyVal = fields => ({ type: "object", name: "util.KeyVal", args: { type: "dict", entries: Object.entries(fields) } });
+  let committed = false;
+  const request = {
+    account: { username: "test" }, characterID: 42, shot, station,
+    catalog: async data => {
+      assert.deepEqual(data, { bloodlineID: 1, raceID: 1, genderID: 1 });
+      return catalog;
+    },
+    call: async (service, method, args, kwargs) => {
+      seen.push({ service, method, args, kwargs });
+      if (method === "GetCharacterSelectionData") {
+        return { result: [{ type: "list", items: [keyVal({ characterSlots: 3, userName: owner })] }, null,
+          { type: "list", items: [keyVal({ characterID: pilot, characterName: "Pilot", bloodlineID: 1, raceID: 1,
+            gender: committed && !wrongGender ? 1 : 0, paperdollState: committed ? after : state })] }, null] };
+      }
+      if (method === "UpdateExistingCharacterFull") committed = true;
+      if (method === "Upload" && !uploaded) throw new Error("stream closed");
+      return { result: method === "Upload" ? true : null };
+    },
+  };
+  return { request, seen };
+}
+
+test("required appearance before entry and a paid model change use the same full save and verify the refreshed roster", async () => {
+  for (const state of [1, 2, 4]) {
+    const { request, seen } = avatarCase(state, { station: state === 1 });
+    assert.deepEqual(await finishAppearance(request), { characterID: 42, portraitPublished: true });
+    assert.deepEqual(seen.map(row => row.method), ["GetCharacterSelectionData", "UpdateCharacterGender",
+      "UpdateExistingCharacterFull", "GetCharacterSelectionData", "Upload"]);
+    assert.deepEqual(seen[1].args, [42, 1]);
+    assert.equal(seen[2].args[3], state !== 2);
+    assert.equal(seen[2].kwargs.flush, true);
+  }
+  const { request, seen } = avatarCase(2, { uploaded: false });
+  assert.deepEqual(await finishAppearance(request), { characterID: 42, portraitPublished: false });
+  assert.equal(seen.filter(call => call.method === "UpdateExistingCharacterFull").length, 1);
+});
+
+test("avatar edits recheck the account, pilot, customization mode and bloodline, and never upload through stale data", async () => {
+  for (const attempt of [avatarCase(0), avatarCase(1), avatarCase(2, { station: true }), avatarCase(3),
+    avatarCase(4, { owner: "another" }), avatarCase(2, { pilot: 43 })]) {
+    await assert.rejects(finishAppearance(attempt.request));
+    assert.equal(attempt.seen.length, 1);
+  }
+  for (const change of [{ bloodlineID: 8 }, { model: "other" }, { feet: -1 }]) {
+    const { request, seen } = avatarCase(2);
+    await assert.rejects(finishAppearance({ ...request, shot: { ...shot, ...change } }));
+    assert.equal(seen.length, 1);
+  }
+  for (const mismatch of [{ after: 4 }, { wrongGender: true }]) {
+    const { request, seen } = avatarCase(4, mismatch);
+    await assert.rejects(finishAppearance(request), { code: "APPEARANCE_UNCONFIRMED" });
+    assert.equal(seen.some(call => call.method === "Upload"), false);
+  }
 });
 
 test("upload a raw JPEG after a confirmed new ID, never a recovered or unconfirmed pilot", async () => {

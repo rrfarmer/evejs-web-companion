@@ -6092,6 +6092,15 @@ export async function loadCreationPortrait(bloodlineID: number, genderID: number
   return catalog;
 }
 
+export async function completeAppearance(characterID: number, dockedLocationID: number | null, shot: CreationShot,
+  options: ApiOptions): Promise<boolean> {
+  const result = await postJson("/api/bridge/character/complete-appearance", {
+    characterID, dockedLocationID, shot, confirm: true,
+  }, options);
+  if (result.characterID !== characterID) throw new Error("Reopen the roster to check the pilot’s appearance.");
+  return result.portraitPublished === true;
+}
+
 export interface PortraitBackground {
   readonly id: number;
   readonly isDds: boolean;

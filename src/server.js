@@ -105,7 +105,7 @@ const { registerProvisioningRoutes, readProvisioningDefinitions } = require("./p
 const { readCorporationRow } = require("../web/src/bridge/corporationRow.ts");
 const { readTrainingSettingsContext } = require("./trainingSettingsRead");
 const { createTrainingAccounts } = require("./trainingAccounts");
-const { createCharacterCreation } = require("./characterCreation");
+const { createCharacterCreation, finishAppearance } = require("./characterCreation");
 const { createCreationAttemptJournal } = require("./creationAttemptJournal");
 const { createBridgeSessionJournal } = require("./bridgeSessionJournal");
 const { journaledPilotTransport } = require("./journaledPilotTransport");
@@ -6086,6 +6086,41 @@ app.get("/api/bridge/character/creation-portrait", requireAuth, async (req, res,
 // The browser supplies named choices. Compose the native call here after
 // checking the same race, bloodline, ancestry and school tables as the picker.
 // The account service still validates the name and owns the creation result.
+const pendingAppearances = new Set();
+app.post("/api/bridge/character/complete-appearance", requireAuth, async (req, res, next) => {
+  if (!config.localFlight || !nativeCreation) return res.status(404).end();
+  if (!requireWriteConfirmation(req, res, "Confirm the new appearance for this pilot.")) return;
+  const { characterID, dockedLocationID = null, shot } = req.body;
+  const station = dockedLocationID !== null;
+  if (!Number.isSafeInteger(characterID) || characterID <= 0 || (station &&
+      (!Number.isSafeInteger(dockedLocationID) || dockedLocationID <= 0))) {
+    return res.status(400).json({ ok: false, error: "INVALID_PILOT", message: "Choose a pilot." });
+  }
+  const account = req.account, id = Number(account.accountID);
+  if (pendingAppearances.has(id)) return res.status(409).json({ ok: false, error: "APPEARANCE_PENDING",
+    message: "An appearance is already being saved for this account." });
+  pendingAppearances.add(id);
+  try {
+    const held = station ? requireHeldBridgeSession(req, res) : null;
+    if (station && !held) return;
+    if (held ? held.characterID !== characterID : bridgeSessions.has(req.webSessionID)) {
+      return res.status(409).json({ ok: false, error: "PILOT_CHANGED", message: "Reopen the editor for the active pilot." });
+    }
+    if (held) {
+      const { flight } = await readHeldFlight(held, req.webSessionID);
+      if (!flight?.docked || (flight.structureID ?? flight.stationID) !== dockedLocationID) {
+        return res.status(409).json({ ok: false, error: "LOCATION_CHANGED", message: "Your docked location changed." });
+      }
+    }
+    const call = (service, method, args, kwargs = null) => held
+      ? heldTopLevelCall(held, req.webSessionID, service, method, args, kwargs)
+      : accountLevelCall(req, service, method, args, kwargs);
+    const outcome = await finishAppearance({ account, characterID, station, shot, catalog: portraitCatalog, call });
+    res.json({ ok: true, ...outcome });
+  } catch (error) { next(error); }
+  finally { pendingAppearances.delete(id); }
+});
+
 app.post("/api/bridge/character/create-with-doll", requireAuth, async (req, res, next) => {
   if (!requireWriteConfirmation(req, res, "This creates a NEW character. This must be confirmed explicitly.")) {
     return;

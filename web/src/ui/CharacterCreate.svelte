@@ -483,7 +483,7 @@
                 {#if shot}
                   <button class="clear-shot" type="button" disabled={creating} onclick={() => usePortrait(emptyAlbum())}>Clear portraits</button>
                 {:else}
-                  <span>Or customize later in Station Services.</span>
+                  <span>Or finish your appearance before first entry.</span>
                 {/if}
               </div>
             </div>

@@ -2529,6 +2529,7 @@ function createGamePortPilots({
       row = selectionRow(selection, characterID);
       if (!row) throw fail("CALL_REFUSED", "That character is not on this account.");
       entry.selection = selection;
+      entry.selectionUser = userName;
       entry.characterName = String(keyValField(row, "characterName") || "");
       // characterSelection.TryEnterGame (742 to 767): before the character is entered as, the population cap is
       // asked where it may be loaded. More than one place is the player's to choose among, and no page asks.
@@ -3088,7 +3089,14 @@ function createGamePortPilots({
     // (ccSvc.GetCharacterSelectionData), and whoever asks it again, as its queue service does to count the
     // account's characters in training, has that. Asked for by name with nothing, it is what was kept: nothing
     // is sent, and nothing is counted. (Where it was let go, at a character made or deleted, it is asked.)
-    if (service === "charUnboundMgr" && method === "GetCharacterSelectionData" && form.args.length === 0 && form.kwargs === null && entry.selection !== undefined) {
+    if (service === "charUnboundMgr" && method === "GetCharacterSelectionData" && form.args.length === 0 && form.kwargs === null) {
+      if (entry.selection === undefined) {
+        entry.selection = await run(entry, service, method, async () => {
+          ledger.note(service, method, form);
+          const raw = await byName(entry.session, service, method, form);
+          return selectionForPage(entry.session, raw, entry.accountID, entry.selectionUser);
+        });
+      }
       return { service, method, result: entry.selection, notifications: drain(entry) };
     }
     // The home station service's read: asked once and kept, until the server says the home station is another.
@@ -3174,6 +3182,7 @@ function createGamePortPilots({
       if (facilityID !== null) facilitiesAskedAfresh(entry, [facilityID]);
       throw error;
     });
+    if (changesAppearance(service, method)) entry.selection = undefined;
     await afterPersonalContactCall(entry, service, method, form, result);
     await afterAllianceContactCall(entry, service, method, form, allianceVersionForCall);
     // The claim is answered once the fetch after it is in, so that the tokens read next are what is left.
@@ -4981,7 +4990,7 @@ function createGamePortPilots({
         const raw = await byName(pilot.session, service, method, form);
         const result = selectionRead ? await selectionForPage(pilot.session, raw, accountID, userName) : wireToBridgeJson(raw);
         if (selectionRead) pilot.selection = result;
-        else if (service === "charUnboundMgr" && /^(Create|Delete|Prepare|Cancel)/.test(method)) pilot.selection = undefined;
+        else if (changesRoster(service, method)) pilot.selection = undefined;
         return { service, method, result, notifications: [] };
       } catch (error) {
         throw failed(error);
@@ -4996,9 +5005,19 @@ function createGamePortPilots({
       // The selection screen's data as last answered on this connection: a character chosen on it is chosen from it.
       if (selectionRead) line.selection = result;
       // A character made or deleted, or its deletion begun or let go, and the screen is filled again: asked again.
-      else if (service === "charUnboundMgr" && /^(Create|Delete|Prepare|Cancel)/.test(method)) line.selection = undefined;
+      else if (changesRoster(service, method)) line.selection = undefined;
       return { service, method, result, notifications: [] };
     });
+  }
+
+  function changesAppearance(service, method) {
+    return (service === "paperDollServer" && (method === "UpdateExistingCharacterFull" || method === "UpdateExistingCharacterLimited")) ||
+      (service === "userSvc" && method === "ActivateCharacterReSculpt");
+  }
+
+  function changesRoster(service, method) {
+    return changesAppearance(service, method) ||
+      (service === "charUnboundMgr" && /^(Create|Delete|Prepare|Cancel|UpdateCharacterBloodline)/.test(method));
   }
 
   // Build 3724492 sends IDs in the roster. Prime their names on the same

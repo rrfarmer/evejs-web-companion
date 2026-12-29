@@ -3582,6 +3582,31 @@ test("a roster of IDs is named once on the account connection and survives selec
     .map(call => call.service), ["monolithTaskTrackerMgr"]);
 });
 
+test("activating and saving a resculpt both retire the selected pilot's roster cache", async () => {
+  let state = 0, gender = 1;
+  const selection = "charUnboundMgr.GetCharacterSelectionData";
+  const activate = "userSvc.ActivateCharacterReSculpt";
+  const update = "paperDollServer.UpdateExistingCharacterFull";
+  const answers = {
+    [selection]: () => selectionData([characterRow({ paperdollState: state, gender })]),
+    [activate]: () => { state = 1; return null; },
+    [update]: () => { state = 0; gender = 0; return null; },
+  };
+  const { pilots, session, handle } = await selected({ answers }, { allowed: new Set([selection, activate, update]) });
+  const read = async () => {
+    const { result } = await pilots.callMethod("charUnboundMgr", "GetCharacterSelectionData", [], null, FIELDS, handle);
+    const row = Object.fromEntries(result[2].items[0].args.entries);
+    return [row.paperdollState, row.gender, row.characterName];
+  };
+  assert.deepEqual(await read(), [0, 1, "Test Pilot"]);
+  await pilots.callMethod("userSvc", "ActivateCharacterReSculpt", [100], null, FIELDS, handle);
+  assert.deepEqual(await read(), [1, 1, "Test Pilot"]);
+  await pilots.callMethod("paperDollServer", "UpdateExistingCharacterFull", [PILOT, {}, {}, true], { flush: true }, FIELDS, handle);
+  assert.deepEqual(await read(), [0, 0, "Test Pilot"]);
+  assert.deepEqual(await read(), [0, 0, "Test Pilot"]);
+  assert.equal(session.calls.filter(c => c.method === "GetCharacterSelectionData").length, 3);
+});
+
 test("an account's own call logs in as the account and asks, with no character chosen", async () => {
   const info = { type: "dict", entries: [[Buffer.from("races"), { type: "list", items: [] }]] };
   const { pilots, made, timers } = accountBuild({ answers: { "charUnboundMgr.GetCharCreationInfo": info } });

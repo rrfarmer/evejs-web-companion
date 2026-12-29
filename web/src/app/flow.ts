@@ -5,7 +5,7 @@
 // it stays framework-agnostic and unit-testable under node:test.
 
 import { isFlightPage } from "./pageRoute.ts";
-import { initialSettings, savedLights, type LightSettings, type PortraitScenes, type PortraitSettings } from "./creationPortrait.ts";
+import { initialSettings, savedLights, type CreationShot, type LightSettings, type PortraitScenes, type PortraitSettings } from "./creationPortrait.ts";
 import { dailyRewardIDs } from "../bridge/dailyRewards.ts";
 import { ShipStances } from "../bridge/shipStance.ts";
 import { FighterControls } from "../bridge/fighterControls.ts";
@@ -2497,6 +2497,7 @@ export interface AppFlow {
    * this exists for.
    */
   createCharacter(request: api.CreateCharacterRequest): Promise<api.CreateCharacterResult>;
+  completeAppearance(characterID: number, shot: CreationShot, station: boolean): Promise<boolean>;
   /** Select a character onto the persistent session, then run the docked reads. */
   selectCharacter(characterID: number): Promise<void>;
   /** Refresh the docked station-panel reads on the live session. */
@@ -43191,6 +43192,21 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       const selection = await getCharacterSelectionData(callOptions);
       store.apply({ type: "character/list", characters: selection.characters });
       return created;
+    },
+
+    async completeAppearance(characterID, shot, station) {
+      const current = callOptions.captureRequestGuard!();
+      const location = station ? dockedNow() : null;
+      if (sessionClosing || (station ? !location || onlineCharacterID() !== characterID : onlineCharacterID() !== null)) {
+        throw new Error("The active pilot or location changed. Reopen the editor.");
+      }
+      const published = await api.completeAppearance(characterID, location, shot, callOptions);
+      current();
+      // The bridge verifies the saved state against a fresh selection before acknowledging this write.
+      // Keep the active pilot and any newer skill or wallet updates while replacing the model.
+      store.apply({ type: "character/list", characters: store.character.get().characters.map(row =>
+        row.characterID === characterID ? { ...row, paperdollState: 0, gender: shot.model === "female" ? 0 : 1 } : row) });
+      return published;
     },
 
     async selectCharacter(characterID) {

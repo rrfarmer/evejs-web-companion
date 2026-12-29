@@ -3346,6 +3346,8 @@ export type QuestionAnswer =
 
 export interface CharacterSummary {
   readonly characterID: number;
+  readonly bloodlineID?: number | null;
+  readonly paperdollState?: number | null;
   readonly characterName: string;
   readonly gender: number | null;
   readonly typeID: number | null;

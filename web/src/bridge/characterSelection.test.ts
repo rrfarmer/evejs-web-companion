@@ -84,6 +84,14 @@ test("decodeCharacterRow types every field class: numbers, strings, nulls, and b
   assert.equal(row.toLevel, 4);
 });
 
+test("the roster carries the bloodline and the two pre-entry customization states", () => {
+  for (const state of [0, 1, 2, 4]) {
+    const row = decodeCharacterRow(keyVal([["characterID", 7], ["bloodlineID", 1], ["paperdollState", state]]));
+    assert.equal(row?.paperdollState, state);
+    assert.equal(row?.bloodlineID, 1);
+  }
+});
+
 test("unwrapLong accepts each wire encoding and rejects garbage", () => {
   assert.equal(unwrapLong({ type: "long", value: 7 }), 7n);
   assert.equal(unwrapLong({ type: "long", value: "133742000000000000" }), 133742000000000000n);

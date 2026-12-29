@@ -18,6 +18,7 @@ import assert from "node:assert/strict";
 import { createAppFlow } from "./flow.ts";
 import { createClientStore } from "../store/clientStore.ts";
 import { BridgeCallError } from "../bridge/callMethod.ts";
+import type { CreationShot } from "./creationPortrait.ts";
 
 const NEW_CHARACTER_ID = 140000042;
 
@@ -31,6 +32,7 @@ function characterRow(characterID: number, characterName: string) {
         ["characterID", characterID],
         ["characterName", characterName],
         ["stationID", 60015249],
+        ["bloodlineID", 1], ["gender", 0], ["paperdollState", 2],
       ],
     },
   };
@@ -74,6 +76,9 @@ function makeFakeBff(options: { createStatus?: number; createBody?: unknown } = 
 
     if (path === "/api/login") {
       return respond(200, { ok: true, account: { accountID: 2, username: "test2" } });
+    }
+    if (path === "/api/bridge/character/complete-appearance") {
+      return respond(200, { ok: true, characterID: 140000005, portraitPublished: false });
     }
     if (path === "/api/bridge/character/create-with-doll") {
       if (options.createStatus && options.createStatus !== 200) {
@@ -152,6 +157,31 @@ test("a created character appears in the roster, re-read from the server", async
     order.lastIndexOf("/api/bridge/call") > order.indexOf("/api/bridge/character/create-with-doll"),
     "the roster is re-read AFTER the create, not before",
   );
+});
+
+test("a required model can be saved before selection even when photo upload is interrupted", async () => {
+  const store = createClientStore(), bff = makeFakeBff();
+  const flow = createAppFlow(store, { fetch: bff.fetch });
+  await flow.login("test2", "");
+  const shot: CreationShot = {
+    model: "male", bloodlineID: 1, jpeg: "photo", frame: { position: [-0.2, 1.7, 1.1], target: [0, 1.65, 0] },
+    lightID: 10743, lightColorID: 10748, backgroundID: 2, lightIntensity: 0.5, fieldOfView: 0.36,
+    skin: 2, hair: 3, primary: 7, secondary: 8, hairDarkness: 0.3, brows: 4, eyes: 5, eyeColor: 6,
+    topmiddle: 9, bottomouter: 10, feet: 11, yaw: 0, pitch: 0, offset: 0,
+  };
+  const id = 140000005;
+  const before = store.character.get().characters[0];
+  assert.ok(before);
+  assert.equal(before.paperdollState, 2);
+  await assert.rejects(flow.completeAppearance(id, shot, true), /active pilot or location/);
+  await assert.rejects(flow.completeAppearance(99, shot, false), /Reopen the roster/);
+  assert.deepEqual(store.character.get().characters, [before]);
+  assert.equal(await flow.completeAppearance(id, shot, false), false);
+  const saves = bff.requests.filter(r => r.path.endsWith("/complete-appearance"));
+  assert.equal(saves.length, 2);
+  assert.deepEqual(saves[1]?.body, { characterID: id, dockedLocationID: null, shot, confirm: true });
+  assert.deepEqual(store.character.get().characters, [{ ...before, paperdollState: 0, gender: 1 }]);
+  assert.equal(store.character.get().selectedCharacterID, null);
 });
 
 test("the create write carries confirm — the BFF refuses without it", async () => {

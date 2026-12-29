@@ -77,9 +77,9 @@ const TRANSPORTS = new Set(["gateway", "gameport"]);
 
 /** The service the retail client asks before a character is chosen (charUnboundMgr: "unbound" is "no character yet"). */
 const ACCOUNT_SERVICES = new Set(["charUnboundMgr"]);
-/** Redeem tokens at selection and the new pilot's snapshot after creation.
- * EveSharper CHR-04 checks ownership even before the pilot enters the world. */
-const ACCOUNT_CALLS = new Set(["userSvc.GetRedeemTokens", "photoUploadSvc.Upload"]);
+/** Required customization happens before selection. EveSharper checks both ownership and the pilot's state. */
+const ACCOUNT_CALLS = new Set(["userSvc.GetRedeemTokens", "photoUploadSvc.Upload",
+  "paperDollServer.UpdateExistingCharacterFull"]);
 
 /**
  * A call the seam will not make. The code and the status are the web gateway's

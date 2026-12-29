@@ -7,12 +7,13 @@
   import { capturePointer } from "./pointerCapture.ts";
   import PortraitBaseHead from "./PortraitBaseHead.svelte";
 
-  let { options, album, title, onUse, onCancel }: {
+  let { options, album, title, onUse, onCancel, cancelLabel = "Back to identity" }: {
     options: CreationOptions;
     album: PortraitAlbum;
     title: string;
     onUse: (saved: PortraitAlbum) => void;
     onCancel: () => void;
+    cancelLabel?: string;
   } = $props();
 
   const panels = ["Appearance", "Clothing", "Camera", "Lighting"] as const;
@@ -115,7 +116,7 @@
 <section class="studio" aria-label="Pilot portrait">
   <header>
     <div><p>{title}</p><h2>Portrait studio</h2></div>
-    <button type="button" onclick={onCancel}>Back to identity</button>
+    <button type="button" onclick={onCancel}>{cancelLabel}</button>
   </header>
   <div class="studio-layout">
     <div class="viewfinder">

@@ -226,6 +226,7 @@
   const flight = store.flight;
   // svelte-ignore state_referenced_locally
   const stationSlice = store.station;
+  let modelRevision = $state(0);
   // svelte-ignore state_referenced_locally
   const memberDetails = flow.memberDetailsShown;
   // svelte-ignore state_referenced_locally
@@ -412,7 +413,9 @@
     {#key stationID}<StationSecurityOffice {store} {flow} {stationID} />{/key}
   {/if}
 {:else if tab === "characterRecustomization" && isDocked}
-  {#key $stationSlice.online?.characterID}<StationCharacterRecustomization {store} {flow} {registerBeforeClose} />{/key}
+  {#key `${$stationSlice.online?.characterID}/${modelRevision}`}
+    <StationCharacterRecustomization {store} {flow} {registerBeforeClose} onModelSaved={() => modelRevision++} />
+  {/key}
 {:else if tab === "lpStore" && isDocked}
   {@const stationID = $stationSlice.online?.stationID}
   {@const structureID = $stationSlice.online?.structureID}

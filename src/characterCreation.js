@@ -1,5 +1,7 @@
 "use strict";
 const { trainingError } = require("./pilotTrainingRead");
+const { creationPortrait, publishCreationPortrait } = require("./clientData/creationPortrait");
+const { saveFullAppearance } = require("./gamePort/portraitUpdate");
 const nameKey = (name) => String(name).trim().replace(/\s+/g, " ").toLowerCase();
 function field(row, key) {
   if (row?.name !== "util.KeyVal" || row.args?.type !== "dict" || !Array.isArray(row.args.entries)) return undefined;
@@ -79,4 +81,40 @@ function createCharacterCreation({ call, attempts = null }) {
   }
   return { state, create };
 }
-module.exports = { decodeCreationRoster, createCharacterCreation };
+// Character selection sends states 2 and 4 to the creator. In station, a certificate grants state 1.
+// Always derive race and bloodline from the authenticated roster and verify the commit before publication.
+async function finishAppearance({ account, characterID, station, shot, catalog, call }) {
+  const reject = (message, code = "APPEARANCE_UNAVAILABLE") => {
+    throw Object.assign(new Error(message), { code, statusCode: 409 });
+  };
+  const read = async () => {
+    const { result } = await call("charUnboundMgr", "GetCharacterSelectionData", []);
+    const roster = decodeCreationRoster(result, account);
+    const index = roster.characters.findIndex(pilot => pilot.characterID === characterID);
+    if (index < 0) reject("This pilot is no longer on the account.");
+    const row = result[2].items[index];
+    return { state: field(row, "paperdollState"), raceID: field(row, "raceID"),
+      bloodlineID: field(row, "bloodlineID"), genderID: field(row, "gender") };
+  };
+  const origin = await read();
+  if (station ? origin.state !== 1 : origin.state !== 2 && origin.state !== 4) {
+    reject("The pilot's customization state changed. Reopen the editor.");
+  }
+  if (shot?.bloodlineID !== origin.bloodlineID || !Number.isSafeInteger(origin.raceID) ||
+      !Number.isSafeInteger(origin.bloodlineID) || !["female", "male"].includes(shot?.model)) {
+    reject("Select a model for this pilot's bloodline.", "ORIGIN_INVALID");
+  }
+  const genderID = shot.model === "female" ? 0 : 1;
+  const resources = await catalog({ raceID: origin.raceID, bloodlineID: origin.bloodlineID, genderID });
+  const prepared = creationPortrait(resources, shot);
+  if (!prepared) reject("Capture a new portrait before saving.", "INVALID_PORTRAIT");
+  await saveFullAppearance(call, [characterID, prepared.doll, prepared.portrait, origin.state !== 2], genderID);
+  const saved = await read();
+  if (saved.state !== 0 || saved.genderID !== genderID || saved.bloodlineID !== origin.bloodlineID || saved.raceID !== origin.raceID) {
+    reject("The appearance could not be confirmed. Reopen the roster to check the pilot.", "APPEARANCE_UNCONFIRMED");
+  }
+  const portraitPublished = await publishCreationPortrait({ result: characterID }, prepared.bytes, call);
+  return { characterID, portraitPublished };
+}
+
+module.exports = { decodeCreationRoster, createCharacterCreation, finishAppearance };

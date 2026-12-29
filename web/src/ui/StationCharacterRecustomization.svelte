@@ -7,6 +7,7 @@
     type DockedBodyDetailEdits, type PortraitMakeupSelection, type PortraitSculptEdit } from "../app/api.ts";
   import type { AppFlow } from "../app/flow.ts";
   import type { ClientStore } from "../store/clientStore.ts";
+  import type { CharacterSummary } from "../store/types.ts";
   import { plainText } from "../bridge/clientWords.ts";
   import { clientTexture } from "./skillGroupIcons.ts";
   import OwnerPicture from "./OwnerPicture.svelte";
@@ -14,9 +15,11 @@
   import PortraitBackdrop from "./PortraitBackdrop.svelte";
   import PortraitBaseHead from "./PortraitBaseHead.svelte";
   import PortraitLightingControls from "./PortraitLightingControls.svelte";
+  import AppearanceSetup from "./AppearanceSetup.svelte";
   import { lightsFor, turnPortrait } from "../app/creationPortrait.ts";
 
-  let { store, flow, registerBeforeClose }: { store: ClientStore; flow: AppFlow;
+  let { store, flow, registerBeforeClose, onModelSaved }: { store: ClientStore; flow: AppFlow;
+    onModelSaved: () => void;
     registerBeforeClose?: (guard: () => Promise<boolean>) => () => void;
   } = $props();
   const station = $derived(store.station);
@@ -24,7 +27,10 @@
   const words = $derived(store.words);
   const imageServer = $derived(flow.imageServer);
   const characterID = $derived($station.online?.characterID ?? null);
-  const gender = $derived($characters.characters.find(character => character.characterID === characterID)?.gender);
+  const pilot = $derived($characters.characters.find(character => character.characterID === characterID));
+  // The old hair, clothing and complexion belong to this model until the editor remounts.
+  let changingModel = $state.raw<CharacterSummary | undefined>();
+  const gender = $derived((changingModel ?? pilot)?.gender);
   const pilotHead = $derived(gender === 0 ? "female" : gender === 1 ? "male" : null);
   let currentImage = $state<string | null>(null);
   const imageUrl = $derived(characterID === null ? null : portraitUrl($imageServer, characterID, 256));
@@ -735,6 +741,9 @@
       </section>
       {#if canSave}
         <section hidden={panel !== "Sculpt"}>
+          {#if fly && resculpt && pilot?.bloodlineID && pilotHead}
+            <button type="button" disabled={busy} onclick={() => changingModel = pilot}>Change body type</button>
+          {/if}
           {#if (initial || resculpt) && faceRegion}
             <fieldset class="sculpt-controls face-sculpt">
               <legend>Face sculpt</legend>
@@ -1032,6 +1041,10 @@
     </div>
   {/if}
 </div>
+
+{#if changingModel}
+  <AppearanceSetup {flow} pilot={changingModel} station onCancel={() => changingModel = undefined} onSaved={onModelSaved} />
+{/if}
 
 <style>
   .recustomization {

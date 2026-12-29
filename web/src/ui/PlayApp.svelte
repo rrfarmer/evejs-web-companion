@@ -100,6 +100,7 @@
   import { getCharacterSelectionData } from "../bridge/characterSelection.ts";
   import CharacterCreate from "./CharacterCreate.svelte";
   import PlayCharacterSelect from "./PlayCharacterSelect.svelte";
+  import AppearanceSetup from "./AppearanceSetup.svelte";
   import { StarMap } from "../play/starMap.ts";
   import { dockedMapWindow } from "./dockedMapWindow.ts";
   import { mountStarMapFilterControls } from "../play/starMapFilterControls.ts";
@@ -1564,6 +1565,8 @@
 
   // The pilot's slices, once there is a session.
   const characters = $derived(session?.store.character);
+  let avatarPilotID = $state<number | null>(null);
+  const avatarPilot = $derived($characters?.characters.find(row => row.characterID === avatarPilotID));
   $effect(() => {
     const account = session;
     if (stage !== "select" || !account) return;
@@ -2184,6 +2187,7 @@
       session = null;
       password = "";
       createdCharacterID = null;
+      avatarPilotID = null;
       stage = "login";
     } catch (cause) {
       error = (cause as Error).message;
@@ -2274,7 +2278,17 @@
   let askedAtEntry: TabID | null = null;
   /** `openAfter`: a window asked for on the character selection screen, opened once the character is in. */
   async function enter(characterID: number, openAfter: TabID | null = null) {
-    if (!session || stage !== "select" || rosterBusy) return;
+    if (!session || stage !== "select" || rosterBusy || avatarPilot) return;
+    const row = $characters?.characters.find(c => c.characterID === characterID);
+    if (row?.paperdollState === 2 || row?.paperdollState === 4) {
+      if (!row.bloodlineID || (row.gender !== 0 && row.gender !== 1)) {
+        error = "Reopen the roster to load this pilot's appearance choices.";
+        return;
+      }
+      error = "";
+      avatarPilotID = characterID;
+      return;
+    }
     leavePlanetMode(false);
     chosenCharacterID = characterID;
     ++moonDetailsRequest;
@@ -2287,7 +2301,6 @@
     wins = closeWindow(closeWindow(wins, "metenoxFuel"), "metenoxTransfer");
     stage = "entering";
     error = "";
-    const row = ($characters?.characters ?? []).find((c) => c.characterID === characterID);
     try {
       if (row) await waitForEntry("Loading your ship", BEFORE_ENTRY_LIMIT_MS, (say, skip) => runEntrySteps(entrySteps(row, entryLoaders), say, () => skip.aborted));
       entry = { label: "Entering the game", canSkip: false, skip: new AbortController() };
@@ -5208,6 +5221,7 @@
 
   /** A key press as the client's command it is the default shortcut of (the command service's accelerators). */
   function onKey(e: KeyboardEvent) {
+    if (document.querySelector("dialog[data-avatar][open]")) return;
     if (e.type === "keydown" && e.code === "PrintScreen") printPressed = true;
     if (stage !== "game") return;
     const cmd = commandForKey(e);
@@ -7221,6 +7235,10 @@
   <PlayCharacterSelect store={session.store} flow={session.flow} {creationState} {error} busy={rosterBusy}
     enteringID={stage === "entering" ? chosenCharacterID : null} createdID={createdCharacterID}
     onEnter={(characterID, openAfter) => void enter(characterID, openAfter)} onCreate={openCharacterCreation} onSignOut={() => void signOut()} />
+  {#if avatarPilot}
+    <AppearanceSetup flow={session.flow} pilot={avatarPilot} onCancel={() => avatarPilotID = null}
+      onSaved={() => { createdCharacterID = avatarPilotID; avatarPilotID = null; }} />
+  {/if}
 {:else if session}
   {#if controllingMetenox && docked}
     <div class="station">

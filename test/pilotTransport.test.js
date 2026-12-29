@@ -267,6 +267,18 @@ test("a newly created pilot's photograph can be published on the account line be
   assert.deepEqual([gateway.calls.length, gamePort.calls.length], [0, 1]);
 });
 
+test("pre-entry customization can finish an eligible pilot but cannot use in-station edits", async () => {
+  const gateway = recorder("gateway");
+  const gamePort = withAccountCall();
+  const seam = createPilotTransport({ gateway, gamePort, transportFor: byName });
+  const account = { accountID: 4, userName: "test" };
+  const args = [42, {}, {}, false];
+  assert.deepEqual(seam.accountCall("paperDollServer", "UpdateExistingCharacterFull", args, { flush: true }, account), { via: "gameport" });
+  await assert.rejects(seam.accountCall("paperDollServer", "UpdateExistingCharacterLimited", args, null, account), { code: "CALL_NOT_ALLOWED" });
+  await assert.rejects(seam.accountCall("paperDollServer", "GetMyPaperDollData", [42], null, account), { code: "CALL_NOT_ALLOWED" });
+  assert.deepEqual([gateway.calls.length, gamePort.calls.length], [0, 1]);
+});
+
 test("what the account may redeem is asked before a character is chosen, and nothing else of that service", async () => {
   const gateway = recorder("gateway");
   const gamePort = withAccountCall();

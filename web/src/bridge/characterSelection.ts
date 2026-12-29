@@ -1,13 +1,11 @@
 // The worked example (goal R1b): the R1 reference call
 // charUnboundMgr.GetCharacterSelectionData, typed end to end.
 //
-// Handler contract (eve.js charService.Handle_GetCharacterSelectionData,
-// mirrored from decompiled charselData.py): a 4-tuple
+// EveSharper's character selection reply, as consumed by charselData.py, is a 4-tuple
 // (userDetails, trainingDetails, characterDetails, wars) where
 // characterDetails is a {type:"list"} of util.KeyVal rows keyed to the
 // session userid. This module types the tuple, decodes the KeyVal rows into
-// CharacterSummary (store/types.ts), and exposes the one-call helper the
-// R2 character-sheet page will start from.
+// CharacterSummary (store/types.ts), and exposes the roster read.
 
 import { callMethod, type CallMethodOptions } from "./callMethod.ts";
 import {
@@ -65,6 +63,8 @@ export function decodeCharacterRow(row: unknown): CharacterSummary | null {
   return {
     characterID,
     characterName: asString(readKeyVal(row, "characterName")) ?? "Unknown",
+    bloodlineID: asNumber(readKeyVal(row, "bloodlineID")),
+    paperdollState: asNumber(readKeyVal(row, "paperdollState")),
     gender: asNumber(readKeyVal(row, "gender")),
     typeID: asNumber(readKeyVal(row, "typeID")),
     corporationID: asNumber(readKeyVal(row, "corporationID")),
