@@ -519,12 +519,10 @@ test("the repair shop's quote and its repairs are the client's on the shop's Mon
     assert.deepEqual([odd.status, odd.args, odd.kwargs], ["differs", args, kwargs], `${method}: ${why}`);
     assert.match(odd.note, note, `${method}: ${why}`);
   }
-  // The server's own name for both repairs is none of the client's, whatever it is asked with.
-  for (const [args, context] of [[[[5000], null], IN_STATION], [[[5000], 10], IN_STATION], [[[5000]], IN_STRUCTURE]]) {
-    const own = retailForm("repairSvc", "RepairItems", args, null, context);
-    assert.deepEqual([own.status, own.args], ["differs", args]);
-    assert.match(own.note, /server's own/);
-  }
+  const allowed = pilotCallSet();
+  assert.equal(allowed.has("repairSvc.RepairItems"), false);
+  assert.equal(allowed.has("repairSvc.RepairItemsInStation"), true);
+  assert.equal(allowed.has("repairSvc.RepairItemsInStructure"), true);
   // In space the client's repair service has no Moniker to make, and asks none of them.
   for (const [method, args] of [["GetRepairQuotes", [[5000]]], ["RepairItemsInStation", [[5000], 10]], ["RepairItemsInStructure", [[5000]]]]) {
     const inSpace = retailForm("repairSvc", method, args, null, {});

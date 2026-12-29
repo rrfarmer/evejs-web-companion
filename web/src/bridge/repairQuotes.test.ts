@@ -130,10 +130,35 @@ test("repair targets are every part once, in quote order; a row without parts st
   assert.deepEqual(repairTargets([]), []);
 });
 
-// The running server's own row (repairService buildRepairQuoteRow): a util.KeyVal
-// with damage in HP and a PER-HP price, never a total. The retail repair window
-// prices each part as ceil(damage) * costToRepairOneUnitOfDamage; a decoder that
-// only read `cost` showed "—" and "did not quote a price" on every quote.
+function stationQuote(...lines: readonly unknown[][]) {
+  const header = ["itemID", "typeID", "groupID", "damage", "maxHealth", "repairable", "costToRepairOneUnitOfDamage"];
+  return { type: "object", name: "eve.common.script.sys.rowset.Rowset", args: { type: "dict", entries: [
+    ["header", { type: "list", items: header }], ["RowClass", { type: "token", value: "carbon.common.script.sys.row.Row" }],
+    ["lines", { type: "list", items: lines.map(items => ({ type: "list", items })) }],
+  ] } };
+}
+
+test("EveSharper's headed quote prices only the damaged fitted module and settles on its ID", () => {
+  const rows = decodeRepairQuotes(quotes([[9001, stationQuote(
+    [9001, 16240, 420, 0, 1100, 1, 1.25],
+    [7050, 439, 46, 1.2, 40, 1, 6.125],
+    [7051, 561, 74, 0, 40, 1, 0.2],
+  )]]));
+  assert.deepEqual(rows, [{ itemID: 9001, damagedParts: 1, repairItemIDs: [7050], cost: 12.25,
+    parts: [quoted(7050, { typeID: 439, damage: 1.2, maxHealth: 40, cost: 12.25 })] }]);
+  assert.deepEqual(repairTargets(rows), [7050]);
+});
+
+test("incomplete rowset cells cannot redirect a repair to the hull or produce a free price", () => {
+  const rows = decodeRepairQuotes(quotes([[9001, stationQuote(
+    [null, 439, 46, 4, 40, 1, 1.25], [7070, 439, 46, 2, 40, 1], [7071, 439, 46, 3, 40, 1, -5],
+  )]]));
+  assert.deepEqual(repairTargets(rows), [7070, 7071]);
+  assert.equal(rows[0]?.cost, null);
+  assert.deepEqual(rows[0]?.parts.map(part => part.cost), [null, null]);
+});
+
+// Compatibility with older list replies.
 function serverRow(fields: readonly (readonly [string, number])[]): unknown {
   return { type: "object", name: "util.KeyVal", args: { type: "dict", entries: fields } };
 }

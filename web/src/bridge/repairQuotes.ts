@@ -1,22 +1,6 @@
-// The station repair shop's quote — repairSvc.GetRepairQuotes, decoded.
-//
-// WHAT THE SHOP ANSWERS
-//
-// The quote is a dict keyed by the item id we asked about; the value carries an
-// `items` list of the damaged parts the shop found on that item. An item the
-// shop lists with NO parts is undamaged — that is how "nothing to repair" is
-// said on this wire, so an empty list is dropped here rather than rendered as a
-// zero-cost repair.
-//
-// ⚠ THE PRICE IS THE SHOP'S, PRICED THE CLIENT'S WAY. A part row carries no
-// total: it carries `damage` (HP) and `costToRepairOneUnitOfDamage`, and the
-// retail repair window (repairshop/base_repairshop.py DisplayRepairQuote) prices
-// a part as ceil(damage) * that unit cost — the same product the server's
-// RepairItems charges (repairRuntime buildRepairExecutionTargets `fullCost`).
-// A row that carries neither a `cost` nor both of those has no price, `cost`
-// stays null, and the UI says the price is unknown instead of inventing 0 ISK
-// next to a button that debits a real wallet. The client also skips a part
-// whose ceil(damage) is 0; so do we.
+// EveSharper's repairSvc.GetRepairQuotes returns a dictionary keyed by the requested item.
+// Each value is a headed rowset of parts, including undamaged ones. The shop rounds the
+// damage up before multiplying by the unit price. Missing prices must stay unavailable.
 
 import {
   isListValue,
@@ -24,6 +8,7 @@ import {
   readKeyVal,
   readPlainJsonField,
   readRowField,
+  readRowsetRows,
 } from "./wire.ts";
 
 /** One damaged part the shop listed: a hull, a fitted module or a bay drone. */
@@ -32,7 +17,7 @@ export interface RepairQuotePart {
   readonly itemID: number;
   /** The part's type, when the row carries one (the name the panel shows). */
   readonly typeID: number | null;
-  /** The service supplies this alongside the type on EveOffline. */
+  /** Resolved from the local type catalog when absent from the shop's reply. */
   readonly categoryID?: number;
   /** HP of damage the shop found, or null when the row does not say. */
   readonly damage: number | null;
@@ -77,7 +62,10 @@ function quotedParts(value: unknown): readonly unknown[] {
   if (Array.isArray(nested)) {
     return nested;
   }
-  return isListValue(nested) ? nested.items : [];
+  if (isListValue(nested)) return nested.items;
+  // RepairService.QuoteRowset uses header + lines. A fitted part has its own ID,
+  // so falling back to the hull ID on an incomplete row could charge the wrong item.
+  return readRowsetRows(value).filter(row => partID(row, "itemID") !== null && partNumber(row, "damage") !== null);
 }
 
 /** A numeric field of a part row, from whichever row shape the handler chose. */
@@ -99,7 +87,9 @@ function partCost(row: unknown, damage: number | null): number | null {
     return quoted;
   }
   const unitCost = partNumber(row, "costToRepairOneUnitOfDamage");
-  return damage === null || unitCost === null ? null : Math.ceil(damage) * unitCost;
+  if (damage === null || unitCost === null || unitCost < 0) return null;
+  const cost = Math.ceil(damage) * unitCost;
+  return Number.isFinite(cost) ? cost : null;
 }
 
 /**

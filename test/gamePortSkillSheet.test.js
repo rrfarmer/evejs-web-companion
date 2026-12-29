@@ -208,7 +208,35 @@ const pageSheetOf = (skills, more = {}) => {
   });
 };
 
-test("at every point of the recorded session the page's making gives the sheet this one gives", () => {
+// Compare the entire wire-derived sheet. Check the additional browser projections
+// separately, since the game port does not calculate a training calendar.
+function checkSheet(actual, expected, label) {
+  const { estimate, reckonedEndMs, entries, ...common } = actual.queue;
+  const shared = entries.map(({ lengthMs, accelerated, ...entry }) => {
+    assert.equal(accelerated, false, label);
+    assert.ok(lengthMs === null || (Number.isFinite(lengthMs) && lengthMs >= 0), label);
+    return entry;
+  });
+  assert.deepEqual({ ...actual, queue: { ...common, entries: shared } }, expected, label);
+  if (estimate !== null) {
+    assert.ok(common.active && entries.length, label);
+    assert.equal(estimate.rate, entries[0].skillPointsPerMinute, label);
+    assert.deepEqual(estimate.changes, [], label);
+  }
+  if (!entries.length || entries.some(e => e.lengthMs === null)) assert.equal(reckonedEndMs, null, label);
+  else assert.equal(Math.trunc(reckonedEndMs - entries.reduce((sum, e) => sum + e.lengthMs, 0)), actual.serverNowMs, label);
+}
+
+test("a recorded training rate projects the remaining time from the saved start", () => {
+  const sample = replayedTo(did("SaveNewQueue", 1));
+  const start = sheetOf(sample).queue.entries[0].startTimeMs;
+  const { queue } = pageSheetOf(sample, { now: () => start + 120_000 });
+  assert.deepEqual(queue.estimate, { startingPoints: 0, startMs: start, rate: 30, changes: [] });
+  assert.equal(queue.entries[0].lengthMs, 23 * 60_000);
+  assert.equal(queue.reckonedEndMs, start + 25 * 60_000);
+});
+
+test("the browser and game port agree at every point of the recorded session", () => {
   let compared = 0;
   const seen = { training: 0, queued: 0, stopped: 0, rows: new Set() };
   recording.events.forEach((upTo, index) => {
@@ -217,7 +245,7 @@ test("at every point of the recorded session the page's making gives the sheet t
     const start = made.queue.entries[0]?.startTimeMs ?? 1_791_552_000_000;
     // As the clock stood at the queue's start, a little after it, long after it, before it, and between two milliseconds.
     for (const now of [start, start + 4100, start + 3_600_000, start - 5000, start + 61_000.7]) {
-      assert.deepEqual(pageSheetOf(state(), { now: () => now }), sheetOf(state(), { now: () => now }), `event ${index} (${upTo.kind} ${upTo.call ?? upTo.method ?? upTo.command ?? ""}) at ${now - start}`);
+      checkSheet(pageSheetOf(state(), { now: () => now }), sheetOf(state(), { now: () => now }), `event ${index} (${upTo.kind} ${upTo.call ?? upTo.method ?? upTo.command ?? ""}) at ${now - start}`);
       compared += 1;
     }
     if (made.queue.active) seen.training += 1;
@@ -270,7 +298,7 @@ test("the two makings agree where the attributes, the types' facts or the free p
     { skills: { type: "dict", entries: [[3300, { type: "objectex1", header: [null, [3300, 4, 45255, 1, null]], list: [], dict: [] }], [3301, { type: "objectex1", header: [null, [3301, null, null, 1, 2]], list: [], dict: [] }], [3302, "no entry"], [3303, { type: "objectex1", header: [null, [3303, 2, null, null, null]], list: [], dict: [] }], [3304, { type: "objectex1", header: [null, { 1: 4, 2: 100, 3: 1 }], list: [], dict: [] }]] } },
   ];
   for (const [index, more] of variants.entries()) {
-    assert.deepEqual(pageSheetOf(training(), { now: () => start + 120_000, ...more }), sheetOf(training(), { now: () => start + 120_000, ...more }), `variant ${index}`);
+    checkSheet(pageSheetOf(training(), { now: () => start + 120_000, ...more }), sheetOf(training(), { now: () => start + 120_000, ...more }), `variant ${index}`);
   }
   // The variants are not all one sheet: the rate, the points reckoned, the total and the rows each move.
   const figures = variants.map((more) => { const sheet = pageSheetOf(training(), { now: () => start + 120_000, ...more }); return [sheet.queue.entries[0]?.skillPointsPerMinute ?? null, sheet.skills.find((row) => row.inTraining)?.skillPoints ?? null, sheet.totalSkillPoints, sheet.skills.length].join("/"); });

@@ -90,9 +90,21 @@
    * Show Info here (the hangar's full item menu is StationPanel's own).
    */
   const rowMenu = new ContextMenu();
+  // The hangar offers quotes. A quoted row represents an individual part, often
+  // fitted inside the ship, and goes straight to the repair confirmation.
+  function rowAction(itemID: number): ContextEntry | null {
+    const ids = [...new Set([...selected.map(item => item.itemID), itemID])];
+    const revision = shop.n;
+    if (shop.list.kind === "pick") {
+      return { label: word(LABELS.quoteMenu, "Get Repair Quote"), path: LABELS.quoteMenu,
+        run: () => { if (shop.n === revision && !shop.busy) quote(ids); } };
+    }
+    if (!parts.some(p => p.itemID === itemID && (p.damage ?? 0) > 0)) return null;
+    return { label: word(LABELS.repairMenu, "Repair"), path: LABELS.repairMenu,
+      run: () => void flow.repairAssetParts(revision, ids).catch(() => {}) };
+  }
   function openRowMenu(event: MouseEvent, row: { readonly itemID: number; readonly typeID: number | null }): void {
     event.preventDefault();
-    const ids = [...new Set([...selected.map((item) => item.itemID), row.itemID])];
     const entries: (ContextEntry | null)[] = [];
     if (row.typeID !== null) {
       const typeID = row.typeID;
@@ -100,13 +112,8 @@
       entries.push({ label: word(LABELS.showInfo, "Show Info"), info: true,
         run: () => showInfo(isShip ? { kind: "ship", itemID: row.itemID, typeID } : { kind: "type", typeID, itemID: row.itemID }) });
     }
-    if (shop.list.kind === "pick") {
-      entries.push(null, { label: word(LABELS.quoteMenu, "Get Repair Quote"), path: LABELS.quoteMenu, run: () => quote(ids) });
-    } else if ((parts.find((part) => part.itemID === row.itemID)?.damage ?? 0) > 0) {
-      const repairIDs = parts.filter((part) => ids.includes(part.itemID)).map((part) => part.itemID);
-      entries.push(null, { label: word(LABELS.repairMenu, "Repair"), path: LABELS.repairMenu,
-        run: () => void flow.repairAssetParts(shop.n, repairIDs).catch(() => {}) });
-    }
+    const action = rowAction(row.itemID);
+    if (action) entries.push(null, action);
     rowMenu.open(event.clientX, event.clientY, entries);
   }
   /** The quote's damage (totaldamage): Repair All only where there is some (DisplayRepairQuote's btnSetup). */
@@ -156,7 +163,7 @@
       {#each rows as row (row.itemID)}
         {@const name = rowName(row)}
         <button type="button" class="repair-row" data-item-id={row.itemID} aria-pressed={picked.has(row.itemID)} disabled={shop.busy}
-          onclick={(event) => select(row.itemID, event)} ondblclick={() => quote(selected.map(item => item.itemID))}
+          onclick={(event) => select(row.itemID, event)} ondblclick={() => rowAction(row.itemID)?.run?.()}
           oncontextmenu={(event) => openRowMenu(event, row)}>
           <span class="repair-type">{#if row.typeID !== null}<TypeIcon typeID={row.typeID} {name} size="sm" />{/if}<span title={name}>{name}</span></span>
           {#if "damage" in row}

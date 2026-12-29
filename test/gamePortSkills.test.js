@@ -378,7 +378,9 @@ test("after a change of boosters, implants, clone or respec the client reads its
     const skills = primed();
     assert.deepEqual(skills.feed({ method, args: [] }), ["attributes"], method);
     // What is kept stays until the reads answer; the respec is forgotten by its own notice alone.
-    assert.deepEqual(has(skills), NAMES.filter((name) => !(method === "OnRespecInfoChanged" && name === "respecInfo")), method);
+    assert.deepEqual(has(skills), NAMES.filter((name) =>
+      name !== "attributes" && !(method === "OnRespecInfoChanged" && name === "respecInfo")), method);
+    assert.equal(skills.read("attributes"), undefined, "expired attributes cannot be used during the refresh");
   }
   const skills = primed();
   assert.deepEqual(skills.feed({ method: "OnSkillForcedRefresh", args: [] }), ["reset"]);

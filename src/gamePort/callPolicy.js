@@ -22,7 +22,7 @@ const services = {
     "UpdateFolder",
   ],
   account: [
-    "GetCashBalance", "GetDefaultContactCost", "GetEntryTypes", "GetJournal", "GetTransactions",
+    "GetCashBalance", "GetDefaultContactCost", "GetEntryTypes", "GetTransactions",
     "GetWalletDivisionsInfo", "GiveCash", "GiveCashFromCorpAccount", "SetContactCost",
   ],
   agentMgr: [
@@ -163,8 +163,8 @@ const services = {
   invbroker: [
     "Add", "AssembleCargoContainer", "BreakPlasticWrap", "DeliverToCorpHangar", "DeliverToCorpMember",
     "DestroyFitting", "FitFitting", "GetAvailableTurretSlots", "GetCapacity", "GetContainerContents",
-    "GetDamageForCrystals", "GetInventory", "GetInventoryFromId", "GetItem", "GetItemDescriptor", "GetItems",
-    "ImportExportWithPlanet", "List", "ListByFlags", "ListDroneBay", "ListFighterBay", "MachoBindObject", "MultiAdd",
+    "GetDamageForCrystals", "GetInventory", "GetInventoryFromId", "GetItemDescriptor",
+    "ImportExportWithPlanet", "List", "ListByFlags", "ListFighterBay", "MachoBindObject", "MultiAdd",
     "MultiMerge", "SetLabel", "StackAll", "StripFitting", "TrashItems",
   ],
   jumpCloneSvc: [
@@ -189,7 +189,7 @@ const services = {
     "GetAllRoamingWeatherSystems", "GetBeaconCount", "GetConstellationLPData", "GetCurrentSovData",
     "GetDeadspaceAgentsMap", "GetDeadspaceComplexMap", "GetFacWarZoneInfo", "GetHistory", "GetIncursionGlobalReport",
     "GetMyExtraMapInfo", "GetMyExtraMapInfoAgents", "GetRecentSovActivity", "GetSecurityModifiedSystems",
-    "GetSolarSystemVisits", "GetSolarsystemItems", "GetStationCount", "GetStationInfo", "GetSystemsInIncursions",
+    "GetSolarSystemVisits", "GetStationCount", "GetStationInfo", "GetSystemsInIncursions",
   ],
   config: ["GetOldStationData"],
   marketProxy: [
@@ -224,7 +224,7 @@ const services = {
     "AbyssalPVPEndGateActivation", "GetActiveEvents", "GetAllEvents", "GetCharacterStatistics", "GetLeaderboard",
     "GetMostRecentEvent", "GetNextEventDate", "JoinPVPQueue", "LeavePVPQueue",
   ],
-  repairSvc: ["GetRepairQuotes", "RepairItems"],
+  repairSvc: ["GetRepairQuotes"],
   reprocessingSvc: ["GetQuotes", "MachoBindObject", "Reprocess"],
   scanMgr: [
     "ConeScan", "DestroyProbe", "GetFullState", "GetScanTargetID", "GetSystemScanMgr", "ReconnectToLostProbes",
@@ -233,17 +233,16 @@ const services = {
   ],
   ship: [
     "AssembleShip", "Board", "BoardStoredShip", "ConfigureShip", "Drop", "Eject", "FitShips", "GetShipConfiguration",
-    "Jettison", "LaunchDrones", "LaunchFromContainer", "LaunchFromShip", "LeaveShip", "MachoBindObject",
+    "Jettison", "LaunchDrones", "LaunchFromContainer", "LeaveShip", "MachoBindObject",
     "SafeLogoff", "Scoop", "ScoopDrone", "ScoopToFleetHangar", "ScoopToMobileDepotHold", "StoreVessel", "Undock",
   ],
   skillHandler: [
     "AbortTraining", "ApplyFreeSkillPoints", "CharStartTrainingSkill", "CheckInjectionConstraints",
     "CombineSkillInjector", "ExtractSkills", "GetAllSkills", "GetAttributes", "GetBoosters",
     "GetDiminishedSpFromInjectors", "GetFreeSkillPoints", "GetImplants", "GetRespecInfo", "GetSkillChangesForISIS",
-    "GetSkillHistory", "GetSkillPoints", "GetSkillQueue", "GetSkills", "InjectSkillIntoBrain", "InjectSkillpoints",
+    "GetSkillHistory", "GetSkillPoints", "GetSkills", "InjectSkillpoints",
     "RespecCharacter", "SplitSkillInjector",
   ],
-  skillMgr: ["SaveNewQueue"],
   skillMgr2: ["GetMySkillHandler"],
   slash: ["SlashCmd"],
   sovMgr: [
@@ -268,7 +267,7 @@ const services = {
   warRegistry: [
     "AcceptAllyNegotiation", "AcceptSurrender", "CreateSurrenderNegotiation", "CreateWarAllyOffer",
     "DeclineAllyOffer", "DeclineSurrender", "GetNegotiations", "GetWarNegotiation", "GetWars",
-    "IsAllianceOrCorpLocal", "RetractMutualWar", "RetractWarAllyOffer", "SetOpenForAllies",
+    "RetractMutualWar", "RetractWarAllyOffer", "SetOpenForAllies",
   ],
   warStatisticMgr: ["GetKillMail"],
   warsInfoMgr: [

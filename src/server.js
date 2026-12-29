@@ -3316,9 +3316,16 @@ app.get("/api/bridge/bound-skills", requireAuth, async (req, res, next) => {
   }
   try {
     const settled = await Promise.allSettled(
-      SKILL_BOUND_READS.map(([method, args]) =>
-        heldTopLevelCall(held, req.webSessionID, "skillHandler", method, args, null),
-      ),
+      SKILL_BOUND_READS.map(async ([method, args]) => {
+        // Keep the diagnostic response key stable. The game port reads the
+        // queue and free points together on the pilot's bound skill handler.
+        if (method === "GetSkillQueue" && gamePortPilots && isGamePortHandle(held.bridgeSessionID)) {
+          const { result } = await heldTopLevelCall(held, req.webSessionID, "skillHandler", "GetSkillQueueAndFreePoints", [], null);
+          if (!Array.isArray(result) || result.length !== 2) throw new Error("Unexpected skill queue response.");
+          return { result: result[0] };
+        }
+        return heldTopLevelCall(held, req.webSessionID, "skillHandler", method, args, null);
+      }),
     );
     // A lost live session cannot be recovered by any read; surface it so the page
     // returns to character select (matching /api/bridge/inventory).

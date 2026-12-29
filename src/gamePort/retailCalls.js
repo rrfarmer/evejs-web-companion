@@ -1032,8 +1032,7 @@ const GAME_PORT_ONLY_CALLS = Object.freeze([
   // The account's extra training slots, which the client's queue service asks for to tell whether a change of
   // the queue may start it (skillQueueSvc.py 851). The gateway's list has nothing of the user service's.
   "userSvc.GetMultiCharactersTrainingSlots",
-  // The repair shop's two repairs by the client's names, on the shop's Moniker. The gateway's list has only the
-  // server's own name for both, RepairItems, which the BFF asks there in their place (bridgeCallPolicy.js).
+  // A docked repair uses the shop's Moniker. Only a station accepts a payment argument.
   "repairSvc.RepairItemsInStation", "repairSvc.RepairItemsInStructure",
   // A structure's services for the pilot, which the client's structure services service asks as the pilot docks
   // in one (structureServices.py 56). The gateway's list has nothing of the structure settings': through the
@@ -3852,7 +3851,6 @@ const RETAIL_CALLS = Object.freeze({
   ),
   "repairSvc.RepairItemsInStation": reshaped("eve/client/script/ui/station/repairshop/base_repairshop.py:67", repairingInAStation, "GetRemoteRepairMgr().RepairItemsInStation(itemIDs, payment), docked in a station: the items as a list and the payment a float, the amount the shop's window worked out (300 to 327). In no recording."),
   "repairSvc.RepairItemsInStructure": reshaped("eve/client/script/ui/station/repairshop/base_repairshop.py:69", repairingInAStructure, "GetRemoteRepairMgr().RepairItemsInStructure(itemIDs), docked in a structure, with nothing paid. In no recording."),
-  "repairSvc.RepairItems": differs("eve/client/script/ui/station/repairshop/base_repairshop.py:65", "The client's repair service asks RepairItemsInStation or RepairItemsInStructure of the shop's Moniker. This name is the server's own for both, and what the web gateway's list has."),
   "slash.SlashCmd": typing(judged("eve/client/script/ui/services/menusvc.py:834", aSlashCommand, "RemoteSvc('slash').SlashCmd(line), by name, with the one line of text: what the client's GM menus send, and what its own slash service sends for a line typed in chat once its aliases are worked out (svc_slash.py 520 to 523). No recording has one. A line typed in chat goes unicode, as the page's GM console's does; the GM menus' own lines are byte strings, and the page sends none of those."), [0]),
   "ship.GetShipConfiguration": reshaped(`${SHIP_CONFIG}:51`, configuration, "GetShipAccess().GetShipConfiguration(shipID)"),
   "ship.ResetDirtTimestamp": same("eve/client/script/ui/shared/fitting/cleanShipButton.py:30", "GetShipAccess().ResetDirtTimestamp(shipID)"),

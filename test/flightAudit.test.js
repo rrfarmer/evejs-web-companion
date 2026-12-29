@@ -54,6 +54,20 @@ test("a pilot gets an independent, explicit policy, without implicit transport c
   assert.equal(pilotCallSet().has("shipStanceMgr.SetShipStance"), true);
 });
 
+test("the game port excludes local client helpers and old transport aliases", () => {
+  const calls = pilotCallSet();
+  for (const name of [
+    "account.GetJournal", "invbroker.GetItem", "invbroker.GetItems", "invbroker.ListDroneBay",
+    "map.GetSolarsystemItems", "repairSvc.RepairItems", "ship.LaunchFromShip", "skillHandler.GetSkillQueue",
+    "skillHandler.InjectSkillIntoBrain", "skillMgr.SaveNewQueue", "warRegistry.IsAllianceOrCorpLocal",
+  ]) assert.equal(calls.has(name), false, name);
+  for (const name of [
+    "account.GetTransactions", "invbroker.GetSelfInvItem", "invbroker.List", "ship.LaunchDrones", "ship.Drop",
+    "structureDirectory.GetStructureMapData", "repairSvc.RepairItemsInStation", "repairSvc.RepairItemsInStructure",
+    "skillHandler.GetSkillQueueAndFreePoints", "skillHandler.SaveNewQueue", "dogmaIM.InjectSkillIntoBrain",
+  ]) assert.equal(calls.has(name), true, name);
+});
+
 test("the audit keeps exact matches, alternate bindings, manual leads and unresolved calls separate", t => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "flight-audit-"));
   t.after(() => {
@@ -62,7 +76,7 @@ test("the audit keeps exact matches, alternate bindings, manual leads and unreso
   });
   fs.writeFileSync(path.join(dir, "Skills.cs"), [
     "partial class Skills {",
-    '// "GetSkillQueue"',
+    '// "GetSkillQueueAndFreePoints"',
     'if (call.Method == "GetSkills") Read();',
     "}",
   ].join("\n"));
@@ -76,7 +90,7 @@ test("the audit keeps exact matches, alternate bindings, manual leads and unreso
   assert.ok(!pilotCallSet().has("achievementTrackerMgr.GetCompletedAchievementsAndClientEventCount"));
   assert.ok(!report.withoutAttributeMatch.includes("monolithTaskTrackerMgr.GetCompletedAchievementsAndClientEventCount"));
   assert.deepEqual(report.sourceOnly["skillHandler.GetSkills"], { wire: "skillMgr2.GetSkills", location: "Skills.cs:3" });
-  assert.ok(report.needsReview.includes("skillHandler.GetSkillQueue"));
+  assert.ok(report.needsReview.includes("skillHandler.GetSkillQueueAndFreePoints"));
   assert.equal(report.exactNameMatches + Object.keys(report.attributedViaOtherService).length +
     Object.keys(report.sourceOnly).length + report.needsReview.length, report.compared);
   assert.equal(report.compared + report.webOnlyOrLocal.length, report.inventoried);
