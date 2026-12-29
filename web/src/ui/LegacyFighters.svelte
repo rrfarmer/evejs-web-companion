@@ -16,6 +16,8 @@
   import { clientTexture } from "./skillGroupIcons.ts";
   import { showInfo } from "./showInfo.ts";
   import { typeIconUrl } from "./typeIcons.ts";
+  import { squadronEffects } from "../play/fighterEwar.ts";
+  import FighterEffects from "./FighterEffects.svelte";
 
   let { flow, store, onBay, sizes, typeName, label, taskText, useSlot, now, security }: {
     flow: AppFlow; store: ClientStore; onBay: () => void;
@@ -29,6 +31,11 @@
 
   const controls = $derived(flow.fighters);
   const panel = $derived(controls.state);
+  const incoming = $derived($panel.incoming);
+  const effects = $derived.by(() => {
+    const targets = new Set(incoming.map(n => n.targetID));
+    return new Map(Array.from(targets, id => [id, squadronEffects(incoming, id)] as const));
+  });
   const station = $derived(store.station);
   const pilot = $derived($station.online?.characterID);
   const view = getContext<() => SpaceView | null>("flightSpaceView");
@@ -295,6 +302,13 @@
               <span class="reading">{showDistance ? distance(reading.distance) : velocity(reading.speed)}</span>
             {:else if squad}<span class="reading">{count}</span>{/if}
           </button>
+          {#if squad && flying && effects.has(squad.itemID)}
+            <div class="effects" role="group" aria-label={"Effects on tube " + (i + 1)}>
+              {#each effects.get(squad.itemID) ?? [] as entry (entry.iconID)}
+                <FighterEffects {flow} {store} {entry} />
+              {/each}
+            </div>
+          {/if}
           {#if squad && tube.task === "INSPACE"}
             <div class="abilities" data-fighter={squad.itemID}>
               {#each $panel.slots.get(squad.typeID) ?? [] as spec, slot}
@@ -395,6 +409,10 @@
   [data-task="INSPACE"] .status { color: #76d6ff; }
   [data-task="READY"] .status { color: #87f858; }
   :is([data-task="LANDING"], [data-task="RECALLING"], [data-task="REFUELLING"]) .status { color: #ffed82; }
+  .effects {
+    position: absolute; bottom: 116px; left: 0; height: 150px; display: flex; flex-flow: column-reverse wrap;
+    align-content: start; column-gap: 48px; width: 20px; pointer-events: none;
+  }
   .abilities { position: absolute; height: 150px; bottom: 116px; left: 20px; width: 48px; }
   .abilities .ability {
     width: 48px; height: 48px; position: absolute; border-radius: 50%;

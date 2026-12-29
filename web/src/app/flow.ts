@@ -9202,6 +9202,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     const ewar = method === null ? null : decodeEwarNotice(method, args as readonly JsonValue[]);
     if (ewar !== null) {
       buffBarSignal.set(ewarNoticed(buffBarSignal.get(), ewar, store.flight.get().status?.shipID ?? null));
+      fighters.ewar(ewar);
       return;
     }
     // Successful fitted ECM is private to both pilots. Route the attacker's
@@ -9583,6 +9584,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     // ship's effects with the balls they were on (another ship, or the ballpark cleared: DoBallClear).
     if (sessionNames?.some((name) => name === "stationid" || name === "solarsystemid" || name === "shipid" || name === "structureid")) {
       buffBarSignal.set(shipEffectsReset(jammersReset(buffBarSignal.get())));
+      fighters.retainEffects(() => false);
     }
     contactLoggedOnOrOff(method, args);
     // The client's session takes the new corporation, alliance and roles as the change says them; so does the
@@ -16030,8 +16032,11 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     const before = ballsLastSeen;
     ballsLastSeen = seen;
     const state = buffBarSignal.get();
-    if (before === null || seen === null || state.jammers.size === 0) return;
-    const next = jammersWithout(state, (ballID) => !before.has(ballID) || seen.has(ballID));
+    if (before === null || seen === null) return;
+    const present = (ballID: number) => !before.has(ballID) || seen.has(ballID);
+    fighters.retainEffects(present);
+    if (!state.jammers.size) return;
+    const next = jammersWithout(state, present);
     if (next !== state) buffBarSignal.set(next);
   });
   let buffBarIconsAsked = false;

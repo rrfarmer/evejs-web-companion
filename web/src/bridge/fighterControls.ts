@@ -1,4 +1,5 @@
 import type { Ask } from "./ask.ts";
+import type { EwarNotice } from "./buffBar.ts";
 import type { FighterAbilitySlot } from "./dogma/fighters.ts";
 import { abilityArgs, abilityUpdate, cooldownRemaining, readAbilityStates, restrictedAbility, slotKey,
   type AbilityStates, type AimPoint, type FighterSlots } from "./fighterAbilities.ts";
@@ -23,6 +24,7 @@ export interface FighterPanel {
   readonly selected: ReadonlySet<number>;
   readonly slots: FighterSlots;
   readonly abilities: AbilityStates;
+  readonly incoming: readonly EwarNotice[];
   readonly structure: boolean;
   readonly shipSelected: boolean;
   readonly busy: boolean;
@@ -47,7 +49,7 @@ export const fighterCommands = [
 
 const cleanState = (): FighterPanel => ({
   shipID: null, inSpace: false, structure: false, tubes: [], stock: null, selected: new Set(), shipSelected: false,
-  abilities: new Map(), slots: new Map(),
+  abilities: new Map(), slots: new Map(), incoming: [],
   busy: false, loading: false, warning: null, error: null,
 });
 const positive = (value: number) => Number.isSafeInteger(value) && value > 0;
@@ -80,7 +82,40 @@ export class FighterControls {
   private readonly tasks = new Map<number, TubeTask>();
 
   constructor(ports: FighterPorts) { this.ports = ports; }
-  private update(changes: Partial<FighterPanel>) { this.panel.update(s => ({ ...s, ...changes })); }
+  private update(changes: Partial<FighterPanel>) {
+    this.panel.update(s => {
+      if (changes.tubes && s.incoming.length) {
+        const tubes = changes.tubes;
+        const kept = s.incoming.filter(n => tubes.some(t => deployed(t) && t.squadron?.itemID === n.targetID));
+        if (kept.length !== s.incoming.length) return { ...s, ...changes, incoming: kept };
+      }
+      return { ...s, ...changes };
+    });
+  }
+
+  /** A module may affect more than one squadron. Its effect belongs to the target item, never the tube. */
+  ewar(notice: EwarNotice) {
+    const { inSpace, tubes, incoming } = this.state.get();
+    if (!inSpace || !tubes.some(t => deployed(t) && t.squadron?.itemID === notice.targetID)) return;
+    const i = incoming.findIndex(item => item.targetID === notice.targetID && item.moduleID === notice.moduleID);
+    if (notice.started) {
+      const previous = incoming[i];
+      if (previous?.sourceID === notice.sourceID && previous.jammingType === notice.jammingType) return;
+      const next = incoming.slice();
+      next[i < 0 ? next.length : i] = notice;
+      this.update({ incoming: next });
+    } else if (i >= 0) {
+      this.update({ incoming: incoming.filter((_, index) => index !== i) });
+    }
+  }
+
+  /** Some effects come from an independent ball, such as a drone. They may leave before a stop arrives. */
+  retainEffects(present: (ballID: number) => boolean) {
+    const { incoming } = this.state.get();
+    if (!incoming.length) return;
+    const kept = incoming.filter(n => present(n.sourceID) && present(n.moduleID) && present(n.targetID));
+    if (kept.length !== incoming.length) this.update({ incoming: kept });
+  }
 
   async attach(shipID: number | null, tubeCount: number, inSpace: boolean, structure = false): Promise<void> {
     const count = shipID !== null && positive(shipID) && positive(tubeCount) ? Math.min(tubeCount, FIGHTER_TUBE_FLAGS.length) : 0;

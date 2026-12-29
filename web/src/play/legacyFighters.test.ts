@@ -43,6 +43,7 @@ function fixture(): FighterPanel {
       flag: 159 + i, task: i === 3 ? "READY" : "INSPACE",
       squadron: { itemID, tubeFlagID: 159 + i, typeID: i === 2 ? 2 : 1, squadronSize: 4 },
     })),
+    incoming: [],
     abilities: new Map([11, 12, 13].map(id => [slotKey(id, 0), { cycle: null, charges: null, pending: null, cooldown: null }])),
     loading: false, busy: false, error: null, warning: null,
   };

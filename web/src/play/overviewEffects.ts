@@ -29,6 +29,11 @@ const EFFECTS = [
 const stateLabel = (name: string) => `UI/Services/State/InflightState/${name}`;
 export const OVERVIEW_EFFECT_WORDS = [...new Set(EFFECTS.map(([, name]) => stateLabel(name)))];
 
+/** Only states with a graphic in the space view can appear on an affected squadron. */
+export function effectCaption(slot: string): string | null {
+  return EFFECTS.find(([name]) => name === slot)?.[2] ?? null;
+}
+
 export interface OverviewEffect {
   readonly slot: string;
   readonly icon: string;
