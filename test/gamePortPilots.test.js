@@ -6663,6 +6663,19 @@ test("the ship's entry has its capacitor as it has recharged to, as godma reckon
 const { MODE: BALL_MODES } = require("../src/gamePort/destiny/state");
 const TARGET_PAIRS = new Set(["dogmaIM.GetTargets", "dogmaIM.GetTargeters", "dogmaIM.AddTarget", "dogmaIM.RemoveTarget"]);
 const idsOf = (...ids) => ({ type: "list", items: ids });
+// The target service holds a lock until its ball enters the local grid.
+// Supply slim rows and use the same arrival callback as SetState.
+function arriveOnGrid(hand, ...ids) {
+  const park = hand.parks.at(-1).space.park;
+  park.validState = true;
+  const slims = ids.map(id => {
+    const slim = new Map([["itemID", id]]);
+    park.slimItems.set(id, slim);
+    return slim;
+  });
+  park.onBallsAdded(slims);
+}
+
 /** A pilot chosen in space, the dogma location answering the two lists as given. */
 async function flying(answers = {}) {
   const hand = handTicked();
@@ -6674,8 +6687,21 @@ async function flying(answers = {}) {
   return { ...built, session: built.session, hand, handle, read, asked };
 }
 
+test("a target arriving after its lock is promoted once, and a pending loss cannot return with the ball", async () => {
+  const { session, read, hand, asked } = await flying();
+  assert.deepEqual(await read(), []);
+  session.notify("OnTarget", [Buffer.from("add"), 9002]);
+  session.notify("OnTarget", [Buffer.from("lost"), 9002]);
+  arriveOnGrid(hand, 9001, 9002);
+  assert.deepEqual(await read(), [9001]);
+  arriveOnGrid(hand, 9001);
+  assert.deepEqual(await read(), [9001]);
+  assert.equal(asked().filter(method => method === "GetTargets").length, 1);
+});
+
 test("what the ship has locked, and what has it locked, are asked for once on arriving in space, after godma's prime, and kept by the server's word", async () => {
-  const { pilots, session, read, asked } = await flying();
+  const { pilots, session, read, asked, hand } = await flying();
+  arriveOnGrid(hand, 9001, 9002, 9003);
   assert.deepEqual(asked(), [], "nothing is asked of the dogma location before something wants it");
   assert.deepEqual(await read(), [9001]);
   // godma primed first, then RefreshTargets: the two lists, each once, both for the reading of one.
@@ -6758,7 +6784,8 @@ test("the dogma messages riding a destiny update reach the page as an OnMultiEve
 test("a lock the server says is made already is a target at once; one still being made is none until the server says so", async () => {
   // AddTarget answers (flag, targets): the flag set while the lock is still being made.
   let refused = false;
-  const { pilots, session, handle, read, asked } = await flying({ "bound:GetTargets": idsOf(), "bound:AddTarget": (args) => { if (refused) throw refusedBy("TargetNotWithinRangeGeneric"); return [args[0] === 9005 ? 0 : 1, idsOf()]; } });
+  const { pilots, session, handle, read, asked, hand } = await flying({ "bound:GetTargets": idsOf(), "bound:AddTarget": (args) => { if (refused) throw refusedBy("TargetNotWithinRangeGeneric"); return [args[0] === 9005 ? 0 : 1, idsOf()]; } });
+  arriveOnGrid(hand, 9004, 9005);
   assert.deepEqual(await read(), []);
   await pilots.callMethod("dogmaIM", "AddTarget", [9004], null, WHOSE, handle);
   assert.deepEqual(await read(), [], "being locked is not locked");
@@ -6775,6 +6802,7 @@ test("a lock the server says is made already is a target at once; one still bein
 
 test("a ball that goes from the ballpark is no target any more, as the client's DoBallsRemove has it", async () => {
   const { hand, read, asked } = await flying({ "bound:GetTargets": idsOf(9001, 9002) });
+  arriveOnGrid(hand, 9001, 9002);
   assert.deepEqual(await read(), [9001, 9002]);
   hand.parks[0].space.park.onBallsRemoved([{ id: 9001, slim: null, terminal: false }, { id: 5, slim: null, terminal: true }]);
   assert.deepEqual(await read(), [9002]);
@@ -6782,13 +6810,15 @@ test("a ball that goes from the ballpark is no target any more, as the client's 
 });
 
 test("in another system or docked the ship has nothing locked and nothing is asked; undocked, both lists are asked for again", async () => {
-  const { session, read, asked } = await flying();
+  const { session, read, asked, hand } = await flying();
+  arriveOnGrid(hand, 9001);
   assert.deepEqual([await read(), await read("GetTargeters")], [[9001], [7001]]);
   const moved = (attributes, changes) => { Object.assign(session.attributes, attributes); session.change(changes); };
   // A jump: the old system's ballpark is let go, and the client asks nothing in the new one.
   moved({ solarsystemid: SYSTEM + 1, solarsystemid2: SYSTEM + 1, locationid: SYSTEM + 1 }, { solarsystemid: [SYSTEM, SYSTEM + 1], solarsystemid2: [SYSTEM, SYSTEM + 1], locationid: [SYSTEM, SYSTEM + 1] });
   assert.deepEqual([await read(), await read("GetTargeters")], [[], []]);
   session.notify("OnTarget", [Buffer.from("add"), 9002]);
+  arriveOnGrid(hand, 9002);
   assert.deepEqual(await read(), [9002], "and what the server says there is kept");
   // Docked.
   moved({ solarsystemid: null, stationid: STATION, locationid: STATION }, { solarsystemid: [SYSTEM + 1, null], stationid: [null, STATION], locationid: [SYSTEM + 1, STATION] });
@@ -6796,6 +6826,7 @@ test("in another system or docked the ship has nothing locked and nothing is ask
   assert.deepEqual(asked(), ["GetAllInfo", "GetTargets", "GetTargeters"], "nothing more was asked for either");
   // Undocked: godma's prime for the new place, and then the two lists.
   moved({ solarsystemid: SYSTEM + 1, stationid: null, locationid: SYSTEM + 1 }, { solarsystemid: [null, SYSTEM + 1], stationid: [STATION, null], locationid: [STATION, SYSTEM + 1] });
+  arriveOnGrid(hand, 9001);
   assert.deepEqual([await read(), await read("GetTargeters")], [[9001], [7001]]);
   assert.deepEqual(asked(), ["GetAllInfo", "GetTargets", "GetTargeters", "GetAllInfo", "GetTargets", "GetTargeters"]);
 });
@@ -6815,7 +6846,8 @@ test("a pilot chosen docked has nothing locked, and is asked nothing for it", as
 
 test("a list the server could not be asked for is not kept as empty: the next reading asks again", async () => {
   let refuse = true;
-  const { read, asked } = await flying({ "bound:GetTargets": () => { if (refuse) throw refusedBy("NotNow"); return idsOf(9001); } });
+  const { read, asked, hand } = await flying({ "bound:GetTargets": () => { if (refuse) throw refusedBy("NotNow"); return idsOf(9001); } });
+  arriveOnGrid(hand, 9001);
   await rejects(read(), "CALL_REFUSED");
   const refusals = asked().filter((method) => method === "GetTargets").length;
   refuse = false;
@@ -10052,6 +10084,7 @@ test("a lock asked of a thing the ship has locked, a letting go of one it has no
     { ...hand.options, allowed });
   const { bridgeSessionID: handle } = await built.pilots.selectCharacter([PILOT, null, true], null, FIELDS);
   const { pilots, session } = built;
+  arriveOnGrid(hand, 9001, 9002);
   const ask = (method, id) => pilots.callMethod("dogmaIM", method, [id], null, WHOSE, handle);
   const counted = () => Object.fromEntries(pilots.callLedger().filter((row) => /Target$/.test(row.pair) && !/Get/.test(row.pair)).map((row) => [row.pair.replace("dogmaIM.", ""), row.statuses]));
   // The ship has 9001 locked, by the server's own list.
