@@ -534,7 +534,7 @@ import { decodeStationLpOffers, npcStationLpIssuers, type StationLpOffer, type S
 import { CONCORD_LP_ISSUER, decodeConcordLpRates } from "../bridge/concordLp.ts";
 import { allianceExecutor, allianceTenure, personalRecipients } from "../bridge/evermarkMembership.ts";
 import { ACTIVE_LP_FOB_STATES, PIRATE_LP_STORES, RESOURCE_WAR_LP_BY_FACTION, RESOURCE_WAR_LP_ISSUERS, resourceWarLpStations, type WalletLpStoreLocation } from "../bridge/walletLpStores.ts";
-import { CLONE_JUMP_COOLDOWN_ATTRIBUTE, cloneBayAvailable, cloneJumpCooldownEnd, decodeJumpClones, jumpCloneLocationKind, type CloneJumpQuote, type CloneJumpWarning, type JumpClone, type JumpCloneState } from "../bridge/jumpClones.ts";
+import { CLONE_JUMP_COOLDOWN_ATTRIBUTE, cloneBayAvailable, cloneJumpCooldownEnd, decodeJumpClones, jumpCloneLocationKind, checkedJumpClone, prepareCloneJump, type CloneJumpProgress, type CloneJumpQuote, type CloneJumpWarning, type JumpClone, type JumpCloneState } from "../bridge/jumpClones.ts";
 import { createSpacePoller, targetsReadIsDue, type SpacePoller } from "./spacePoll.ts";
 import type { RequestPriority } from "./transport.ts";
 import type { CorpOfficesResult, DronesResult, FlightStepResult } from "./api.ts";
@@ -2547,10 +2547,10 @@ export interface AppFlow {
   loadJumpClones(): Promise<JumpCloneState>;
   quoteJumpCloneInstall(placeID: number): Promise<number>;
   installJumpClone(placeID: number, price: number): Promise<void>;
-  renameJumpClone(id: number, name: string): Promise<void>;
-  destroyJumpClone(id: number): Promise<void>;
+  renameJumpClone(clone: JumpClone, name: string): Promise<void>;
+  destroyJumpClone(clone: JumpClone): Promise<void>;
   quoteCloneJump(clone: JumpClone): Promise<CloneJumpQuote>;
-  jumpToClone(quote: CloneJumpQuote, confirmed?: boolean): Promise<CloneJumpWarning | null>;
+  jumpToClone(quote: CloneJumpQuote, confirmed?: boolean, progress?: CloneJumpProgress): Promise<CloneJumpWarning | null>;
   /**
    * Pay the station to repair exactly what this quote lists — the rows the
    * caller was just shown, never a broader "everything" — at the quote's cost.
@@ -10615,11 +10615,22 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     await bridgeDo("jumpCloneSvc", method, []);
   }
 
-  async function renameJumpClone(id: number, name: string): Promise<void> {
+  async function verifyParkedClone(expected: JumpClone) {
+    const pilot = onlineCharacterID(), generation = sessionCloseGeneration;
+    const state = await loadJumpClones();
+    if (!pilot || pilot !== onlineCharacterID() || generation !== sessionCloseGeneration || sessionClosing) {
+      throw new Error("The pilot session changed.");
+    }
+    return checkedJumpClone(expected, state);
+  }
+
+  async function renameJumpClone(clone: JumpClone, name: string): Promise<void> {
+    const { id } = await verifyParkedClone(clone);
     await bridgeDo("jumpCloneSvc", "SetJumpCloneName", [id, { type: "wstring", value: name.trim() }]);
   }
 
-  async function destroyJumpClone(id: number): Promise<void> {
+  async function destroyJumpClone(clone: JumpClone): Promise<void> {
+    const { id } = await verifyParkedClone(clone);
     await bridgeDo("jumpCloneSvc", "DestroyInstalledClone", [id]);
   }
 
@@ -10636,8 +10647,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     if (!status.docked || !origin || !status.shipID || status.shipIsCapsule == null || status.shipID === status.structureID) {
       throw new Error("Dock in a ship or capsule before jumping clones.");
     }
-    const target = state.clones.find(row => row.id === clone.id);
-    if (!target || JSON.stringify(target) !== JSON.stringify(clone)) throw new Error("The destination clone changed. Refresh the roster.");
+    const target = checkedJumpClone(clone, state);
     const allInfo = store.dogma.get().allInfo;
     const hours = dogmaNumber(allInfo?.shipModifiedCharAttributes ?? null, CLONE_JUMP_COOLDOWN_ATTRIBUTE)
       ?? dogmaNumber(allInfo?.character ?? null, CLONE_JUMP_COOLDOWN_ATTRIBUTE);
@@ -10645,43 +10655,58 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
         (cloneJumpCooldownEnd(state.lastJumpMs, hours) ?? 0) > Date.now() + (serverClockAheadMs ?? 0)) {
       throw new Error("The remote clone jump cooldown is still active.");
     }
-    return { clone: target, origin, shipID: status.shipID, leavesShip: !status.shipIsCapsule, price };
+    return { clone: target, origin, shipID: status.shipID, leavesShip: !status.shipIsCapsule, price,
+      ...(status.sessionChange && { sessionChange: status.sessionChange }) };
   }
 
-  async function jumpToClone(quote: CloneJumpQuote, confirmed = false): Promise<CloneJumpWarning | null> {
-    const generation = sessionCloseGeneration;
-    const current = await quoteCloneJump(quote.clone);
-    if (generation !== sessionCloseGeneration || current.origin !== quote.origin || current.shipID !== quote.shipID ||
-        current.leavesShip !== quote.leavesShip || current.price !== quote.price) {
-      throw new Error("Your ship, station or jump price changed. Review the jump again.");
-    }
-    let capsuleID = current.shipID;
-    if (current.leavesShip) {
-      await leaveShipCall(bridgeDo, current.shipID);
-      const capsule = decodeFlightStatus((await api.getFlightStatus(callOptions)).flight);
-      if (!capsule.docked || capsule.shipIsCapsule !== true || !capsule.shipID ||
-          (capsule.structureID ?? capsule.stationID) !== current.origin) {
-        throw new Error("The pilot did not disembark into a capsule at this location.");
-      }
-      capsuleID = capsule.shipID;
-      await observeFlightStatus(capsule);
-    }
-    if (generation !== sessionCloseGeneration) throw new Error("The pilot session changed.");
+  let cloneJumpInProgress = false;
+  async function jumpToClone(quote: CloneJumpQuote, confirmed = false, progress?: CloneJumpProgress): Promise<CloneJumpWarning | null> {
+    if (cloneJumpInProgress) throw new Error("A clone jump is already in progress.");
+    const generation = sessionCloseGeneration, pilot = onlineCharacterID();
+    const current = () => !!pilot && generation === sessionCloseGeneration && !sessionClosing && onlineCharacterID() === pilot;
+    cloneJumpInProgress = true;
     try {
-      await bridgeDo("jumpCloneSvc", "CloneJump", [current.clone.locationID, current.clone.id, current.price, confirmed]);
-    } catch (cause) {
-      const warning = cause instanceof BridgeCallError ? cause.refusal?.key : null;
-      const message = warning === "JumpCheckWillLoseExistingClone" ? "The jump will destroy an existing clone and its implants."
-        : warning === "JumpCheckIntoShip" ? "This jump arrives aboard a ship with a clone vat bay."
-        : warning === "JumpCheckIntoStructure" ? "This jump arrives in a player-owned structure." : null;
-      if (!confirmed && message) return { message, quote: { ...current, shipID: capsuleID, leavesShip: false } };
-      throw cause;
+      const ready = await prepareCloneJump(quote, {
+        current,
+        progress,
+        review: () => quoteCloneJump(quote.clone),
+        wait: ms => new Promise<void>(resolve => setTimeout(resolve, ms)),
+        now: Date.now,
+        async disembark(shipID) {
+          await leaveShipCall(bridgeDo, shipID);
+          if (!current()) throw new Error("The pilot session changed.");
+          const capsule = decodeFlightStatus((await api.getFlightStatus(callOptions)).flight);
+          if (!current() || !capsule.docked || capsule.shipIsCapsule !== true || !capsule.shipID ||
+              (capsule.structureID ?? capsule.stationID) !== quote.origin) {
+            throw new Error("The pilot did not disembark into a capsule at this location.");
+          }
+          await observeFlightStatus(capsule);
+          await Promise.allSettled([loadInventory(), loadDogma()]);
+          return capsule.shipID;
+        },
+      });
+      if (!current()) throw new Error("The pilot session changed.");
+      progress?.("jumping");
+      try {
+        await bridgeDo("jumpCloneSvc", "CloneJump", [ready.clone.locationID, ready.clone.id, ready.price, confirmed]);
+      } catch (cause) {
+        const warning = cause instanceof BridgeCallError ? cause.refusal?.key : null;
+        const message = warning === "JumpCheckWillLoseExistingClone" ? "The jump will destroy an existing clone and its implants."
+          : warning === "JumpCheckIntoShip" ? "This jump arrives aboard a ship with a clone vat bay."
+          : warning === "JumpCheckIntoStructure" ? "This jump arrives in a player-owned structure." : null;
+        if (!confirmed && message) return { message, quote: ready };
+        throw cause;
+      }
+      return null;
     } finally {
-      if (generation === sessionCloseGeneration) {
-        await Promise.allSettled([loadFlightStatus(), loadInventory(), loadCharacterSheet()]);
+      try {
+        if (current()) {
+          await Promise.allSettled([loadFlightStatus(), loadInventory(), loadCharacterSheet(), loadDogma()]);
+        }
+      } finally {
+        cloneJumpInProgress = false;
       }
     }
-    return null;
   }
 
   async function resolveNpcStationLpIssuers(placeID: number): Promise<readonly number[]> {
