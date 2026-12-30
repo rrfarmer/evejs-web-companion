@@ -13,6 +13,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createAppFlow } from "./flow.ts";
 import { createClientStore } from "../store/clientStore.ts";
+import { setHudSetting } from "../store/hudSettings.ts";
 import { fittingBody, namesBody, spaceBody, SHIP_ID, SOLAR_SYSTEM_ID } from "./botFixtures.ts";
 
 const CHARACTER = 140000005;
@@ -61,6 +62,7 @@ async function harness(options: {
   readonly rate?: number | null;
   readonly hp?: number | null;
   readonly damage?: number;
+  readonly multiplier?: number;
   readonly bank?: readonly [number, number];
 } = {}) {
   const store = createClientStore();
@@ -84,7 +86,7 @@ async function harness(options: {
     if (path === "/api/client-data/dogma-types") {
       const module = { categoryID: 7, effects: [], attributes: [[9, 40]], computedBasePrice: 6500 };
       result = { ok: true, available: true, types: { 527: module, 561: module, 28668: { basePrice: 6500 } },
-        effects: {}, attributes: { 1277: { defaultValue: 0.5 } } };
+        effects: {}, attributes: { 1277: { defaultValue: options.multiplier ?? 0.5 } } };
     }
     if (path === "/api/names") result = namesBody(body);
     if (path === "/api/names" && body.items?.some((r: { id: number }) => r.id === 28668)) {
@@ -328,7 +330,38 @@ test("a batch entirely short of paste leaves no running repairs or late stops", 
   assert.equal(calls.length, 1);
 });
 
-test("the group button cancels an active member and still offers the idle master in Repair All", async context => {
+test("legacy Repair All uses the ship's set of module and paste pairs, giving the clicked button priority", async () => {
+  const { flow } = await harness({ bank: [0.25, 0.75], multiplier: 4 });
+  const menu = await flow.rackModuleMenu(WEB.itemID);
+  const all = menu?.find(e => e.kind === "repairAll");
+  assert.ok(all?.kind === "repairAll");
+  assert.deepEqual(all.moduleIDs, [WEB.itemID, MEMBER, MASTER]);
+  assert.match(all.text, /5 paste/);
+  const group = (await flow.rackModuleMenu(MASTER))?.find(e => e.kind === "repairAll");
+  assert.ok(group?.kind === "repairAll");
+  assert.deepEqual(group.moduleIDs, [MASTER, WEB.itemID, MEMBER]);
+});
+
+test("legacy Cancel All includes the group button but stops only the gun with a timer", async context => {
+  context.mock.timers.enable({ apis: ["setTimeout"] });
+  const { flow, calls } = await harness({ bank: [0.25, 0.125], batch: [[MEMBER], [MASTER, WEB.itemID], []] });
+  await flow.repairRackModules([MASTER, WEB.itemID, MEMBER]);
+  const menu = await flow.rackModuleMenu(MASTER);
+  assert.ok(menu?.some(e => e.kind === "cancelRepair"));
+  assert.equal(menu?.some(e => e.kind === "repairAll"), false);
+  const cancel = menu?.find(e => e.kind === "cancelAllRepairs");
+  assert.ok(cancel?.kind === "cancelAllRepairs");
+  assert.deepEqual(cancel.moduleIDs, [MASTER, MEMBER]);
+  await flow.cancelRackRepairs(cancel.moduleIDs);
+  context.mock.timers.tick(THE_WAIT_MS);
+  await settle();
+  assert.deepEqual(calls.slice(1), [call("StopModuleRepair", MEMBER)]);
+  assert.equal(flow.moduleRepairOf(MASTER), null);
+});
+
+test("preview HUD – the group button cancels an active member and still offers the idle master in Repair All", async context => {
+  setHudSetting("shipHudNew_preview", true);
+  context.after(() => setHudSetting("shipHudNew_preview", false));
   context.mock.timers.enable({ apis: ["setTimeout"] });
   const { flow, calls } = await harness({ bank: [0.25, 0.125], batch: [[MEMBER], [MASTER, WEB.itemID], []] });
   await flow.repairRackModules([MASTER, WEB.itemID, MEMBER]);
@@ -343,7 +376,9 @@ test("the group button cancels an active member and still offers the idle master
   assert.deepEqual(calls.slice(1), [call("StopModuleRepair", MEMBER)]);
 });
 
-test("Repair All visits controllers by ID with each linked member beside its master, moving the clicked item first", async context => {
+test("preview HUD – Repair All visits controllers by ID with each linked member beside its master, moving the clicked item first", async context => {
+  setHudSetting("shipHudNew_preview", true);
+  context.after(() => setHudSetting("shipHudNew_preview", false));
   context.mock.timers.enable({ apis: ["setTimeout"] });
   const { flow, calls } = await harness({ bank: [0.25, 0.125], batch: [[MEMBER, WEB.itemID], [MASTER], []] });
   const before = await flow.rackModuleMenu(MASTER);

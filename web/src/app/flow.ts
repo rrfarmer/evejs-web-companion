@@ -1383,7 +1383,7 @@ import { connectJob, decodeFacilityPlaces, disconnectJob, installJob, jobDump, j
 import { NO_OPTIONAL_MATERIAL } from "../bridge/industryReckonings.mjs";
 import { giveUpOffice, impoundReleaseCost, quoteOffice, rentOffice, type DockedIn } from "../bridge/officeWrites.ts";
 import { runSlashCommand } from "../bridge/gmWrites.ts";
-import { IntDict, intDictOf, intDictOrder, strDictOrder } from "../bridge/py27DictOrder.ts";
+import { IntDict, hashedSetOrder, intDictOf, intDictOrder, strDictOrder, tupleHashOf, wholeHashOf } from "../bridge/py27DictOrder.ts";
 import { hudSettingNow, setSlotOrder, slotOrderOf } from "../store/hudSettings.ts";
 import { abandonPlanet, changeColonyNetwork, deployCommandCenter, launchCommodities as launchCommoditiesCall, rerouteExtractorRoutes, routeEditCommands, transferPlanetCargo, type NewRoute } from "../bridge/planetWrites.ts";
 import { quoteExpeditedTransfer, type TransferCargo } from "../bridge/expeditedTransfer.ts";
@@ -7694,9 +7694,35 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
   const ATTRIBUTE_DAMAGE = 3;
   const ATTRIBUTE_REPAIR_COST_MULTIPLIER = 1277;
   const TYPE_NANITE_REPAIR_PASTE = 28668;
-  /** Batch actions visit the visible buttons by item ID, followed by each button's linked guns.
+  /** Legacy activeShipController visits shipItem.modules in godma's itemsByLocationID set.
+   * Prime that set with the fitted items and pilot before building the two menu sets. */
+  function legacyRepairBatch(staticData: DogmaStatic) {
+    const fitted = new Map(store.fitting.get().slots.flatMap(({ module }) => module ? [[module.itemID, module] as const] : []));
+    const info = store.dogma.get().allInfo;
+    const ids = (info?.ships ?? []).map(item => Number(item.itemID)).filter(id => fitted.has(id));
+    const pilot = Number(info?.characterID);
+    const primed = [...ids, ...fitted.keys(), ...(pilot ? [pilot] : [])];
+    const costs: [number, number][] = [], running: number[] = [];
+    for (const id of hashedSetOrder(primed, wholeHashOf, String)) {
+      const module = fitted.get(id);
+      if (!module) continue;
+      // IsBeingRepaired also marks the group button while any linked gun is repairing.
+      if (moduleRepairOf(id)) {
+        running.push(id);
+      } else if (staticData.types[module.typeID]?.categoryID === 7 && moduleDamageHP(staticData, id, module.typeID) > 0) {
+        costs.push([id, unitsToRepairModule(staticData, id, module.typeID)]);
+      }
+    }
+    const damaged = hashedSetOrder(costs, ([id, cost]) => tupleHashOf([wholeHashOf(id), wholeHashOf(cost)]), String);
+    return {
+      damaged: damaged.map(([id]) => id),
+      repairing: hashedSetOrder(running, wholeHashOf, String),
+      units: damaged.reduce((sum, [, cost]) => sum + cost, 0),
+    };
+  }
+  /** The preview HUD visits the visible buttons by item ID, followed by each button's linked guns.
    * A single gun can be waiting for paste while a different one on the same button is repairing. */
-  function rackRepairBatch(staticData: DogmaStatic) {
+  function previewRepairBatch(staticData: DogmaStatic) {
     const buttons = store.fitting.get().slots.flatMap(({ module }) => {
       if (!module) return [];
       const category = staticData.types[module.typeID]?.categoryID;
@@ -44935,7 +44961,8 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
           }
         }
         // The selected module gets first use of the paste. Keep the rest in controller order.
-        const { damaged: moduleIDs, repairing, units } = rackRepairBatch(staticData);
+        const { damaged: moduleIDs, repairing, units } = hudSettingNow("shipHudNew_preview")
+          ? previewRepairBatch(staticData) : legacyRepairBatch(staticData);
         if (moduleIDs.length > 1) {
           const selected = moduleIDs.indexOf(moduleID);
           if (selected > 0) {
