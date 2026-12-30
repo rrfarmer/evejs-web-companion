@@ -77,7 +77,7 @@ const combatIcon = (cmd: CombatCommand): string | null => {
   const id = COMBAT_ICON_IDS[cmd];
   return id ? `res:/UI/Texture/eveicon/control_icons/${id}_32px.png` : null;
 };
-import { hideLabelShortcutTooltip, showLabelShortcutTooltip, tooltipDue } from "./labelShortcutTooltip.ts";
+import { hideLabelShortcutTooltip, hideTooltipWithin, showLabelShortcutTooltip, tooltipDue } from "./labelShortcutTooltip.ts";
 // actionConst.CMD_BY_ACTIONID: each Selected Item button's command, whose shortcut its tooltip shows
 const CMD_BY_ACTION: Readonly<Record<string, CombatCommand>> = { info: "CmdShowItemInfo", approach: "CmdApproachItem", align: "CmdAlignToItem", orbit: "CmdOrbitItem",
   keep: "CmdKeepItemAtRange", lock: "CmdLockTargetItem", unlock: "CmdUnlockTargetItem", look: "CmdToggleLookAtItem", track: "CmdToggleCameraTracking",
@@ -113,7 +113,7 @@ import { directionalScannerSuppressed, ZARZAKH } from "../bridge/systemRestricti
 import { aggressorFlagHolds, gridBracketWanted, iconAndBackgroundFlags, type BracketOverride, type OverviewRelationships, stateFlagColor } from "./overviewFilters.ts";
 import { panelErrorWords } from "../bridge/refusals.ts";
 import { PlayWindow, clientTexture } from "./window.ts";
-import { actionPanelDefaults } from "./actionPanelDefaults.ts";
+import { actionPanelDefaults, selectedItemLayout } from "./actionPanelDefaults.ts";
 import { StanceButtons } from "./stanceButtons.ts";
 import { alternateCamerasAllowed, cameraChoices, FlightCamera, type CameraMode } from "./flightCamera.ts";
 import { PovInstrument } from "./povInstrument.ts";
@@ -1253,6 +1253,7 @@ export class SpaceView {
   private readonly modeEl: HTMLDivElement;
   private readonly selectedEl: HTMLElement;
   private readonly selectedWin: PlayWindow;
+  private readonly selectedSize: ResizeObserver;
   private locked = new Set<number>();
   private targeters = new Set<number>();
   /** tactical.OnSpecialFX's attackers: each thing an offensive effect on the pilot's ship is under way from, by its
@@ -1886,8 +1887,8 @@ export class SpaceView {
     try { if (localStorage.getItem("companion.ui.selectedItemCompact") === "1") this.setSelectedCompact(true); } catch { /* not compact */ }
     // the space components the menu reads (deployableTypes.json), read before the first right-click
     void spaceComponents();
-    // SelectedItemWnd._OnResize -> _UpdateButtonSize: the button size follows the window width
-    new ResizeObserver(() => this.sizeSelectedButtons()).observe(this.selectedWin.root);
+    this.selectedSize = new ResizeObserver(() => this.sizeSelectedButtons());
+    this.selectedSize.observe(this.selectedWin.body);
     this.selectedEl = this.selectedWin.root;
     this.root.insertBefore(this.targetBar.root, this.modeEl);
     this.targetBar.onSelect = (id) => this.select(id);
@@ -2321,6 +2322,8 @@ export class SpaceView {
   private offHudTop: (() => void) | null = null;
 
   dispose(): void {
+    this.selectedSize.disconnect();
+    hideTooltipWithin(this.selectedWin.body);
     this.offHudTop?.();
     this.stanceButtons?.dispose();
     this.neocom?.dispose();
@@ -3290,6 +3293,7 @@ export class SpaceView {
     const body = this.selectedWin.body;
     if (!e || e.isSelf) {
       if (body.getAttribute("data-sig") !== "none") {
+        hideTooltipWithin(body);
         body.setAttribute("data-sig", "none");
         // SetNoContentHint(UI/Inflight/ActiveItem/NoObjectSelected): an EveCaptionMedium at (16, 18), 256 wide, SECONDARY
         const hint = this.actions.word?.("UI/Inflight/ActiveItem/NoObjectSelected") ?? "No Object Selected";
@@ -3307,6 +3311,7 @@ export class SpaceView {
     // (the group name too: the buttons' reasons name it - CannotKeepInRange - and the names load after the page)
     const sig = `${this.options.groupName?.(e.groupID ?? 0) ?? ""}:${e.itemID}:${gateSecurity}:${availableNow}:${this.locked.has(e.itemID)}:${dist >= 150_000}:${e.jumpBridge?.activationState ?? ""}:${this.snapshot?.ship?.mode === "WARP"}:${cargoLabel}:${wormholeLabel}:${metenoxRange}:${!!this.actions.controllingStructure?.()}`;
     if (body.getAttribute("data-sig") !== sig) {
+      hideTooltipWithin(body);
       body.setAttribute("data-sig", sig);
       // SelectedItemWnd._UpdateSlimItem: its picture, GetSlimItemName with a stargate's destination security after it
       // (_GetJumpExtraText), the surface distance (FmtDist to one place), a pilot's security status (_GetSecurityStatusTex)
@@ -3371,16 +3376,16 @@ export class SpaceView {
     if (timer.textContent !== timerText) timer.textContent = timerText;
   }
 
-  /**
-   * SelectedItemWnd.button_size (3698585): 32 px buttons with 32 px icons where the window is at least
-   * get_min_button_container_width - max(the buttons x (32 + BUTTON_PADDING 4), BUTTON_CONTAINER_MIN_WIDTH 270) - wide,
-   * else 20 px buttons (BUTTON_ICON_SMALL 16 + 4) with the 16 px icons (ICON_BY_ACTIONID resolved at the icon size).
-   */
   private sizeSelectedButtons(): void {
-    const row = this.selectedWin.body.querySelector<HTMLElement>(".si-actions");
-    if (!row) return;
-    const width = this.selectedWin.root.getBoundingClientRect().width;
-    const small = width < Math.max(row.children.length * (32 + 4), 270);
+    const body = this.selectedWin.body;
+    const row = body.querySelector<HTMLElement>(".si-actions");
+    if (!row || !body.clientWidth || !body.clientHeight) return;
+    const { small, gap, inset, above, bottom, icon, short } = selectedItemLayout(body.clientWidth, body.clientHeight, row.children.length);
+    row.style.gap = gap + "px";
+    row.style.padding = `${above}px ${inset}px ${bottom}px`;
+    body.style.setProperty("--si-icon", icon + "px");
+    body.classList.toggle("si-text-only", !icon);
+    body.classList.toggle("si-short", short);
     if (row.classList.contains("small") === small && row.dataset.sized) return;
     row.dataset.sized = "1";
     row.classList.toggle("small", small);

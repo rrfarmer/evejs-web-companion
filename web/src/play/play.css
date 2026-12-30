@@ -1022,34 +1022,33 @@ select.client-combo option { background: #0a0c0e; color: rgba(255, 255, 255, 0.7
 .si { position: relative; padding: 0; display: flex; flex-direction: column; overflow: hidden; }
 /* the no-selection hint (gridcheck: EveCaptionMedium 20, STYLE_HEADER - EveSansNeue-Condensed - white 0.5, not upper-cased) */
 .si-none { position: absolute; left: 16px; top: 18px; width: 256px; font: 20px "EVE Sans Neue Condensed", var(--font); color: rgba(255, 255, 255, 0.5); }
-/* SelectedItemView (read through gridcheck on a selected Veldspar): topCont 74 high - the 64 px icon 16 in, 2 down, the
-   labels 8 right of it (the name 22 high, the distance under it) - then bottomCont with the 32 px buttons 16 in and 16
-   down, 4 apart, at 0.75 (0.3 when they can't act) */
-.si-top { display: flex; gap: 8px; align-items: flex-start; box-sizing: border-box; min-height: 74px; padding: 2px 16px 0; flex: none; }
-.si-icon { width: 64px; height: 64px; flex: none; }
-/* CharIcon: the portrait, 64 square, its chat button at the bottom right */
-.si-char { position: relative; width: 64px; height: 64px; flex: none; margin-left: 4px; }
-.si-char > img:first-child { width: 64px; height: 64px; display: block; }
+/* SelectedItemWnd.GetHeightState scales both images to the space above the button row.
+   Details can scroll without displacing the commands or the panel below them. */
+.si-top { display: flex; gap: 8px; align-items: flex-start; box-sizing: border-box; min-height: 0; flex: 1; padding: 0 16px; }
+.si-icon, .si-char { width: var(--si-icon, 64px); height: var(--si-icon, 64px); margin-top: 1px; flex: none; }
+.si-text-only .si-icon, .si-text-only .si-char { display: none; }
+.si-char { position: relative; margin-left: 4px; }
+.si-char > img:first-child { width: 100%; height: 100%; display: block; }
 .si-chat { position: absolute; right: 0; bottom: 0; width: 16px; height: 16px; opacity: .85; cursor: pointer; }
 .si-chat:hover { opacity: 1; }
 .si-char { cursor: pointer; }
-.si-labels { display: flex; flex-direction: column; min-width: 0; }
+.si-labels { min-width: 0; max-height: 100%; overflow: hidden auto; scrollbar-width: thin; padding-top: 2px; box-sizing: border-box; }
 .si-name { color: rgba(255, 255, 255, 0.9); font-size: 14px; line-height: 22px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .si-sec:empty { display: none; }
 .si-sec { color: rgba(255, 255, 255, 0.9); font-size: 14px; }
 .si-dist { color: rgba(255, 255, 255, 0.9); font-size: 14px; line-height: 18px; font-variant-numeric: tabular-nums; }
 .si-timer:empty { display: none; }
 .si-timer { color: #eee; font-size: 14px; line-height: 18px; white-space: pre-line; }
-.si-actions { display: flex; gap: 4px; padding: 16px; flex: none; }
-/* the buttons keep their size and the row clips them (buttonCont clipChildren) rather than squeezing them */
-.si-actions { overflow: hidden; }
-.si-act { flex: none; width: 32px; height: 32px; padding: 0; background: transparent; border: 0; box-sizing: border-box; cursor: pointer; opacity: .75; display: flex; }
+.si-short .si-labels { padding-top: 0; }
+.si-short :is(.si-name, .si-dist) { line-height: 16px; }
+.si-actions { display: flex; gap: 4px; padding: 16px; flex: none; overflow: auto hidden; scrollbar-width: none; }
+.si-act { flex: none; width: 32px; height: 32px; min-height: 0; padding: 0; background: transparent; border: 0; box-sizing: border-box; cursor: pointer; opacity: .75; display: flex; }
 .si-act img { width: 32px; height: 32px; display: block; }
 .si-act:disabled { cursor: default; opacity: .3; }
 .si-act:not(:disabled):hover { opacity: 1; background: rgba(255, 255, 255, 0.08); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.12); }
 .si-act.on { background: rgba(210, 59, 47, 0.25); box-shadow: inset 0 0 0 1px rgba(210, 59, 47, 0.6); }
 /* the narrow window's buttons (button_size BUTTON_SIZE_SMALL: 20 wide, 16 px icons, BUTTON_PADDING 4 apart) */
-.si-actions.small .si-act { width: 20px; height: 20px; }
+.si-actions.small .si-act { width: 20px; height: 20px; min-width: 16px; flex-shrink: 1; }
 .si-actions.small .si-act img { width: 16px; height: 16px; margin: auto; }
 
 /* a locked thing's bracket: the client's red lock corners; one that has the pilot locked: a yellow ring */

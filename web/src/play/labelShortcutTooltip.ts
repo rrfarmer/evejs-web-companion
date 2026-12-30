@@ -5,6 +5,7 @@ import { clientTexture } from "./window.ts";
 import { genericTooltipDelay, tooltipWait } from "./radialSettings.ts";
 
 let tip: HTMLDivElement | null = null;
+let tipAnchor: HTMLElement | null = null;
 
 /** A pointer flag (uiconst.POINT_*): x 0..4 (left, 1, middle, 3, right), y 0..4 (top, 1, middle, 3, bottom). */
 type PointFlag = readonly [number, number];
@@ -48,6 +49,7 @@ function alignToFlag(a: DOMRect, w: number, h: number, [fx, fy]: PointFlag): { l
  * then the corners in turn, the first not cut kept - else the one cut least (its deeper cut, then its other).
  */
 function placeTip(panel: HTMLElement, anchor: HTMLElement, flag: PointFlag): void {
+  tipAnchor = anchor;
   placeBeside(panel, anchor.getBoundingClientRect(), flag);
 }
 /** A pointer panel the page draws itself (a Svelte tooltip) placed beside its anchor's rect by a flag name. */
@@ -625,8 +627,19 @@ export function foldPanelAway(el: HTMLElement, done: () => void): void {
   shrink.onfinish = () => { done(); for (const a of el.getAnimations()) a.cancel(); };
 }
 
+/** Replacing an action row removes hovered nodes without dispatching mouseleave.
+ * An unrelated tooltip (or a pending hover elsewhere) still belongs to its owner. */
+export function hideTooltipWithin(container: HTMLElement): void {
+  if (tipAnchor && container.contains(tipAnchor)) closeVisibleTooltip();
+}
+
 export function hideLabelShortcutTooltip(): void {
   if (dueTimer !== null) { clearTimeout(dueTimer); dueTimer = null; }
+  closeVisibleTooltip();
+}
+
+function closeVisibleTooltip(): void {
+  tipAnchor = null;
   if (!tip || tip.style.display === "none" || closing !== null) return;
   panelClosedAt = performance.now();
   // FadeOutPanelAndClose (FADEOUT_FAST 0.1 s): faded out over half the time while scaled to nothing about the pointer's
