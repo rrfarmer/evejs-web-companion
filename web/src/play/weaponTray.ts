@@ -15,22 +15,33 @@ export function weaponTray(banks: Banks) {
     size: (itemID: number) => 1 + (banks[itemID]?.length ?? 0),
     /** AreModulesOffline checks every gun. GetModuleGroupDamage shows the
      * worst one even when it is hidden behind the master's button. */
-    condition(weapon: NonNullable<FittingSlot["module"]>, slots: readonly FittingSlot[], damage: Readonly<Record<number, number>>) {
+    condition(weapon: NonNullable<FittingSlot["module"]>, slots: readonly FittingSlot[],
+      damage: Readonly<Record<number, number>>, overheated: ReadonlySet<number>) {
+      // The trigger needs the entire bank. The rack button counts every working gun,
+      // including a linked gun hidden behind a burned-out master.
+      const members = banks[weapon.itemID] ?? [];
       let worst = damage[weapon.itemID] ?? 0;
-      let online = weapon.online;
-      for (const id of banks[weapon.itemID] ?? []) {
-        worst = Math.max(worst, damage[id] ?? 0);
-        if (!slots.some(slot => slot.module?.itemID === id && slot.module.online)) online = false;
+      let working = weapon.online && worst < 1 ? 1 : 0;
+      let hot = working > 0 && overheated.has(weapon.itemID) ? 1 : 0;
+      for (const id of members) {
+        const share = damage[id] ?? 0;
+        worst = Math.max(worst, share);
+        if (share >= 1 || !slots.some(slot => slot.module?.itemID === id && slot.module.online)) continue;
+        working++;
+        if (overheated.has(id)) hot++;
       }
-      // Damage and the online flag can arrive in separate notifications.
-      return { online: online && worst < 1, damage: worst };
+      return {
+        online: working === members.length + 1,
+        damage: worst,
+        bankOverloaded: members.length > 0 && working > 0 ? hot === working : null,
+      };
     },
     /** GetGroupableTypes / CanGroupAll. Null hides the button, false offers to unlink. */
-    canGroup(slots: readonly FittingSlot[]): boolean | null {
+    canGroup(slots: readonly FittingSlot[], damage: Readonly<Record<number, number>> = {}): boolean | null {
       const first = new Map<number, number>();
       let grouped = false;
       for (const { family, module: weapon } of slots) {
-        if (family !== "high" || !weapon?.online || !GROUPABLE_GROUP_IDS.has(weapon.groupID ?? -1)) continue;
+        if (family !== "high" || !weapon?.online || (damage[weapon.itemID] ?? 0) >= 1 || !GROUPABLE_GROUP_IDS.has(weapon.groupID ?? -1)) continue;
         const master = masters.get(weapon.itemID) ?? weapon.itemID;
         const previous = first.get(weapon.typeID);
         if (previous === undefined) first.set(weapon.typeID, master);

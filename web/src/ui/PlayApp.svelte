@@ -99,6 +99,7 @@
     marketItemReceived, reconcileBadges } from "../play/inventoryBadging.ts";
   import { includesStandingOrder } from "../bridge/marketOrderWrites.ts";
   import { hudSetting, hudSettingNow, setHudSetting, slotOrderOf } from "../store/hudSettings.ts";
+  import { HEALTH_NOTIFICATIONS } from "../store/notifySettings.ts";
   import { createSession, type Session } from "../app/sessions.ts";
   import { setSessionToken, withTokenQuery } from "../app/sessionToken.ts";
   import { bridgeDo, corpTickers, getDscanHologramTypes, loadJumpBridgeAttributes, loadTypeList, loadAgentPlaces, loadCharacterCreationState, loadContentTags, type CharacterCreationState } from "../app/api.ts";
@@ -576,6 +577,7 @@
     dailyDetailMetadata = null;
     fittedRestrictions = null;
     closeSecurityStatusDetails();
+    closeHealthAlerts();
     mapBrowserRequest = null;
   });
   const cargoScans = $derived(session?.flow.cargoScans);
@@ -2995,6 +2997,7 @@
     opportunityDetails: { label: "Opportunity Details", icon: "jobBoard" },
     fittingRestrictions: { label: "Fitting Restrictions", icon: "fitting" },
     securityDetails: { label: "Security Status", icon: "characterSheet" },
+    NotifySettingsWindow: { label: "Ship health alerts", icon: "fitting" },
     shipscan: { label: "Ship Scan", texture: scanTexture("shipscan") },
     cargoscanner: { label: "Cargo Scan", texture: scanTexture("cargoscanner") },
   } as const;
@@ -3021,6 +3024,7 @@
     add("opportunityDetails", corporationGoalPopups, corporationGoalCaption, closeCorporationGoalPopup);
     add("opportunityDetails", freelanceJobPopups, freelanceJobCaption, closeFreelanceJobPopup);
     if (securityStatusDetails) add("securityDetails", [securityStatusDetails], p => p.title, closeSecurityStatusDetails);
+    if (alertWindow) add("NotifySettingsWindow", [alertWindow], () => alertTitle, closeHealthAlerts);
     for (const frame of scanFrames) {
       const scan = scanResults.get(frame.id);
       if (scan) add(scanGroup(scan), [frame], () => scanCaption(scan), () => closeScan(scan));
@@ -4685,8 +4689,31 @@
   let mapFilters: ReturnType<typeof mountStarMapFilterControls> | null = null;
   /** The system menu (Esc: uicore.cmd.OnEsc's EscapeCommand opens it when nothing else takes the key). */
   let systemMenu = $state(false);
-  /** The new HUD's settings menu's NotifySettingsWindow (the ship health alerts). */
-  let damageAlertsOpen = $state(false);
+  const alertWindowID = "NotifySettingsWindow";
+  const alertCaption = "UI/Inflight/NotifySettingsWindow/DamageAlertSettings";
+  const alertTitle = $derived(plainText($journalWords?.templates[alertCaption] || "Ship health alerts"));
+  let alertWindow = $state<JobDetailsWindow | null>(null);
+
+  function openHealthAlerts(flow: AppFlow): void {
+    if (alertWindow) {
+      alertWindow.minimized = false;
+      focusJournal(alertWindow);
+      return;
+    }
+    flow.requestWords([alertCaption, "UI/Common/Formatting/Percentage", ...HEALTH_NOTIFICATIONS.map(row => row.label)]);
+    const { w: width, h: height } = flightDesktopSize();
+    const kept = keptPlace(alertWindowID);
+    // A 48px heading and 20px of frame and padding surround five 26px rows.
+    const w = Math.min(420, width), h = Math.min(w < 371 ? 288 : 198, height);
+    const x = Math.max(0, Math.min(width - w, kept?.x ?? Math.round((width - w) / 2)));
+    const y = Math.max(0, Math.min(height - h, kept?.y ?? Math.round((height - h) / 2)));
+    alertWindow = { id: alertWindowID, x, y, w, h, z: topZ() + 1, minimized: false };
+    activeWinKey = alertWindowID;
+  }
+  function closeHealthAlerts(): void {
+    alertWindow = null;
+    if (activeWinKey === alertWindowID) activeWinKey = null;
+  }
   /** The space menu's Save Location...: the bookmark window open for the thing, or none. */
   let spaceBookmark = $state<{ itemID: number; askIfKnown: boolean; typeName: () => string; name: () => string } | null>(null);
   const newHudOn = hudSettingNow("shipHudNew_preview");
@@ -7252,8 +7279,7 @@
             location.reload();
           });
         } else if (cmd === "OpenDamageAlertSettings") {
-          // NotifySettingsWindow.Open: the ship health alerts' settings
-          damageAlertsOpen = true;
+          openHealthAlerts(s.flow);
         } else if (cmd === "EnterMessageMovingMode" || cmd === "ExitMessageMovingMode") {
           combatMovingMode.set(cmd === "EnterMessageMovingMode");
         } else if (playWindowCommand(cmd)) return;
@@ -7426,7 +7452,7 @@
             const typeFact = factsOf(m.typeID);
             const chargeGroup = charge ? factsOf(charge.typeID)?.groupID ?? null : null;
             out.push({ family: slot.family, index: slot.index, itemID: m.itemID, typeID: m.typeID, groupID: m.groupID ?? typeFact?.groupID ?? null, name: typeNames[String(m.typeID)]?.[0] ?? undefined, active: running, icon: typeIconUrl(charge ? charge.typeID : m.typeID) ?? "", cycle: pct === null ? null : pct / 100,
-              overloadable: overloadable.get(m.typeID) ?? null, overloaded: overloaded.has(m.itemID), ...tray.condition(m, slots, damage),
+              overloadable: overloadable.get(m.typeID) ?? null, overloaded: overloaded.has(m.itemID), ...tray.condition(m, slots, damage, overloaded),
               overloadPending: s.flow.moduleOverloadPending(m.itemID),
               groupSize: tray.size(m.itemID),
               repair: s.flow.moduleRepairOf(m.itemID),
@@ -7512,8 +7538,8 @@
         // modulesCollectionOwner.HasGroupableWeapons and clientDogmaLocation.CanGroupAll (GetGroupableTypes: the online
         // turrets and launchers of the high slots by type; IsInWeaponBank: a bank's master or one of its slaves)
         groupAll: () => {
-          const banks = s.store.space.get().snapshot?.ship?.weaponBanks ?? {};
-          const canGroup = weaponTray(banks).canGroup(s.store.fitting.get().slots ?? []);
+          const ship = s.store.space.get().snapshot?.ship;
+          const canGroup = weaponTray(ship?.weaponBanks ?? {}).canGroup(s.store.fitting.get().slots ?? [], ship?.moduleDamage ?? {});
           return canGroup === null ? null : { canGroup, readiness: s.flow.groupAllReadiness(canGroup) };
         },
         setGroupAll: (link) => s.flow.setWeaponBanks(link),
@@ -8211,6 +8237,17 @@
         </div>
       </DesktopWindow>
     {/if}
+    {#if alertWindow}
+      {@const popup = alertWindow}
+      <DesktopWindow win={popup} title={alertTitle} resizable={false} focused={activeWinKey === popup.id}
+        onFocus={() => focusJournal(popup)} onClose={closeHealthAlerts}
+        onToggleMinimize={() => toggleJournalMinimize(popup)}
+        onMove={(x, y) => Object.assign(popup, { x, y })} onGeometryCommit={() => keepPlace(popup)}>
+        <ErrorBoundary name="Ship health alerts">
+          <DamageAlertSettings store={session.store} onPreview={name => void playUiEvent(name)} />
+        </ErrorBoundary>
+      </DesktopWindow>
+    {/if}
     {#if fittedRestrictions}
       {@const popup = fittedRestrictions}
       <DesktopWindow win={popup} title={plainText($journalWords?.templates[FITTED_RESTRICTIONS_CAPTION] ?? "Fitting Restrictions")}
@@ -8431,9 +8468,6 @@
   {/if}
   {#if spaceBookmark}
     <ErrorBoundary name="Save Location"><BookmarkWindow store={session.store} flow={session.flow} place={spaceBookmark} onDone={() => (spaceBookmark = null)} /></ErrorBoundary>
-  {/if}
-  {#if damageAlertsOpen}
-    <ErrorBoundary name="Ship health alerts"><DamageAlertSettings store={session.store} onClose={() => (damageAlertsOpen = false)} /></ErrorBoundary>
   {/if}
   {#if bountiesAvailable && bountyOffice}
     <ErrorBoundary name="Bounty Office"><BountyOfficeWindow store={session.store} flow={session.flow} target={bountyOffice.target} onClose={() => (bountyOffice = null)}

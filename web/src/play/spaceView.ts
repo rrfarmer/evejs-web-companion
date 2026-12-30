@@ -94,6 +94,7 @@ import type { DamageRouting, MiningState, ShipWarp, SpaceSnapshot, SurveyResult,
 import { WarpPlanetCrossings } from "./warpPlanetCrossings.ts";
 import { SELECTED_ITEM_POINTER_BY_ACTION } from "./uiPointerCatalog.ts";
 import { healthNotificationSettings, HEALTH_NOTIFICATIONS } from "../store/notifySettings.ts";
+import { ShipHealthSounds } from "./shipHealthSounds.ts";
 import { ALERT_ANIMATION_MS, ALERT_DURATION_MS, CAPACITOR, HULL, activeAlertLevel, capacitorAlerting, capacitorChanged, damageStateChanged, initialShipAlertState, isLevelActive } from "../ui/shipAlert.ts";
 import { LocationBanner, DEPLETION_COLORS, DEPLETION_FORMATTED_LABEL, DEPLETION_LABELS, PLANET_TYPE_LABELS, beltOriginalCounts, depletionStatus, dungeonOriginalCounts, locationNameParts, RESOURCE_HARVESTING_ARCHETYPES } from "./locationBanner.ts";
 import { alignText, indicationHeader, indicationText, pointText, shipIndication, shipStoppingText, warpProgress, warpText, SHIP_STOPPING_MS } from "../space/actionIndication.ts";
@@ -1769,6 +1770,7 @@ export class SpaceView {
   private ejectNotedAt = -Infinity;
   private alertShipID: number | null = null;
   private alertState = initialShipAlertState();
+  private readonly healthSounds = new ShipHealthSounds(name => void playUiEvent(name));
   private alertSettings = healthNotificationSettings.get();
   private alertVignetteFlash: Animation | null = null;
   private nextDamageFlash = 0;
@@ -2642,6 +2644,7 @@ export class SpaceView {
     if (this.alertShipID !== (ego?.itemID ?? null)) {
       this.alertShipID = ego?.itemID ?? null;
       this.alertState = initialShipAlertState();
+      this.healthSounds.reset();
       this.nextDamageFlash = this.nextCapFlash = 0;
       this.alertVignetteFlash?.cancel();
       this.shipHud.cancelAlerts();
@@ -2649,6 +2652,7 @@ export class SpaceView {
     if (!ego) return;
     const settings = healthNotificationSettings.get();
     const shield = ego.shieldRatio, armor = ego.armorRatio, hull = ego.hullRatio;
+    this.healthSounds.ship(shield, armor, hull, cap, settings);
     if (shield != null && armor != null && hull != null &&
         (shield !== this.alertState.oldDamage[0] || armor !== this.alertState.oldDamage[1] || hull !== this.alertState.oldDamage[2])) {
       this.alertState = damageStateChanged(this.alertState, [shield, armor, hull], now, settings);
@@ -7409,6 +7413,8 @@ export class SpaceView {
       const mined = (this.options.miningSurvey?.()?.holds ?? []).filter((h) => h.present);
       const bays = (this.actions.shipBays?.(ego.itemID) ?? []).filter((b) => !mined.some((h) => h.key === b.key));
       const holds = [...mined, ...bays.map((b) => ({ key: b.key, label: b.key, present: true, capacity: { used: b.used ?? 0, capacity: b.capacity ?? 0 } }))];
+      const cargo = mined.find(h => h.key === CARGO_HOLD.bayKey && !h.error)?.capacity;
+      if (cargo) this.healthSounds.cargo(cargo.capacity, cargo.used, healthNotificationSettings.get());
       // the cargo indicator names each hold as the client does (invControllers.GetNameForFlag: "Mining Hold", "Cargo Hold")
       const holdWords = this.options.indicationWords?.() ?? {};
       const holdName = (key: string, own: string) => {

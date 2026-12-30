@@ -87,6 +87,8 @@ export interface HudModule {
   overloadable?: boolean | null;
   /** Its overload effect is on (the snapshot's overloadedModuleIDs). */
   overloaded?: boolean;
+  /** Whether all working guns in the bank are hot. Null for single modules or no working guns. */
+  bankOverloaded?: boolean | null;
   /** Acknowledged heat order for the next cycle. */
   overloadPending?: boolean | null;
   /** Number of weapons controlled by this button, including the master. */

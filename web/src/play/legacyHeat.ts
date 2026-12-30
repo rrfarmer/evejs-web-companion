@@ -4,6 +4,7 @@ type HeatModule = {
   online: boolean;
   overloadable?: boolean | null;
   overloaded?: boolean;
+  bankOverloaded?: boolean | null;
 };
 
 export const HEAT_LABELS = {
@@ -38,7 +39,8 @@ export function rackHeatControl(modules: readonly (HeatModule & { itemID: number
   let first = Infinity, eligible = 0, hot = 0;
   for (const m of modules) {
     if (m.index < first) { first = m.index; anchor = m.itemID; }
-    const state = slotHeatState(m);
+    const state = m.overloadable && m.bankOverloaded != null
+      ? (m.bankOverloaded ? "On" : "Off") : slotHeatState(m);
     if (state !== "Disabled") eligible++;
     if (state === "On") hot++;
   }

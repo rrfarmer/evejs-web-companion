@@ -4,6 +4,7 @@ import { ammoMenu } from "../bridge/ammoMenu.ts";
 import type { DogmaStatic } from "../bridge/dogma/location.ts";
 import type { FittingSlot } from "../store/types.ts";
 import { weaponTray } from "./weaponTray.ts";
+import { rackHeatControl, slotHeatState } from "./legacyHeat.ts";
 
 const gun = (itemID: number, typeID = 561, online = true, groupID = 74): FittingSlot => ({
   family: "high", index: itemID - 1, module: { itemID, typeID, online, groupID, charge: null },
@@ -34,20 +35,48 @@ test("an offline or missing member disables the whole bank and the worst damage 
   const master = gun(3).module!;
   const guns = [gun(1), gun(2), gun(3)];
   const values = { 1: 0.6, 2: 0.18, 3: 0.4, 4: 1 };
-  assert.deepEqual(tray.condition(master, guns, values), { online: true, damage: 0.6 });
-  assert.deepEqual(tray.condition(master, [gun(1), gun(2, 561, false), gun(3)], values), { online: false, damage: 0.6 });
-  assert.deepEqual(tray.condition(master, guns.slice(1), values), { online: false, damage: 0.6 });
-  assert.deepEqual(tray.condition(gun(3, 561, false).module!, guns, {}), { online: false, damage: 0 });
-  assert.deepEqual(tray.condition(master, guns, { 2: 1 }), { online: false, damage: 1 });
-  assert.deepEqual(tray.condition(master, guns, {}), { online: true, damage: 0 });
+  assert.deepEqual(tray.condition(master, guns, values, new Set()), { online: true, damage: 0.6, bankOverloaded: false });
+  assert.deepEqual(tray.condition(master, [gun(1), gun(2, 561, false), gun(3)], values, new Set()), { online: false, damage: 0.6, bankOverloaded: false });
+  assert.deepEqual(tray.condition(master, guns.slice(1), values, new Set()), { online: false, damage: 0.6, bankOverloaded: false });
+  assert.deepEqual(tray.condition(gun(3, 561, false).module!, guns, {}, new Set()), { online: false, damage: 0, bankOverloaded: false });
+  assert.deepEqual(tray.condition(master, guns, { 2: 1 }, new Set()), { online: false, damage: 1, bankOverloaded: false });
+  assert.deepEqual(tray.condition(master, guns, {}, new Set()), { online: true, damage: 0, bankOverloaded: false });
 });
 
 test("burnout alone disables the affected module before the offline flag arrives", () => {
   const tray = weaponTray({});
   const slots = [gun(1), gun(2)];
   const damage = { 1: 1, 2: 0.18 };
-  assert.deepEqual(tray.condition(slots[0]!.module!, slots, damage), { online: false, damage: 1 });
-  assert.deepEqual(tray.condition(slots[1]!.module!, slots, damage), { online: true, damage: 0.18 });
+  assert.deepEqual(tray.condition(slots[0]!.module!, slots, damage, new Set()), { online: false, damage: 1, bankOverloaded: null });
+  assert.deepEqual(tray.condition(slots[1]!.module!, slots, damage, new Set()), { online: true, damage: 0.18, bankOverloaded: null });
+});
+
+test("rack heat stays controllable after either linked gun burns out, but the trigger remains disabled", () => {
+  const tray = weaponTray({ 1: [2] });
+  const slots = [gun(1), gun(2)];
+  for (const failed of [1, 2]) {
+    const other = failed === 1 ? 2 : 1;
+    for (const hot of [true, false]) {
+      const damage = { [failed]: 1, [other]: 0.79875 };
+      const condition = tray.condition(slots[0]!.module!, slots, damage, new Set(hot ? [other] : []));
+      const button = { itemID: 1, index: 0, overloadable: true, ...condition };
+      assert.equal(slotHeatState(button), "Disabled");
+      assert.deepEqual(rackHeatControl([button]), { activationID: 1, active: hot });
+      assert.equal(tray.canGroup(slots, damage), null);
+    }
+  }
+  const offline = tray.condition(slots[0]!.module!, slots, { 1: 1, 2: 1 }, new Set([2]));
+  assert.deepEqual(rackHeatControl([{ itemID: 1, index: 0, overloadable: true, ...offline }]), { activationID: null, active: false });
+});
+
+test("a split heat state leaves the rack off until all working members are hot", () => {
+  const tray = weaponTray({ 1: [2, 3] });
+  const slots = [gun(1), gun(2), gun(3)];
+  const button = (hot: number[]) => ({ itemID: 1, index: 0, overloadable: true,
+    ...tray.condition(slots[0]!.module!, slots, {}, new Set(hot)) });
+  assert.equal(rackHeatControl([button([1, 2])]).active, false);
+  assert.equal(rackHeatControl([button([1, 2, 3])]).active, true);
+  assert.equal(rackHeatControl([{ ...button([1, 2, 3]), overloadable: false }]).activationID, null);
 });
 
 test("group-all remains available for a split type, but each different type gets its own bank", () => {
