@@ -2,7 +2,7 @@
   import { onMount, untrack } from "svelte";
   import type { AppFlow } from "../app/flow.ts";
   import { filetimeToUnixMs } from "../bridge/activity.ts";
-  import { canManageMoonPull, estimateMoonOutput, moonPlanMinimum, moonPlanRange, moonPullDuration, moonPullStage, snapMoonPlanTime,
+  import { canManageMoonPull, estimateMoonOutput, moonPlanMinimum, moonPlanRange, moonPullDuration, moonPullStage, sameMoonPull, snapMoonPlanTime,
     type MoonOrePricing, type MoonPlanRange, type MoonRefinery, type MoonResource, type MoonSchedule } from "../bridge/moonMining.ts";
   import type { ClientStore } from "../store/clientStore.ts";
   import { resolvedName } from "../store/names.ts";
@@ -40,7 +40,7 @@
   const pull = $derived(schedule?.pull ?? null);
   const calendarEventID = $derived(schedule?.calendarEventID ?? null);
   const readyAtMs = $derived(pull?.readyAtMs ?? null);
-  const fracture = $derived($fracturing?.structureID === refinery.id && $fracturing.extractionID === pull?.id ? $fracturing : null);
+  const fracture = $derived($fracturing?.structureID === refinery.id && sameMoonPull($fracturing.pull, pull) ? $fracturing : null);
   const stage = $derived(moonPullStage(pull, now, fracture !== null));
   const progress = $derived(pull ? Math.max(0, Math.min(1, (now - pull.startedAtMs) / (pull.readyAtMs - pull.startedAtMs))) : 0);
   const announce = $derived(({ idle: "Drill idle", pulling: "Extraction in progress", ready: "Ready to fracture", fracturing: "Fracturing" })[stage]);
@@ -205,9 +205,9 @@
         {#if calendarEventID}<dt>Calendar</dt><dd>{calendarPublished ? "Event scheduled" : "Event requested"}</dd>{/if}
       </dl>
       {#if stage === "ready"}
-        <button class="primary" disabled={pending || !!scheduleError} onclick={() => run(() => flow.controlMoonPull(refinery.id, pull.id, "fracture"))}>Fire Laser</button>
+        <button class="primary" disabled={pending || !!scheduleError} onclick={() => run(() => flow.controlMoonPull(refinery.id, pull, "fracture"))}>Fire Laser</button>
       {:else if stage === "pulling"}
-        <button disabled={pending || !canStop || !!scheduleError} onclick={() => run(() => flow.controlMoonPull(refinery.id, pull.id, "cancel"))}>Stop Drill</button>
+        <button disabled={pending || !canStop || !!scheduleError} onclick={() => run(() => flow.controlMoonPull(refinery.id, pull, "cancel"))}>Stop Drill</button>
         {#if !canStop}<p>Stopping the drill requires the Station Manager role in the owning corporation.</p>{/if}
       {/if}
     </div>

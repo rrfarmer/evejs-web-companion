@@ -43,7 +43,7 @@
     return left.readyAtMs - right.readyAtMs;
   }
   const rows = $derived((schedule?.extractions ?? []).filter(row => profile === 0 || row.profileID === profile)
-    .sort((a, b) => sortRows(a, b) * (ascending ? 1 : -1) || a.readyAtMs - b.readyAtMs || a.id - b.id));
+    .sort((a, b) => sortRows(a, b) * (ascending ? 1 : -1) || a.readyAtMs - b.readyAtMs || a.structureID - b.structureID));
 
   function setSort(column: SortColumn): void {
     if (sortBy === column) ascending = !ascending;
@@ -51,7 +51,7 @@
   }
 
   function timeUntil(row: CorporationMoonExtraction): string {
-    if (nowMs >= row.automaticAtMs) return "Auto fracture due";
+    if (row.automaticAtMs !== null && nowMs >= row.automaticAtMs) return "Auto fracture due";
     if (nowMs >= row.readyAtMs) return "Ready";
     const remainingMinutes = Math.ceil((row.readyAtMs - nowMs) / 60_000);
     const days = Math.floor(remainingMinutes / 1440);
@@ -138,7 +138,7 @@
             </tr>
           </thead>
           <tbody>
-            {#each rows as row (row.id)}
+            {#each rows as row (row.id ?? `${row.structureID}:${row.readyAtMs}`)}
               <tr>
                 <td>
                   <button class="refinery" type="button" title="Show refinery type info" onclick={() => showInfo({ kind: "type", typeID: row.typeID })}>{row.name}</button>

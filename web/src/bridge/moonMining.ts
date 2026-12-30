@@ -58,7 +58,7 @@ export interface MoonOrePricing {
 }
 
 export interface MoonPull {
-  readonly id: number;
+  readonly id: number | null;
   readonly startedAtMs: number;
   readonly readyAtMs: number;
   readonly automaticAtMs: number;
@@ -71,9 +71,13 @@ export interface MoonSchedule {
   readonly nowMs: number;
 }
 
-export interface CorporationMoonPull extends MoonPull {
+export interface CorporationMoonPull {
+  readonly id: number | null;
   readonly structureID: number;
   readonly solarSystemID: number;
+  readonly moonID: number | null;
+  readonly readyAtMs: number;
+  readonly automaticAtMs: number | null;
 }
 
 export interface CorporationMoonExtraction extends CorporationMoonPull {
@@ -131,21 +135,32 @@ export function estimateMoonOutput(resources: readonly MoonResource[], durationS
 }
 
 function decodeMoonPull(row: unknown): MoonPull | null {
-  const id = moonMiningID(readKeyVal(row, "extractionID"));
+  // The controlled schedule is scoped to the gunner's session. EveSharper
+  // supplies the three timestamps and yield, without an extraction identifier.
+  const rawID = readKeyVal(row, "extractionID");
+  const id = moonMiningID(rawID);
+  if (rawID !== undefined && id === null) return null;
   const readTime = (key: string) => filetimeToUnixMs(unwrapLong(readKeyVal(row, key)));
   const startedAtMs = readTime("startMoveTime");
   const readyAtMs = readTime("chunkAvailableTime");
   const automaticAtMs = readTime("naturalDecayTime");
   const yieldMultiplier = positiveYieldMultiplier(readKeyVal(row, "yieldMultiplier"));
-  return id !== null && startedAtMs !== null && readyAtMs !== null && automaticAtMs !== null
-    && startedAtMs < readyAtMs && automaticAtMs >= readyAtMs ? { id, startedAtMs, readyAtMs, automaticAtMs, yieldMultiplier } : null;
+  return startedAtMs !== null && readyAtMs !== null && automaticAtMs !== null &&
+    startedAtMs < readyAtMs && automaticAtMs >= readyAtMs ? { id, startedAtMs, readyAtMs, automaticAtMs, yieldMultiplier } : null;
+}
+
+/** A replacement or a reschedule invalidates the action the pilot saw. */
+export function sameMoonPull(left: MoonPull, right: MoonPull | null): boolean {
+  return right !== null && left.id === right.id && left.startedAtMs === right.startedAtMs &&
+    left.readyAtMs === right.readyAtMs && left.automaticAtMs === right.automaticAtMs;
 }
 
 export function decodeMoonSchedule(result: unknown, structureID: number, nowMs: number): MoonSchedule {
   const pair = Array.isArray(result) ? result : isListValue(result) ? result.items : [];
   if (pair.length === 2 && pair[0] === null && pair[1] === null) return { pull: null, calendarEventID: null, nowMs };
   const pull = decodeMoonPull(pair[0]);
-  if (pair.length !== 2 || moonMiningID(readKeyVal(pair[0], "structureID")) !== structureID || pull === null) {
+  const source = readKeyVal(pair[0], "structureID");
+  if (pair.length !== 2 || (source !== undefined && moonMiningID(source) !== structureID) || pull === null) {
     throw new Error("The refinery returned an unreadable moon schedule.");
   }
   return { pull, calendarEventID: moonMiningID(pair[1]), nowMs };
@@ -154,14 +169,20 @@ export function decodeMoonSchedule(result: unknown, structureID: number, nowMs: 
 export function decodeCorporationMoonPulls(result: unknown, corporationID: number): CorporationMoonPull[] {
   const rows: readonly unknown[] | null = Array.isArray(result) ? result : isListValue(result) ? result.items : null;
   if (rows === null) throw new Error("The corporation moon schedule could not be read.");
-  return rows.flatMap(row => {
-    const pull = decodeMoonPull(row);
+  // GetExtractionsForCorp returns a short row. The caller joins its structure
+  // and system to GetMyCorporationStructures to verify ownership.
+  return rows.flatMap((row): CorporationMoonPull[] => {
     const structureID = moonMiningID(readKeyVal(row, "structureID"));
     const solarSystemID = moonMiningID(readKeyVal(row, "solarSystemID"));
-    const ownerID = moonMiningID(readKeyVal(row, "ownerID"));
-    return pull && structureID !== null && solarSystemID !== null && ownerID === corporationID
-      ? [{ ...pull, structureID, solarSystemID }] : [];
-  }).sort((a, b) => a.readyAtMs - b.readyAtMs || a.id - b.id);
+    const moonID = moonMiningID(readKeyVal(row, "moonID"));
+    const owner = readKeyVal(row, "ownerID");
+    if (!structureID || !solarSystemID || (owner !== undefined && moonMiningID(owner) !== corporationID)) return [];
+    const readyAtMs = filetimeToUnixMs(unwrapLong(readKeyVal(row, "chunkAvailableTime")));
+    if (readyAtMs === null) return [];
+    const pull = decodeMoonPull(row);
+    if (moonID === null && (owner === undefined || !pull)) return [];
+    return [{ id: pull?.id ?? null, structureID, solarSystemID, moonID, readyAtMs, automaticAtMs: pull?.automaticAtMs ?? null }];
+  }).sort((a, b) => a.readyAtMs - b.readyAtMs || a.structureID - b.structureID);
 }
 
 export function moonPullDuration(readyAtMs: number, nowMs: number): number | null {

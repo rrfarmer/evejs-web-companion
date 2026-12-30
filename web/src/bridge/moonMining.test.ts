@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { canManageMoonPull, decodeCorporationMoonPulls, decodeMoonResources, decodeMoonSchedule, estimateMoonOutput, MAX_MOON_PULL_SECONDS,
   MIN_MOON_PULL_SECONDS, MOON_PLAN_HOUR_MS, moonPlanFuelBlock, moonPlanMinimum, moonPlanRange, moonPullDuration, moonPullStage,
-  snapMoonPlanTime } from "./moonMining.ts";
+  sameMoonPull, snapMoonPlanTime } from "./moonMining.ts";
 
 const structure = 1_030_000_000_000;
 const started = 1_795_100_000_000;
@@ -56,6 +56,33 @@ test("refinery schedule distinguishes idle, pulling, ready and confirmed fractur
   assert.equal(moonPullStage(pull, ready, true), "fracturing");
   assert.throws(() => decodeMoonSchedule([extraction, 23], structure + 1, started), /unreadable moon schedule/);
   assert.throws(() => decodeMoonSchedule(null, structure, started), /unreadable moon schedule/);
+});
+
+test("a session-scoped EveSharper schedule carries timing and yield without item identifiers", () => {
+  const row = { type: "object", name: "utillib.KeyVal", args: { type: "dict", entries: extraction.args.entries.slice(2) } };
+  const { pull, calendarEventID } = decodeMoonSchedule([row, null], structure, started);
+  assert.deepEqual(pull, { id: null, startedAtMs: started, readyAtMs: ready, automaticAtMs: automatic, yieldMultiplier: 1.024 });
+  assert.equal(calendarEventID, null);
+  assert.ok(pull);
+  assert.equal(sameMoonPull(pull, decodeMoonSchedule([row, 23], structure, ready).pull), true);
+  assert.equal(sameMoonPull(pull, null), false);
+  for (const change of [{ id: 4 }, { startedAtMs: started + 1 }, { readyAtMs: ready + 1 }, { automaticAtMs: automatic + 1 }]) {
+    assert.equal(sameMoonPull(pull, { ...pull, ...change }), false);
+  }
+  for (const bad of [["structureID", null], ["extractionID", 0], ["naturalDecayTime", filetime(ready - 1)]]) {
+    const invalid = { ...row, args: { type: "dict", entries: [bad, ...row.args.entries] } };
+    assert.throws(() => decodeMoonSchedule([invalid, null], structure, started), /unreadable moon schedule/);
+  }
+});
+
+test("short corporation rows retain the actual moon and ready time without inferring a decay or extraction ID", () => {
+  const key = (extra: unknown[][] = []) => ({ type: "object", name: "util.KeyVal", args: { type: "dict", entries: [
+    ...extra, ["structureID", structure], ["solarSystemID", 30002249], ["moonID", 40143237], ["chunkAvailableTime", filetime(ready)],
+  ] } });
+  const list = { type: "list", items: [key(), key([["ownerID", 98000004]]), key([["moonID", 0]]), key([["chunkAvailableTime", null]])] };
+  assert.deepEqual(decodeCorporationMoonPulls(list, 98000003), [{
+    id: null, structureID: structure, solarSystemID: 30002249, moonID: 40143237, readyAtMs: ready, automaticAtMs: null,
+  }]);
 });
 
 test("the refinery projects ore volumes and the total using the duration and yield multiplier", () => {

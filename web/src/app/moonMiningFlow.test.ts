@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { unixMsToFiletime } from "../bridge/activity.ts";
+import { decodeFlightStatus } from "../bridge/flight.ts";
 import type { BridgeCallRequestBody } from "../bridge/wire.ts";
 import { createClientStore } from "../store/clientStore.ts";
 import { createAppFlow } from "./flow.ts";
@@ -92,4 +93,99 @@ test("starting a pull checks live fuel and sends nothing when the pilot declines
   assert.equal(calls.at(-1)?.args?.[2], false);
   assert.equal(calls.at(-1)?.confirm, true);
   assert.equal(flow.dialogsSaid.get().length, 0);
+});
+
+const refineryID = 1990026318;
+const scheduleRead = "GetExtractionAndEventIDFromStructureID";
+
+function drillFixture() {
+  const store = createClientStore();
+  const dock = { structureID: refineryID, stationID: null, solarSystemID: 30002249 };
+  const seat = decodeFlightStatus({ ...dock, docked: true, inSpace: false, shipID: refineryID });
+  store.apply({ type: "character/online", station: null, character: {
+    ...dock, characterID: 140000002, characterName: "Gunner", corporationID: 98000001, corpRole: "2048",
+  } });
+  store.apply({ type: "flight/status", status: seat });
+  const wall = Date.now();
+  const state = {
+    start: wall - 630_000_000, ready: wall - 60_000, automatic: wall + 600_000, idle: false, fail: false,
+    beforeAnswer: (_: string) => {},
+  };
+  const calls: BridgeCallRequestBody[] = [];
+  const fetcher: typeof fetch = async (input, init) => {
+    assert.equal(String(input), "/api/bridge/call");
+    const call: BridgeCallRequestBody = JSON.parse(init!.body as string);
+    calls.push(call);
+    const clock = (ms: number) => ({ type: "long", value: unixMsToFiletime(ms).toString() });
+    const row = { type: "object", name: "util.KeyVal", args: { type: "dict", entries: [
+      ["startMoveTime", clock(state.start)], ["chunkAvailableTime", clock(state.ready)],
+      ["naturalDecayTime", clock(state.automatic)], ["yieldMultiplier", 1],
+    ] } };
+    const result = call.method === scheduleRead ? [state.idle ? null : row, null] : null;
+    state.beforeAnswer(call.method);
+    if (state.fail) return Response.json({ ok: false, error: "CALL_REFUSED", message: "ExtractionNotAvailableForFracture" }, { status: 409 });
+    return Response.json({ ok: true, service: call.service, method: call.method, result, notifications: [] });
+  };
+  const flow = createAppFlow(store, { fetch: fetcher });
+  const release = () => store.apply({ type: "flight/status", status: { ...seat, shipID: 300 } });
+  const read = () => flow.loadMoonSchedule(refineryID);
+  return { flow, store, release, read, state, calls };
+}
+
+test("the dial and scheduler fire once using no synthetic extraction or structure argument", async () => {
+  const { flow, read, state, calls } = drillFixture();
+  const { pull } = await read();
+  assert.ok(pull);
+  let fired = false;
+  state.beforeAnswer = method => {
+    if (method === "FractureChunkWithStructure") fired = flow.moonFracturing.get()?.structureID === refineryID;
+  };
+  const fire = () => flow.controlMoonPull(refineryID, pull, "fracture");
+  await Promise.all([fire(), fire()]);
+  await fire();
+  assert.equal(fired, true, "start the local laser cycle while the call is outstanding");
+  assert.deepEqual(calls.map(row => [row.service, row.method, row.args]), [
+    ["moonExtractions", scheduleRead, []], ["moonExtractions", scheduleRead, []],
+    ["moonExtractions", "FractureChunkWithStructure", []],
+  ]);
+  assert.equal(calls.at(-1)?.confirm, true);
+  assert.deepEqual(flow.moonFracturing.get()?.pull, pull);
+  state.idle = true;
+  await read();
+  assert.equal(flow.moonFracturing.get(), null);
+});
+
+test("a different ready pull, a pre-arrival chunk and an elapsed decay time cannot be fired", async () => {
+  for (const change of ["start", "ready", "automatic"] as const) {
+    const { flow, read, state, calls } = drillFixture();
+    const first = (await read()).pull!;
+    if (change === "start") state.start++;
+    if (change === "ready") state.ready = Date.now() + 60_000;
+    if (change === "automatic") state.automatic = Date.now() - 1000;
+    const expected = change === "start" ? first : (await read()).pull!;
+    await assert.rejects(flow.controlMoonPull(refineryID, expected, "fracture"), /pull has changed/);
+    assert.ok(calls.every(call => call.method === scheduleRead));
+    assert.equal(flow.moonFracturing.get(), null);
+  }
+});
+
+test("leaving control during the final schedule read prevents fire", async () => {
+  const { flow, read, state, calls, release } = drillFixture();
+  const expected = (await read()).pull!;
+  state.beforeAnswer = () => release();
+  await assert.rejects(flow.controlMoonPull(refineryID, expected, "fracture"), /control|session/i);
+  assert.ok(calls.every(call => call.method === scheduleRead));
+  assert.equal(flow.moonFracturing.get(), null);
+});
+
+test("a rejected laser clears the indicator and permits a later attempt", async () => {
+  const { flow, read, state, calls } = drillFixture();
+  const expected = (await read()).pull!;
+  state.beforeAnswer = method => { state.fail = method === "FractureChunkWithStructure"; };
+  await assert.rejects(flow.controlMoonPull(refineryID, expected, "fracture"));
+  assert.equal(flow.moonFracturing.get(), null);
+  state.beforeAnswer = () => { state.fail = false; };
+  await flow.controlMoonPull(refineryID, expected, "fracture");
+  assert.equal(calls.filter(call => call.method === "FractureChunkWithStructure").length, 2);
+  assert.ok(flow.moonFracturing.get());
 });
