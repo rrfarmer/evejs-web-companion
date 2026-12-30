@@ -1,5 +1,61 @@
-import type { MoonSchedule } from "../bridge/moonMining.ts";
+import { MOON_FRACTURE_MS, sameMoonPull, type MoonPull, type MoonSchedule } from "../bridge/moonMining.ts";
+import { fractureDeadline, type MoonDrillEffect } from "../bridge/moonDrillFx.ts";
 import { createSignal, type ReadableSignal } from "../store/signals.ts";
+
+export type MoonFracture = {
+  structureID: number;
+  pull: MoonPull;
+  endsAtMs: number;
+  recovered?: true;
+};
+
+// A controller joining during a fracture receives a ready schedule and
+// the in-progress effect on separate streams, in either order. The schedule
+// carries no firing timestamp. Never infer a running laser from readiness.
+export function createMoonLaser() {
+  const current = createSignal<MoonFracture | null>(null);
+  let seen: { effect: MoonDrillEffect; endsAtMs: number } | null = null;
+  let confirmed: MoonFracture | null = null;
+  let seat: { structureID: number; pull: MoonPull } | null = null;
+
+  function restore(now: number): void {
+    if (!seat || current.get()) return;
+    // The chunk is gone during the last five seconds. A controller who
+    // fired and immediately returned still knows the acknowledged order.
+    if (confirmed?.structureID === seat.structureID && confirmed.endsAtMs > now && sameMoonPull(confirmed.pull, seat.pull)) {
+      current.set({ ...confirmed, recovered: true });
+      return;
+    }
+    if (!seen || seen.effect.structureID !== seat.structureID || seen.endsAtMs <= now) return;
+    const fired = seen.endsAtMs - MOON_FRACTURE_MS;
+    if (seat.pull.readyAtMs > now || seat.pull.readyAtMs > fired + 2000 || seat.pull.automaticAtMs <= fired) return;
+    current.set({ ...seat, endsAtMs: seen.endsAtMs, recovered: true });
+  }
+
+  function receive(effect: MoonDrillEffect, simNow: number, now: number): void {
+    if (seen && seen.effect.structureID === effect.structureID &&
+        seen.effect.startedAtSimMs >= effect.startedAtSimMs) return;
+    const endsAtMs = fractureDeadline(effect, simNow, now);
+    seen = endsAtMs === null ? null : { effect, endsAtMs };
+    restore(now);
+  }
+
+  function schedule(structureID: number, result: MoonSchedule, atRequest: MoonFracture | null): void {
+    if (atRequest !== current.get()) return;
+    seat = result.pull ? { structureID, pull: result.pull } : null;
+    if (confirmed && (confirmed.structureID !== structureID || !sameMoonPull(confirmed.pull, result.pull))) confirmed = null;
+    if (atRequest && (structureID !== atRequest.structureID || !sameMoonPull(atRequest.pull, result.pull))) current.set(null);
+    if (!result.pull && seen?.effect.structureID === structureID) seen = null;
+    restore(result.nowMs);
+  }
+
+  function leave(): void {
+    seat = null;
+    current.set(null);
+  }
+
+  return { current, receive, schedule, leave, confirm(cycle: MoonFracture) { confirmed = cycle; } };
+}
 
 type Update = { schedule: MoonSchedule; error: null } | { schedule: null; error: string };
 

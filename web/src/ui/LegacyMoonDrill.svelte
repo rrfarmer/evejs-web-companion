@@ -110,7 +110,7 @@
     });
     let previous = flow.moonFracturing.get();
     const unlisten = flow.moonFracturing.subscribe(next => {
-      if (next?.structureID === structureID && next !== previous) void playUiEvent("moon_mining_fire_at_moon_button_play");
+      if (next?.structureID === structureID && !next.recovered && next !== previous) void playUiEvent("moon_mining_fire_at_moon_button_play");
       previous = next;
     });
     return () => { mounted = false; stop(); unlisten(); leave(); };

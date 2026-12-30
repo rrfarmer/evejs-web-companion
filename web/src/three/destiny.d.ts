@@ -14,6 +14,7 @@ declare module "virtual:destiny" {
     slimItems: Map<number | bigint, ReadonlyMap<unknown, unknown>>;
     history: unknown[];
     currentTime: number;
+    ego: number | bigint | null;
     validState: boolean;
     resets: number;
     fatalDesyncs: number;

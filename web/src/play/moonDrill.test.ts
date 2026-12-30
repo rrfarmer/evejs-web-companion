@@ -1,9 +1,25 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createMoonScheduleWatch } from "../app/moonSchedule.ts";
+import { createMoonLaser, createMoonScheduleWatch } from "../app/moonSchedule.ts";
+import { decodeMoonDrillEffect, fractureDeadline } from "../bridge/moonDrillFx.ts";
 import type { MoonSchedule } from "../bridge/moonMining.ts";
 import { createSignal } from "../store/signals.ts";
 import { drillTimeLeft, moonDrillState, onlineMoonDrill } from "./moonDrill.ts";
+
+test("the original pilot retains an acknowledged order through the five seconds after the chunk disappears", () => {
+  const laser = createMoonLaser();
+  const pull = { id: null, startedAtMs: 100, readyAtMs: 1000, automaticAtMs: 90_000, yieldMultiplier: 1 };
+  const cycle = { structureID: 9, pull, endsAtMs: 32_000 };
+  laser.current.set(cycle);
+  laser.confirm(cycle);
+  laser.leave();
+  assert.equal(laser.current.get(), null);
+  laser.schedule(9, { pull, calendarEventID: null, nowMs: 30_000 }, null);
+  assert.deepEqual(laser.current.get(), { ...cycle, recovered: true });
+  laser.leave();
+  laser.schedule(9, { pull: { ...pull, startedAtMs: 850 }, calendarEventID: null, nowMs: 31_000 }, null);
+  assert.equal(laser.current.get(), null);
+});
 
 const seat = { shipID: 9, structureID: 9, docked: true };
 const refinery = { id: 9, canControl: true };
@@ -13,6 +29,70 @@ const fit = { activeShipID: 9, slots: [slot] };
 const idle = { pull: null, calendarEventID: null, nowMs: 1000 };
 const pull = { id: null, startedAtMs: 1000, readyAtMs: 9000, automaticAtMs: 22000, yieldMultiplier: 1 };
 const running = { ...idle, pull };
+test("a replayed drill effect uses scene time and recognises the byte keys in Destiny graphicInfo", () => {
+  const bytes = (word: string) => Buffer.from(word).toJSON();
+  const trigger = (phase: string, sequence = "moon_mining", typeID = 45009) => [
+    9, 41, typeID, 123, null, Buffer.from("effects.MultiEffect"), false, true, 1, -1, null, null,
+    116444736050000000n,
+    { type: "dict", entries: [
+      [bytes("sequence"), bytes(sequence)], [bytes("phase"), bytes(phase)],
+      ["moonID", 40143237], [bytes("effectStarted"), 116444736050000000n],
+    ] },
+  ];
+  const effect = decodeMoonDrillEffect(trigger("fracture_phase"));
+  assert.deepEqual(effect, { structureID: 9, moduleID: 41, chunkID: 123, moonID: 40143237,
+    phase: "fracture_phase", startedAtSimMs: 5000 });
+  assert.equal(fractureDeadline(effect!, 17_000, 1_000_000), 1_018_000);
+  assert.equal(fractureDeadline(effect!, 35_000, 1_000_000), null);
+  assert.equal(fractureDeadline(effect!, 100, 1_000_000), null);
+  for (const phase of ["tractor_phase", "stasis_phase"]) {
+    assert.equal(fractureDeadline(decodeMoonDrillEffect(trigger(phase))!, 19_000, 1_000_000), null);
+  }
+  assert.equal(decodeMoonDrillEffect(trigger("other")), null);
+  assert.equal(decodeMoonDrillEffect(trigger("fracture_phase", "unrelated")), null);
+  assert.equal(decodeMoonDrillEffect(trigger("fracture_phase", "moon_mining", 1)), null);
+  const ended = trigger("fracture_phase");
+  ended[7] = false;
+  assert.equal(decodeMoonDrillEffect(ended), null);
+});
+
+test("a fracture on the matching structure restores against a ready pull in either arrival order", () => {
+  const effect = { structureID: 9, moduleID: 41, chunkID: 123, moonID: 40143237,
+    phase: "fracture_phase" as const, startedAtSimMs: 2000 };
+  const schedule = { ...running, nowMs: 16_000 };
+  for (const order of ["schedule", "effect"]) {
+    const laser = createMoonLaser();
+    if (order === "schedule") laser.schedule(9, schedule, null);
+    laser.receive(effect, 8000, 16_000);
+    if (order === "effect") laser.schedule(9, schedule, null);
+    const expected = { structureID: 9, pull, endsAtMs: 40_000, recovered: true };
+    assert.deepEqual(laser.current.get(), expected);
+    laser.receive(effect, 8000, 19_000);
+    assert.deepEqual(laser.current.get(), expected);
+    laser.leave();
+    assert.equal(laser.current.get(), null);
+    laser.schedule(9, { ...running, nowMs: 29_000 }, null);
+    assert.deepEqual(laser.current.get(), expected);
+    laser.schedule(9, idle, laser.current.get());
+    assert.equal(laser.current.get(), null);
+    laser.schedule(9, schedule, null);
+    assert.equal(laser.current.get(), null);
+  }
+});
+
+test("a remote fracture cannot inhibit another structure, a future extraction or an expired effect", () => {
+  const laser = createMoonLaser();
+  const effect = { structureID: 9, moduleID: 41, chunkID: 123, moonID: 40143237,
+    phase: "fracture_phase" as const, startedAtSimMs: 2000 };
+  laser.receive(effect, 8000, 16_000);
+  laser.schedule(10, { ...running, nowMs: 16_000 }, null);
+  assert.equal(laser.current.get(), null);
+  laser.schedule(9, { ...running, pull: { ...pull, readyAtMs: 24_000 }, nowMs: 25_000 }, null);
+  assert.equal(laser.current.get(), null);
+  laser.schedule(9, { ...running, nowMs: 40_001 }, null);
+  assert.equal(laser.current.get(), null);
+
+});
 
 test("the legacy Moon Drill follows online service changes on the controlled hull", () => {
   assert.equal(onlineMoonDrill(refinery, seat, fit), 41);

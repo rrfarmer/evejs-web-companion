@@ -2045,7 +2045,10 @@
   const structureControlCorpRole = $derived($station?.online?.corpRole ?? null);
   let moonRefinery = $state.raw<MoonRefinery | null>(null);
   let schedulableRefineryID = $state<number | null>(null);
-  const activeDrill = $derived(onlineMoonDrill(moonRefinery, $flight?.status, $fitting));
+  const readyHull = $derived(live?.readyHull);
+  // Wait for SetState to replay the current effect before offering Fire.
+  const activeDrill = $derived(moonRefinery && $readyHull === moonRefinery.id
+    ? onlineMoonDrill(moonRefinery, $flight?.status, $fitting) : null);
   // The bar wraps at narrow widths and can grow when the server gives a reason for refusing a change.
   let gunnerBottom = 0;
   function measureGunnerControls(node: HTMLElement) {
@@ -2296,7 +2299,7 @@
     }
   }
 
-  let live: LivePark | null = null;
+  let live = $state.raw<LivePark | null>(null);
   let fighterWin = $state<JobDetailsWindow | null>(null);
   let fighterTray: ReturnType<typeof FighterControlsWindow> | undefined = $state();
   const fighterHull = $derived(stage === "game" ? $flight?.status?.shipID ?? null : null);
@@ -2420,7 +2423,15 @@
       // A few older calls read the tab's token (App.svelte does the same for its pilot in front).
       const token = session.flow.sessionToken();
       if (token) setSessionToken(token);
-      live = new LivePark();
+      const feed = new LivePark();
+      live = feed;
+      // SetState can deliver an in-progress drill before the space view mounts.
+      const pilot = session;
+      feed.fxListeners.add((name, args) => {
+        if (name !== "OnSpecialFX" || session !== pilot) return;
+        const now = feed.effectSimNow();
+        if (now !== undefined) pilot.flow.observeMoonDrillEffect(args, now);
+      });
       live.connect(withTokenQuery("/api/play/destiny", token));
       (window as unknown as { __session: unknown }).__session = session;
       stage = "game";

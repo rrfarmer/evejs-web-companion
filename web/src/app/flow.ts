@@ -555,7 +555,8 @@ import { SERVER_REFUSAL_KEYS, isSessionChangeSettling, refusalWords as sayRefusa
 import { decodeKillRights, type KillRight } from "../bridge/killRights.ts";
 import { decodeCombatDamage } from "../bridge/combatDamage.ts";
 import { isListValue, readDictEntry, readDictPairs, readKeyVal, readPlainJsonField, readCRowset, readRowField, readRowsetRows, unwrapBool, unwrapLong, unwrapReal, type CallKwargs, type JsonValue } from "../bridge/wire.ts";
-import { createMoonScheduleWatch } from "./moonSchedule.ts";
+import { createMoonLaser, createMoonScheduleWatch, type MoonFracture } from "./moonSchedule.ts";
+import { decodeMoonDrillEffect } from "../bridge/moonDrillFx.ts";
 import { canManageMoonPull, decodeCorporationMoonPulls, decodeMoonResources, decodeMoonSchedule, hasMoonStationManagerRole, MOON_YIELD_ATTRIBUTE_ID, moonRefineryHull, moonRefineryYieldMultiplier,
   MOON_FRACTURE_MS, moonFuelExpiry, moonMiningID, moonPullDuration, sameMoonPull,
   type CorporationMoonSchedule, type MoonOrePricing, type MoonPull, type MoonRefinery, type MoonResource, type MoonSchedule } from "../bridge/moonMining.ts";
@@ -5124,7 +5125,8 @@ export interface AppFlow {
   readonly structureCargoChanged: ReadableSignal<number>;
   loadStructureCargo(structureID: number): Promise<StructureCargo>;
   moveStructureCargo(structureID: number, order: StructureOrder): Promise<void>;
-  readonly moonFracturing: ReadableSignal<{ structureID: number; pull: MoonPull; endsAtMs: number } | null>;
+  readonly moonFracturing: ReadableSignal<MoonFracture | null>;
+  observeMoonDrillEffect(args: readonly unknown[], simNow: number): void;
   loadMoonRefinery(structureID: number): Promise<MoonRefinery | null>;
   hasMoonSchedulingAccess(structureID: number): Promise<boolean>;
   canTakeStructureControl(structureID: number): Promise<boolean>;
@@ -7027,7 +7029,8 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
   const accessGroupsChanged = createSignal(0);
   const moonFuelChanged = createSignal(0);
   const structureCargoChanged = createSignal(0);
-  const moonFracturing = createSignal<{ structureID: number; pull: MoonPull; endsAtMs: number } | null>(null);
+  const moonLaser = createMoonLaser();
+  const moonFracturing = moonLaser.current;
   let moonCommand: { structureID: number } | null = null;
   const epicArcsChanged = createSignal(0);
   const agencySeasonProgressChanged = createSignal(0);
@@ -32711,7 +32714,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     if (changedHull) {
       hullGeneration++;
       moonCommand = null;
-      moonFracturing.set(null);
+      moonLaser.leave();
       pendingOverloads.reset();
       rackRefreshes.clear();
       resetDroneReads();
@@ -33584,13 +33587,22 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     };
   }
 
+  function observeMoonDrillEffect(args: readonly unknown[], simNow: number): void {
+    const effect = decodeMoonDrillEffect(args);
+    if (!effect || dockedStructureID() !== effect.structureID) return;
+    const fit = store.fitting.get();
+    if (fit.activeShipID === effect.structureID && fit.slots.some(slot => slot.family === "service" &&
+      slot.module?.typeID === Number(args[2]) && slot.module.itemID !== effect.moduleID)) return;
+    moonLaser.receive(effect, simNow, serverNow());
+  }
+
   async function loadMoonSchedule(structureID: number): Promise<MoonSchedule> {
     const current = refinerySeat(structureID);
     const fracture = moonFracturing.get();
     const result = await bridgeAsk("moonExtractions", "GetExtractionAndEventIDFromStructureID", []);
     current();
     const schedule = decodeMoonSchedule(result, structureID, serverNow());
-    if (fracture === moonFracturing.get() && fracture?.structureID === structureID && !sameMoonPull(fracture.pull, schedule.pull)) moonFracturing.set(null);
+    moonLaser.schedule(structureID, schedule, fracture);
     return schedule;
   }
 
@@ -35374,6 +35386,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       current();
       const { pull, nowMs } = await loadMoonSchedule(structureID);
       current();
+      if (moonFracturing.get()?.structureID === structureID) return;
       if (!pull || !sameMoonPull(expected, pull) || (action === "cancel" ? pull.readyAtMs <= nowMs :
         pull.readyAtMs > nowMs || pull.automaticAtMs <= nowMs)) {
         throw new Error("The moon pull has changed. Check its current status.");
@@ -35382,6 +35395,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       if (cycle) moonFracturing.set(cycle);
       try {
         await bridgeDo("moonExtractions", cycle ? "FractureChunkWithStructure" : "CancelExtraction", []);
+        if (cycle) moonLaser.confirm(cycle);
         current();
       } catch (error) {
         if (cycle && moonFracturing.get() === cycle) moonFracturing.set(null);
@@ -47014,6 +47028,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     loadStructureCargo,
     moveStructureCargo,
     moonFracturing: readonlySignal(moonFracturing),
+    observeMoonDrillEffect,
     loadMoonRefinery,
     hasMoonSchedulingAccess,
     canTakeStructureControl,

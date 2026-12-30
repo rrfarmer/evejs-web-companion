@@ -1,7 +1,7 @@
 import { MOON_FRACTURE_MS, moonPullStage, sameMoonPull, type MoonRefinery, type MoonPull, type MoonSchedule } from "../bridge/moonMining.ts";
 import type { FittingState, FlightStatus } from "../store/types.ts";
-
-export const MOON_DRILL_TYPE = 45009;
+import { STANDUP_MOON_DRILL as MOON_DRILL_TYPE } from "../bridge/moonDrillFx.ts";
+export { MOON_DRILL_TYPE };
 
 // The pilot remains docked when taking the seat. A previous hull's
 // fitting can still be in the store while the new Dogma data arrives.

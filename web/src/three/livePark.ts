@@ -3,6 +3,7 @@
 // (Park.onTick) and draw each ball where the client would (Ballpark.drawn, ClientBall::InterpolatedPosition).
 // The code is the BFF's own (virtual:destiny), so the BFF's park and this one agree tick for tick.
 
+import { createSignal } from "../store/signals.ts";
 import { Park, Ballpark, marshalDecode, readFeedItem, applyToPark, type Ball, type FeedItem } from "virtual:destiny";
 
 interface ClockSample { simTime: number; simDilation?: number }
@@ -10,6 +11,8 @@ export interface FeedHello extends ClockSample { solarSystemID: number | null; s
 
 export class LivePark {
   park = this.wire(new Park({ ballpark: new Ballpark() }));
+  /** The hull whose SetState, including replayed effects, has been applied. */
+  readonly readyHull = createSignal<number | null>(null);
   /** Who hears the park's special effects (michelle.OnSpecialFX: weapons fire, warping, repairs...), each its arguments. */
   readonly fxListeners = new Set<(name: string, args: readonly unknown[]) => void>();
   readonly failures: string[] = [];
@@ -81,6 +84,7 @@ export class LivePark {
     this.source?.close();
     this.source = null;
     this.effectClock = null;
+    this.readyHull.set(null);
   }
 
   onChange(fn: () => void): () => void {
@@ -88,7 +92,13 @@ export class LivePark {
     return () => this.listeners.delete(fn);
   }
 
+  private syncReadyHull(): void {
+    const { validState, ego } = this.park;
+    this.readyHull.set(this.status === "live" && validState && ego != null && this.park.ballpark.balls.has(ego) ? Number(ego) : null);
+  }
+
   private changed(): void {
+    this.syncReadyHull();
     for (const fn of this.listeners) fn();
   }
 
@@ -104,6 +114,7 @@ export class LivePark {
       try { fn(); } catch (e) { this.failures.push(`${name}: ${(e as Error).message}`); }
     });
     this.items++;
+    this.syncReadyHull();
   }
 
   private setClock(simTime: number, simDilation = 1): void {
@@ -132,7 +143,9 @@ export class LivePark {
   /** Step the park to the clock; call once per frame. */
   frame(): number {
     if (this.offset === null) return 0;
-    return this.park.onTick(this.simNow());
+    const steps = this.park.onTick(this.simNow());
+    if (steps > 0) this.syncReadyHull();
+    return steps;
   }
 
   /** Where the client draws a ball now, and how fast it is going (EVE's own left-handed space). */

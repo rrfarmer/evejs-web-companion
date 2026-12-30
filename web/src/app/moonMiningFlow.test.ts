@@ -242,6 +242,29 @@ test("the dial and scheduler fire once using no synthetic extraction or structur
   assert.equal(flow.moonFracturing.get(), null);
 });
 
+test("a fracture that reaches the seat during the last schedule check suppresses a second fire", async () => {
+  const { flow, read, state, calls, store } = drillFixture();
+  const { pull } = await read();
+  assert.ok(pull);
+  const sim = Date.now();
+  const replay = (id: number) => flow.observeMoonDrillEffect([
+    id, 41, 45009, 123, null, "effects.MultiEffect", false, true, 1, -1, null, null,
+    unixMsToFiletime(sim - 5000), { type: "dict", entries: [
+      ["sequence", "moon_mining"], ["phase", "fracture_phase"], ["moonID", 40143237],
+    ] },
+  ], sim);
+  replay(refineryID + 1);
+  assert.equal(flow.moonFracturing.get(), null);
+  state.beforeAnswer = method => {
+    if (method === scheduleRead) replay(refineryID);
+  };
+  await flow.controlMoonPull(refineryID, pull, "fracture");
+  assert.deepEqual(calls.map(c => c.method), [scheduleRead, scheduleRead]);
+  assert.equal(flow.moonFracturing.get()?.recovered, true);
+  await flow.flying.observeFlightStatus({ ...store.flight.get().status!, shipID: 300 });
+  assert.equal(flow.moonFracturing.get(), null);
+});
+
 test("a different ready pull, a pre-arrival chunk and an elapsed decay time cannot be fired", async () => {
   for (const change of ["start", "ready", "automatic"] as const) {
     const { flow, read, state, calls } = drillFixture();
