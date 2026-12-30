@@ -90,7 +90,7 @@ const CMD_BY_ACTION: Readonly<Record<string, CombatCommand>> = { info: "CmdShowI
   warp: "CmdWarpToItem", cargo: "CmdOpenSelectedCargoContainer" };
 // (a warp it cannot make comes as UI/Inflight/Submenus/WarpToWithin, which is not in CMD_BY_ACTIONID: no shortcut then)
 import { buildTurrets, slotOfFlag, turretModelInfo, turretSetCount, type HullTurretData, type TurretFit, type TurretRig, type TurretSetState } from "../three/turretModel.ts";
-import type { DamageRouting, MiningState, ShipWarp, SpaceSnapshot, SurveyResult } from "../store/types.ts";
+import type { DamageRouting, MiningState, ShipWarp, SpaceSnapshot, SurveyResult, TargetingState } from "../store/types.ts";
 import { WarpPlanetCrossings } from "./warpPlanetCrossings.ts";
 import { SELECTED_ITEM_POINTER_BY_ACTION } from "./uiPointerCatalog.ts";
 import { healthNotificationSettings, HEALTH_NOTIFICATIONS } from "../store/notifySettings.ts";
@@ -101,6 +101,7 @@ import { TargetBar, type TargetBarEntry } from "./targetBar.ts";
 import { ECM_TIME_LEFT, targetWeapons, type TargetWeapon } from "./targetWeapons.ts";
 import type { ActiveJamCycle } from "../bridge/buffBar.ts";
 import { TARGET_LOCKED_LABEL, targetLockDurationMs, type TargetLockRadii } from "./targetLock.ts";
+import { ModuleTargetOrders } from "./moduleTargetOrders.ts";
 import { loadDds } from "../three/ddsTexture.ts";
 import { Overview, flagMarkup, targetMarkup, typeNames, type OverviewAffiliation } from "./overview.ts";
 import { ContextMenu, type ContextEntry } from "./contextMenu.ts";
@@ -371,8 +372,8 @@ export interface SpaceActions {
   activateGate?(itemID: number, typeID: number | null): Promise<void>;
   lock(itemID: number): Promise<void>;
   unlock(itemID: number): Promise<void>;
-  /** What is locked, and what has the pilot locked: the BFF's read (GET /api/bridge/targets). */
-  targets(): Promise<{ targetIDs: number[]; targeterIDs: number[]; acquiringIDs?: number[] }>;
+  /** Standalone viewer only. The game applies targeting changes through setTargets. */
+  targets?(): Promise<{ targetIDs: number[]; targeterIDs: number[]; acquiringIDs?: number[] }>;
   stop(): Promise<void>;
   approach(itemID: number): Promise<void>;
   orbit(itemID: number, range?: number): Promise<void>;
@@ -1299,9 +1300,7 @@ export class SpaceView {
   private readonly targetLockRadii = new Map<number, TargetLockRadii | null>();
   private lockWallTime = performance.now();
   private lockSimTime = this.lockWallTime;
-  // An entry begins while dogma is being read, then waits for the target's lock.
-  private readonly moduleTargetOrders = new Map<number, { mode: "lock" | "passive" | null }>();
-  private orderedTarget: number | null = null;
+  private readonly moduleTargetOrders = new ModuleTargetOrders();
   private targetOrderShip: number | null = null;
   private targetOrderSystem: number | null = null;
   private readonly targetingCursor = document.createElement("div");
@@ -1962,7 +1961,7 @@ export class SpaceView {
     this.targetBar.onUnlock = (id) => void this.act("Unlock Target", () => this.unlockTracked(id)).then(() => this.refreshTargets());
     this.selectedEl.classList.add("space-only-window");
     this.layer.appendChild(this.selectedEl);
-    this.pollTargets();
+    if (this.actions.targets) this.pollTargets();
     this.feedEl = this.root.querySelector(".feed-status")!;
     this.toastEl = this.root.querySelector(".toast")!;
 
@@ -3937,7 +3936,7 @@ export class SpaceView {
     this.checkModuleTargetSession();
     const current = rack.modules().find((each) => each.itemID === module.itemID);
     if (!current) return;
-    if (this.moduleTargetOrders.delete(current.itemID)) {
+    if (this.moduleTargetOrders.cancel(current.itemID)) {
       this.updateTargetingCursor();
       return;
     }
@@ -3951,19 +3950,18 @@ export class SpaceView {
       return;
     }
 
-    const order: { mode: "lock" | "passive" | null } = { mode: null };
-    this.moduleTargetOrders.set(current.itemID, order);
+    const order = this.moduleTargetOrders.prepare(current.itemID);
     const prepare = async () => {
       const mode = await rack.targeting(current.itemID).catch(() => null);
       this.checkModuleTargetSession();
-      if (this.stopped || this.moduleTargetOrders.get(current.itemID) !== order) return;
+      if (this.stopped || !this.moduleTargetOrders.current(current.itemID, order)) return;
       const fitted = rack.modules().find((each) => each.itemID === current.itemID);
       if (mode && fitted?.online && !fitted.active && this.activeLock() === null) {
         order.mode = mode;
         this.updateTargetingCursor();
         return;
       }
-      this.moduleTargetOrders.delete(current.itemID);
+      this.moduleTargetOrders.cancel(current.itemID);
       this.updateTargetingCursor();
       if (fitted) await rack.use(fitted, this.activeLock(), override);
     };
@@ -4056,18 +4054,13 @@ export class SpaceView {
     } else this.runCombat(combat, inside[0]!.id);
   }
 
-  /** playerOwnedTargetMgr.CancelTargetOrder: the modules waiting for a target click let go, the cursor hidden. */
   private cancelTargetOrder(): void {
-    if (this.orderedTarget !== null) return;
-    let changed = false;
-    for (const [id, order] of this.moduleTargetOrders) if (order.mode !== null) { this.moduleTargetOrders.delete(id); changed = true; }
-    if (changed) this.updateTargetingCursor();
+    this.moduleTargetOrders.release(null);
+    this.updateTargetingCursor();
   }
 
   private updateTargetingCursor(): void {
-    if (!this.moduleTargetOrders.size) this.orderedTarget = null;
-    const waiting = [...this.moduleTargetOrders.values()].some(({ mode }) => mode !== null);
-    this.targetingCursor.hidden = !waiting || this.orderedTarget !== null;
+    this.targetingCursor.hidden = !this.moduleTargetOrders.waitingForClick;
   }
 
   private chooseModuleTarget(itemID: number): void {
@@ -4075,55 +4068,71 @@ export class SpaceView {
     // targetMgr.TryLockTarget and inventorycommon.const.nonTargetableGroups.
     if (!entity || entity.isSelf || [7, 8, 9, 885].includes(entity.groupID ?? -1)) return;
     const rack = this.options.rack!;
-    const first = [...this.moduleTargetOrders].find(([, order]) => order.mode !== null);
+    const first = this.moduleTargetOrders.choose(itemID);
     if (!first) return;
-    this.orderedTarget = itemID;
     this.updateTargetingCursor();
     if (this.locked.has(itemID)) return;
-    if (first[1].mode === "passive") {
+    if (this.acquiringTargets.has(itemID) || this.lockingIDs.has(itemID)) return;
+    if (first.mode === "passive") {
       // LockTargetPassively starts the first module with the target to let its effect create the lock.
-      const module = rack.modules().find((each) => each.itemID === first[0]);
-      this.moduleTargetOrders.delete(first[0]);
+      const module = rack.modules().find((each) => each.itemID === first.moduleID);
+      this.moduleTargetOrders.cancel(first.moduleID);
       this.updateTargetingCursor();
       if (module?.online && !module.active) {
         void this.act(module.name ?? "Module", () => this.lockTracked(itemID, () => rack.use(module, itemID, "targetPassively")));
-      }
-    } else if (!this.acquiringTargets.has(itemID) && !this.lockingIDs.has(itemID)) {
+      } else this.moduleTargetOrders.release(itemID);
+    } else {
       void this.act("Lock Target", () => this.lockTracked(itemID));
     }
   }
 
   private finishModuleTargetOrders(modules: HudModule[]): void {
     const rack = this.options.rack!;
-    const targetID = this.orderedTarget ?? this.activeLock();
-    const confirmed = targetID !== null && this.locked.has(targetID);
-    for (const [id, { mode }] of this.moduleTargetOrders) {
-      const module = modules.find((each) => each.itemID === id);
-      if (!module?.online || module.active) {
-        this.moduleTargetOrders.delete(id);
-      } else if (mode && confirmed) {
-        this.moduleTargetOrders.delete(id);
-        void this.act(module.name ?? "Module", () => rack.use(module, targetID));
-      }
+    const ready = this.moduleTargetOrders.takeReady(modules, this.activeLock(), id =>
+      this.locked.has(id) && !!this.snapshot?.entities.some(e => e.itemID === id));
+    for (const { module, targetID } of ready) {
+      void this.act(module.name ?? "Module", () => rack.use(module, targetID));
     }
     this.updateTargetingCursor();
   }
 
+  /** Observe even acquisitions that fail between two frames. Unlocking an object and
+   * locking it again must not fire a pending activation from the first attempt. */
+  setTargets(t: Pick<TargetingState, "lockedTargetIDs" | "acquiringTargetIDs" | "lockedByIDs">): void {
+    if (this.stopped) return;
+    this.checkModuleTargetSession();
+    const locked = new Set(t.lockedTargetIDs);
+    const now = this.lockNow();
+    const acquiring = new Map(t.acquiringTargetIDs.map(id => [
+      id, this.lockingIDs.get(id) ?? this.acquiringTargets.get(id) ?? now,
+    ]));
+    for (const id of this.acquiringTargets.keys()) {
+      if (!acquiring.has(id)) this.lockingIDs.delete(id);
+    }
+    this.moduleTargetOrders.reconcile(this.locked, this.acquiringTargets, locked, acquiring);
+    this.updateTargetingCursor();
+    this.locked = locked;
+    this.acquiringTargets = acquiring;
+    this.targeters = new Set(t.lockedByIDs);
+    if (this.activeTarget !== null && !locked.has(this.activeTarget)) this.activeTarget = null;
+    for (const [id, el] of this.bracketEls) {
+      el.classList.toggle("locked", locked.has(id));
+      el.classList.toggle("targeting-me", this.targeters.has(id));
+      el.classList.toggle("attacking-me", this.attackers.has(id));
+      el.classList.toggle("fleet-member", this.isFleetMemberShip(id));
+    }
+    this.renderSelected();
+  }
+
+  /** The standalone viewer has no targeting store. */
   private async refreshTargets(): Promise<void> {
+    if (!this.actions.targets) return;
     try {
       const t = await this.actions.targets();
-      this.locked = new Set(t.targetIDs);
-      const now = this.lockNow();
-      this.acquiringTargets = new Map((t.acquiringIDs ?? []).map((id) => [
-        id, this.lockingIDs.get(id) ?? this.acquiringTargets.get(id) ?? now,
-      ]));
-      this.targeters = new Set(t.targeterIDs);
-      for (const [id, el] of this.bracketEls) { el.classList.toggle("locked", this.locked.has(id)); el.classList.toggle("targeting-me", this.targeters.has(id)); el.classList.toggle("attacking-me", this.attackers.has(id)); el.classList.toggle("fleet-member", this.isFleetMemberShip(id)); }
-      this.renderSelected();
+      this.setTargets({ lockedTargetIDs: t.targetIDs, acquiringTargetIDs: t.acquiringIDs ?? [], lockedByIDs: t.targeterIDs });
     } catch { /* the next poll tries again */ }
   }
 
-  /** The client is told of locks as they happen; the BFF keeps them and the page reads them once a second. */
   private pollTargets(): void {
     const tick = () => { if (this.stopped) return; void this.refreshTargets().finally(() => setTimeout(tick, 1000)); };
     tick();
@@ -7589,7 +7598,7 @@ export class SpaceView {
         this.shipHud.groupAll.onClick = (link) => void this.act(link ? "Group all weapons" : "Ungroup all weapons", () => group(link));
       }
       if (this.moduleTargetOrders.size) this.finishModuleTargetOrders(modules);
-      for (const m of modules) m.waitingForTarget = !!this.moduleTargetOrders.get(m.itemID)?.mode;
+      for (const m of modules) m.waitingForTarget = this.moduleTargetOrders.waiting(m.itemID);
       this.shipHud.setModules(modules, (m, ctrlRepeat?: boolean) => this.useRackModule(m, ctrlRepeat), overload ? {
         module: (m, on) => void this.act(m.name ?? "Module", () => overload.module(m.itemID, on)),
         rack: (id, on) => void this.act(on ? "Overload rack" : "Stop overloading rack", () => overload.rack(id, on)),
@@ -7739,6 +7748,7 @@ export class SpaceView {
   private unlockTracked(id: number): Promise<void> {
     // Stop the local bracket and radial timer in the same click as the survey row.
     this.lockingIDs.delete(id);
+    this.moduleTargetOrders.release(id);
     this.acquiringTargets.delete(id);
     return this.actions.unlock(id);
   }
@@ -7752,7 +7762,10 @@ export class SpaceView {
       await request();
     } finally {
       await this.refreshTargets();
-      if (this.lockingIDs.get(id) === startedAt) this.lockingIDs.delete(id);
+      if (this.lockingIDs.get(id) === startedAt) {
+        this.lockingIDs.delete(id);
+        if (!this.locked.has(id) && !this.acquiringTargets.has(id)) this.moduleTargetOrders.release(id);
+      }
     }
   }
 

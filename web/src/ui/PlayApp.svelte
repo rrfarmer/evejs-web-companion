@@ -7269,15 +7269,6 @@
       },
       lock: (id) => s.flow.lockTarget(id),
       unlock: (id) => s.flow.unlockTarget(id),
-      // What is locked comes from the session's targeting slice, kept by the flow's lock events and reads.
-      targets: async () => {
-        const t = s.store.targeting.get();
-        return {
-          targetIDs: [...(t.lockedTargetIDs ?? [])],
-          targeterIDs: [...((t as { lockedByIDs?: number[] }).lockedByIDs ?? [])],
-          acquiringIDs: [...(t.acquiringTargetIDs ?? [])],
-        };
-      },
     }, { system: st?.solarSystemName ?? "", security: st?.security ?? null }, {
       covered: () => planetInMode !== null,
       mapInFront: () => !!starMap,
@@ -7590,11 +7581,15 @@
       }).catch(() => {});
     };
     let lastDamageID = s.store.targeting.get().damageLog.at(-1)?.id ?? 0;
-    const stopDamage = s.store.targeting.subscribe((t) => {
+    let previousTargets: ReturnType<typeof s.store.targeting.get> | undefined;
+    const stopTargeting = s.store.targeting.subscribe((t) => {
+      if (previousTargets?.lockedTargetIDs !== t.lockedTargetIDs || previousTargets.acquiringTargetIDs !== t.acquiringTargetIDs
+        || previousTargets.lockedByIDs !== t.lockedByIDs) v.setTargets(t);
+      previousTargets = t;
       for (const d of t.damageLog) if (d.id > lastDamageID) { v.showDamage(d); logCombatLine(d); }
       lastDamageID = t.damageLog.at(-1)?.id ?? lastDamageID;
     });
-    return () => { clearInterval(comingTimer); spaceComing = false; disposed = true; stopDamage(); stopRouteNext(); stopRouteNextSystem(); stopNeocomPortrait(); v.dispose(); if (view === v) view = null; };
+    return () => { clearInterval(comingTimer); spaceComing = false; disposed = true; stopTargeting(); stopRouteNext(); stopRouteNextSystem(); stopNeocomPortrait(); v.dispose(); if (view === v) view = null; };
     });
   });
 
