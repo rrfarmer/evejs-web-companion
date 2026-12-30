@@ -247,6 +247,7 @@
   import { fleetWarpOffers } from "../bridge/fleetWarpMenu.ts";
   import { fleetWarpCommands } from "./fleetWarpCommands.ts";
   import { fleetBeaconOffers } from "../bridge/fleetBeaconMenu.ts";
+  import { fleetRosterMenu, rosterShip } from "../play/fleetRosterMenu.ts";
   import { spaceOffersOf, subfolderNameOf, unzipMemo, type SpaceBall } from "../bridge/locationsList.ts";
   import type { ActiveBookmarks, Bookmark } from "../bridge/bookmarks.ts";
   import { safetyBadge, safetyLocks } from "../space/crimewatch.ts";
@@ -5774,7 +5775,7 @@
     const director = (BigInt(s.store.station.get().online?.corpRole ?? "0") & 1n) !== 0n;
     // menusvc.FleetMenu (unparsed False under the character's menu) with FleetMemberChecker's offers: Show Info, a line,
     // Kick Fleet Member (ConfirmMenu), Make Fleet Leader, Add / Remove Pilot to Watchlist, Broadcast: Travel To Me, Leave My
-    // Fleet (ConfirmMenu), Move Fleet Member (MemberMenu). (The warp-to-member and cyno beacon entries not here yet.)
+    // Fleet (ConfirmMenu), Move Fleet Member (MemberMenu).
     // MemberMenu places (isMove: Move Fleet Member; not: the invite menu) as nested wing / squad entries, each calling pick
     const placesTree = (isMove: boolean, pick: (p: MemberMenuPlace) => () => void): ContextEntry[] => {
       const fleetState = s.store.fleet.get();
@@ -5841,13 +5842,13 @@
       // cyno beacon, the pilot's ship able to jump, open a portal, or conduit-jump)
       const beacon = fleetBeaconOffers(me, characterID, s.store.flight.get().status, s.store.space.get().snapshot, s.store.dogma.get().allInfo, fleetState.jumpBeacons?.[String(characterID)] ?? null);
       if (beacon.jump || beacon.bridge || beacon.group) s.flow.requestWords(["UI/Inflight/JumpToFleetMember", "UI/Fleet/BridgeToMember", "UI/Fleet/ConduitJumpToFleetMember"]);
-      if (beacon.jump) out.push({ label: w("UI/Inflight/JumpToFleetMember", "Jump to Member"), run: fleetAct({ kind: "beacon", characterID, how: "jump" }) });
-      if (beacon.bridge) out.push({ label: w("UI/Fleet/BridgeToMember", "Bridge to Member"), run: fleetAct({ kind: "beacon", characterID, how: "bridge" }) });
-      if (beacon.group) out.push({ label: w("UI/Fleet/ConduitJumpToFleetMember", "Conduit Jump to Member"), run: fleetAct({ kind: "beacon", characterID, how: "group" }) });
+      if (beacon.jump) out.push({ path: "UI/Inflight/JumpToFleetMember", label: w("UI/Inflight/JumpToFleetMember", "Jump to Member"), run: fleetAct({ kind: "beacon", characterID, how: "jump" }) });
+      if (beacon.bridge) out.push({ path: "UI/Fleet/BridgeToMember", label: w("UI/Fleet/BridgeToMember", "Bridge to Member"), run: fleetAct({ kind: "beacon", characterID, how: "bridge" }) });
+      if (beacon.group) out.push({ path: "UI/Fleet/ConduitJumpToFleetMember", label: w("UI/Fleet/ConduitJumpToFleetMember", "Conduit Jump to Member"), run: fleetAct({ kind: "beacon", characterID, how: "group" }) });
       if (self) out.push({ label: w("UI/Fleet/LeaveMyFleet", "Leave My Fleet"), sub: confirm({ kind: "leave" }) });
       const moveSub = placesTree(true, (p) => fleetAct({ kind: "move", characterID, wingID: p.wingID, squadID: p.squadID, role: p.role ?? 4 }));
       if (moveSub.length) out.push({ label: w("UI/Fleet/FleetSubmenus/MoveFleetMember", "Move Fleet Member"), sub: moveSub });
-      return { label: w("UI/Fleet/Fleet", "Fleet"), sub: out } as ContextEntry;
+      return { path: "UI/Fleet/Fleet", label: w("UI/Fleet/Fleet", "Fleet"), sub: out } as ContextEntry;
     })();
     if (fleetOnly) {
       const path = "UI/Fleet/Ranks/FleetMember";
@@ -5933,6 +5934,12 @@
   setContext("flightSpaceView", () => view);
   setContext("flightMiningSurvey", flightMiningSurvey);
   setContext("flightSimNow", () => live?.simNow() || null);
+  setContext("fleetRosterMenu", (flow: AppFlow, characterID: number): readonly (ContextEntry | null)[] => {
+    const s = session;
+    if (!s || s.flow !== flow) return [];
+    const ship = rosterShip(characterID, s.store.flight.get().status, s.store.space.get().snapshot);
+    return fleetRosterMenu(pilotMenu(s, characterID), ship === null ? null : view?.menuEntriesFor(ship) ?? null);
+  });
   setContext("fleetHistoryMemberMenu", (flow: AppFlow, characterID: number): ContextEntry | null =>
     session?.flow === flow ? pilotMenu(session, characterID, undefined, undefined, true) : null);
   setContext("openFleetHistoryIndustry", () => open("industry"));
@@ -7493,7 +7500,7 @@
   <!-- the notification feed: its widget and history drawer (NotificationFeed.svelte, notificationCenter.py), on the
        abovemain layer docked and in space alike (the live client g264 showed it in space; the layer is not the space view's) -->
   <!-- the crimewatch timers on the side panels (CrimewatchTimers.svelte, crimewatchTimers.py), in space -->
-  {#if session && spaceViewActive}<CrimewatchTimers store={session.store} />{/if}
+  {#if session && spaceViewActive}<CrimewatchTimers store={session.store} flow={session.flow} />{/if}
   {#if session}<NotificationFeed store={session.store} flow={session.flow} onOpen={(id) => open(id)} />{/if}
   {#if session && reagentBay}<SovReagentBay store={session.store} flow={session.flow} hubID={reagentBay.hubID} solarSystemID={reagentBay.solarSystemID} isStationMgr={reagentBay.isStationMgr} onClose={() => { reagentBay = null; }} />{/if}
   {#if session && sovHubConfig}

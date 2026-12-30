@@ -1130,6 +1130,7 @@ import {
 // and where does it go", so a stargate row can offer a jump.
 import { buildGateLinks, type GateLink } from "../space/gateLinks.ts";
 import { CRIMEWATCH_NOTICES, CRIMEWATCH_SESSION_NAMES } from "../space/crimewatch.ts";
+import { decodeJumpTimers, type JumpTimers } from "../play/jumpTimers.ts";
 import type { SafetyLevel } from "../space/crimewatch.ts";
 import { CLONE_GRADE_ALPHA, CLONE_GRADE_NOTICE, cloneGradeOf } from "../bridge/cloneGrade.ts";
 import type { AgentFinderRow, AgentRow, HoldItem, JournalMission, MissionSpot, SpaceEntity } from "../store/types.ts";
@@ -5524,6 +5525,8 @@ export interface AppFlow {
    * shows them.
    */
   readonly dialogsSaid: ReadableSignal<readonly SaidDialog[]>;
+  readonly jumpTimers: ReadableSignal<JumpTimers | null>;
+  loadJumpTimers(): Promise<void>;
   /**
    * The ship HUD's buff bar: the warfare buffs on the pilot's ship as the server last said them (michelle.OnDbuffUpdated,
    * SetState's dbuffState), let go at another ship or place, and what the bar shows them with (bridge/buffBar.ts).
@@ -9685,6 +9688,13 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       for (const id of crimewatchCharacterIDs(list[1] as JsonValue | undefined)) next.add(id);
       disapprovedSignal.set(next);
     }
+    if (method === "OnJumpTimersUpdated") {
+      const timers = decodeJumpTimers(args);
+      if (timers && onlineCharacterID() !== null) {
+        jumpTimersRevision++;
+        jumpTimers.set(timers);
+      }
+    }
     if (sessionNames?.some((name) => CRIMEWATCH_SESSION_NAMES.has(name)) || (method !== null && CRIMEWATCH_NOTICES.has(method))) {
       if (sessionNames?.some(name => name === "locationid" || name === "charid")) {
         duelInvitationSignal.set(null);
@@ -10263,6 +10273,8 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     academyTravelConversation.set(false);
     rackRefreshes.clear();
     resetDroneReads();
+    jumpTimersRevision++;
+    jumpTimers.set(null);
     inventoryMoves.clear();
     precursorSpools.clear();
     if (fittingRefreshTimer !== null) clearTimeout(fittingRefreshTimer);
@@ -11420,6 +11432,20 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       store.apply({ type: "flight/crimewatch", crimewatch });
     }
   }
+
+  const jumpTimers = createSignal<JumpTimers | null>(null);
+  let jumpTimersRevision = 0;
+
+  // The game port already asked once at character selection. A later
+  // OnJumpTimersUpdated takes precedence over a cached answer in flight.
+  async function loadJumpTimers(): Promise<void> {
+    const pilot = onlineCharacterID();
+    if (pilot === null || jumpTimers.get() !== null) return;
+    const revision = ++jumpTimersRevision;
+    const timers = decodeJumpTimers(await bridgeAsk("jumpTimers", "GetTimers", [pilot]));
+    if (timers && revision === jumpTimersRevision && pilot === onlineCharacterID()) jumpTimers.set(timers);
+  }
+
   function fittedTradeSlot(source: FittedTradeSource): FittingSlot {
     if (!dockedNow()) throw new Error("Dock before offering fitted items in a trade.");
     const fitting = store.fitting.get();
@@ -43306,6 +43332,8 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     routeWindowAvoidance,
     moveWaypoint,
     dialogsSaid: readonlySignal(dialogsSaidSignal),
+    jumpTimers: readonlySignal(jumpTimers),
+    loadJumpTimers,
     buffBar: readonlySignal(buffBarSignal),
     wantBuffBar() {
       readBuffBarFacts([...buffBarSignal.get().incoming.keys()]);

@@ -36,6 +36,7 @@ async function online(from: { fail?: boolean; grade?: { result: unknown } | "not
   };
   let reads = 0;
   let gradeReads = 0;
+  const jumps = { calls: [] as unknown[], answer: [null, null, null] as unknown[], hold: null as Promise<void> | null };
   /** The two reads as the page asked them: each a call of its pilot's, by the generic call. */
   const asked: Record<string, unknown>[] = [];
   const sets: Array<Record<string, unknown>> = [];
@@ -50,6 +51,10 @@ async function online(from: { fail?: boolean; grade?: { result: unknown } | "not
     } else if (path === "/api/bridge/safety/set-level") {
       // The route the level was set by until the page made the call itself: nothing asks it now.
       routeSets += 1;
+    } else if (path === "/api/bridge/call" && body.service === "jumpTimers" && body.method === "GetTimers") {
+      jumps.calls.push(body.args);
+      if (jumps.hold) await jumps.hold;
+      answer = { ok: true, service: body.service, method: body.method, result: jumps.answer, notifications: [] };
     } else if (path === "/api/bridge/call" && body.service === "crimewatch" && body.method === "SetSafetyLevel") {
       // crimewatchSvc's own call, made by the page (bridge/crimewatchWrites.ts).
       sets.push(body);
@@ -114,8 +119,40 @@ async function online(from: { fail?: boolean; grade?: { result: unknown } | "not
     await new Promise((resolve) => setTimeout(resolve, 25));
   };
   const shown = () => store.flight.get().crimewatch;
-  return { store, flow, state, push, shown, reads: () => reads, sets, routeSets: () => routeSets, grade: () => store.station.get().cloneGrade, gradeReads: () => gradeReads, asked };
+  return { store, flow, state, jumps, push, shown, reads: () => reads, sets, routeSets: () => routeSets, grade: () => store.station.get().cloneGrade, gradeReads: () => gradeReads, asked };
 }
+
+test("the HUD reads this pilot's jump timers once and uses later updates without another request", async () => {
+  const { flow, jumps, push } = await online();
+  const sample = 1_810_000_000_000;
+  const stamp = (ms: number) => ({ type: "long", value: String(116444736000000000n + BigInt(ms) * 10_000n) });
+  jumps.answer = [stamp(sample + 60_000), stamp(sample + 600_000), stamp(sample)];
+  await flow.loadJumpTimers();
+  assert.deepEqual(flow.jumpTimers.get(), { activationMs: sample + 60_000, fatigueMs: sample + 600_000, updatedMs: sample });
+  await flow.loadJumpTimers();
+  await push("OnJumpTimersUpdated", [null, stamp(sample + 750_000), stamp(sample + 120_000)]);
+  assert.deepEqual(flow.jumpTimers.get(), { activationMs: null, fatigueMs: sample + 750_000, updatedMs: sample + 120_000 });
+  await push("OnJumpTimersUpdated", []);
+  assert.equal(flow.jumpTimers.get()?.fatigueMs, sample + 750_000);
+  await push("OnJumpTimersUpdated", [null, null, null]);
+  assert.deepEqual(flow.jumpTimers.get(), { activationMs: null, fatigueMs: null, updatedMs: null });
+  await flow.loadJumpTimers();
+  assert.deepEqual(jumps.calls, [[PILOT]]);
+});
+
+test("a timer update wins over a delayed empty login read", async () => {
+  const { flow, jumps, push } = await online();
+  let finish!: () => void;
+  jumps.hold = new Promise<void>(resolve => { finish = resolve; });
+  const initial = flow.loadJumpTimers();
+  await push("OnJumpTimersUpdated", ["134544864600000000", "134544870000000000", "134544864000000000"]);
+  finish();
+  await initial;
+  assert.deepEqual(jumps.calls, [[PILOT]]);
+  const current = flow.jumpTimers.get()!;
+  assert.equal(current.activationMs! - current.updatedMs!, 60_000);
+  assert.equal(current.fatigueMs! - current.updatedMs!, 600_000);
+});
 
 test("a pilot that comes online has crimewatch's states read, with the server's clock beside them", async () => {
   // The browser's clock is held still for this test: the answer's clock is made when the pilot's stand-in is, and

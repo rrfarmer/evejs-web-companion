@@ -101,6 +101,34 @@ function loadSnapshot(
   });
 }
 
+test("flight fleet menus work in both rosters and the pilot moves before the composition cache expires", () => {
+  const store = createClientStore();
+  store.apply({ type: "character/online", station: null, character: {
+    characterID: 140000005, characterName: "Fleet Boss", stationID: null, structureID: null,
+    solarSystemID: 30000142, corporationID: 98000001,
+  } });
+  store.apply({ type: "names/resolved", entries: {
+    "type:23911": "Thanatos", "station:60003760": "Former station", "system:30002249": "Ruchy", "system:30000144": "Perimeter",
+  } });
+  loadSnapshot(store, populatedFleet());
+  store.apply({ type: "flight/status", status: {
+    shipID: 1990000520, shipTypeID: 23911, inSpace: true, docked: false, solarSystemID: 30002249, stationID: null,
+  } as never });
+  const renderRoster = (fleetRosterFlat: boolean, retail: boolean) => render(FleetCenter as never, {
+    props: { store, flow: fakeFlow(), fleetRosterFlat },
+    context: new Map<string, unknown>([["retailChrome", retail], ["fleetRosterMenu", () => []]]),
+  } as never).body;
+  for (const flat of [false, true]) {
+    const html = renderRoster(flat, true);
+    assert.match(html, /data-fleet-pilot="140000005"/);
+    assert.match(html, /data-fleet-pilot="140000002"/);
+    assert.match(html, /Thanatos\s*·\s*Ruchy/);
+    assert.match(html, /Perimeter/);
+    assert.doesNotMatch(html, /Former station/);
+  }
+  assert.doesNotMatch(renderRoster(false, false), /data-fleet-pilot/);
+});
+
 test("Fleet Center has honest loading, fleetless and unavailable states", () => {
   const initial = render(FleetCenter as never, {
     props: { store: createClientStore(), flow: fakeFlow() },

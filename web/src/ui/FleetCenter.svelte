@@ -33,7 +33,7 @@
   } = $props();
 
   // svelte-ignore state_referenced_locally
-  const { fleet, words } = store;
+  const { fleet, flight, words } = store;
   // svelte-ignore state_referenced_locally
   const setupRevision = flow.fleetSetupRevision;
   let formSetups = $state<SavedFleetSetup[]>([]);
@@ -94,6 +94,21 @@
    * FormFleetDescription, then Form Fleet and the setup combo, Default Setup, at the bottom) and Fleet Finder.
    */
   const retail = getContext("retailChrome") === true;
+  const rosterMenu = getContext<((flow: AppFlow, pilot: number) => readonly (ContextEntry | null)[]) | undefined>("fleetRosterMenu");
+  function openMember(event: MouseEvent | KeyboardEvent, pilot: number | null): void {
+    if (!retail || pilot === null || !rosterMenu) return;
+    if (event instanceof KeyboardEvent && event.key !== "ContextMenu" && !(event.key === "F10" && event.shiftKey)) return;
+    const target = event.currentTarget as HTMLElement;
+    const anchor = target instanceof HTMLButtonElement ? target : target.querySelector<HTMLButtonElement>(".member-pilot");
+    if (!anchor) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const entries = rosterMenu(flow, pilot);
+    if (!entries.length) return;
+    const bounds = anchor.getBoundingClientRect();
+    const pointer = event instanceof MouseEvent && event.type === "contextmenu";
+    hierarchyMenu.open(pointer ? event.clientX : bounds.left, pointer ? event.clientY : bounds.bottom, entries, anchor);
+  }
   const formationWindow = getContext<{ detached(): boolean; detach(): void } | undefined>("fleetFormationWindow");
   type FleetTab = "fleet" | "broadcasts" | "respawn" | "formations" | "advert" | "find" | "form" | "finder";
   const fleetTabPointers: Partial<Record<FleetTab, string>> = {
@@ -307,12 +322,22 @@
     }
   }
 
+  // A jump or ship change updates our session immediately. The fleet service
+  // can still return the cached composition for another twenty seconds.
+  function whereabouts(member: FleetMember): ReturnType<typeof memberWhereabouts> {
+    const here = $flight.status;
+    if (retail && member === ownMember && here?.solarSystemID && (here.inSpace || here.docked)) {
+      return { shipTypeID: here.shipTypeID, stationID: here.stationID, solarSystemID: here.solarSystemID };
+    }
+    return memberWhereabouts(member, composition);
+  }
+
   function memberShip(member: FleetMember): string {
-    return resolvedName($names.resolved, "type", positiveID(memberWhereabouts(member, composition).shipTypeID), "Ship unavailable");
+    return resolvedName($names.resolved, "type", positiveID(whereabouts(member).shipTypeID), "Ship unavailable");
   }
 
   function memberLocation(member: FleetMember): string {
-    const where = memberWhereabouts(member, composition);
+    const where = whereabouts(member);
     const stationID = positiveID(where.stationID);
     if (stationID !== null) {
       return resolvedName($names.resolved, "station", stationID, "Docked location unavailable");
@@ -328,7 +353,7 @@
   /** The heading the composition window's row menu gives a member's system (fleetCompositionWnd.py 163 and 164). */
   const SYSTEM_HEADING = { label: "UI/Common/SolarSystem", own: "System" } as const;
   function memberSystemID(member: FleetMember): number | null {
-    return positiveID(memberWhereabouts(member, composition).solarSystemID);
+    return positiveID(whereabouts(member).solarSystemID);
   }
 
   function memberInSquad(member: FleetMember, squad: FleetSquad): boolean {
@@ -437,10 +462,15 @@
 
 {#snippet memberRow(member: FleetMember)}
   {@const pilot = positiveID(member.charID)}
-  <li class="member-row" draggable={pilot !== null}
+  <li class="member-row" draggable={pilot !== null} oncontextmenu={event => openMember(event, pilot)}
     ondragstart={event => { if (pilot !== null) dragCharacter(event, pilot, memberName(member)); }}>
     <div class="member-main">
-      <strong>{memberName(member)}</strong>
+      {#if retail && pilot !== null && rosterMenu}
+        <button type="button" class="member-pilot" data-fleet-pilot={pilot} aria-haspopup="menu"
+          onclick={event => openMember(event, pilot)} onkeydown={event => openMember(event, pilot)}>{memberName(member)}</button>
+      {:else}
+        <strong>{memberName(member)}</strong>
+      {/if}
       <span class="meta">
         {memberShip(member)} · {memberLocation(member)}
         {#if memberSystemID(member) !== null}
@@ -807,6 +837,11 @@
   .member-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 0.6rem; padding: 0.45rem 0; border-bottom: 1px solid var(--color-row-line); }
   .member-row:last-child { border-bottom: 0; }
   .member-main { display: flex; flex-direction: column; min-width: 0; }
+  .member-pilot {
+    align-self: flex-start; padding: 0; border: 0; background: transparent; color: inherit;
+    font: inherit; font-weight: bold; text-align: left; cursor: pointer; overflow-wrap: anywhere;
+  }
+  .member-pilot:hover, .member-pilot:focus-visible { text-decoration: underline; }
   .member-main strong,
   .meta { overflow-wrap: anywhere; }
   .meta { color: var(--color-muted); font-size: 12px; }
