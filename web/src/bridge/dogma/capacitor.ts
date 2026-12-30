@@ -77,13 +77,21 @@ export function pyRound(value: number, places: number): number {
   return value === 0 ? value : roundFloat(value, places);
 }
 
+/** FittingDogmaLocationUtil excludes effects without a cycle from the
+ * average. They must also stay off the event queue so its clock advances. */
+function cycles(module: CapacitorModule): boolean {
+  const { duration, reactivationDelay } = module;
+  return Number.isFinite(duration) && duration >= 0 && Number.isFinite(reactivationDelay) && reactivationDelay >= 0 &&
+    (long(duration * TAU_CONSTANT) > 0 || reactivationDelay > 0);
+}
+
 /** RunSimulation: the capacitor's time to empty, in ticks; CAP_STABLE_TIME where it lasts the hour. */
 export function runSimulation(capacitorCapacity: number, rechargeRate: number, modules: readonly CapacitorModule[]): number {
   let capacitor = capacitorCapacity;
   const tauThingy = TAU_CONSTANT * (rechargeRate / 5.0);
   let currentTime = 0;
   let nextTime = 0;
-  const running = modules.map((module) => ({
+  const running = modules.filter(cycles).map((module) => ({
     capNeeded: module.capNeeded,
     durationValue: long(module.duration * TAU_CONSTANT),
     reactivationDelay: module.reactivationDelay,
@@ -115,7 +123,9 @@ export function runSimulation(capacitorCapacity: number, rechargeRate: number, m
 /** CapacitorSimulator's reckoning, from the capacity, the recharge time (ms) and the modules. */
 export function simulateCapacitor(capacitorCapacity: number, rechargeTime: number, modules: readonly CapacitorModule[]): CapacitorReading {
   let totalCapNeed = 0;
-  for (const module of modules) totalCapNeed += module.avgCapNeed / (module.duration + module.reactivationDelay);
+  for (const module of modules) {
+    if (cycles(module)) totalCapNeed += module.avgCapNeed / (module.duration + module.reactivationDelay);
+  }
   const rechargeRateAverage = capacitorCapacity / rechargeTime;
   const peakRechargeRate = 2.5 * rechargeRateAverage;
   const tau = rechargeTime / 5;

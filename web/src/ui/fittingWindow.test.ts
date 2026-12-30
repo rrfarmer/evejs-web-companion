@@ -334,6 +334,38 @@ async function renderDrake(): Promise<string> {
   return renderFitting(rawFittingRead({ high: 8, mid: 6, low: 5, rig: 3 }, [], DRAKE_ATTRIBUTES));
 }
 
+test("the flight capacitor panel replaces the hull-only hint with a stable level or duration", async () => {
+  const store = createClientStore();
+  const read = rawFittingRead({ high: 8, mid: 6, low: 5, rig: 3 }, [], DRAKE_ATTRIBUTES);
+  const flow = createAppFlow(store, { fetch: fittingFetch(read) });
+  await flow.loadFitting();
+  const { default: Panel } = await import("./Fitting.svelte");
+  const panel = () => render(Panel as never, {
+    props: { store, flow }, context: new Map([["retailChrome", true]]),
+  } as never).body;
+  const initial = panel();
+  assert.match(initial, /fit-cap\b[^>]*title="[^"]*module drain and cycle times/i);
+  assert.doesNotMatch(initial, /GJ\/s spare|>Stable<|Empty after/);
+  const { stats, resources, activeShipID } = store.fitting.get();
+  assert.ok(activeShipID !== null);
+  function update(simulator: NonNullable<typeof stats.capacitor.simulator>) {
+    store.apply({
+      type: "fitting/reckoned", shipID: activeShipID!, resources,
+      stats: { ...stats, capacitor: { ...stats.capacitor, simulator } },
+      bayReadout: null, warnings: [], skillWarning: null,
+    });
+    return panel();
+  }
+  const stable = update({ delta: 6, deltaPercentage: 36, loadBalance: 0.64, ttl: null });
+  assert.match(stable, />Stable</);
+  assert.match(stable, /Settles at 64\.0% of its capacity/);
+  assert.doesNotMatch(stable, /module drain and cycle times/);
+  const draining = update({ delta: -4, deltaPercentage: -24, loadBalance: 0, ttl: 300_000_000 });
+  assert.match(draining, /Empty after [^<]*30/);
+  assert.match(draining, /Lasts [^"]*30/);
+  assert.doesNotMatch(draining, /module drain and cycle times|>Stable</);
+});
+
 test("the defence panel shows the real resistances and EHP on screen", async () => {
   const body = await renderDrake();
   // The oracle's own figures for this fit, rendered.
@@ -345,15 +377,11 @@ test("the defence panel shows the real resistances and EHP on screen", async () 
   assert.match(body, /25\/25\/25\/25/);
 });
 
-test("the defence panel names each layer in words, not just in colour", async () => {
+test("the defence panel names each layer in words as well as colour", async () => {
   const body = await renderDrake();
-  assert.match(body, /Shield/);
-  assert.match(body, /Armor/);
-  assert.match(body, /Structure/);
-  // The triad tokens are applied as classes alongside those words.
-  assert.match(body, /class="layer-shield"/);
-  assert.match(body, /class="layer-armor"/);
-  assert.match(body, /class="layer-hull"/);
+  for (const [key, name] of [["shield", "Shield"], ["armor", "Armor"], ["hull", "Structure"]]) {
+    assert.match(body, new RegExp('<span class="[^"]*\\blayer-' + key + '\\b[^"]*">' + name + '</span>'));
+  }
 });
 
 test("navigation and targeting figures reach the screen", async () => {
@@ -365,20 +393,13 @@ test("navigation and targeting figures reach the screen", async () => {
   assert.match(body, /Gravimetric sensor strength/, "the hull's own sensor, named");
 });
 
-test("a statistic we cannot source says so in words, never as a zero", async () => {
+test("a hull-only fitting explains missing module and capacitor data", async () => {
   const body = await renderDrake();
-  // DPS, volley, mining, repairs, cap delta and cap stability all need
-  // per-module numbers or a solver we do not have.
-  const unavailable = body.match(/class="stat-unavailable"/g) ?? [];
-  assert.ok(
-    unavailable.length >= 8,
-    `expected the unsourceable statistics to be marked, found ${unavailable.length}`,
-  );
+  const unavailable = body.match(/class="[^"]*\bstat-unavailable\b[^"]*"/g) ?? [];
+  assert.ok(unavailable.length >= 8, `expected unavailable statistics, found ${unavailable.length}`);
   assert.match(body, /Unavailable/);
-  // Each one carries its reason, so the player is told WHY rather than left
-  // wondering whether the number really is zero.
-  assert.match(body, /title="[^"]*cannot be worked out[^"]*"/);
-  assert.match(body, /title="[^"]*not supported yet[^"]*"/);
+  assert.match(body, /title="[^"]*fitted module attributes[^"]*"/i);
+  assert.match(body, /title="[^"]*module drain and cycle times[^"]*"/i);
 });
 
 test("the unsourceable statistics are labelled, so nothing reads as zero", async () => {

@@ -726,7 +726,8 @@
       startColorTag1: "", startColorTag2: "", endColorTag: "",
     });
     const deltaText = sim ? capacitorWord("UI/Fitting/FittingWindow/CapacitorDelta", { delta: sim.delta, percentage: sim.deltaPercentage }) : "";
-    return { columns, width, step: columns ? 360 / columns : 0, cells, capText, deltaText, hint: sim ? capacitorBalance(sim) : "" };
+    const hint = sim ? capacitorBalance(sim) : cap.stability.known ? "" : cap.stability.why;
+    return { columns, width, step: columns ? 360 / columns : 0, cells, capText, deltaText, hint };
   });
   $effect(() => {
     if (!$fitting.activeShipID) return;

@@ -1,40 +1,10 @@
-// Real ship statistics for the fitting window (goal R21, slice B).
+// The fitting window starts with hull attributes from ShipGetInfo. These are
+// enough for resistance, EHP and navigation, including any effects already
+// applied to the supplied resonances. Do not apply the same hardeners twice.
 //
-// WHERE THESE NUMBERS COME FROM
-//
-// Every value here is a pure function of the attribute map the SERVER already
-// sends us in `dogmaIM.ShipGetInfo`. The browser does not simulate dogma and
-// does not hold a second opinion about any of it: it promotes what the server
-// computed (`1 − resonance`), or does arithmetic whose inputs are entirely
-// server values (EHP from HP and resonances, align time from mass and inertia
-// using the server's own formula).
-//
-// THE TRAP, AND WHY WE ARE NOT IN IT
-//
-// R20 found that `buildShipResourceState()` called bare applies only PASSIVE
-// and ONLINE effects — every active module contributes nothing and nothing
-// errors, which reads a Drake's EM resist as 20% instead of 61.3% and halves
-// its EHP. That trap is real, but it is a trap for a caller INSIDE eve.js.
-//
-// `ShipGetInfo` is not such a caller. It goes
-//   Handle_ShipGetInfo -> _buildShipAttributeDict -> getShipFittingSnapshot
-//   -> buildFittingSnapshot -> buildSnapshotResourceState,
-// and that last step re-solves with `collectAssumedActiveFittingEffects`
-// through `additionalAttributeModifierEntries`, with `assumeActiveShipModules`
-// defaulting to true. So the resonances that reach this module ALREADY have
-// hardeners applied. `shipStats.test.ts` pins that with the real Drake numbers
-// (0.387… not 0.8), so if that call path ever changes underneath us, the suite
-// says so instead of the window quietly halving everyone's tank.
-//
-// WHAT WE DO NOT KNOW
-//
-// The web gateway allows exactly two fitting reads: `ShipGetInfo` (the SHIP's
-// attributes) and `ShipOnlineModules` (which modules are on). Nothing returns
-// per-MODULE effective attributes, so anything that must be summed over
-// modules — DPS, volley, mining yield, repair rates, capacitor usage — cannot
-// be computed here at all. Those are reported as unavailable WITH THE REASON,
-// never as zero. A zero in a fitting window is a claim, and we are not
-// entitled to make it.
+// The client uses the same arithmetic for a simulated hull. Once it has item
+// attributes, flow.ts adds module and drone figures, including the capacitor
+// simulation in dogma/capacitor.ts. Keep missing figures distinct from zero.
 
 /**
  * One statistic: either a number we actually computed, or an honest admission
@@ -150,20 +120,15 @@ export interface ShipStats {
    * bridge/dogma/drones.ts), where the figures are the page's own dogma's. Absent where they are the server's.
    */
   readonly drones?: import("./dogma/drones.ts").DroneReading;
-  /**
-   * Seconds for the shield to recharge from empty (attribute 479 / 1000). The
-   * ship reports this directly, so it is sourced — unlike the ACTIVE repair
-   * rates, which need per-module reads and stay unavailable.
-   */
+  /** Passive shield recharge time in seconds from attribute 479 (ms). */
   readonly shieldRechargeSeconds: Stat;
   readonly damageProfile: DamageProfile;
 
   readonly capacitor: {
     readonly capacity: Stat;
     readonly rechargeSeconds: Stat;
-    /** Needs per-module capacitor use, which no allowed read returns. */
+    /** Supplied by the fitting simulation once it has the module attributes. */
     readonly deltaPerSecond: Stat;
-    /** EveJS has no capacitor solver, and neither did the R20 oracle. */
     readonly stability: Stat;
     readonly lastsForSeconds: Stat;
     /**
@@ -239,13 +204,7 @@ function readPositive(attributes: Attributes, attribute: number, label: string):
   return stat;
 }
 
-/**
- * A resistance from its resonance. This is the whole conversion: EveJS holds
- * the resonance (the fraction of damage that gets THROUGH) and it is already
- * correct to fifteen significant figures — R20 checked it against an
- * independent engine and found zero disagreements. All that was ever missing
- * was `1 − resonance`.
- */
+/** Resonance is the share of incoming damage that reaches this layer. */
 function resistanceFromResonance(attributes: Attributes, attribute: number): Stat {
   const value = attributes.get(attribute);
   if (typeof value !== "number" || !Number.isFinite(value)) {
@@ -373,16 +332,9 @@ function sensor(attributes: Attributes): { strength: Stat; name: string | null }
   return { strength: known(best.strength), name: best.name };
 }
 
-/**
- * The reason every module-summed statistic is missing. Stated once, because it
- * is one cause: the bridge is allowed to read the SHIP's attributes and which
- * modules are online, and nothing else.
- */
-const NEEDS_MODULE_READ =
-  "we cannot read your individual modules' statistics yet, so this cannot be worked out";
-
-/** EveJS has no capacitor solver, and R20 established the oracle has none either. */
-const NO_CAP_SOLVER = "working out how long a capacitor lasts is not supported yet";
+// These totals need the effective attributes of the individual modules.
+const NEEDS_MODULE_READ = "This calculation requires fitted module attributes.";
+const NEEDS_CAP_DATA = "Capacitor stability and duration require module drain and cycle times.";
 
 /**
  * How many targets this pilot can hold in this ship: the lower of the hull's limit and the pilot's own, from their
@@ -396,7 +348,7 @@ export function lockLimitOf(hull: Stat, pilot: number | null): number | null {
 }
 
 /**
- * Derive everything the fitting window shows from the ship's attribute map. The drone control range is the pilot's
+ * Derive the hull figures from the ship's attribute map. The drone control range is the pilot's
  * (ghostControllerMixin.GetDroneControlRange: the character's droneControlDistance), read from `pilotAttributes`
  * where they are given, else from the ship's map.
  */
@@ -452,9 +404,9 @@ export function deriveShipStats(
     capacitor: {
       capacity: capacitorCapacity(attributes),
       rechargeSeconds: rechargeMs.known ? known(rechargeMs.value / 1000) : rechargeMs,
-      deltaPerSecond: unavailable(NEEDS_MODULE_READ),
-      stability: unavailable(NO_CAP_SOLVER),
-      lastsForSeconds: unavailable(NO_CAP_SOLVER),
+      deltaPerSecond: unavailable(NEEDS_CAP_DATA),
+      stability: unavailable(NEEDS_CAP_DATA),
+      lastsForSeconds: unavailable(NEEDS_CAP_DATA),
     },
 
     firepower: {

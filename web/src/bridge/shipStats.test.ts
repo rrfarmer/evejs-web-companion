@@ -379,20 +379,18 @@ test("a docked ship's capacitor still reads, via charge instead of capacity", ()
 // UNAVAILABLE — the honesty rules
 // ===========================================================================
 
-test("capacitor stability is never invented", () => {
-  // EveJS has no capacitor solver, and R20 established the oracle's own
-  // approach is unusable here (it needs EVEShipFit-specific attributes that
-  // are not in the SDE). So we say so.
+test("hull attributes leave the module-dependent capacitor fields unavailable", () => {
   const cap = deriveShipStats(DRAKE).capacitor;
-  assert.equal(cap.stability.known, false);
-  assert.equal(cap.lastsForSeconds.known, false);
-  assert.equal(cap.deltaPerSecond.known, false);
+  assert.equal(cap.capacity.known, true);
+  assert.equal(cap.rechargeSeconds.known, true);
+  assert.equal(cap.simulator, undefined);
+  for (const value of [cap.stability, cap.lastsForSeconds, cap.deltaPerSecond]) {
+    assert.equal(value.known, false);
+    if (!value.known) assert.match(value.why, /module drain and cycle times/i);
+  }
 });
 
-test("everything that needs per-module numbers is unavailable, with a reason", () => {
-  // The bridge is allowed exactly two fitting reads — the SHIP's attributes
-  // and which modules are online. Nothing returns per-module effective
-  // attributes, so nothing that must be summed over modules can be computed.
+test("totals that need module attributes stay unavailable in a hull-only read", () => {
   const stats = deriveShipStats(DRAKE);
   const blocked: Stat[] = [
     stats.firepower.dps,
