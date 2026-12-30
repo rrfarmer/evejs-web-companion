@@ -4,6 +4,7 @@
 </script>
 
 <script lang="ts">
+  import { inventoryUnitVolume, inventoryVolume, type VolumeStack } from "../bridge/inventoryShip.ts";
   import { iskAndRound, roundIsk } from "../bridge/miningScanResults.ts";
   import { fittedColumnWidth, scrollListHomeEnd } from "./scrollColumnFit.ts";
   import { hideLabelShortcutTooltip, hideTooltipWithin, showItemTooltip, tooltipDue } from "../play/labelShortcutTooltip.ts";
@@ -153,6 +154,7 @@
 
   const MENU = { market: "UI/Inventory/ItemActions/ViewTypesMarketDetails", buy: "UI/Inventory/ItemActions/BuyThisType", buyAll: "UI/Market/MarketQuote/BuyAll", compare: "UI/Compare/CompareButton",
     launchSelf: "UI/Inventory/ItemActions/LaunchForSelf",
+    assembleShip: "UI/Inventory/ItemActions/AssembleShip",
     boardStored: "UI/Inflight/POS/BoardShipFromBay", boardArray: "UI/Inflight/BoardShip",
     launchStored: "UI/Inventory/ItemActions/LaunchShipFromBay", launchArray: "UI/Inventory/ItemActions/LaunchShip",
     jettison: "UI/Inventory/ItemActions/Jettison", launch: "UI/Drones/LaunchDrone", info: "UI/Commands/ShowInfo", contracts: "UI/Inventory/ItemActions/FindInContracts",
@@ -305,7 +307,7 @@
   }
   const typeName = (typeID: number | null) => resolvedName($names.resolved, "type", typeID, "");
   /** The ship's bays the hull has: its cargo (the ship node itself), then the others, the drone bay where it has one. */
-  interface Bay { key: string; label: string; items: { itemID: number; typeID: number; quantity: number; singleton: boolean; categoryID: number | null; groupID?: number | null; blueprintCopy?: boolean; volume?: number | null; ownerID?: number }[] | null; capacity: number | null; used: number | null }
+  interface Bay { key: string; label: string; items: { itemID: number; typeID: number; quantity: number; singleton: boolean; categoryID: number | null; groupID?: number | null; blueprintCopy?: boolean; volume?: number | null; ownerID?: number }[] | null; hasCapacity?: boolean; capacity: number | null; used: number | null }
   type BayItem = NonNullable<Bay["items"]>[number];
   const JETTISONABLE_FLAGS: ReadonlySet<number> = new Set([5, 134, 136, 143, 149, 182, 135, 181, 185, 188]);
   const droneBayCapacity = $derived(($fitting.shipAttributes?.[283] as number | undefined) ?? null);
@@ -313,8 +315,8 @@
     const out: Bay[] = [];
     if (containerMode) {
       const c = $inventoryState.container;
-      if (c) out.push({ key: "container", label: "", items: c.rows.map((i) => ({ itemID: i.itemID, typeID: i.typeID, quantity: i.quantity < 0 ? 1 : i.quantity, singleton: i.singleton, categoryID: i.categoryID, groupID: i.groupID, blueprintCopy: i.blueprintCopy === true })),
-        capacity: c.capacity?.capacity ?? null, used: c.capacity?.used ?? null });
+      if (c) out.push({ key: "container", label: "", items: c.rows.map((i) => ({ itemID: i.itemID, typeID: i.typeID, quantity: i.quantity < 0 ? 1 : i.quantity, singleton: i.singleton, volume: i.volume, categoryID: i.categoryID, groupID: i.groupID, blueprintCopy: i.blueprintCopy === true })),
+        hasCapacity: c.hasCapacity, capacity: c.capacity?.capacity ?? null, used: c.capacity?.used ?? null });
       return out;
     }
     if (docked) {
@@ -383,8 +385,8 @@
     // a temporary location selected in the tree: the opened container's items (store.inventory.container)
     const tc = $inventoryState.container;
     if (current.startsWith("temp:") && tc && tempKey(tc.itemID, tc.sharedBay) === current)
-      out.push({ key: current, label: "", items: tc.rows.map((i) => ({ itemID: i.itemID, typeID: i.typeID, quantity: i.quantity < 0 ? 1 : i.quantity, singleton: i.singleton, categoryID: i.categoryID, groupID: i.groupID, blueprintCopy: i.blueprintCopy === true })),
-        capacity: tc.capacity?.capacity ?? null, used: tc.capacity?.used ?? null });
+      out.push({ key: current, label: "", items: tc.rows.map((i) => ({ itemID: i.itemID, typeID: i.typeID, quantity: i.quantity < 0 ? 1 : i.quantity, singleton: i.singleton, volume: i.volume, categoryID: i.categoryID, groupID: i.groupID, blueprintCopy: i.blueprintCopy === true })),
+        hasCapacity: tc.hasCapacity, capacity: tc.capacity?.capacity ?? null, used: tc.capacity?.used ?? null });
     for (const h of $mining.holds) {
       if (!h.present) continue;
       const def = h.key === "cargo" ? CARGO_HOLD : SHIP_HOLDS.find((d) => d.bayKey === h.key);
@@ -394,7 +396,7 @@
     }
     if ((droneBayCapacity ?? 0) > 0 || ($drones.bay?.length ?? 0) > 0) {
       const items = ($drones.bay ?? []).map((d) => ({ itemID: d.itemID, typeID: d.typeID, quantity: d.quantity < 0 ? 1 : d.quantity, singleton: d.quantity < 0, categoryID: 18 }));
-      const used = items.reduce((n, i) => n + (volumes[String(i.typeID)] ?? 0) * i.quantity, 0);
+      const used = inventoryVolume(items, volumes);
       out.push({ key: "drone", label: word("UI/Ship/DroneBay", "Drone Bay"), items, capacity: droneBayCapacity, used });
     }
     if (spaceHull && spaceBays && activeBays?.shipID === spaceHull) {
@@ -520,7 +522,7 @@
   }
   // When a drop empties a stack Chromium can enter the row that slides
   // under the old drag origin. Wait for the pointer to actually move here.
-  function itemTip(i: { typeID: number; quantity: number }, e: MouseEvent): void {
+  function itemTip(i: BayItem, e: MouseEvent): void {
     const anchor = e.currentTarget as HTMLElement;
     if (e.buttons || itemTipAt === anchor) return;
     itemTipAt = anchor;
@@ -540,18 +542,18 @@
     const withVolume = (unit: number) => [...lines, q > 1 ? word("UI/Inventory/ItemStackVolume", `${volText(unit * q)} (${volText(unit)} per unit)`, { itemVolume: volText(unit * q), typeVolume: volText(unit) }) : volText(unit)];
     tooltipDue(anchor, () => {
       if (itemTipAt !== anchor) return;
-      const unit = volumes[String(i.typeID)];
-      if (unit !== undefined) { showItemTooltip(anchor, head, withVolume(unit)); return; }
-      void flow.typeVolumes([i.typeID]).then((v) => {
+      const unit = inventoryUnitVolume(i, volumes);
+      if (unit !== null) { showItemTooltip(anchor, head, withVolume(unit)); return; }
+      void flow.typeVolumes([i.typeID], true).then((v) => {
         volumes = { ...volumes, ...v };
-        const got = volumes[String(i.typeID)];
-        if (anchor.isConnected && itemTipAt === anchor) showItemTooltip(anchor, head, got === undefined ? lines : withVolume(got));
+        const got = inventoryUnitVolume(i, volumes);
+        if (anchor.isConnected && itemTipAt === anchor) showItemTooltip(anchor, head, got === null ? lines : withVolume(got));
       }).catch(() => { if (anchor.isConnected && itemTipAt === anchor) showItemTooltip(anchor, head, lines); });
     });
   }
   $effect(() => {
     const ids = [...new Set(($drones.bay ?? []).map((d) => d.typeID))].filter((t) => volumes[String(t)] === undefined);
-    if (ids.length) void flow.typeVolumes(ids).then((v) => { volumes = { ...volumes, ...v }; }).catch(() => {});
+    if (ids.length) void flow.typeVolumes(ids, true).then((v) => { volumes = { ...volumes, ...v }; }).catch(() => {});
   });
   $effect(() => {
     const refs: NameRef[] = [];
@@ -811,7 +813,7 @@
           case 1: return i.quantity;
           case 2: return groupName(i.typeID).toLowerCase();
           case 3: return categoryName(i.typeID).toLowerCase();
-          case 6: return (fa?.volume ?? 0) * i.quantity;
+          case 6: return (inventoryUnitVolume(i, volumes) ?? 0) * i.quantity;
           case 7: return fa?.meta ?? -1;
           case 8: return fa?.tech ?? -1;
           case 9: return (prices?.get(i.typeID) ?? 0) * i.quantity;
@@ -825,16 +827,17 @@
     return sortDir ? sorted.reverse() : sorted;
   });
   // the details columns' facts: volume (evetypes) and meta and tech levels (typeFacts)
-  let facts = $state<Record<number, { volume: number | null; meta: number | null; tech: number | null; loaded?: boolean; col?: TypeColumnFacts }>>({});
+  let facts = $state<Record<number, { meta: number | null; tech: number | null; loaded?: boolean; col?: TypeColumnFacts }>>({});
   $effect(() => {
     if (viewMode === "icons") return;
     const missing = [...new Set((bay?.items ?? []).map((i) => i.typeID))].filter((t) => !facts[t]);
     if (!missing.length) return;
-    for (const t of missing) facts[t] = { volume: null, meta: null, tech: null };
-    void Promise.all([flow.typeVolumes(missing).catch(() => ({} as Record<string, number>)), flow.typeFacts(missing).catch(() => null),
+    for (const t of missing) facts[t] = { meta: null, tech: null };
+    void Promise.all([flow.typeVolumes(missing, true).catch(() => ({} as Record<string, number>)), flow.typeFacts(missing).catch(() => null),
       flow.typeColumnFacts(missing).catch(() => ({} as Readonly<Record<number, TypeColumnFacts>>))]).then(([v, m, c]) => {
+      volumes = { ...volumes, ...v };
       const next = { ...facts };
-      for (const t of missing) next[t] = { volume: v[String(t)] ?? null, meta: m?.get(t)?.metaLevel ?? null, tech: m?.get(t)?.techLevel ?? null, loaded: !!m?.has(t), col: c[t] };
+      for (const t of missing) next[t] = { meta: m?.get(t)?.metaLevel ?? null, tech: m?.get(t)?.techLevel ?? null, loaded: !!m?.has(t), col: c[t] };
       facts = next;
     });
   });
@@ -992,9 +995,9 @@
   const isk = $derived((selectedItems.length ? selectedItems : shown).reduce((n, i) => n + (prices?.get(i.typeID) ?? 0) * i.quantity, 0));
   $effect(() => {
     const ids = [...new Set(selectedItems.map((i) => i.typeID))].filter((t) => volumes[String(t)] === undefined);
-    if (ids.length) void flow.typeVolumes(ids).then((v) => { volumes = { ...volumes, ...v }; }).catch(() => {});
+    if (ids.length) void flow.typeVolumes(ids, true).then((v) => { volumes = { ...volumes, ...v }; }).catch(() => {});
   });
-  const secondaryVolume = $derived(selectedItems.reduce((n, i) => n + (volumes[String(i.typeID)] ?? 0) * i.quantity, 0));
+  const secondaryVolume = $derived(inventoryVolume(selectedItems, volumes));
   const secondaryFill = $derived(bay && bay.capacity ? Math.min(1, secondaryVolume / bay.capacity) : 0);
 
   /** InvContCapacityGauge: "<used>/<capacity> m³" over its fill. */
@@ -1104,7 +1107,7 @@
     const rows = selected.includes(id) ? selectedItems : [item];
     const { ids, source, stacks } = windowDrag.start(e.dataTransfer, current, placeOf(current), rows);
     const types = [...new Set(stacks.map(x => x.typeID))].filter(t => volumes[String(t)] === undefined);
-    if (types.length) void flow.typeVolumes(types).then(v => { volumes = { ...volumes, ...v }; }).catch(() => {});
+    if (types.length) void flow.typeVolumes(types, true).then(v => { volumes = { ...volumes, ...v }; }).catch(() => {});
     e.dataTransfer.setData("text/plain", ids.join(","));
     e.dataTransfer.setData(MARKET_ITEM_DRAG_MIME, JSON.stringify(stacks.map(({ typeID }) => ({ typeID }))));
     void activeShipOpened(current).catch(() => {});
@@ -1120,7 +1123,7 @@
    * after the used share in THEME_FOCUS 0.6, WARNING_ORANGE where they would not fit, and the label's quantity with
    * them); OnInvContDragExit takes it off.
    */
-  let addStacks = $state.raw<{ typeID: number; quantity: number }[] | null>(null);
+  let addStacks = $state.raw<VolumeStack[] | null>(null);
   onMount(() => windowDrag.listen(window, () => {
     dropKey = null;
     addStacks = null;
@@ -1134,13 +1137,13 @@
     if (addStacks !== dragging.stacks) {
       addStacks = dragging.stacks;
       const types = [...new Set(addStacks.map((x) => x.typeID))].filter((t) => volumes[String(t)] === undefined);
-      if (types.length) void flow.typeVolumes(types).then((v) => { volumes = { ...volumes, ...v }; }).catch(() => {});
+      if (types.length) void flow.typeVolumes(types, true).then((v) => { volumes = { ...volumes, ...v }; }).catch(() => {});
     }
   }
   function areaDragLeave(e: DragEvent): void {
     if (!(e.currentTarget as Node).contains(e.relatedTarget as Node | null)) addStacks = null;
   }
-  const additionalVolume = $derived((addStacks ?? []).reduce((n, x) => n + (volumes[String(x.typeID)] ?? 0) * x.quantity, 0));
+  const additionalVolume = $derived(inventoryVolume(addStacks ?? [], volumes));
   /**
    * InvContCapacityGauge's fills move by uicore.animations.MorphScalar on their width, over 0.5 x |change| ^ 0.3 seconds
    * (RefreshCapacity, SetAdditionalVolume, SetSecondaryVolume); the dragged fill (TOLEFT_PROP after the gauge in the same
@@ -1241,6 +1244,14 @@
       run: () => activateItem(first.itemID, fromBay),
     }, 14);
     // A pilot can board a vessel only from another bay. Launch is available
+    if (fromBay === "cargo" && !docked && items.every(i => i.categoryID === 6 && !i.singleton)) {
+      const assemble = await flow.cargoAssemblyAction(ids).catch(() => null);
+      if (current !== fromBay || selected.length !== ids.length || !ids.every(itemID => selected.includes(itemID))) return;
+      if (assemble) entries.push({
+        path: MENU.assembleShip, label: count(word(MENU.assembleShip, "Assemble Ship"), items.length),
+        run: () => void act(assemble),
+      }, 1);
+    }
     // from both the pilot's own bay and a maintenance inventory in space.
     const open = $inventoryState.container;
     const source = open && (fromBay === "container" || fromBay === tempKey(open.itemID, open.sharedBay)) ? open : null;
@@ -1613,12 +1624,12 @@
     await refreshPlaces();
   }
   /** InvContCapacityGauge.capacityText: the used volume (with what is being dragged in) over the capacity. */
-  // a controller without capacity (hasCapacity False: StationItems, StationShips, the Deliveries hangar) - ContainerCapacity of
+  // a controller without capacity (hasCapacity False: Wreck, StationItems, StationShips, Deliveries) - ContainerCapacity of
   // its items' volumes summed (GetItemVolume), no fill; with one ContainerQuantityAndCapacity, a used of 0 written 0 where the
   // read gave an int (the active ship's, godma) and 0.0 where a float (a hangar ship's GetCapacity)
   const noCapacityKeys = new Set(["itemHangar", "shipHangar", "deliveries", "safety", "corpDeliveries", "capsuleerDeliveries"]);
-  const capacityText = $derived(!bay ? "" : noCapacityKeys.has(bay.key) || (bay.key.startsWith("wrap:") && $inventoryState.container?.safety != null)
-    ? `${secondaryVolume ? `(${fmt1(secondaryVolume)}) ` : ""}${fmt1((bay.items ?? []).reduce((n, i) => n + (i.volume ?? volumes[String(i.typeID)] ?? 0) * i.quantity, 0))} m³`
+  const capacityText = $derived(!bay ? "" : bay.hasCapacity === false || noCapacityKeys.has(bay.key) || (bay.key.startsWith("wrap:") && $inventoryState.container?.safety != null)
+    ? `${secondaryVolume ? `(${fmt1(secondaryVolume)}) ` : ""}${fmt1(inventoryVolume(bay.items ?? [], volumes))} m³`
     : `${secondaryVolume ? `(${fmt1(secondaryVolume)}) ` : ""}${(bay.used ?? 0) === 0 && additionalVolume === 0 && !bay.key.startsWith("hship:") ? "0" : fmt1((bay.used ?? 0) + additionalVolume)}/${bay.capacity === null ? "?" : fmt1(bay.capacity)} m³`);
 </script>
 
@@ -1863,7 +1874,7 @@
           <span class="gfill" use:morphFill={{ width: fill }}></span>
           <span class="gfill add" class:over={addOver} use:morphFill={{ width: addFill, left: fill }}></span>
           <span class="gfill sec" use:morphFill={{ width: secondaryFill }}></span>
-          <span class="gtext">{capacityText}</span>
+          <span class="gtext" class:long={capacityText.length > 24}>{capacityText}</span>
         </div>
         <!-- InvContQuickFilter: the SingleLineEdit (hint text UI/Common/Search) and its clear button (ShowClearButton: the
              73_16_210 ButtonIcon, 16 x 16 at the right, shown once there is text; hint UI/Inventory/Clear) -->
@@ -1908,6 +1919,7 @@
           <tbody>
             {#each shown as i (i.itemID)}
               {@const fa = facts[i.typeID]}
+              {@const unitVolume = inventoryUnitVolume(i, volumes)}
               <tr use:itemTipOwner={i.quantity} class:selected={selected.includes(i.itemID)} class:unseen={viewMode !== "details" && current === "cargo" && $unseenCargo.includes(i.itemID)} draggable="true" onmouseenter={hoverSound} onpointermove={(e) => itemTip(i, e)} onmouseleave={itemTipOff} onclick={(e) => clickItem(i.itemID, e)} ondblclick={() => activateItem(i.itemID, current)} ondragstart={(e) => dragStart(i.itemID, e)} oncontextmenu={(e) => itemMenu(i.itemID, e)}>
                 <td class="nm" class:hid={hiddenCols.includes(0)}>{#if viewMode === "details"}<span class="ricon">{#if blueprintIconStyle(i.categoryID, i.groupID, i.blueprintCopy === true)}<BlueprintIcon typeID={i.typeID} name={typeName(i.typeID)} size="md" style={blueprintIconStyle(i.categoryID, i.groupID, i.blueprintCopy === true) ?? "original"} />{:else}<TypeIcon typeID={i.typeID} name={typeName(i.typeID)} size="md" />{/if}{@render techBadge(i.typeID)}{#if current === "cargo" && $unseenCargo.includes(i.itemID)}<span class="newtag" aria-hidden="true"></span>{/if}</span>{:else}<span class="ltl">{@render techBadge(i.typeID)}</span>{/if}{typeName(i.typeID)}</td>
                 <!-- uix columns (read through gridcheck): QUANTITY GetItemQty - none for a singleton; META_LEVEL FmtAmt where the
@@ -1917,7 +1929,7 @@
                 <td class:hid={hiddenCols.includes(3)}>{categoryName(i.typeID)}</td>
                 <td class:hid={hiddenCols.includes(4)}>{sizeCell(fa?.col)}</td>
                 <td class:hid={hiddenCols.includes(5)}>{slotCell(fa?.col)}</td>
-                <td class="num" class:hid={hiddenCols.includes(6)}>{fa?.volume != null ? volCell(fa.volume * i.quantity) : ""}</td>
+                <td class="num" class:hid={hiddenCols.includes(6)}>{unitVolume != null ? volCell(unitVolume * i.quantity) : ""}</td>
                 <td class="num" class:hid={hiddenCols.includes(7)}>{fa?.meta ? fa.meta.toLocaleString("en-US") : ""}</td>
                 <td class="num" class:hid={hiddenCols.includes(8)}>{fa?.loaded ? (fa.tech ? fa.tech.toLocaleString("en-US") : "None") : ""}</td>
                 <td class="num" class:hid={hiddenCols.includes(9)}>{prices?.get(i.typeID) ? fmtIskCell((prices.get(i.typeID) ?? 0) * i.quantity) : ""}</td>
@@ -2100,7 +2112,7 @@
   /* dividerParent: the gauge fills what the actions and the search (searchDividerCont, 150 with its handle) leave (natively 170
      wide with the sidebar, 338 without) */
   .filter-pane { flex: 1; display: flex; min-width: 0; margin-left: 8px; }
-  .gauge { position: relative; flex: 1; min-width: 0; height: 24px; margin: 0; background: rgba(0, 0, 0, 0.4); }
+  .gauge { position: relative; flex: 1; container-type: inline-size; min-width: 0; height: 24px; margin: 0; background: rgba(0, 0, 0, 0.4); }
   .gauge.strip { flex: none; height: 5px; margin: 0 0 8px; }
   /* compact: the right pane 8 after the tree (_ExpandTree: invCont / topRightCont2 padLeft 8 in compact, 16 else; read natively,
      14649: invCont and the gauge at 170 by the tree's 10 + 160) */
@@ -2117,6 +2129,13 @@
   .gfill.add { background: color-mix(in srgb, var(--theme-focus, #58a7bf) 60%, transparent); }
   .gfill.add.over { background: rgb(243, 144, 88); }
   .gtext { overflow: hidden; right: 2px; text-overflow: ellipsis; position: absolute; left: 8px; top: 1px; line-height: 24px; font-size: 12px; font-family: var(--font-small); color: rgba(255, 255, 255, 0.75); white-space: nowrap; }
+  /* Keep the selected, used and maximum volumes readable without moving the search divider. */
+  @container (max-width: 200px) {
+    .gtext.long { left: 4px; right: 4px; font-family: inherit; }
+  }
+  @container (max-width: 175px) {
+    .gtext.long { font-size: 11px; }
+  }
   .search-box { position: relative; flex: none; min-width: 0; margin-left: 8px; display: flex; }
   /* the live client (gridcheck g253): in the 142 x 24 edit at 121, 4 (5 from its right), opacity 1 */
   .sclear { position: absolute; right: 5px; top: 50%; width: 16px; height: 16px; min-height: 0; max-height: 16px; box-sizing: border-box; margin-top: -8px; padding: 0; border: 0; background: center / 16px 16px no-repeat; cursor: pointer; }

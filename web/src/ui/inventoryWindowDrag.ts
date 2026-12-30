@@ -1,12 +1,13 @@
 import type { InventoryPlace } from "../store/types.ts";
+import type { VolumeStack } from "../bridge/inventoryShip.ts";
 import { INV_FROM_DRAG_TYPE, INV_ITEMS_DRAG_TYPE } from "./droneGroups.ts";
 
-interface Row { itemID: number; typeID: number; quantity: number }
+interface Row extends VolumeStack { itemID: number }
 interface Drag {
   from: string;
   source: InventoryPlace;
   ids: number[];
-  stacks: { typeID: number; quantity: number }[];
+  stacks: VolumeStack[];
   itemsText: string;
   sourceText: string;
 }
@@ -43,7 +44,7 @@ export function inventoryWindowDrag() {
     data.setData(INV_ITEMS_DRAG_TYPE, itemsText);
     data.setData(INV_FROM_DRAG_TYPE, sourceText);
     current = { from, source, itemsText, sourceText, ids: rows.map(row => row.itemID),
-      stacks: rows.map(({ typeID, quantity }) => ({ typeID, quantity })) };
+      stacks: rows.map(({ typeID, quantity, singleton, volume }) => ({ typeID, quantity, singleton, volume })) };
     return current;
   }
 

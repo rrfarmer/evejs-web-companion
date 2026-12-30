@@ -1379,7 +1379,7 @@ import { warpToExpedition as warpToExpeditionCall, warpToMercenaryOperation as w
 import { dock as dockCall, dockAtStructure as dockAtStructureCall, enterWormhole as enterWormholeCall, isStation, jump as jumpCall, jumpThroughJumpGate as jumpThroughJumpGateCall, undock as undockCall, WORMHOLE_ENTRY_RANGE_M } from "../bridge/placeChanges.ts";
 import { jumpBridgeZone, liveBridgeLink, readJumpBridgeCharge } from "../bridge/jumpBridgePanel.ts";
 import { sessionPlace } from "../bridge/sessionPlace.ts";
-import { assembleShip as assembleShipCall, boardCorvette as boardCorvetteCall, boardShip as boardShipCall, CONFIRM_MOVE_TO_NEWBIE_SHIP, ejectFromShip as ejectFromShipCall, storeVessel as storeVesselCall, launchLootShip as launchLootShipCall, takeStoredShip as takeStoredShipCall, selfDestructShip as selfDestructShipCall, abortSelfDestructShip as abortSelfDestructShipCall, jettison as jettisonCall, leaveShip as leaveShipCall, type JettisonOutcome } from "../bridge/shipWrites.ts";
+import { assembleShip as assembleShipCall, assembleShips as assembleShipsCall, boardCorvette as boardCorvetteCall, boardShip as boardShipCall, CONFIRM_MOVE_TO_NEWBIE_SHIP, ejectFromShip as ejectFromShipCall, storeVessel as storeVesselCall, launchLootShip as launchLootShipCall, takeStoredShip as takeStoredShipCall, selfDestructShip as selfDestructShipCall, abortSelfDestructShip as abortSelfDestructShipCall, jettison as jettisonCall, leaveShip as leaveShipCall, type JettisonOutcome } from "../bridge/shipWrites.ts";
 import { activityIDOf, averagePrices, createJobReckoner, type JobReckoner, type JobReckoning } from "../bridge/industryJobReckoning.ts";
 import { connectJob, decodeFacilityPlaces, disconnectJob, installJob, jobDump, jobPlaces, matchPlace, monitoredAs, type FacilityPlace, type Monitored } from "../bridge/industryMonitor.ts";
 import { NO_OPTIONAL_MATERIAL } from "../bridge/industryReckonings.mjs";
@@ -5365,7 +5365,7 @@ export interface AppFlow {
    */
   launchDrones(itemIDs: readonly number[]): Promise<void>;
   /** Types' volumes (the static data's), kept once had; those with none left out. */
-  typeVolumes(typeIDs: readonly number[]): Promise<Record<string, number>>;
+  typeVolumes(typeIDs: readonly number[], includePackaged?: boolean): Promise<Record<string, number>>;
   /** A type's packaged volume (GetPackagedVolume, the BFF's static data), kept once had; null where it is not known. */
   typePackagedVolume(typeID: number): Promise<number | null>;
   /**
@@ -6202,6 +6202,7 @@ export interface AppFlow {
   answerInventoryPassword(n: number, text: string | null): void;
   /** A packaged ship in the hangar assembled, as the client's menu does; and with `board`, boarded after (Board Ship). */
   assembleShip(shipID: number, board: boolean): Promise<void>;
+  cargoAssemblyAction(itemIDs: readonly number[]): Promise<(() => Promise<void>) | null>;
   /** An assembled ship of the pilot's renamed, as the client's Change Name does: its name asked, then named. */
   renameShip(shipID: number): Promise<void>;
   /** Set Destination (starMapSvc.SetWaypoint(id, True)): the place the only waypoint. */
@@ -16939,6 +16940,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
   let shipNameAnswer: ((name: string | null) => void) | null = null;
   /** The pilot's word not to be asked a name when assembling (settings.user.suppress 'suppress.ShipNameChangeOnAssemble'). */
   const SHIP_NAME_SUPPRESS = "ShipNameChangeOnAssemble";
+  let assemblingCargo = false;
 
   /** Asks the client's ship naming window (prompt_rename_ship): the name on Confirm, null on Later. */
   function askShipName(typeID: number, currentName = "", suppress = true): Promise<string | null> {
@@ -44645,6 +44647,68 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       // station.TryActivateShip (base.py 221 to 223): a ship whose skills the pilot lacks is not boarded, nothing is
       // asked of the server, and the skill requirement window says what is missing (prompt_missing_skill_requirements).
       await boardShipChecked(shipID, store.inventory.get().hangar.rows.find((row) => row.itemID === shipID)?.typeID ?? null);
+    },
+
+    async cargoAssemblyAction(itemIDs) {
+      const pilot = store.station.get().online?.characterID;
+      const flight = store.flight.get().status;
+      const shipID = flight?.shipID, generation = hullGeneration;
+      if (!pilot || !shipID || !flight.solarSystemID || !itemIDs.length || new Set(itemIDs).size !== itemIDs.length) return null;
+      if (assemblingCargo || !flyingShip(shipID, pilot) || flight.structureID === shipID) return null;
+      // Holds can be ready before the full List on a new in-space session.
+      // Only fetch missing custody information for a packaged-ship menu.
+      const inventory = store.inventory.get();
+      if (!inventory.loaded || inventory.activeShipID !== shipID ||
+          itemIDs.some(id => !inventory.cargo.rows.some(row => row.itemID === id))) {
+        await loadInventory();
+      }
+      const inHold = () => {
+        const status = store.flight.get().status;
+        return generation === hullGeneration && flyingShip(shipID, pilot) && status?.structureID !== shipID &&
+          status?.solarSystemID === flight.solarSystemID && store.inventory.get().activeShipID === shipID;
+      };
+      const packages = () => {
+        const byID = new Map(store.inventory.get().cargo.rows.map(r => [r.itemID, r]));
+        const rows: InventoryItemRow[] = [];
+        for (const id of itemIDs) {
+          const row = byID.get(id);
+          if (!row || row.ownerID !== pilot || row.locationID !== shipID || row.flagID !== 5 ||
+              row.categoryID !== 6 || !row.groupID || !row.typeID || row.singleton || row.quantity < 1) return null;
+          if (!inventoryMoves.locallyLocked(id)) rows.push(row);
+        }
+        return rows.length ? rows : null;
+      };
+      if (assemblingCargo || !inHold()) return null;
+      const rows = packages();
+      if (!rows) return null;
+      const current = () => {
+        if (!inHold()) return false;
+        const now = packages();
+        return now?.length === rows.length && rows.every((row, i) =>
+          now[i]?.itemID === row.itemID && now[i]?.typeID === row.typeID && now[i]?.quantity === row.quantity);
+      };
+      return async () => {
+        if (assemblingCargo || shipNameAskedSignal.get() || !current()) return;
+        if (rows.some(r => r.groupID === 963)) {
+          sayDialog("CantAssembleModularShipInSpace", null, "You cannot assemble a modular ship in space.");
+          return;
+        }
+        assemblingCargo = true;
+        try {
+          const name = rows.length === 1 && questionAnswerKept(SHIP_NAME_SUPPRESS) === null ? await askShipName(rows[0]!.typeID) : null;
+          if (!current()) return;
+          let made: readonly (number | null)[] = [];
+          await runMutation(async () => {
+            made = await assembleShipsCall(bridgeDo, rows.map(r => r.itemID), name);
+          });
+          if (!inHold()) return;
+          for (const [i, id] of made.entries()) {
+            if (id && inHold()) await applyDefaultOnAssembly(id, rows[i]!.typeID).catch(() => {});
+          }
+        } finally {
+          assemblingCargo = false;
+        }
+      };
     },
 
     async assembleShip(shipID, board) {

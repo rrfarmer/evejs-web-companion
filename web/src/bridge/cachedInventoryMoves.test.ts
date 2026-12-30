@@ -11,7 +11,7 @@ const indexed = (dict: JsonValue[] = [], key = "itemID") => ({
 const id = 1990000515;
 const hull = 1990000000;
 const location = 60008494;
-function fixture(locks: () => JsonValue) {
+function fixture(locks: () => JsonValue, onWrite = () => {}) {
   const writes: string[] = [];
   const requests: string[] = [];
   const moves = createCachedInventoryMoves(() => ({
@@ -23,11 +23,21 @@ function fixture(locks: () => JsonValue) {
       if (method === "GetSelfInvItem") return row(hull);
       throw new Error("Unexpected method " + method);
     },
-    act: async (service, method) => { writes.push(service + "." + method); return null; },
+    act: async (service, method) => { onWrite(); writes.push(service + "." + method); return null; },
   }));
   const move = () => moves.act("invbroker", "Add", [id, location], { flag: 87, qty: 1 }, hull);
   return { moves, move, writes, requests };
 }
+
+test("package assembly sees a local inventory lock only while its move is pending", async () => {
+  const f = fixture(() => indexed(), () => {
+    assert.equal(f.moves.locallyLocked(id), true);
+    assert.equal(f.moves.locallyLocked(id + 1), false);
+  });
+  await f.move();
+  assert.equal(f.moves.locallyLocked(id), false);
+  assert.deepEqual(f.writes, ["invbroker.Add"]);
+});
 
 test("a headed empty lock rowset permits a move and a later lock notification stops the next one", async () => {
   let current = indexed();

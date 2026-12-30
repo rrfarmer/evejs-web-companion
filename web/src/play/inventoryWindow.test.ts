@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { inventoryControls, inventoryTree } from "../ui/inventoryWindowSettings.ts";
 import { inventoryWindowDrag, visibleSelection } from "../ui/inventoryWindowDrag.ts";
+import { inventoryUnitVolume, inventoryVolume } from "../bridge/inventoryShip.ts";
 import { INV_FROM_DRAG_TYPE, INV_ITEMS_DRAG_TYPE } from "../ui/droneGroups.ts";
 
 test("the legacy cargo button opens the ship root and the full tree preference extends just that root", () => {
@@ -46,6 +47,23 @@ function transfer() {
     get types() { return [...payload.keys()]; },
   };
 }
+
+test("selection and cross-window drag previews distinguish a packaged shuttle from the same assembled type", () => {
+  const volumes = { 672: 5000, p672: 500, 34: 0.01, 3468: 1 };
+  const rows = [
+    { itemID: 1, typeID: 672, quantity: 2, singleton: false },
+    { itemID: 2, typeID: 672, quantity: 1, singleton: true },
+    { itemID: 3, typeID: 34, quantity: 10, singleton: false },
+    { itemID: 4, typeID: 3468, quantity: 1, singleton: true, volume: 180 },
+  ];
+  assert.deepEqual(rows.map(r => inventoryUnitVolume(r, volumes)), [500, 5000, 0.01, 180]);
+  assert.equal(inventoryUnitVolume(rows[0]!, {}), null);
+  assert.equal(inventoryVolume(visibleSelection(rows, [1, 2]), volumes), 6000);
+  const drag = inventoryWindowDrag(), data = transfer();
+  drag.start(data, "cargo", { kind: "cargo" }, rows);
+  assert.equal(inventoryVolume(drag.preview(data)!.stacks, volumes), 6180.1);
+  assert.ok(data.types.every(t => !data.getData(t)?.includes("volume") && !data.getData(t)?.includes("singleton")));
+});
 
 test("canceling a cargo drag or starting a HUD drag clears every window's preview and the pending transfer", () => {
   const root = new EventTarget(), drag = inventoryWindowDrag(), data = transfer();

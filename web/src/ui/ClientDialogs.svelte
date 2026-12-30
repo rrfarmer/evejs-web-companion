@@ -2124,6 +2124,7 @@
   .strip-text { white-space: pre-line; }
   .answers { display: flex; justify-content: flex-end; gap: 0.4rem; }
   .keep { display: flex; align-items: center; gap: 0.4rem; font-size: 0.9rem; }
+  .keep input[type="checkbox"] { flex: none; width: auto; min-width: 0; margin: 0; padding: 0; }
   .quantity { display: contents; }
   input { background: #0d1b29; color: inherit; border: 1px solid #3c6f9e; padding: 0.2rem 0.4rem; }
   button { border: 1px solid #5b93c7; background: #1b3956; color: inherit; padding: 0.2rem 1rem; cursor: pointer; }

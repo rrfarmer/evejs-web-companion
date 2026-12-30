@@ -510,6 +510,107 @@ test("launch uses the active ship's current grid mode, including either side of 
   }
 });
 
+async function cargoAssemblyFixture(cold = false) {
+  const store = createClientStore();
+  const pilot = { characterID: 140000001, characterName: "Pilot", stationID: null, structureID: null,
+    solarSystemID: IN_SPACE.solarSystemID, corporationID: 98000000 };
+  const status = { ...IN_SPACE, shipMode: "STOP", shipTypeID: 28352, shipGroupID: 883, shipIsCapsule: false };
+  store.apply({ type: "character/online", station: null, character: pilot });
+  store.apply({ type: "flight/status", status });
+  const packageRow = { itemID: 9011, typeID: 672, categoryID: 6, groupID: 31, ownerID: pilot.characterID,
+    locationID: 9001, flagID: 5, quantity: 2 };
+  const state = { refused: false, items: [packageRow, { ...packageRow, itemID: 9012, typeID: 601, groupID: 237 },
+    { ...packageRow, itemID: 9013, typeID: 29984, groupID: 963 }, { ...packageRow, itemID: 9014, ownerID: 140000002 },
+    { ...packageRow, itemID: 9015, flagID: 155 }, { ...packageRow, itemID: 9016, quantity: -1 },
+    { ...packageRow, itemID: 9017, locationID: 9003 }, { ...packageRow, itemID: 9018, typeID: 34, categoryID: 4 }] };
+  const { fetch, requests } = makeFakeFetch((path, _, body) => {
+    const ok = (data: object) => ({ status: 200, body: { ok: true, ...data, notifications: [] } });
+    if (path === "/api/bridge/inventory") return ok({ activeShipID: 9001, stationID: null,
+      hangar: { list: { type: "list", items: [] } }, cargo: { shipID: 9001, list: { type: "list", items: state.items } } });
+    if (body.method === "AssembleShip") {
+      if (state.refused) return { status: 409, body: { ok: false, error: "CALL_REFUSED", message: "NotEnoughCargoSpace",
+        refusal: { key: "NotEnoughCargoSpace", values: { type: "dict", entries: [["available", 1000], ["volume", 4500]] } } } };
+      const ids = (body.args as number[][])[0]!;
+      const made = ids.map(id => ({ ...state.items.find(r => r.itemID === id)!, itemID: id + 100, quantity: -1 }));
+      state.items = state.items.map(row => ids.includes(row.itemID) ? { ...row, quantity: row.quantity - 1 } : row).concat(made);
+      return ok({ service: body.service, method: body.method, result: { type: "list", items: made.map(r => r.itemID) } });
+    }
+    return ok({ service: body.service, method: body.method, result: null });
+  });
+  const flow = createAppFlow(store, { fetch });
+  if (!cold) await flow.loadInventory();
+  const orders = () => calls(requests).filter(r => r.method === "AssembleShip" || r.method === "Board");
+  return { flow, orders, state, status, store, requests };
+}
+
+test("opening a packaged-ship menu after a reconnect reads missing custody once and rechecks the current hull", async () => {
+  const { flow, requests } = await cargoAssemblyFixture(true);
+  assert.ok(await flow.cargoAssemblyAction([9011]));
+  assert.ok(await flow.cargoAssemblyAction([9012]));
+  assert.equal(requests.filter(r => r.path === "/api/bridge/inventory").length, 1);
+  const changed = await cargoAssemblyFixture(true);
+  const menu = changed.flow.cargoAssemblyAction([9011]);
+  changed.store.apply({ type: "flight/status", status: { ...changed.status, shipID: 9999 } });
+  assert.equal(await menu, null);
+  assert.equal(changed.orders().length, 0);
+});
+
+test("cargo assembly asks once for a single name, consumes one package and keeps the pilot aboard", async () => {
+  const { flow, orders, store } = await cargoAssemblyFixture();
+  for (const ids of [[], [9011, 9011], [9014], [9015], [9016], [9017], [9018], [9011, 9018], [9099]]) {
+    assert.equal(await flow.cargoAssemblyAction(ids), null);
+  }
+  const assemble = await flow.cargoAssemblyAction([9011]);
+  assert.ok(assemble);
+  const action = assemble();
+  await assemble();
+  const ask = flow.shipNameAsked.get();
+  assert.ok(ask && ask.typeID === 672);
+  assert.equal(orders().length, 0);
+  flow.answerShipName(ask.n, "Launch Check", false);
+  await action;
+  await assemble();
+  assert.deepEqual(orders(), [{ service: "ship", method: "AssembleShip", args: [[9011]],
+    kwargs: { name: "Launch Check", subSystems: null }, confirm: true, pilot: true }]);
+  assert.equal(store.inventory.get().cargo.rows.find(r => r.itemID === 9011)?.quantity, 1);
+  assert.equal(store.inventory.get().cargo.rows.find(r => r.itemID === 9111)?.singleton, true);
+  assert.equal(store.flight.get().status?.shipID, 9001);
+});
+
+test("a cargo selection containing a modular ship stops locally, ordinary batches need no name", async () => {
+  const { flow, orders } = await cargoAssemblyFixture();
+  const modular = await flow.cargoAssemblyAction([9011, 9013]);
+  assert.ok(modular);
+  await modular();
+  assert.equal(flow.dialogsSaid.get()[0]?.dialog, "CantAssembleModularShipInSpace");
+  assert.equal(orders().length, 0);
+  const batch = await flow.cargoAssemblyAction([9011, 9012]);
+  assert.ok(batch);
+  await batch();
+  assert.equal(flow.shipNameAsked.get(), null);
+  assert.deepEqual(orders().map(r => [r.args, r.kwargs]), [[[[9011, 9012]], { name: null, subSystems: null }]]);
+});
+
+test("a naming dialog cannot assemble from a changed hold, pilot or ship, and insufficient room leaves the package intact", async () => {
+  for (const change of ["pilot", "ship", "system", "cargo", "refuse"]) {
+    const { flow, store, orders, state, status } = await cargoAssemblyFixture();
+    const action = (await flow.cargoAssemblyAction([9011]))!();
+    const ask = flow.shipNameAsked.get()!;
+    if (change === "pilot") store.apply({ type: "character/offline" });
+    if (change === "ship") store.apply({ type: "flight/status", status: { ...status, shipID: 9099 } });
+    if (change === "system") store.apply({ type: "flight/status", status: { ...status, solarSystemID: 30002187 } });
+    if (change === "cargo") { state.items.shift(); await flow.loadInventory(); }
+    state.refused = change === "refuse";
+    flow.answerShipName(ask.n, null, false);
+    await action;
+    assert.equal(orders().length, state.refused ? 1 : 0, change);
+    if (state.refused) {
+      assert.equal(store.inventory.get().cargo.rows[0]?.quantity, 2);
+      assert.equal(flow.dialogsSaid.get()[0]?.dialog, "NotEnoughCargoSpace");
+    }
+  }
+});
+
 async function recoveredShipFixture(change: "stack" | "retire" | "refuse" | "close" = "stack") {
   const store = createClientStore();
   const pilot = { characterID: 140000001, characterName: "Pilot", stationID: null, structureID: null,

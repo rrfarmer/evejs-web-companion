@@ -246,6 +246,8 @@ export function createCachedInventoryMoves(capture: () => Scope) {
 
   return {
     act,
+    /** IsItemLocked_NoLock, used before asking for assembly of a package. */
+    locallyLocked(itemID: number) { return broker.locks.has(itemID); },
     // ItemLocking.OnLockedItemChange67-79. No location-list consumer is primed here.
     invalidate(location: number) { byLocation.delete(location); },
     // invCache.InvalidateCache573 resets broker locks, not the separate ItemLocking service's location cache.

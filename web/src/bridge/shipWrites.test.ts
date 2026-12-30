@@ -3,7 +3,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { boardCorvette, GROUP_CORVETTE, leaveShip, type PilotsShip } from "./shipWrites.ts";
+import { assembleShip, assembleShips, boardCorvette, GROUP_CORVETTE, leaveShip, type PilotsShip } from "./shipWrites.ts";
 
 const SHIP = 9988400103291;
 
@@ -12,6 +12,23 @@ function harness(refusal: Error | null = null) {
   const act = async (...call: unknown[]) => { asked.push(call); if (refusal) throw refusal; return null; };
   return { asked, act };
 }
+
+test("assembly sends a list of unique package IDs, names a single ship and retains the returned hull IDs", async () => {
+  const { asked, act } = harness();
+  const assemble = async (...args: unknown[]) => {
+    await act(...args);
+    return { type: "list", items: [{ type: "long", value: String(SHIP + 1) }, SHIP + 3] };
+  };
+  assert.deepEqual(await assembleShips(assemble, [SHIP, SHIP + 2], "solo"), [SHIP + 1, SHIP + 3]);
+  assert.deepEqual(asked, [["ship", "AssembleShip", [[SHIP, SHIP + 2]], { name: null, subSystems: null }]]);
+  assert.equal(await assembleShip(async () => SHIP, SHIP, "solo"), SHIP);
+  assert.equal(await assembleShip(async () => null, SHIP, null), null);
+  assert.deepEqual(await assembleShips(async () => [SHIP], [SHIP, SHIP + 2], null), []);
+  for (const ids of [[], [SHIP, SHIP], [SHIP, 0], [1.5], [Number.MAX_SAFE_INTEGER + 1]]) {
+    await assert.rejects(assembleShips(assemble, ids, null), /not known/);
+  }
+  assert.equal(asked.length, 1);
+});
 
 test("the ship is left by one call of the ship's own service: the ship, and nothing else", async () => {
   const { asked, act } = harness();

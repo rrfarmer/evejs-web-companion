@@ -108,16 +108,16 @@ export async function boardShip(act: Ask, shipID: number, leaving: number | null
   await act("ship", "Board", [shipID, known(leaving) ? leaving : null]);
 }
 
-// A PACKAGED SHIP ASSEMBLED, as the client assembles one (invItemFunctions.AssembleShip, 164 to 210), from a packaged
-// ship's menu in the hangar (Assemble Ship; Board Ship assembles it first, AssembleAndBoardShip, 213 to 240):
+// A packaged ship in a personal hangar or the pilot's cargo hold
+// (invItemFunctions.AssembleShip, 164 to 210). Board Ship assembles it first.
 //
 //   the name asked first, for one ship, unless the pilot said not to (prompt_rename_ship; settings.user.suppress
 //   'suppress.ShipNameChangeOnAssemble'): the name given, or None on Later
 //   sm.StartService('gameui').GetShipAccess().AssembleShip(itemIDs, name=name, subSystems=subSystems)
 //   the answer the ships assembled, by their IDs; the default skin put on each (not done here)
 //
-// A modular ship's subsystems are asked first, and none is assembled in space (CantAssembleModularShipInSpace): the
-// page does not offer one. In no recording.
+// A modular ship needs its subsystems at a dock. In space the client shows
+// CantAssembleModularShipInSpace before opening the naming window.
 
 /**
  * Assembles a packaged ship in the hangar: on the ship's object, the ship as a list of one, the name given or none.
@@ -125,13 +125,22 @@ export async function boardShip(act: Ask, shipID: number, leaving: number | null
  * named none. Fails as the call fails, and before it where the ship is not known.
  */
 export async function assembleShip(act: Ask, shipID: number, name: string | null): Promise<number | null> {
-  if (!known(shipID)) {
+  return (await assembleShips(act, [shipID], name))[0] ?? null;
+}
+
+/** Each selected package contributes one unit. A split returns a new hull ID.
+ * Keep each result at its input index so a default skin cannot go to the wrong hull. */
+export async function assembleShips(act: Ask, packages: readonly number[], name: string | null): Promise<readonly (number | null)[]> {
+  if (!packages.length || !packages.every(known) || new Set(packages).size !== packages.length) {
     throw new Error("Which ship that is is not known yet.");
   }
-  const answered = await act("ship", "AssembleShip", [[shipID]], { name, subSystems: null });
-  const first = isListValue(answered) ? answered.items[0] : Array.isArray(answered) ? answered[0] : answered;
-  const id = unwrapLong(first);
-  return id !== null && id > 0n && id <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(id) : null;
+  const answered = await act("ship", "AssembleShip", [[...packages]], { name: packages.length === 1 ? name : null, subSystems: null });
+  const ids = isListValue(answered) ? answered.items : Array.isArray(answered) ? answered : [answered];
+  if (ids.length !== packages.length) return [];
+  return ids.map(value => {
+    const id = unwrapLong(value);
+    return id !== null && id > 0n && id <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(id) : null;
+  });
 }
 
 /**

@@ -94,6 +94,27 @@ export function volumeFor(typeID: number, volumes: VolumeMap | undefined, packag
   return typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : null;
 }
 
+/** A stack's packaged volume and an assembled hull's volume share a type ID.
+ * A row can also carry its own volume, for example a courier wrap. */
+export interface VolumeStack {
+  readonly typeID: number;
+  readonly quantity: number;
+  readonly singleton?: boolean;
+  readonly volume?: number | null;
+}
+
+export function inventoryUnitVolume(row: VolumeStack, volumes: VolumeMap): number | null {
+  if (row.singleton === false) {
+    const packaged = volumes["p" + row.typeID];
+    if (packaged !== undefined && Number.isFinite(packaged) && packaged >= 0) return packaged;
+  }
+  return row.volume ?? volumeFor(row.typeID, volumes);
+}
+
+export function inventoryVolume(rows: readonly VolumeStack[], volumes: VolumeMap): number {
+  return rows.reduce((sum, row) => sum + (inventoryUnitVolume(row, volumes) ?? 0) * row.quantity, 0);
+}
+
 function decodeRowFields(item: Record<string, JsonValue>, volumes: VolumeMap | undefined): InventoryItemRow {
   const field = isPackedRowValue(item) ? (key: string) => readPackedRow(item, key) : (key: string) => item[key];
   const quantity = toNumber(field("quantity"));
