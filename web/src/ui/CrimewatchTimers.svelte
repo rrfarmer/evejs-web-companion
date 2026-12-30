@@ -23,7 +23,8 @@
   import { unwrapLong } from "../bridge/wire.ts";
   import { onMount, untrack } from "svelte";
 
-  let { store, flow, showPilot, pilotMenu }: {
+  let { store, flow, showPilot, pilotMenu, top = 12, left = 104, onVisible }: {
+    top?: number; left?: number; onVisible?: (visible: boolean) => void;
     store: ClientStore;
     flow: AppFlow;
     showPilot: (id: number) => void;
@@ -175,6 +176,7 @@
     if (v) lastViews.set(k, v);
     return { k, v: v ?? lastViews.get(k)!, gone: !v };
   }).filter((x) => x.v));
+  $effect(() => onVisible?.(shown.length > 0));
 
   // TimerHint (crimewatchHints.py): after 0.25 s with the pointer on the dial, a 300 wide panel at the dial's
   // (+16, +16) on uicore.layer.abovemain, HINT_BACKGROUND_COLOR (0, 0, 0, 0.85) in a HINT_FRAME_COLOR (1, 1, 1, 0.25)
@@ -238,7 +240,7 @@
   const C = 2 * Math.PI * R;
 </script>
 
-<div class="cw-timers">
+<div class="cw-timers" style:top={top + "px"} style:left={left + "px"}>
   {#each shown as { k, v, gone } (k)}
     {@const look = LOOKS[k]!}
     {@const ratio = gone ? 0 : shownRatio(k, v)}

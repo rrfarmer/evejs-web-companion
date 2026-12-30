@@ -28,7 +28,9 @@
   import { ALL_SEARCH_KINDS } from "../app/flow.ts";
   import { SEARCH_RESULT_WORD_LABELS } from "./LocationSearchResults.svelte";
   import { tooltipDue, showLabelShortcutTooltip, hideLabelShortcutTooltip } from "../play/labelShortcutTooltip.ts";
-  let { store, flow, showAgents, openRouteWindow, onShowSystem, onShowMapBrowser }: {
+  import { fitInfoPanels } from "../play/actionPanelDefaults.ts";
+  let { bounds, store, flow, showAgents, openRouteWindow, onShowSystem, onShowMapBrowser }: {
+    bounds?: { left: number; top: number; width: number; height: number } | null;
     store: ClientStore; flow: AppFlow; showAgents?: () => void; openRouteWindow?: () => void;
     onShowSystem?: (id: number) => void; onShowMapBrowser?: (id: number) => void;
   } = $props();
@@ -60,18 +62,22 @@
   // Each remaining panel's mode by its panelTypeID. 24.02 removed the career panel (23).
   const modeKey = (panel: number) => viewKey(`infoPanelMode.${panel}`);
   let modes = $state<Record<number, boolean>>({}), count = $state(0);
+  let temporary = $state<number[]>([]);
+  let expanded = $state<number | null>(null);
+  const compactMode = (id: number) => !!modes[id] || temporary.includes(id);
   $effect(() => {
     const read: Record<number, boolean> = {};
     for (const panel of [1, 2, 4, 5, 24, 25, 30]) read[panel] = readKept(`infoPanelMode.${panel}`) === "compact";
     modes = read;
   });
   function toggleMode(panel: number): void {
-    const compact = !modes[panel];
+    const compact = !compactMode(panel);
+    expanded = compact ? null : panel;
     modes = { ...modes, [panel]: compact };
     const k = modeKey(panel);
     if (k) try { localStorage.setItem(k, compact ? "compact" : "normal"); } catch { /* the window keeps it */ }
   }
-  const compact = $derived(modes[24] === true);
+  const compact = $derived(compactMode(24));
 
   // InfoPanelContainer's iconCont (the live client, gridcheck g284): a ButtonIconInfoPanel per panel class - Search New
   // Eden (14), System info (1), Route (2) - 16 wide with padRight 4 from LEFTPAD 56, the 18 icon at 0.75; a click sets
@@ -175,6 +181,52 @@
     tooltipDue(el, () => showLabelShortcutTooltip(el, "", "", [hint], "top", true));
   }
 
+  let container = $state<HTMLDivElement>();
+  let scroll = $state(false);
+  const panelWidth = $derived(bounds?.width);
+  const panelHeight = $derived(bounds?.height);
+
+  // CheckAllPanelsFit runs again as the desktop or a panel changes. Keep the
+  // last open height so a temporary collapse does not immediately undo itself.
+  $effect(() => {
+    const el = container;
+    const limit = panelHeight;
+    void panelWidth; void modes; void hidden; void ICONS;
+    const active = expanded;
+    temporary = [];
+    scroll = false;
+    if (!el || !limit) return;
+    const measured = new Map<number, number>();
+    let frame = 0;
+    const fit = () => {
+      frame = 0;
+      const rows = [];
+      let available = limit;
+      const parts = [...el.children].filter((c): c is HTMLElement => c instanceof HTMLElement);
+      parts.sort((a, b) => Number(a.style.order) - Number(b.style.order));
+      for (const part of parts) {
+        const style = getComputedStyle(part);
+        if (!part.offsetHeight || style.position === "absolute") continue;
+        const height = part.offsetHeight + parseFloat(style.marginBottom);
+        const id = Number(part.dataset.panel);
+        if (!id || modes[id]) {
+          available -= height;
+          continue;
+        }
+        if (!temporary.includes(id)) measured.set(id, height);
+        rows.push({ id, height: measured.get(id) ?? height,
+          header: part.querySelector<HTMLElement>(".ip-top")?.offsetHeight ?? 28 });
+      }
+      const result = fitInfoPanels(rows, available, active);
+      if (result.compact.join() !== temporary.join()) temporary = result.compact;
+      scroll = result.scroll;
+    };
+    const observer = new ResizeObserver(() => { if (!frame) frame = requestAnimationFrame(fit); });
+    observer.observe(el);
+    for (const child of el.children) observer.observe(child);
+    return () => { observer.disconnect(); cancelAnimationFrame(frame); };
+  });
+
   // InfoPanelSearch (MODE fixed, 38 high): the header button (search.png 18 in a 28 button at 28) and a SingleLineEditText
   // filling the header (256 x 24, padded 2, hint UI/Search/SearchForAnything, its text 8 in, a clear button); Return or
   // the button: GetResultsInNewWindow(text) - the page's search results window
@@ -186,7 +238,9 @@
   const caption = $derived(plainText($words.templates["UI/Opportunities/WindowTitle"] ?? "") || "Opportunities");
 </script>
 
-<div class="ip-container">
+<div class="ip-container" bind:this={container} class:scroll={scroll}
+  style:left={bounds ? bounds.left + "px" : undefined} style:top={bounds ? bounds.top + "px" : undefined}
+  style:width={bounds ? bounds.width + "px" : undefined} style:max-height={scroll && bounds ? bounds.height + "px" : undefined}>
   {#if $flight.status?.sessionChange}
     <SessionTimeIndicator sample={$flight.status.sessionChange} />
   {/if}
@@ -210,12 +264,12 @@
       </div>
     </section>
   {/if}
-  <div class:hidden={hidden[1]} class="ip-wrap" style:order={panelOrder(1)}><InfoPanelLocation {store} {flow} compact={modes[1] === true} onToggle={() => toggleMode(1)} /></div>
-  <div class:hidden={hidden[2]} class="ip-wrap" style:order={panelOrder(2)}><InfoPanelRoute {store} {flow} compact={modes[2] === true} onToggle={() => toggleMode(2)} {openRouteWindow} /></div>
-  <div class:hidden={hidden[4]} class="ip-wrap" style:order={panelOrder(4)}><InfoPanelIncursions {store} {flow} compact={modes[4] === true} onToggle={() => toggleMode(4)} onAvailable={(on) => setAvailable(4, on)} /></div>
-  <div class:hidden={hidden[5]} class="ip-wrap" style:order={panelOrder(5)}><InfoPanelFactionalWarfare {store} {flow} compact={modes[5] === true} onToggle={() => toggleMode(5)} onAvailable={(on) => setAvailable(5, on)} /></div>
+  <div class:hidden={hidden[1]} class="ip-wrap" data-panel="1" style:order={panelOrder(1)}><InfoPanelLocation {store} {flow} compact={compactMode(1)} onToggle={() => toggleMode(1)} /></div>
+  <div class:hidden={hidden[2]} class="ip-wrap" data-panel="2" style:order={panelOrder(2)}><InfoPanelRoute {store} {flow} compact={compactMode(2)} onToggle={() => toggleMode(2)} {openRouteWindow} /></div>
+  <div class:hidden={hidden[4]} class="ip-wrap" data-panel="4" style:order={panelOrder(4)}><InfoPanelIncursions {store} {flow} compact={compactMode(4)} onToggle={() => toggleMode(4)} onAvailable={(on) => setAvailable(4, on)} /></div>
+  <div class:hidden={hidden[5]} class="ip-wrap" data-panel="5" style:order={panelOrder(5)}><InfoPanelFactionalWarfare {store} {flow} compact={compactMode(5)} onToggle={() => toggleMode(5)} onAvailable={(on) => setAvailable(5, on)} /></div>
   <!-- the panel is built while hidden, so its reads run and its count says whether it is available -->
-  <section class="ip-panel" class:hidden={count === 0 || hidden[24]} style:order={panelOrder(24)}>
+  <section data-panel="24" class="ip-panel" class:hidden={count === 0 || hidden[24]} style:order={panelOrder(24)}>
     <div class="ip-top">
       <div class="ip-gutter">
         <button type="button" class="ip-expand" class:expanded={!compact} aria-label={compact ? "Expand" : "Collapse"} onclick={() => toggleMode(24)}>
@@ -229,14 +283,16 @@
       <MissionTracker {store} {flow} {showAgents} {onShowSystem} {onShowMapBrowser} embedded onCount={(n) => { count = n; }} />
     </div>
   </section>
-  <div class:hidden={hidden[25]} class="ip-wrap" style:order={panelOrder(25)}><InfoPanelInsurgency {store} {flow} compact={modes[25] === true} onToggle={() => toggleMode(25)} onAvailable={(on) => setAvailable(25, on)} /></div>
-  <div class:hidden={hidden[30]} class="ip-wrap" style:order={panelOrder(30)}><InfoPanelAchievement {store} {flow} compact={modes[30] === true} onToggle={() => toggleMode(30)} onAvailable={(on) => setAvailable(30, on)} /></div>
+  <div class:hidden={hidden[25]} class="ip-wrap" data-panel="25" style:order={panelOrder(25)}><InfoPanelInsurgency {store} {flow} compact={compactMode(25)} onToggle={() => toggleMode(25)} onAvailable={(on) => setAvailable(25, on)} /></div>
+  <div class:hidden={hidden[30]} class="ip-wrap" data-panel="30" style:order={panelOrder(30)}><InfoPanelAchievement {store} {flow} compact={compactMode(30)} onToggle={() => toggleMode(30)} onAvailable={(on) => setAvailable(30, on)} /></div>
 </div>
 
 <style>
   /* the side panels (the live client, gridcheck g264 / g283): the Neocom 48 wide, then TOTOP the crimewatch TimerContainer
      (top 12, 32 high, padBottom 6 - there with no timer too) and under it the InfoPanelContainer at (48, 50) */
-  .ip-container { position: absolute; left: 48px; top: 50px; width: 312px; z-index: 15; pointer-events: none; display: flex; flex-direction: column; }
+  .ip-container { position: absolute; left: 48px; top: 50px; width: 312px; z-index: 15; pointer-events: none; display: flex; flex-direction: column; text-shadow: 0 1px 2px #000, 0 0 4px #0009; }
+  .ip-container.scroll { overflow-y: auto; overflow-x: hidden; scrollbar-width: thin; }
+  .ip-container > * { flex-shrink: 0; }
   .ip-container > .ip-iconbar { order: -1; }
   /* InfoPanelContainer.dropIndicatorLine: a line in topCont (gray 1.0 at 0.6, padded 2 top and bottom) at idx * width / n - 2 */
   .ip-dropline { position: absolute; top: 2px; bottom: 2px; width: 1px; background: rgba(255, 255, 255, 0.6); pointer-events: none; }
@@ -252,7 +308,7 @@
   .ip-search { height: 38px; margin: 0; }
   .ip-expand-slot { width: 28px; flex: none; }
   .ip-search .ip-icon img { width: 18px; height: 18px; }
-  .ip-search-edit { box-sizing: border-box; width: 256px; height: 24px; min-height: 0; line-height: 22px; margin: 2px 0; padding: 0 8px; border: 1px solid rgba(255, 255, 255, 0.15);
+  .ip-search-edit { box-sizing: border-box; width: 256px; min-width: 0; text-shadow: inherit; height: 24px; min-height: 0; line-height: 22px; margin: 2px 0; padding: 0 8px; border: 1px solid rgba(255, 255, 255, 0.15);
     background: rgba(0, 0, 0, 0.25); color: rgba(255, 255, 255, 0.75); font: 14px "EVE Sans Neue", "Segoe UI", sans-serif; outline: none; }
   .ip-search-edit::placeholder { color: rgba(255, 255, 255, 0.5); }
   .ip-search-edit:focus { border-color: rgba(255, 255, 255, 0.3); }

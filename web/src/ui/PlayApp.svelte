@@ -227,6 +227,7 @@
   import ErrorBoundary from "./ErrorBoundary.svelte";
   import { MIN_H, MIN_W, openWindow, closeWindow, focusWindow, focusedId as frontWindow, moveWindow, placeOnDesktop, toggleMinimize, type RegisteredPlace, type WinState } from "./desktop.ts";
   import { joinStacks, members, parseStacks, placeStack, splitStack, stackable, stackMinimum, stackRect, stackViews, stepStack, type WindowStacks } from "../play/windowStacks.ts";
+  import { windowFlags } from "./windowFlags.ts";
   import WindowStackTabs from "./WindowStackTabs.svelte";
   import type { WindowRect } from "./windowResize.ts";
   import { hasSecurityOffice } from "../bridge/securityOffice.ts";
@@ -273,7 +274,7 @@
   import UpwellExterior from "./UpwellExterior.svelte";
   import { dirtLevelFromTime } from "../three/hullModel.ts";
   import { COMBAT_REPORT_LABEL } from "../bridge/combatLog.ts";
-  import { Neocom, neocomSkillState, neocomSideOffset, type ChatRailEntry } from "../play/neocom.ts";
+  import { NEOCOM_POSITION_CHANGED, Neocom, neocomSkillState, neocomSideOffset, type ChatRailEntry } from "../play/neocom.ts";
   import { createChatUnread } from "../play/chatUnread.ts";
   import { chatWordPattern } from "../bridge/chatWordFilters.ts";
   import { clientTexture } from "../play/window.ts";
@@ -290,6 +291,7 @@
   import { NewShipHud } from "../play/newShipHud.ts";
   import { LEGACY_HUD_WORDS } from "../play/legacyHudControls.ts";
   import { legacyHudInsets } from "../play/legacyHudLayout.ts";
+  import { sidePanelDefaults } from "../play/actionPanelDefaults.ts";
   import { WARP_SPEED_MULTIPLIER_ATTRIBUTE } from "../play/warpTunnel.ts";
   import { activeTargetID, activeTargetName } from "../play/activeTarget.ts";
   import { droneSettingsFor, setDroneSetting } from "./droneSettings.ts";
@@ -1633,6 +1635,7 @@
   let username = $state("");
   let password = $state("");
   let wins = $state<WinState[]>([]);
+  let chatFollowsDesktop = $state(false);
   const closeGuards = new Map<TabID, () => Promise<boolean>>();
 
   function registerPlayWindowClose(id: TabID, guard: () => Promise<boolean>): () => void {
@@ -4039,6 +4042,7 @@
 
   function keepStackPlaces(id: TabID): void {
     const group = members(stacks, id);
+    if (id === "chat" && chatFollowsDesktop) return;
     for (const win of wins) if (group.includes(win.id)) keepPlace(win);
   }
 
@@ -4110,10 +4114,12 @@
   }
 
   function movePlayWindow(win: WinState, x: number, y: number): void {
+    if (win.id === "chat" && (Math.round(x) !== win.x || Math.round(y) !== win.y)) chatFollowsDesktop = false;
     wins = placeStack(wins, members(stacks, win.id), { ...win, x: Math.round(x), y: Math.round(y) });
   }
 
   function resizeFlightWindow(id: TabID, rect: WindowRect): void {
+    if (id === "chat") chatFollowsDesktop = false;
     wins = placeStack(wins, members(stacks, id), rect);
   }
   /** openWindow for the play page: its own sizes, and a new window moved off the Neocom. */
@@ -4123,9 +4129,10 @@
     const next = openWindow(list, tab, FLY_SIZES[tab], defaultPlace);
     const group = members(stacks, tab);
     const peer = list.find(w => w.id !== tab && group.includes(w.id));
+    const saved = had ? null : keptPlace(tab);
+    if (!had && tab === "chat") chatFollowsDesktop = !saved;
     if (peer && next.some(w => w.id === tab)) return fitOpenStack(next, tab, peer);
     if (had) return next;
-    const saved = keptPlace(tab);
     if (tab === "fitting" && defaultPlace) {
       const { w, h } = defaultPlace;
       const x = fitLeft(saved?.x ?? defaultPlace.x, w);
@@ -4236,11 +4243,7 @@
       const W = windowsEl?.clientWidth || innerWidth, H = windowsEl?.clientHeight || innerHeight;
       return { x: neocomSideOffset().left + 8, y: 8, w: Math.min(W - neocomSide() - 16, 1004), h: Math.min(H - 16, 800) };
     }
-    if (tab !== "chat") return null;
-    const W = windowsEl?.clientWidth || innerWidth, H = windowsEl?.clientHeight || innerHeight;
-    const w = innerWidth >= 1680 ? 450 : innerWidth >= 1200 ? 360 : 260;
-    const h = innerHeight >= 1200 ? 350 : innerHeight >= 960 ? 320 : 260;
-    return { x: 16, y: Math.max(0, H - h - 16), w: Math.min(w, W), h };
+    return tab === "chat" ? sideLayout.chat : null;
   }
   /** force: a window a service opens directly (journal.ShowIncursionTab: JournalWindow.Open), past the Neocom's own rules. */
   // A HUD press takes focus before the click command runs. Check the
@@ -5796,6 +5799,36 @@
   const hudOffset = $derived(view?.legacyHud?.placement.offset);
   $effect(() => view?.legacyHud?.placement.setPilot($station?.online?.characterID ?? null));
   let buffBarWidth = $state(0);
+  const hudReadout = hudSetting("showReadout");
+  let sides = $state(neocomSideOffset());
+  let timersShown = $state(false);
+  $effect(() => {
+    const update = () => { sides = neocomSideOffset(); };
+    window.addEventListener(NEOCOM_POSITION_CHANGED, update);
+    return () => window.removeEventListener(NEOCOM_POSITION_CHANGED, update);
+  });
+  const sideLayout = $derived(sidePanelDefaults({
+    width: viewportWidth || innerWidth, height: viewportHeight || innerHeight, ...sides,
+  }, spaceViewActive && view?.legacyHud ? {
+    offset: $hudOffset ?? 0, top: $hudTop, readout: $hudReadout, effects: buffBarWidth,
+    fighters: !!fighterWin && $showFighterHud && !$detachedFighterHud, timers: timersShown,
+  } : null));
+  $effect(() => {
+    if (!chatFollowsDesktop || windowFlags("chat").locked) return;
+    const next = sideLayout.chat;
+    untrack(() => {
+      const chat = wins.find(w => w.id === "chat");
+      if (!chat || (chat.x === next.x && chat.y === next.y && chat.w === next.w && chat.h === next.h)) return;
+      wins = wins.map(w => w === chat ? { ...w, ...next } : w);
+    });
+  });
+  const infoBounds = $derived.by(() => {
+    if (!spaceViewActive || !view?.legacyHud) return null;
+    const { left, top, width, bottom } = sideLayout.info;
+    const chat = chatFollowsDesktop && wins.find(w => w.id === "chat" && !w.minimized);
+    const limit = chat ? Math.min(bottom, chat.y - 8) : bottom;
+    return { left, top, width, height: Math.max(28, limit - top) };
+  });
   // Leave space for the first effect even when the bar is empty, so the
   // windows on narrow screens stay put as the first cycle starts and stops.
   $effect(() => view?.layoutActionPanels(tubeCount > 0, $hudTop, ($hudOffset ?? 0) + Math.max(24, buffBarWidth / 2)));
@@ -7755,6 +7788,7 @@
   <!-- the crimewatch timers on the side panels (CrimewatchTimers.svelte, crimewatchTimers.py), in space -->
   {#if session && spaceViewActive}
     <CrimewatchTimers store={session.store} flow={session.flow}
+      top={sideLayout.timerTop} left={sideLayout.info.left + 56} onVisible={on => { timersShown = on; }}
       showPilot={(characterID) => showInfo({ kind: "character", characterID })}
       pilotMenu={(event, id) => {
         if (!session) return;
@@ -7786,7 +7820,7 @@
   {/if}
 
   <!-- The info panels (InfoPanelContainer) at the top of the left side, beside the Neocom, under the windows. -->
-  <ErrorBoundary name="Info panels"><PlayInfoPanels store={session.store} flow={session.flow} onShowSystem={showSystemOnMap} onShowMapBrowser={showSystemInMapBrowser} showAgents={() => open("agents")} openRouteWindow={() => open("routeWindow")} /></ErrorBoundary>
+  <ErrorBoundary name="Info panels"><PlayInfoPanels bounds={infoBounds} store={session.store} flow={session.flow} onShowSystem={showSystemOnMap} onShowMapBrowser={showSystemInMapBrowser} showAgents={() => open("agents")} openRouteWindow={() => open("routeWindow")} /></ErrorBoundary>
 
   <!-- The app's windows over space or the station, in front of the 3D view and under nothing else. -->
   <div class="fly-fade" bind:this={fadeEl}></div>

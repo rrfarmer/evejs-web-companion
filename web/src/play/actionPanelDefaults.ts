@@ -4,19 +4,78 @@ import { LEGACY_HUD_WITH_BUFFS_HEIGHT } from "./legacyHudLayout.ts";
 interface Desktop { width: number; height: number; left?: number; right?: number }
 export interface PanelBounds { left: number; top: number; width: number; height: number }
 
+const CHAT_MIN_WIDTH = 260;
+const PANEL_GAP = 8;
+
+interface SideHud {
+  offset: number;
+  top: boolean;
+  readout: boolean;
+  effects: number;
+  fighters: boolean;
+  timers?: boolean;
+}
+
+function actionWidth(desktop: Desktop) {
+  const free = desktop.width - (desktop.left ?? 0) - (desktop.right ?? 0) - 32;
+  const besideChat = free - CHAT_MIN_WIDTH - PANEL_GAP;
+  return Math.min(566, Math.max(256, besideChat >= 256 ? besideChat : free));
+}
+
+/** ChatWindow's stock size and bottom-left margin follow the desktop.
+ * Only reserve the space occupied by the part of the HUD that reaches this column. */
+export function sidePanelDefaults(desktop: Desktop, hud: SideHud | null) {
+  const { width, height, left = 0, right = 0 } = desktop;
+  const x = left + 16;
+  const defaultWidth = width >= 1680 ? 450 : width >= 1200 ? 360 : CHAT_MIN_WIDTH;
+  const defaultHeight = height >= 1200 ? 350 : height >= 960 ? 320 : 260;
+  let w = Math.min(defaultWidth, Math.max(CHAT_MIN_WIDTH, width - x - 16 - right));
+  const column = hud ? Math.min(312, Math.max(CHAT_MIN_WIDTH + 16, width - left - right - 16 - actionWidth(desktop) - PANEL_GAP)) : 312;
+  let bottom = Math.max(0, height - 16);
+  let timerTop = 12, infoTop = 50, top = 0, infoBottom = height;
+  if (hud) {
+    const center = width / 2 + hud.offset;
+    const utilityEdge = Math.floor(center - (hud.readout ? 260 : 180));
+    const room = utilityEdge - x;
+    if (room >= CHAT_MIN_WIDTH) w = Math.min(w, room);
+    const reserve = (edge: number) => {
+      if (hud.fighters && edge + PANEL_GAP > center + 84) return FIGHTER_TRAY_HEIGHT + PANEL_GAP;
+      if (hud.effects > 0 && edge + PANEL_GAP > center - hud.effects / 2) return LEGACY_HUD_WITH_BUFFS_HEIGHT + PANEL_GAP;
+      return edge > utilityEdge ? 200 + PANEL_GAP : 0;
+    };
+    const aboveInfo = reserve(left + column);
+    if (hud.top && aboveInfo) {
+      timerTop = aboveInfo;
+      infoTop = aboveInfo + (hud.timers ? 38 : 0);
+    }
+    if (!hud.top) {
+      bottom = Math.max(120, height - (reserve(x + w) || 16));
+      infoBottom -= aboveInfo;
+    }
+    // The icon strip, search, location and route take 164 px before compaction.
+    top = Math.min(infoTop + 164 + PANEL_GAP, Math.max(0, bottom - 120));
+  }
+  const h = Math.min(defaultHeight, Math.max(120, bottom - top));
+  const chat = { x, y: Math.max(top, bottom - h), w, h };
+  // On short desktops use the empty timer row before clipping the route header.
+  if (hud && !hud.timers && infoTop === 50) infoTop = Math.min(50, Math.max(12, chat.y - PANEL_GAP - 164));
+  const info = { left, top: infoTop, width: column, bottom: infoBottom };
+  return { chat, info, timerTop };
+}
+
 /** actionPanelDefaults stacks Selected Item and Overview under the same right margin.
  * Leave the legacy rack exposed when both panels and the HUD share the right side.
  * effectEdge is the right edge of the effect bar relative to the center of the desktop. */
 export function actionPanelDefaults(desktop: Desktop, hudTop: boolean, carrier: boolean, effectEdge = 24) {
   const { width: w, height: h } = desktop;
-  const width = Math.min(566, Math.max(256, w - (desktop.left ?? 0) - (desktop.right ?? 0) - 32));
+  const width = actionWidth(desktop);
   const left = Math.max(0, w - width - 16 - (desktop.right ?? 0));
-  const height = h < 900 ? 138 : 174;
   const ideal = h < 900 ? 380 : h < 1020 ? 640 : 690;
   const overlap = w / 2 + effectEdge > left;
   const reserve = carrier ? FIGHTER_TRAY_HEIGHT + 16 : overlap ? LEGACY_HUD_WITH_BUFFS_HEIGHT + 8 : 208;
   // With the rack above the panels the stock notification badge is below them.
   const outer = hudTop ? 16 + 32 + 6 : 16;
+  const height = h < 900 ? Math.max(100, Math.min(138, h - outer - 208 - 128)) : 174;
   const gap = Math.max(16, Math.min(reserve, h - outer - height - 128));
   const top = hudTop ? gap : 16;
   const available = h - gap - outer - height;
@@ -25,7 +84,24 @@ export function actionPanelDefaults(desktop: Desktop, hudTop: boolean, carrier: 
     left, top: top + height, width, height: Math.max(128, Math.min(ideal, available)),
   };
   return { selected, overview };
+
 }
+/** The expanded panel the pilot just chose stays open. Other panels compact in
+ * their display order. Keep every header reachable if even those cannot fit. */
+export function fitInfoPanels(
+  rows: readonly { id: number; height: number; header: number }[], available: number, active: number | null,
+) {
+  let height = rows.reduce((sum, row) => sum + row.height, 0);
+  const compact: number[] = [];
+  for (const row of rows) {
+    if (height <= available) break;
+    if (row.id === active || row.height <= row.header) continue;
+    height -= row.height - row.header;
+    compact.push(row.id);
+  }
+  return { compact, scroll: height > available };
+}
+
 
 /** SelectedItemWnd reserves the bottom row before sizing the item and portrait.
  * Use the content box because compact mode extends it into the window header. */

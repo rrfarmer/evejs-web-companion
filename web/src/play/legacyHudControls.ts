@@ -96,10 +96,10 @@ export const LEGACY_CONTROL_STYLE = COMPASS_STYLE + SENSOR_FILTER_STYLE + SCANNE
   background: var(--theme-focus, #58a7bf);
 }
 .ship-hud-root .legacy-button .cargo-blink { background: #fff; mix-blend-mode: screen; }
-.ship-hud-root .health-readout { position: absolute; top: 22px; right: 755px; font-size: 12px; line-height: 15px;
+.ship-hud-root .health-readout { position: absolute; top: 22px; right: 755px; left: calc(606px - var(--hud-left-room, 600px)); min-width: max-content; font-size: 12px; line-height: 15px;
   text-align: right; color: #efefef; text-shadow: 0 1px 2px #000, 0 0 3px #000; white-space: nowrap; }
 .ship-hud-root .health-readout > div::after { content: ""; display: inline-block; vertical-align: middle;
-  width: 55px; height: 1px; background: #a6b5bc80; margin-left: 4px; }
+  width: clamp(0px, var(--hud-left-room, 600px) - 210px, 55px); height: 1px; background: #a6b5bc80; margin-left: 4px; }
 .ship-hud-root .legacy-speed { cursor: pointer; clip-path: polygon(7% 72%,93% 72%,93% 100%,7% 100%); pointer-events: auto; }
 .ship-hud-root .legacy-button.fighter-toggle, .ship-hud-root .legacy-button.fighter-toggle img {
   width: 24px; height: 24px; background-image: none;

@@ -2656,7 +2656,10 @@ export class SpaceView {
     if (!this.legacyHud) return;
     this.panelsHaveTubes = carrier;
     this.effectEdge = effectEdge;
-    const bounds = actionPanelDefaults({ width: innerWidth, height: innerHeight, ...neocomSideOffset() }, top, carrier, effectEdge);
+    const sides = neocomSideOffset();
+    const room = innerWidth / 2 + this.legacyHud.placement.offset.get() - sides.left;
+    this.legacyHud.root.style.setProperty("--hud-left-room", room + "px");
+    const bounds = actionPanelDefaults({ width: innerWidth, height: innerHeight, ...sides }, top, carrier, effectEdge);
     this.selectedWin.placeDefault(bounds.selected);
     this.overview.window.placeDefault(bounds.overview);
   }

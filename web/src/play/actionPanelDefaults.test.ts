@@ -1,7 +1,82 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { actionPanelDefaults, selectedItemLayout } from "./actionPanelDefaults.ts";
+import { actionPanelDefaults, fitInfoPanels, sidePanelDefaults, selectedItemLayout } from "./actionPanelDefaults.ts";
 import { fighterGeometry } from "./legacyFighters.ts";
+import { hudHorizontalOffset } from "./legacyHudPosition.ts";
+
+const chatPanelDefaults = (...args: Parameters<typeof sidePanelDefaults>) => sidePanelDefaults(...args).chat;
+
+test("short desktops reuse the empty timer band without ever covering a timer", () => {
+  const d = { width: 800, height: 510, left: 48 };
+  const hud = { offset: -131, top: false, readout: true, effects: 0, fighters: false };
+  const { info, chat } = sidePanelDefaults(d, hud);
+  assert.ok(info.top >= 12 && info.top + 148 <= chat.y - 8);
+  assert.equal(sidePanelDefaults(d, { ...hud, timers: true }).info.top, 50);
+});
+
+test("short top-aligned HUDs leave the side controls below the dial and active timers", () => {
+  const desktop = { width: 800, height: 510, left: 48 };
+  const hud = { top: true, offset: -131, readout: true, effects: 48, fighters: false };
+  const { info, timerTop, chat } = sidePanelDefaults(desktop, { ...hud, timers: true });
+  assert.equal(timerTop, 252);
+  assert.equal(info.top, timerTop + 38);
+  assert.equal(sidePanelDefaults(desktop, hud).info.top, timerTop);
+  assert.ok(chat.y > info.top && chat.y + chat.h <= 510);
+  const panels = actionPanelDefaults(desktop, true, false);
+  assert.ok(panels.selected.top >= 208);
+  assert.ok(info.left + info.width <= panels.selected.left - 8);
+  assert.equal(sidePanelDefaults({ ...desktop, width: 1440 }, { ...hud, offset: 0 }).info.top, 50);
+});
+
+test("panel compaction preserves the expanded panel and releases space when the height returns", () => {
+  const rows = [{ id: 1, height: 56, header: 28 }, { id: 2, height: 76, header: 28 }];
+  assert.deepEqual(fitInfoPanels(rows, 110, null), { compact: [1], scroll: false });
+  assert.deepEqual(fitInfoPanels(rows, 110, 1), { compact: [2], scroll: false });
+  assert.deepEqual(fitInfoPanels(rows, 50, null), { compact: [1, 2], scroll: true });
+  assert.deepEqual(fitInfoPanels(rows, 56, 2), { compact: [1], scroll: true });
+  assert.deepEqual(fitInfoPanels(rows, 132, 2), { compact: [], scroll: false });
+});
+
+test("chat follows the stock desktop thresholds and keeps the 16 pixel margin clear of the Neocom", () => {
+  assert.deepEqual(chatPanelDefaults({ width: 1680, height: 1200, left: 48 }, null),
+    { x: 64, y: 834, w: 450, h: 350 });
+  assert.deepEqual(chatPanelDefaults({ width: 1440, height: 960, right: 48 }, null),
+    { x: 16, y: 624, w: 360, h: 320 });
+  assert.deepEqual(chatPanelDefaults({ width: 900, height: 560, left: 48 }, null),
+    { x: 64, y: 284, w: 260, h: 260 });
+});
+
+test("default chat, Selected Item and Overview leave both ends of the legacy HUD accessible", () => {
+  const small = { width: 900, height: 560, left: 48 };
+  const hud = { top: false, offset: -81, readout: false, effects: 48, fighters: false };
+  assert.deepEqual(chatPanelDefaults(small, hud), { x: 64, y: 222, w: 260, h: 130 });
+  assert.deepEqual(chatPanelDefaults(small, { ...hud, top: true }), { x: 64, y: 380, w: 260, h: 164 });
+  for (const [width, height] of [[800, 510], [900, 560], [1024, 600], [1280, 720], [1440, 900], [1920, 1200]] as const) {
+    for (const top of [false, true]) for (const side of [{ left: 48, right: 0 }, { left: 0, right: 48 }]) {
+      const desktop = { width, height, ...side };
+      const center = width / 2 + hudHorizontalOffset(0, width, side, false);
+      const chat = chatPanelDefaults(desktop, { ...hud, offset: center - width / 2, top });
+      const { selected, overview } = actionPanelDefaults(desktop, top, false);
+      assert.ok(chat.x + chat.w + 8 <= overview.left);
+      assert.equal(selected.left, overview.left);
+      assert.ok(chat.h >= 120 && chat.y >= 0 && chat.y + chat.h <= height);
+      if (chat.x + chat.w > center - 180) assert.ok(top ? chat.y >= 208 : chat.y + chat.h <= height - 208);
+    }
+  }
+});
+
+test("chat makes room for a moved HUD, a long effects row and an attached tray", () => {
+  const desktop = { width: 1440, height: 900, left: 48 };
+  const hud = { top: false, offset: 0, readout: false, effects: 48, fighters: false };
+  const bottom = (extra: Partial<typeof hud>) => {
+    const r = chatPanelDefaults(desktop, { ...hud, ...extra });
+    return r.y + r.h;
+  };
+  assert.equal(bottom({}), 884);
+  assert.equal(bottom({ offset: -260, readout: true }), 692);
+  assert.equal(bottom({ offset: -260, effects: 182 }), 648);
+  assert.equal(bottom({ offset: -440, fighters: true }), 626);
+});
 
 test("the selected item and Overview start on one right edge and leave the fighter buttons reachable", () => {
   const { selected, overview } = actionPanelDefaults({ width: 1440, height: 900 }, false, true);
