@@ -1,7 +1,7 @@
 <script lang="ts">
   import { getContext } from "svelte";
   import { ContextMenu } from "../play/contextMenu.ts";
-  import { probeResultMenu } from "./probeResultMenu.ts";
+  import { probePopupOrigin, probeResultMenu } from "./probeResultMenu.ts";
   import { fleetWarpCommands } from "./fleetWarpCommands.ts";
   import { playUiEvent } from "../play/uiAudio.ts";
   import { resultColor } from "../bridge/probeResults.ts";
@@ -137,6 +137,7 @@
       filterNotice = dialogWord("TooManyFilters", "body", "You have as many filters as you can keep.");
       return;
     }
+    if (retail) filterOpen = false;
     editorFor = null;
   }
   // DeleteFilter (553 to 560): asked with suppress=ID_YES, Yes kept where the box was ticked.
@@ -194,6 +195,58 @@
     } catch { /* the clipboard refused */ }
   }
   let ignoredOpen = $state(false);
+
+  /** Keep the filters and ignored rows attached to their button in both
+   * layouts, outside the results scroll area's clipping rectangle. */
+  function probePopup(node: HTMLElement, kind: "filter" | "ignored" | "editor") {
+    if (!retail) return;
+    const anchor = node.parentElement?.querySelector("button");
+    if (!(anchor instanceof HTMLButtonElement)) return;
+    const editor = kind === "editor";
+    function close() {
+      if (editor) editorFor = undefined;
+      else if (kind === "ignored") ignoredOpen = false;
+      else { filterOpen = false; deleting = null; }
+    }
+    const place = () => {
+      const box = anchor.getBoundingClientRect();
+      if (!box.width || !box.height) { close(); return; }
+      const { x, y } = probePopupOrigin(box, node, innerWidth, innerHeight, editor);
+      node.style.left = x + "px";
+      node.style.top = y + "px";
+    };
+    const away = (e: PointerEvent) => {
+      if (e.target instanceof Node && !anchor.contains(e.target) && !node.contains(e.target)) close();
+    };
+    const escape = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      close();
+      anchor.focus({ preventScroll: true });
+    };
+    node.popover = "manual";
+    node.showPopover({ source: anchor });
+    place();
+    if (editor) node.querySelector("input")?.focus({ preventScroll: true });
+    const observer = new ResizeObserver(place);
+    observer.observe(anchor);
+    observer.observe(node);
+    window.addEventListener("resize", place);
+    window.addEventListener("scroll", place, true);
+    window.addEventListener("keydown", escape, true);
+    window.addEventListener("pointerdown", away, true);
+    return {
+      destroy() {
+        observer.disconnect();
+        window.removeEventListener("resize", place);
+        window.removeEventListener("scroll", place, true);
+        window.removeEventListener("keydown", escape, true);
+        window.removeEventListener("pointerdown", away, true);
+        if (node.matches(":popover-open")) node.hidePopover();
+      },
+    };
+  }
 
   // An accurate result's warp (scanSvc.GetScannedDownMenu): offered where it is farther off than a warp's least
   // distance (michelle.IsPositionWithinWarpDistance); Warp To at the pilot's own warp distance (the Settings' "Warp to
@@ -294,22 +347,22 @@
         {word(PROBE_RESULT_LABELS.filtered, { noFiltered: filteredCount }) ?? `${filteredCount} Filtered`}
       </button>
       {#if filterOpen}
-        <fieldset class="filter-panel">
+        <fieldset class="filter-panel" use:probePopup={"filter"}>
           <legend>{word(PROBE_RESULT_LABELS.showResultsFor) ?? "Show results for"}</legend>
           <label><input type="checkbox" checked={held.filter.showingAnomalies}
             onchange={(event) => flow.setShowingProbeAnomalies(event.currentTarget.checked)} />
-            {word(PROBE_RESULT_LABELS.anomalies) ?? "Anomalies"}</label>
-          {#each STANDARD_RESULT_FILTERS as standard (standard.id)}
+            <span class="ps-shortcut">1</span> {word(PROBE_RESULT_LABELS.anomalies) ?? "Anomalies"}</label>
+          {#each STANDARD_RESULT_FILTERS as standard, index (standard.id)}
             <label><input type="checkbox" checked={held.filter.active.includes(standard.id)}
               onchange={(event) => flow.setProbeResultFilterActive(standard.id, event.currentTarget.checked)} />
-              {word(standard.label) ?? standard.label.split("/").at(-1)}</label>
+              <span class="ps-shortcut">{index + 2}</span> {word(standard.label) ?? standard.label.split("/").at(-1)}</label>
           {/each}
           <!-- The pilot's own filters, each with its box, edit and delete (_LoadFilterTooltipPanel, 470 to 477). -->
           {#each held.filter.custom as custom (custom.id)}
             <span class="custom-filter">
               <label><input type="checkbox" checked={held.filter.active.includes(custom.id)}
                 onchange={(event) => flow.setProbeResultFilterActive(custom.id, event.currentTarget.checked)} /> {custom.name}</label>
-              <button type="button" class="minor" onclick={() => { editorFor = custom; filterNotice = null; }}>Edit</button>
+              <button type="button" class="minor" onclick={() => { if (retail) filterOpen = false; editorFor = custom; filterNotice = null; }}>Edit</button>
               <button type="button" class="minor" onclick={() => askDelete(custom)}>Delete</button>
             </span>
           {/each}
@@ -332,7 +385,9 @@
         </fieldset>
       {/if}
       {#if editorFor !== undefined}
-        <ProbeFilterEditor {store} {flow} editing={editorFor} settings={held.filter} onDone={() => (editorFor = undefined)} />
+        <div class="probe-editor" use:probePopup={"editor"}>
+          <ProbeFilterEditor {store} {flow} editing={editorFor} settings={held.filter} onDone={() => (editorFor = undefined)} />
+        </div>
       {/if}
     </div>
     {#if ignoredCount > 0 || ignoredRows.length > 0}
@@ -342,7 +397,7 @@
           {word(PROBE_RESULT_LABELS.ignored, { noIgnored: ignoredCount }) ?? `${ignoredCount} Ignored`}
         </button>
         {#if ignoredOpen}
-          <ul class="ignored-list">
+          <ul class="ignored-list" use:probePopup={"ignored"}>
             {#if ignoredRows.length > 1}
               <li><button type="button" class="minor" onclick={() => { flow.clearIgnoredProbeResults(); ignoredOpen = false; }}>
                 {word(PROBE_RESULT_LABELS.clearAllIgnored) ?? "Clear All Ignored Results"}
@@ -367,8 +422,16 @@
           <tr>
             {#if retail}<th class="ps-ic"></th>{/if}
             {#each SCALABLE as col (col.key)}
-              <th style:width={retail ? `${columnWidth(col)}px` : null}>{word(PROBE_RESULT_LABELS[col.key]) ?? col.own}{#if retail}<span class="ps-scaler" role="separator" aria-orientation="vertical"
-                onpointerdown={(e) => startScale(col, e)} onclick={(e) => e.stopPropagation()} ondblclick={(e) => { e.stopPropagation(); resetWidth(col); }}></span>{/if}</th>
+              <th style:width={retail ? `${columnWidth(col)}px` : null}>{word(PROBE_RESULT_LABELS[col.key]) ?? col.own}{#if retail}
+                <button type="button" class="ps-scaler" aria-label={`Resize ${word(PROBE_RESULT_LABELS[col.key]) ?? col.own}`}
+                  onpointerdown={(e) => startScale(col, e)}
+                  onkeydown={(e) => {
+                    if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+                    e.preventDefault(); e.stopPropagation();
+                    const next = Math.min(1600, Math.max(col.min, columnWidth(col) + (e.key === "ArrowLeft" ? -4 : 4)));
+                    keepWidths({ ...colWidths, [col.key]: next });
+                  }}
+                  onclick={(e) => { e.stopPropagation(); if (e.detail === 0 || e.detail === 2) resetWidth(col); }}></button>{/if}</th>
             {/each}
             <th>{word(PROBE_RESULT_LABELS.group) ?? "Group"}</th>
             <th class="num">{word(PROBE_RESULT_LABELS.signalStrength) ?? "Signal"}</th>
@@ -448,6 +511,44 @@
 {/if}
 
 <style>
+  .probe-results.ps-retail {
+    min-width: 0;
+    background: none;
+    padding: 2px;
+    margin: 0;
+    border: 0;
+    box-shadow: none;
+  }
+  .ps-retail :is(.probe-editor, .filter-panel, .ignored-list) {
+    position: fixed;
+    inset: auto;
+    box-sizing: border-box;
+    width: min(238px, calc(100vw - 16px));
+    min-width: 0;
+    max-height: min(360px, calc(100vh - 16px));
+    overflow: auto;
+    overscroll-behavior: contain;
+    margin: 0;
+    padding: 8px;
+    color: var(--text, #ddd);
+    background: rgb(12 16 21 / 98%);
+    border: 1px solid rgb(255 255 255 / 22%);
+    box-shadow: 0 4px 12px #0009;
+    font: inherit;
+    pointer-events: auto;
+  }
+  .ps-retail .probe-editor { width: min(400px, calc(100vw - 16px)); max-height: calc(100vh - 16px); }
+  .ps-retail .filter-panel { gap: 0; }
+  .ps-retail .filter-panel legend { float: left; padding: 2px 6px 6px; font-size: 14px; color: #fff; }
+  .ps-retail .filter-panel label { display: flex; align-items: center; gap: 6px; min-height: 25px; padding: 0 4px; }
+  .ps-retail .filter-panel label:hover { background-color: rgb(255 255 255 / 10%); }
+  .ps-retail .filter-panel input[type="checkbox"] { margin: 0; }
+  .ps-retail .filter-panel > button { margin-top: 6px; }
+  .ps-retail .ignored-list button { width: 100%; text-align: left; }
+  .ps-retail .custom-filter { overflow-wrap: anywhere; padding: 3px 0; }
+  .ps-retail .custom-filter label { flex: 1; min-width: 0; }
+  .ps-shortcut { display: none; }
+  .ps-retail .ps-shortcut { display: inline-block; min-width: 1em; opacity: .65; }
   /* the map button left of the filtered box (TORIGHT after it) */
   .ps-map { all: unset; display: inline-grid; place-items: center; width: 24px; height: 24px; cursor: pointer; opacity: 0.7; vertical-align: middle; }
   .ps-map:hover { opacity: 1; }

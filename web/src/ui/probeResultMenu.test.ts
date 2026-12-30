@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { MIN_WARP_DISTANCE, PROBE_RESULT_LABELS as labels } from "../bridge/probeResults.ts";
-import { probeResultMenu } from "./probeResultMenu.ts";
+import { probePopupOrigin, probeResultMenu } from "./probeResultMenu.ts";
 
 function menu(selected: string[], accurate = true, distance: number | null = 1e10) {
   const calls: unknown[] = [];
@@ -45,4 +45,13 @@ test("right-clicking outside a selection targets just that row and respects scan
     assert.equal(near.lookup(labels.warpToWithinMenu), undefined);
     assert.ok(near.lookup(labels.bookmarkLocation));
   }
+});
+
+test("probe filter choices and the editor stay within the flight desktop", () => {
+  const button = { top: 164, bottom: 188, right: 752 };
+  const menu = { offsetWidth: 238, offsetHeight: 222 };
+  assert.deepEqual(probePopupOrigin(button, menu, 800, 510, false), { x: 514, y: 190 });
+  assert.deepEqual(probePopupOrigin({ top: 413, bottom: 438, right: 97 }, menu, 800, 510, false), { x: 8, y: 189 });
+  assert.deepEqual(probePopupOrigin(button, menu, 800, 510, true), { x: 281, y: 144 });
+  assert.deepEqual(probePopupOrigin(button, { offsetWidth: 230, offsetHeight: 354 }, 360, 370, false), { x: 122, y: 8 });
 });

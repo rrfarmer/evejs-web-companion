@@ -59,3 +59,21 @@ export function probeResultMenu(
   });
   return entries;
 }
+
+/** Anchor the list below its button when possible, above it near the
+ * bottom of the screen. The editor uses the whole desktop. */
+export function probePopupOrigin(
+  button: Pick<DOMRect, "top" | "bottom" | "right">,
+  popup: Pick<HTMLElement, "offsetWidth" | "offsetHeight">,
+  width: number, height: number, editor: boolean,
+) {
+  const w = popup.offsetWidth, h = popup.offsetHeight;
+  const left = editor ? (width - w) / 2 : button.right - w;
+  const below = button.bottom + 2;
+  const above = button.top - h - 2;
+  const top = editor ? (height - h) / 2 : below + h > height - 8 && above >= 8 ? above : below;
+  return {
+    x: Math.round(Math.max(8, Math.min(width - w - 8, left))),
+    y: Math.round(Math.max(8, Math.min(height - h - 8, top))),
+  };
+}

@@ -35,8 +35,7 @@
 //   active probe's range sphere at its destination (SetPosition(probe.destination), SetRange(probe.scanRange)) and
 //   its marker where it is (systemMapHandler: MarkerProbe at probe.pos); from OnProbeWarpStart to OnProbeWarpEnd a
 //   line from where it is to its destination (WARP_LINE_COLOR: BASE_PROBE_COLOR (0.451, 0.941, 1.0) x 0.3, here
-//   while the scanner holds it moving or warping). Our own sphere (Scanbubbledoteffect is a textured ubershader
-//   set); no cursors yet (probeCursor, probeRangeCursor, probeSpreadCursor: the probes are moved from the scanner).
+//   while the scanner holds it moving or warping). Our own sphere approximates the textured shader.
 // - The position cursors (probeControl_MapView probeCursor.red, six arrows cursorX_0 .. cursorZ_1; drawn at a size
 //   kept on screen, useDistanceBasedScale): the formation centre's (BaseProbeControl at the centre of the idle probes'
 //   destinations) shown without Shift and moving all of them, each idle probe's own shown with Shift and moving it
@@ -86,8 +85,8 @@
 //   GetScanResultMenuWithIgnore - an accurate result's warp within the default distance where out of warp range's
 //   minimum, Align To, then Ignore Result and Ignore Other Results). Not here: the radial menu on the left button
 //   (TryExpandActionMenu), the menu's Bookmark Location and its warp-within submenu.
-// The directional palette attaches to this window from dscan.ts. The probe scanner
-// still has its own window. Markers and scan shapes share the canvas bounds.
+// The scanner panels share the map's right edge. Marker projection, scan
+// shapes and pointer hit testing use the canvas bounds left of both panels.
 
 import * as THREE from "three";
 import { PlayWindow, clientTexture } from "./window.ts";

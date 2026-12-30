@@ -1,6 +1,6 @@
 import type { Vector3 } from "three";
 import { clientTexture } from "./window.ts";
-import { markerStacks, markerTooltipRows, type ProjectedMarker } from "./mapMarkerStacks.ts";
+import { markerLabelOrigin, markerStacks, markerTooltipRows, type ProjectedMarker } from "./mapMarkerStacks.ts";
 
 export interface MapMarker extends ProjectedMarker {
   at: Vector3;
@@ -45,8 +45,7 @@ export class MapMarkerOverlay {
       if (this.owner && this.owner !== marker) this.hideTooltip();
       this.hovered = marker;
       el.classList.add("hover");
-      const label = el.querySelector<HTMLElement>(".ssm-label");
-      if (label) label.textContent = marker.label();
+      this.placeLabel(marker);
       clearTimeout(this.hoverTimer);
       this.hoverTimer = setTimeout(() => {
         if (this.hovered !== marker || el.classList.contains("ssm-overlapped")) return;
@@ -85,6 +84,18 @@ export class MapMarkerOverlay {
       this.setIndicators(marker.el, Math.min(5, stacks.get(marker)?.length ?? 0));
     });
     if (this.owner) this.updateTooltip();
+    if (this.hovered && !this.owner) this.placeLabel(this.hovered);
+  }
+
+  private placeLabel(marker: MapMarker): void {
+    const label = marker.el.querySelector<HTMLElement>(".ssm-label");
+    if (!label) return;
+    label.textContent = marker.label();
+    const w = this.layer.clientWidth, h = this.layer.clientHeight;
+    label.style.maxWidth = w + "px";
+    const origin = markerLabelOrigin(marker, w, h, label.offsetWidth, label.offsetHeight);
+    label.style.left = (origin.left - Math.round(marker.x) + 7) + "px";
+    label.style.top = (origin.top - Math.round(marker.y) + 7) + "px";
   }
 
   clearTooltip(): void {
@@ -96,6 +107,7 @@ export class MapMarkerOverlay {
 
   private hideTooltip(): void {
     this.clearRowHover();
+    this.owner?.el.classList.remove("ssm-listing");
     this.owner = null;
     this.rows = [];
     this.tooltip.hidden = true;
@@ -133,6 +145,7 @@ export class MapMarkerOverlay {
     }
     const markers = markerTooltipRows(owner, this.visible);
     if (markers.length < 2) { this.hideTooltip(); return; }
+    owner.el.classList.add("ssm-listing");
     const changed = markers.length !== this.rows.length || markers.some((marker, i) => marker !== this.rows[i]?.marker);
     if (changed) {
       this.clearRowHover();

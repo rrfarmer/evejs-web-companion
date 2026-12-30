@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { markerStacks, markerTooltipRows, type ProjectedMarker } from "./mapMarkerStacks.ts";
+import { markerLabelOrigin, markerStacks, markerTooltipRows, type ProjectedMarker } from "./mapMarkerStacks.ts";
 
 function marker(groupID: number, x = 0, extra: Partial<ProjectedMarker> = {}): ProjectedMarker {
   return { kind: "celestial", groupID, x, y: 0, cameraDistance: 10, name: "", highlighted: false, ...extra };
@@ -30,4 +30,13 @@ test("overlap is anchored to a leading bracket, with strict 12px limits and reve
   assert.deepEqual([...covered], [station, probe]);
   assert.deepEqual(markerTooltipRows(result, markers), [station, result]);
   assert.deepEqual(markerTooltipRows(planet, markers), [probe, planet, station]);
+});
+
+test("marker labels switch sides at the scanner edge and stay inside a short map", () => {
+  const place = (x: number, y: number, width = 131) => markerLabelOrigin({ x, y }, 428, 300, width, 16);
+  assert.deepEqual(place(70, 90), { left: 89, top: 85 });
+  assert.deepEqual(place(335, 90), { left: 185, top: 85 });
+  assert.deepEqual(place(422, 298), { left: 272, top: 284 });
+  assert.deepEqual(place(210, 75, 390), { left: 15, top: 47 });
+  assert.deepEqual(place(67, 3, 428), { left: 0, top: 15 });
 });

@@ -30,7 +30,7 @@
   import type { ScannerActionBindings } from "../scanner/scannerCenter.ts";
 
   const psCompact = probeScannerCompact;
-  let { store, flow }: { store: ClientStore; flow: AppFlow } = $props();
+  let { store, flow, embedded = false }: { store: ClientStore; flow: AppFlow; embedded?: boolean } = $props();
   /**
    * On the play page the window as ProbeScannerWindow lays it out (400 x 400, caption UI/Inflight/Scanner/ProbeScanner;
    * probeScannerPalette.py): the results (their filter row and scroll, ProbeScanResults) over the bottom container 64
@@ -295,7 +295,7 @@
 {#if retail}
   {@const probeTypeID = ops?.probes[0]?.typeID ?? ops?.launcher?.chargeTypeID ?? null}
   {@const numProbes = ops?.probes.length ?? 0}
-  <div class="ps-window" class:compact={$psCompact}>
+  <div class="ps-window" class:compact={$psCompact && !embedded}>
     <div class="ps-results">
       {#if actionError}<div role="alert" class="ps-error">{actionError}</div>{/if}
       {#if $scanner.probeResults === null}

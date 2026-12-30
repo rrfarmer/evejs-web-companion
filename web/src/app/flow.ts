@@ -1557,6 +1557,8 @@ export interface AppFlowOptions {
   readonly gamePortStreamOnly?: boolean;
   /** Latest BlueNet simulation time in milliseconds for paid effect timers. */
   readonly effectSimNow?: () => number | undefined;
+  /** Surface distance from the current ballpark. A probe off grid has no ball. */
+  readonly liveProbeDistance?: (itemID: number) => number | null;
   /** The active pilot's saved behavior, sent before a drone launch in flight. */
   readonly droneSettingsFor?: (characterID: number) => { readonly aggressive: boolean; readonly focusFire: boolean };
   /**
@@ -15744,6 +15746,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     return {
       isCapsule: store.flight.get().status?.shipIsCapsule ?? null,
       surfaceDistanceTo(itemID: number): number | null {
+        if (options.liveProbeDistance) return options.liveProbeDistance(itemID);
         const thing = own === null ? undefined : snapshot?.entities.find((entity) => entity.itemID === itemID);
         return own === null || thing === undefined ? null : surfaceDistanceMeters(own.position, own.radius, thing.position, thing.radius);
       },

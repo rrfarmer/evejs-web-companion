@@ -260,3 +260,40 @@ test("game-port signal updates beat a slower probe rack and never make an extra 
   assert.equal(reads, 1);
   assert.deepEqual(registrations, [{ service: "scanMgr", method: "SignalTrackerRegister", args: [], kwargs: null, pilot: true, confirm: true }]);
 });
+
+test("probe recovery uses live surface distance for both the palette and an individual probe", async () => {
+  const launch = operationsEnvelope().scanner;
+  const probe = (probeID: number) => ({
+    probeID, typeID: 30013, state: 1, pos: [0, 0, 0], destination: [1e12, 0, 0],
+    scanRange: 4 * 149_597_870_700, rangeStep: 5, expiry: "0",
+  });
+  const distances = new Map([[11, 1999.9], [12, 2000]]);
+  let rackRead = 0;
+  const recoveries: number[][] = [];
+  const fetch: typeof globalThis.fetch = async (input, init) => {
+    const url = String(input);
+    if (url === "/api/bridge/scanner/state") {
+      // A second read refreshes the rack after each command.
+      const probes = rackRead++ % 2 === 0 ? [probe(11), probe(12)] : [];
+      return json({ ok: true, scanner: { ...launch, probes } });
+    }
+    if (url === CALL) {
+      const { service, method, args } = JSON.parse(String(init?.body));
+      if (method === "GetFullState") return json(scanAnswer());
+      if (service === "scanMgr" && method === "RecoverProbes") {
+        recoveries.push(args[0]);
+        return json({ ok: true, service, method, result: args[0], notifications: [] });
+      }
+    }
+    throw new Error(`Unexpected scanner request ${url}`);
+  };
+  const flow = createAppFlow(createClientStore(), { fetch, liveProbeDistance: id => distances.get(id) ?? null });
+  await assert.rejects(flow.recoverScannerProbes(), /too close/i);
+  await assert.rejects(flow.recoverChosenProbes([11]), /too close/i);
+  assert.deepEqual(recoveries, []);
+  await flow.recoverChosenProbes([12]);
+  assert.deepEqual(recoveries, [[12]]);
+  distances.delete(11);
+  await flow.recoverScannerProbes();
+  assert.deepEqual(recoveries, [[12], [11, 12]]);
+});

@@ -106,6 +106,7 @@ import { securityStatusColor, shownSecurity } from "../bridge/systemSecurity.ts"
 import { inRangeShown, overviewMisc } from "./overviewMisc.ts";
 import { fmtDist as fmtDistance } from "../space/overview.ts";
 import { DScanWindow } from "./dscan.ts";
+import { ScannerPanels } from "./scannerPanel.ts";
 import { scanGridReady } from "./dscanState.ts";
 import { SolarSystemMapWindow, MARKER_GROUPS, type MapScanResult } from "./solarSystemMap.ts";
 import { Neocom, NEOCOM_POSITION_CHANGED, neocomSideOffset, type ChatRailEntry, type NeocomSkillState } from "./neocom.ts";
@@ -115,7 +116,7 @@ import { sensorOrders, sensorWarpTarget, siteCorners, siteDisplay, visibleSensor
 import { sensorPreferences, type SensorPreferences } from "./sensorPreferences.ts";
 import { PROXIMITY_TRAP_RANGES } from "./proximityTraps.ts";
 import { probeNumber } from "../bridge/scannerWrites.ts";
-import { directionalScannerSuppressed, ZARZAKH } from "../bridge/systemRestrictions.ts";
+import { directionalScannerSuppressed, probeScannerSuppressed, ZARZAKH } from "../bridge/systemRestrictions.ts";
 import { aggressorFlagHolds, gridBracketWanted, iconAndBackgroundFlags, type BracketOverride, type OverviewRelationships, stateFlagColor } from "./overviewFilters.ts";
 import { panelErrorWords } from "../bridge/refusals.ts";
 import { PlayWindow, clientTexture } from "./window.ts";
@@ -542,6 +543,7 @@ export interface SpaceActions {
   /** A client command run from a HUD button (ToggleProbeScanner, CmdToggleAutopilot, ...), as the page runs its shortcut. */
   runCommand?(cmd: string): void;
   cannotProbeScan?(): void;
+  probePanel?(slot: HTMLElement | null): void;
   /** autoPilotSvc.GetState: whether the autopilot is on, for the new HUD's autopilot button. */
   autopilotOn?(): boolean;
   controllingStructure?(): boolean;
@@ -1607,6 +1609,7 @@ export class SpaceView {
   /** KeyboardControls' yaw and pitch, FlightSimulation's controlling and lastCalled (performance.now()). */
   private readonly flight = { yaw: 0, pitch: 0, controlling: false, lastCalled: 0 };
   private systemMap: SolarSystemMapWindow | null = null;
+  private readonly scanPanels: ScannerPanels;
   /**
    * A thing's name as the client gives it (uix.GetSlimItemName): its own name where it has one (a pilot's, a
    * station's, a celestial's), else its type's (an NPC hull, a wreck, a container, an asteroid).
@@ -2121,7 +2124,10 @@ export class SpaceView {
       aimSpaceCamera: (direction) => this.aimSpaceCamera(direction),
       hologramTypes: this.actions.dscanHologramTypes,
       scanShortcutHeld: () => this.dscanKey !== null,
-      closed: () => this.dscan?.mapClosed(),
+      closed: () => {
+        this.dscan?.mapClosed();
+        this.closeProbePanel("map");
+      },
       scanTowards: (position) => this.scanTowards(position),
       selectCelestial: () => this.dscan?.setCameraMode(false),
       combatClick: (itemID) => {
@@ -2138,6 +2144,7 @@ export class SpaceView {
         return { ...state, direction: { x: d.x, y: d.y, z: -d.z } };
       },
     }, this.layer);
+    this.scanPanels = new ScannerPanels(this.systemMap.window, () => this.live.hello?.characterID ?? null);
     this.systemMap.window.root.classList.add("space-only-window");
     this.layer.appendChild(this.systemMap.window.root);
     this.raiseOnClick(this.systemMap.window.root);
@@ -2166,14 +2173,8 @@ export class SpaceView {
         characterID: () => this.live.hello?.characterID ?? null,
         maxRangeMetres: () => this.actions.shipAttribute?.(5796) ?? null,
         openMap: () => this.toggleSystemMap(),
-        dockTarget: () => {
-          const map = this.systemMap;
-          if (!map || directionalScannerSuppressed(this.live.hello?.solarSystemID ?? this.seenSystem)) return null;
-          if (!map.isOpen) map.open();
-          map.window.root.dispatchEvent(new CustomEvent("companion:restore-window"));
-          this.options.windowLayer?.raise(map.window.root);
-          return map.window;
-        },
+        panels: this.scanPanels,
+        showScannerMap: () => this.showScannerMap("directional"),
         raise: el => this.options.windowLayer?.raise(el),
         scanStarted: () => this.systemMap?.scanStarted(),
         scanned: (result) => this.systemMap?.scanEffect(result),
@@ -2735,11 +2736,77 @@ export class SpaceView {
   sayDisabled(): void { void playUiEvent("msg_Disabled_play"); }
 
   private toggleSystemMap(): void {
-    if ((this.live.hello?.solarSystemID ?? this.seenSystem) === ZARZAKH) {
+    if (probeScannerSuppressed(this.live.hello?.solarSystemID ?? this.seenSystem)) {
       this.actions.cannotProbeScan?.();
       return;
     }
-    this.systemMap?.toggle();
+    if (this.systemMap?.isOpen) this.systemMap.toggle();
+    else this.showScannerMap();
+  }
+
+  /** Reopening the host restores its palettes. An explicit scanner command
+   * opens its own panel after this call, so only restore the other one here. */
+  private showScannerMap(opening?: "probe" | "directional"): boolean {
+    const map = this.systemMap, system = this.live.hello?.solarSystemID ?? this.seenSystem;
+    if (!map || probeScannerSuppressed(system) || (opening === "directional" && directionalScannerSuppressed(system))) return false;
+    if (!map.isOpen) {
+      map.open();
+      const state = this.scanPanels.layout;
+      if (opening !== "probe" && state.probeOpen) this.openProbePanel();
+      if (opening !== "directional" && state.directionalOpen && !directionalScannerSuppressed(system)) this.dscan?.open();
+    }
+    this.focusScannerMap();
+    return true;
+  }
+
+  focusScannerMap(): void {
+    const map = this.systemMap;
+    if (!map?.isOpen) return;
+    map.window.root.dispatchEvent(new CustomEvent("companion:restore-window"));
+    this.options.windowLayer?.raise(map.window.root);
+  }
+
+  get probePanelVisible(): boolean {
+    return this.scanPanels.has("probe") && !this.scanPanels.map.root.classList.contains("minimized");
+  }
+
+  get probeFiltersFocused(): boolean {
+    return this.probePanelVisible && !!this.systemMap?.isActive && this.scanPanels.shortcutTarget === "probe";
+  }
+
+  /** Toggle the palette alone. Restoring a minimized map leaves both open. */
+  toggleOpenProbePanel(): boolean {
+    if (!this.scanPanels.has("probe")) return false;
+    if (this.probePanelVisible) this.closeProbePanel("close");
+    else this.focusScannerMap();
+    return true;
+  }
+
+  openProbePanel(forceDock = false): boolean {
+    if (!this.actions.probePanel || !(forceDock || this.scanPanels.layout.probeEmbedded)) return false;
+    if (!this.showScannerMap("probe")) return false;
+    if (this.scanPanels.has("probe")) return true;
+    const slot = document.createElement("div");
+    slot.className = "ps-map-host";
+    this.scanPanels.show("probe", slot, {
+      caption: this.actions.word?.("UI/Inflight/Scanner/ProbeScanner") || "Probe Scanner",
+      description: this.actions.word?.("UI/Inflight/Scanner/Analyze") || "Analyze",
+      floatLabel: this.actions.word?.("UI/Inflight/Scanner/OpenInWindow") || "Open in Window",
+      closeLabel: this.actions.word?.("/Carbon/UI/Common/Close") || "Close",
+      close: () => this.closeProbePanel("close"),
+      float: () => {
+        this.closeProbePanel("float");
+        this.actions.runCommand?.("OpenProbeScanner");
+      },
+    });
+    this.actions.probePanel(slot);
+    return true;
+  }
+
+  private closeProbePanel(reason: "close" | "float" | "map"): void {
+    if (!this.scanPanels.has("probe")) return;
+    this.scanPanels.remove("probe", reason);
+    this.actions.probePanel?.(null);
   }
 
   toast(text: string): void {
@@ -5142,6 +5209,13 @@ export class SpaceView {
   distanceToItem(itemID: number): number | null {
     const e = this.snapshot?.entities.find((x) => x.itemID === itemID);
     return e ? this.distanceTo(e) : null;
+  }
+
+  /** scanSvc checks only probes visible on the ship's current grid. */
+  probeDistanceTo(itemID: number): number | null {
+    if (!scanGridReady(this.live.hello, this.live.readyHull.get(), this.snapshot?.ship?.itemID ?? null)) return null;
+    const probe = this.snapshot?.entities.find(e => e.itemID === itemID && !e.isMoribund);
+    return probe ? this.distanceTo(probe) : null;
   }
 
   /** The context menu open on something in space (menusvc.CelestialMenu as a right-click shows it). */

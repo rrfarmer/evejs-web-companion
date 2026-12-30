@@ -39,6 +39,8 @@
   import DronesWindowActions from "./DronesWindowActions.svelte";
   import InventoryWindowActions from "./InventoryWindowActions.svelte";
   import ScannerWindowActions from "./ScannerWindowActions.svelte";
+  import Scanner from "./Scanner.svelte";
+  import { probeFilterShortcut } from "../play/probeFilterShortcuts.ts";
   import { isEmptySystem, probeScannerSuppressed } from "../bridge/systemRestrictions.ts";
   import { probeScannerCompact } from "./scannerWindowSettings.ts";
   const scannerCompact = probeScannerCompact;
@@ -2295,7 +2297,10 @@
   async function signIn(e: Event) {
     e.preventDefault();
     error = "";
-    const s = createSession({ gamePortStreamOnly: true, droneSettingsFor, effectSimNow: () => live?.effectSimNow() });
+    const s = createSession({
+      gamePortStreamOnly: true, droneSettingsFor, effectSimNow: () => live?.effectSimNow(),
+      liveProbeDistance: id => view?.probeDistanceTo(id) ?? null,
+    });
     try {
       await s.flow.login(username.trim(), password);
       session = s;
@@ -4265,6 +4270,7 @@
   }
   /** Window.ToggleOpenClose restores a minimized window or raises an obscured one before it can close. */
   function toggleAppWindow(tab: TabID): void {
+    if (tab === "scanner" && view?.toggleOpenProbePanel()) return;
     const existing = wins.find(w => w.id === tab);
     if (!existing) {
       open(tab);
@@ -4285,6 +4291,10 @@
         return;
       }
       if (probeScannerSuppressed(locationSystem)) { cannotProbeScan(); return; }
+      if (view?.openProbePanel()) {
+        if (spaceViewActive && !newHudOn) mapInFront = false;
+        return;
+      }
     }
     if (tab === "drones" && (docked || inControlSeat)) return;
     if (tab === "moonScan" && !canSurveyMoons) return;
@@ -4712,6 +4722,45 @@
     dockMap = map;
     return () => { map.dispose(); dockMap = null; };
   });
+  // Use one Scanner instance while moving between hosts. The ongoing scan,
+  // selected rows, filters and scroll position belong to the palette.
+  let mapProbeSlot = $state.raw<HTMLElement | null>(null);
+  let probeWindowSlot = $state.raw<HTMLDivElement | undefined>(undefined);
+
+  function placeProbePalette(node: HTMLElement, slot: HTMLElement | null | undefined) {
+    const update = (target: HTMLElement | null | undefined) => {
+      if (target && node.parentElement !== target) target.append(node);
+    };
+    update(slot);
+    return { update, destroy: () => node.remove() };
+  }
+
+  function dockProbeScanner(): void {
+    const host = view;
+    if (!host?.openProbePanel(true)) return;
+    closePlayWindow("scanner");
+    // The temporary next desktop window must not steal the map's focus.
+    void tick().then(() => { if (view === host && mapProbeSlot) host.focusScannerMap(); });
+  }
+
+  function probeFilterKey(e: KeyboardEvent): boolean {
+    if (!session || docked || systemMenu || e.defaultPrevented || !/^Digit[1-6]$/.test(e.code)) return false;
+    const windowFocused = activeWinKey === "scanner" && wins.some(w => w.id === "scanner" && !w.minimized) && !stackHidden("scanner");
+    if (!(windowFocused || view?.probeFiltersFocused) || document.querySelector('.client-dialog, [aria-modal="true"]')) return false;
+    const filter = session.store.scanner.get().probeResults?.filter;
+    if (!filter) return false;
+    const t = e.target instanceof HTMLElement ? e.target : null;
+    const editing = !!t && (t.isContentEditable || t.matches("textarea,select,input:not([type=checkbox]):not([type=range])"));
+    const choice = probeFilterShortcut(e, editing, filter);
+    if (!choice) return false;
+    e.preventDefault();
+    if (!e.repeat) {
+      if (choice.id === null) session.flow.setShowingProbeAnomalies(choice.enabled);
+      else session.flow.setProbeResultFilterActive(choice.id, choice.enabled);
+    }
+    return true;
+  }
+
   function cannotProbeScan() {
     session?.flow.sayDialog("CannotProbeScanInSystem", null, "Probe scanning is disabled in this system.");
   }
@@ -5410,7 +5459,7 @@
     }
     // Route commands through the palette so buttons and shortcuts share readiness and error handling.
     if (cmd === "CmdRefreshProbeScan" || cmd === "CmdIncreaseProbeScanRange" || cmd === "CmdDecreaseProbeScanRange") {
-      if (docked || !wins.some((w) => w.id === "scanner" && !w.minimized)) return true;
+      if (docked || (!view?.probePanelVisible && !wins.some((w) => w.id === "scanner" && !w.minimized))) return true;
       if (cmd === "CmdRefreshProbeScan") window.dispatchEvent(new CustomEvent("companion:probe-scan-confirm"));
       else window.dispatchEvent(new CustomEvent("companion:probe-scale", { detail: cmd === "CmdIncreaseProbeScanRange" ? 1 : -1 }));
       return true;
@@ -5608,6 +5657,7 @@
     if (document.querySelector("dialog[data-avatar][open]")) return;
     if (e.type === "keydown" && e.code === "PrintScreen") printPressed = true;
     if (stage !== "game") return;
+    if (probeFilterKey(e)) return;
     const cmd = commandForKey(e);
     if (cmd !== UI_POINTER_COMMAND) dismissPointerOverlay();
     const t = e.target as HTMLElement | null;
@@ -7166,6 +7216,7 @@
         else if (controllingStructure && dockedStructureID === id) void changeStructureControl(false);
       },
       targetBarInset: () => gunnerBottom,
+      probePanel: slot => { mapProbeSlot = slot; },
       runCommand: (cmd) => {
         if (cmd === "ToggleNewHud") {
           const header = newHudOn ? "Switch to the legacy HUD" : "Enable the new HUD preview";
@@ -7826,6 +7877,11 @@
   <div class="fly-fade" bind:this={fadeEl}></div>
 
   <div class="fly-windows" class:planet-covered={planetInMode !== null} bind:this={windowsEl}>
+    {#if !docked && (mapProbeSlot || wins.some(win => win.id === "scanner"))}
+      <div class="ps-content" use:placeProbePalette={mapProbeSlot ?? probeWindowSlot}>
+        <ErrorBoundary name="Probe Scanner"><Scanner store={session.store} flow={session.flow} embedded={!!mapProbeSlot} /></ErrorBoundary>
+      </div>
+    {/if}
     {#if !spaceViewActive && !controllingMetenox && planetInMode === null}
       <DesktopWindow win={stationServicesWindow} title="Station Services" killable={false}
         focused={activeWinKey === stationServicesID}
@@ -8212,7 +8268,7 @@
               onWatchlist={() => open("watchlist")} onComposition={() => open("fleetComposition")} />{/if}
             {#if win.id === "drones"}<DronesWindowActions store={session.store} flow={session.flow} />{/if}
             {#if win.id === "inventory" && !inventoryVaultRequested}<InventoryWindowActions store={session.store} flow={session.flow} />{/if}
-            {#if win.id === "scanner" && !docked}<ScannerWindowActions store={session.store} flow={session.flow} />{/if}
+            {#if win.id === "scanner" && !docked}<ScannerWindowActions store={session.store} flow={session.flow} dock={dockProbeScanner} />{/if}
             {#if win.id === "market"}<MarketWindowActions id={win.id} store={session.store} flow={session.flow} offers={windowActions(win.id)}
               onOpenWallet={() => open("wallet")} onCaption={(caption) => (marketCaption = caption)} />{/if}
             {#if win.id === "marketOrders"}<MarketOrdersHeader part="menu" id={win.id} store={session.store} flow={session.flow} offers={windowActions(win.id)} />{/if}
@@ -8229,6 +8285,8 @@
             <!-- the Neocom's Inventory in the client's layout: in space the active ship's (ActiveShipCargo), docked InventoryPrimary's
                  tree with the station's hangars -->
             {#key docked}<FlyInventoryWindow store={session.store} flow={session.flow} {docked} />{/key}
+          {:else if win.id === "scanner" && !docked}
+            <div class="ps-window-host" bind:this={probeWindowSlot}></div>
           {:else if win.id === "fpsMonitor"}
             <FpsMonitor />
           {:else if win.id === "engineTools"}
@@ -9119,6 +9177,16 @@
   /* ProbeScannerPalette: the results over the 64-high bottom container - the probe state row (icon 28, count, recover /
      reconnect at the right), the formation buttons 32, the size slider, Analyze 100 wide */
   .fly-windows :global(.ps-window) { display: flex; flex-direction: column; height: 100%; min-height: 300px; }
+  .ps-content, .ps-window-host { height: 100%; min-height: 0; }
+  .fly-windows > .ps-content { display: none; }
+  .fly-windows :global(.ps-map-host) { flex: 1; min-height: 0; min-width: 0; }
+  .fly-windows :global(.ps-map-host .ps-window) { min-height: 0; }
+  .fly-windows :global(.ps-map-host .ps-bottom) { flex-shrink: 0; }
+  .fly-windows :global(.ps-map-host .ps-map) { display: none; }
+  .fly-windows :global(.ps-map-host .ps-count) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .fly-windows :global(.ps-map-host .ps-slider) { padding-left: 2px; }
+  .fly-windows :global(.ps-map-host .ps-retail .ignored-box) { margin-bottom: 0; }
+  .fly-windows :global(.ps-map-host .ps-retail .filter-panel) { padding: 4px; }
   .fly-windows :global(.ps-results) { flex: 1; min-height: 0; overflow: auto; }
   .fly-windows :global(.ps-filter) { height: 22px; line-height: 22px; padding-left: 2px; font-size: 14px; border-bottom: 1px solid rgba(255, 255, 255, 0.08); }
   .fly-windows :global(.ps-none) { text-align: center; color: rgba(255, 255, 255, 0.5); font-size: 12px; margin-top: 24px; }
@@ -9130,7 +9198,7 @@
   .fly-windows :global(.ps-retail :is(th, td)) { box-sizing: border-box; }
   .fly-windows :global(.ps-retail :is(th, td):nth-child(6)) { width: 64px; text-align: right; }
   .fly-windows :global(.ps-retail th) { position: relative; font-family: var(--font-small); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .fly-windows :global(.ps-retail th .ps-scaler) { position: absolute; top: 0; right: 0; width: 4px; height: calc(100% - 1px); cursor: ew-resize; }
+  .fly-windows :global(.ps-retail th .ps-scaler) { padding: 0; border: 0; min-width: 0; min-height: 0; background: none; position: absolute; top: 0; right: 0; width: 4px; height: calc(100% - 1px); cursor: ew-resize; }
   .fly-windows :global(.ps-retail td) { overflow: hidden; text-overflow: ellipsis; }
   .fly-windows :global(.ps-retail th) { font-size: 12px; text-align: left; font-weight: 400; color: rgba(255, 255, 255, 0.6); padding: 2px 4px; }
   /* ScanResultNew rows 20 high in the client (gridcheck: 348 x 20 under a 16 px header) */

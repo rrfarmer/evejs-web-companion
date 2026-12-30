@@ -899,7 +899,7 @@ select.client-combo option { background: #0a0c0e; color: rgba(255, 255, 255, 0.7
    to the left of the scanners. Resize the two panes independently. */
 .ssm-scanner-side { position: absolute; inset: 0 0 0 auto; z-index: 3; width: var(--scanner-width);
   box-sizing: border-box; padding: 30px 4px 4px; background: rgb(20 30 38 / 24%); }
-.ssm-scanner-panel { display: flex; flex-direction: column; position: relative; min-width: 0; padding: 4px;
+.ssm-scanner-panel { display: flex; flex-direction: column; position: relative; min-width: 0; margin: 0; padding: 4px;
   box-sizing: border-box; color: var(--text); background: rgb(20 28 34 / 84%); }
 .ssm-scanner-head { display: flex; align-items: center; gap: 4px; padding: 0 4px 0 5px; flex: 0 0 26px; background: rgb(255 255 255 / 5%); }
 .ssm-scanner-head span { font-size: 14px; color: var(--text-bright, white); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
@@ -952,9 +952,9 @@ select.client-combo option { background: #0a0c0e; color: rgba(255, 255, 255, 0.7
 .ssm-marker.dscan-shape::after {
   inset: -8px; mask: url("/client-res/ui/texture/classes/bracket/selectioncircle.png") center / contain;
 }
-.ssm-label { display: none; position: absolute; left: 26px; top: 2px; white-space: nowrap; font-size: 11px; color: #fff;
+.ssm-label { display: none; position: absolute; left: 26px; top: 2px; width: max-content; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 11px; color: #fff;
   text-shadow: 0 0 2px #000, 1px 1px 1px #000; pointer-events: none; }
-.ssm-marker.hover .ssm-label { display: block; }
+.ssm-marker.hover:not(.ssm-listing) .ssm-label { display: block; }
 .ssm-result-icon { position: absolute; left: -1px; top: -1px; width: 16px; height: 16px; background: var(--result-colour);
   -webkit-mask: var(--result-icon) center / 16px 16px no-repeat; mask: var(--result-icon) center / 16px 16px no-repeat; }
 .ssm-result .ssm-frame { opacity: 0; }

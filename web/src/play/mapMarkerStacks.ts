@@ -54,3 +54,23 @@ export function markerStacks<M extends ProjectedMarker>(markers: readonly M[]) {
 export function markerTooltipRows<M extends ProjectedMarker>(owner: M, markers: readonly M[]): M[] {
   return markers.filter((marker) => intersect(owner, marker)).sort((a, b) => compareMarkers(b, a));
 }
+
+/** Position a marker's label in the projection layer, excluding any scan
+ * panels. A long label can fit above or below the marker on a narrow map. */
+export function markerLabelOrigin(
+  marker: Pick<ProjectedMarker, "x" | "y">, width: number, height: number, textWidth: number, textHeight: number,
+) {
+  const x = Math.round(marker.x), y = Math.round(marker.y);
+  let left = x + 19, top = y - 5;
+  if (left + textWidth > width) {
+    left = x - 19 - textWidth;
+    if (left < 0) {
+      left = x - Math.round(textWidth / 2);
+      top = y - 12 - textHeight >= 0 ? y - 12 - textHeight : y + 12;
+    }
+  }
+  return {
+    left: Math.max(0, Math.min(width - textWidth, left)),
+    top: Math.max(0, Math.min(height - textHeight, top)),
+  };
+}
