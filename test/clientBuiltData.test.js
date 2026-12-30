@@ -9,7 +9,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const path = require("node:path");
-const { createClientBuiltData, TABLES } = require("../src/clientData/clientBuiltData");
+const { createClientBuiltData, readJumpBridgeAttributes, TABLES } = require("../src/clientData/clientBuiltData");
 
 const ROOT = path.join("X:", "client");
 const INDEX = [
@@ -47,6 +47,28 @@ function client({ printed = JSON.stringify(MISSIONS), index = INDEX, fails = nul
   });
   return { data, runs, read, errors, release: () => release && release() };
 }
+
+test("jump gates use only the requested installed space component for both restrictions and cost", async () => {
+  const index = "res:/staticData/spaceComponentsByType.fsdbinary,aa/components,ffff,100,25\n";
+  const bridge = { restrictionTypeList: 400, zone1Modifier: 0, zone2Modifier: 1, zone3Modifier: 2, zone4Modifier: 3, zone5Modifier: 4 };
+  const { data, runs } = client({ index, printed: JSON.stringify({ 35841: bridge }) });
+  const expected = { restrictionTypeList: 400, zoneModifiers: [0, 1, 2, 3, 4] };
+  assert.deepEqual(await readJumpBridgeAttributes(data, 35841), expected);
+  assert.deepEqual(await readJumpBridgeAttributes(data, 35841), expected);
+  assert.equal(runs.length, 1);
+  assert.equal(runs[0].loader, "spaceComponentsByTypeLoader");
+  assert.equal(runs[0].attribute, "structureJumpBridge");
+  assert.deepEqual(runs[0].keys, [35841]);
+  assert.equal(await readJumpBridgeAttributes(data, 621), null);
+  assert.equal(await readJumpBridgeAttributes(data, NaN), null);
+  assert.equal(runs.length, 2);
+});
+
+test("incomplete bridge components cannot authorize a hull or advertise a cost", async () => {
+  const valid = { restrictionTypeList: 5, zone1Modifier: 0, zone2Modifier: 3, zone3Modifier: 6, zone4Modifier: 9, zone5Modifier: 11 };
+  for (const row of [null, {}, { ...valid, restrictionTypeList: 0 }, { ...valid, zone4Modifier: -1 }, { ...valid, zone1Modifier: undefined }])
+    assert.equal(await readJumpBridgeAttributes({ rows: async () => ({ 35841: row }) }, 35841), null);
+});
 
 test("each table is one of the client's loaders over its own file, named in lower case as the index is kept", () => {
   // The first tables as they were written; every table (there are many more since) a loader over a static file.

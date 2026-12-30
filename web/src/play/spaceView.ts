@@ -129,7 +129,8 @@ import { METENOX_BOARD_RANGE, METENOX_DEPOSIT_RANGE, METENOX_MATERIAL_RANGE, MET
 import { hideMetenoxBeam, updateMetenoxPresentation } from "./metenoxPresentation.ts";
 import { JUMP_BRIDGE_GROUP, type JumpBridgeSlim } from "../bridge/jumpBridgePanel.ts";
 import { THROUGH_PORTAL, inPortalRange, samePortalOrder, type PortalOrder } from "./fleetPortal.ts";
-import { ACTIVATE_GATE_LABEL, IN_WARP_HINT_LABEL, isWarpGate } from "../bridge/gateActivation.ts";
+import { IN_WARP_HINT_LABEL } from "../bridge/gateActivation.ts";
+import { TRAVEL, travelKind, travelOffer } from "./gateTravel.ts";
 import { ENTER_WORMHOLE_LABEL } from "../bridge/placeChanges.ts";
 import { hasJumpPolarization, POLARIZED_LABEL, polarizationTime, type WormholePolarization } from "./wormholePolarization.ts";
 import { activateCargoTarget, FITTING_SERVICE_LABEL, OPEN_CARGO_ICON, OPEN_CARGO_LABEL, SCOOP_CARGO_LABEL, selectedCargo, spaceServices } from "./containerInteraction.ts";
@@ -190,6 +191,8 @@ export interface JumpBridgePanelState {
   readonly bridge: JumpBridgeSlim;
   readonly shipTypeID: number | null;
   readonly near: boolean;
+  jump(): Promise<void>;
+  readonly allowed: boolean;
 }
 interface Snapshot {
   entities: Entity[];
@@ -222,7 +225,8 @@ export interface SpaceViewOptions {
   transferMetenoxFuel?: (structureID: number, shipID: number) => Promise<void>;
   mountJumpBridge?: (host: HTMLElement, gate: Entity, state: JumpBridgePanelState) =>
     { update(state: JumpBridgePanelState): void; destroy(): void };
-  jumpBridge?: (itemID: number) => Promise<void>;
+  jumpBridge?: (itemID: number, destinationID: number) => Promise<void>;
+  bridgeShipAllowed?: (gateTypeID: number | null, shipTypeID: number | null) => boolean;
   fleetPortal?: (shipID: number, characterID: number) => { order: PortalOrder; title: string } | null;
   jumpThroughFleet?: (order: PortalOrder) => Promise<void>;
   wormholePolarization?: (itemID: number) => Promise<WormholePolarization | null>;
@@ -3109,6 +3113,45 @@ export class SpaceView {
     };
   }
 
+  private travelFor(e: Entity) {
+    const kind = travelKind(e);
+    if (!kind) return null;
+    const ship = this.snapshot?.ship;
+    const warping = ship?.mode === "WARP";
+    const warpingToTarget = (ship?.warp?.destinationID ?? this.warpToItemID) === e.itemID;
+    const offer = travelOffer(kind, e, {
+      flying: !!ship && this.navigationOrders().ship &&
+        (kind !== "bridge" || !!this.options.jumpBridge) && (kind !== "gate" || !!this.actions.activateGate),
+      warping, warpingToTarget,
+      structureState: kind === "bridge" ? this.live.park.slimItems.get(e.itemID)?.get("state") : undefined,
+      shipAllowed: kind === "bridge" && !!e.jumpBridge?.targetSystemID && this.options.bridgeShipAllowed?.(e.typeID, ship?.typeID ?? null),
+    });
+    const action = TRAVEL[kind];
+    const title = this.actions.word?.(action.path) ?? action.label;
+    const reason = warping && (kind !== "bridge" || !warpingToTarget)
+      ? this.actions.word?.(IN_WARP_HINT_LABEL) ?? "You are in warp" : undefined;
+    return { kind, action, title, offer, reason };
+  }
+
+  /** The menu, D and the Selected Item button must all recheck the same live
+   * endpoint. A structure can disconnect or change its destination mid-click. */
+  private async useTravel(e: Entity, expected: keyof typeof TRAVEL): Promise<void> {
+    const now = this.snapshot?.entities.find(row => row.itemID === e.itemID);
+    if (!now || now.typeID !== e.typeID || now.jumpBridge?.targetSystemID !== e.jumpBridge?.targetSystemID) return;
+    const travel = this.travelFor(now);
+    if (travel?.kind !== expected || travel.offer !== "ready") return;
+    switch (expected) {
+      case "dock": return this.actions.dock(now.itemID);
+      case "stargate": return this.actions.jump(now.itemID);
+      case "gate": return this.actions.activateGate?.(now.itemID, now.typeID);
+      case "bridge": {
+        const destination = now.jumpBridge?.targetSystemID;
+        if (destination) return this.options.jumpBridge?.(now.itemID, destination);
+        return;
+      }
+    }
+  }
+
   /**
    * The Selected Item window's actions in the client's order (inflight/selectedItemWnd.py GetActions,
    * selectedItemConst.ACTIONS_ALWAYS_VISIBLE read from the compiled module: the decompiled source prints its places):
@@ -3135,15 +3178,12 @@ export class SpaceView {
     const portal = this.portalEntry(e);
     if (portal) out.push(portal);
     else if (e.categoryID === 6 || e.isSelf) out.push({ key: "board", title: this.actions.word?.("UI/Inflight/BoardShip") ?? "Board Ship", icon: icon("board"), run: async () => this.currentObjectMenu(e)?.get(ACTION.board)?.run?.() });
-    if (this.overview.groupOf(e) === JUMP_BRIDGE_GROUP) {
-      const jump = this.options.jumpBridge;
-      if (jump && e.jumpBridge?.targetSystemID && e.jumpBridge.activationState === 2) {
-        out.push({ key: "jump", title: "Jump Through Jump Gate", icon: icon("jump_to"), run: () => jump(id) });
-      }
-    } else if (e.kind === "station" || (e.kind === "structure" && e.typeID !== METENOX_TYPE_ID)) {
-      out.push({ key: "dock", title: "Dock", icon: icon("dock"), run: () => this.actions.dock(id) });
+    const travel = this.travelFor(e);
+    if (travel) {
+      const { kind, title, action, offer, reason } = travel;
+      out.push({ key: action.key, title, icon: icon(action.icon), disabled: offer !== "ready",
+        disabledReason: reason, run: () => this.useTravel(e, kind) });
     }
-    if (e.kind === "stargate") out.push({ key: "jump", title: "Jump", icon: icon("jump_to"), run: () => this.actions.jump(id) });
     const wormhole = this.wormholeEntry(e);
     if (wormhole) out.push(wormhole);
     const planet = this.planetViewEntry(e);
@@ -3157,11 +3197,6 @@ export class SpaceView {
     if (this.actions.openCargo && (selectedCargo(e, false) !== "hidden" || available.has(OPEN_CARGO_LABEL))) {
       out.push({ key: "cargo", title: this.actions.word?.(OPEN_CARGO_LABEL) ?? "Open Cargo", icon: clientTexture("res:/UI/Texture/eveicon/control_icons/open_cargo_32px.png"),
         run: async () => this.currentObjectMenu(e)?.get(OPEN_CARGO_LABEL)?.run?.() });
-    }
-    const activateGate = this.actions.activateGate;
-    if (activateGate && isWarpGate(e.groupID, e.typeID) && this.snapshot?.ship?.mode !== "WARP") {
-      const title = this.actions.word?.(ACTIVATE_GATE_LABEL) ?? "Activate Gate";
-      out.push({ key: "activateGate", title, icon: icon("jump_to"), run: () => activateGate(id, e.typeID) });
     }
     out.push(
       { key: "orbit", title: "Orbit", icon: icon("orbit"), run: () => this.actions.orbit(id, this.actionDistance("Orbit")) },
@@ -3188,7 +3223,7 @@ export class SpaceView {
       look: "UI/Inflight/LookAtObject", track: "UI/Inflight/SetAsCameraInterest", info: "UI/Commands/ShowInfo",
       scoop: "UI/Drones/ScoopDroneToBay", jumpThrough: THROUGH_PORTAL, moonPoint: "UI/Inflight/WarpToMoonMiningPoint",
     };
-    if (e.kind === "stargate") PATH.jump = ACTION.jump;
+    if (travel) PATH[travel.action.key] = travel.action.path;
     // the menu's reasonsWhyNotAvailable the checkers give: IsValidForKeepAtRange (CannotKeepInRange with the group's name:
     // an asteroid, a cloud, a mining drone, a container, a station, a stargate, a wreck) and IsWithinTargettingRange
     // (NotInTargetRange: farther than the ship's maxTargetRange)
@@ -3259,7 +3294,7 @@ export class SpaceView {
 
   private currentObjectMenu(e: Entity): ObjectMenu | undefined {
     const current = this.snapshot?.entities.find(row => row.itemID === e.itemID);
-    if (!current || current.typeID !== e.typeID || current.isSelf !== e.isSelf) return;
+    if (!current || current.typeID !== e.typeID || current.isSelf !== e.isSelf || current.jumpBridge?.targetSystemID !== e.jumpBridge?.targetSystemID) return;
     return this.objectMenuFor(current);
   }
 
@@ -3317,7 +3352,7 @@ export class SpaceView {
     const available = this.objectMenuFor(e);
     const availableNow = JSON.stringify([...available].map(([path, entry]) => [path, entry.label]));
     // (the group name too: the buttons' reasons name it - CannotKeepInRange - and the names load after the page)
-    const sig = `${this.options.groupName?.(e.groupID ?? 0) ?? ""}:${e.itemID}:${gateSecurity}:${availableNow}:${this.locked.has(e.itemID)}:${dist >= 150_000}:${e.jumpBridge?.activationState ?? ""}:${this.snapshot?.ship?.mode === "WARP"}:${cargoLabel}:${wormholeLabel}:${metenoxRange}:${!!this.actions.controllingStructure?.()}`;
+    const sig = `${this.options.groupName?.(e.groupID ?? 0) ?? ""}:${e.itemID}:${gateSecurity}:${availableNow}:${this.locked.has(e.itemID)}:${dist >= 150_000}:${e.jumpBridge?.targetSystemID ?? ""}:${this.snapshot?.ship?.mode === "WARP"}:${cargoLabel}:${wormholeLabel}:${metenoxRange}:${!!this.actions.controllingStructure?.()}`;
     if (body.getAttribute("data-sig") !== sig) {
       hideTooltipWithin(body);
       body.setAttribute("data-sig", sig);
@@ -4702,9 +4737,10 @@ export class SpaceView {
       // targetMgr.ToggleLockTarget: unlocked where it is a target, else locked
       case "CmdToggleTargetItem": if (this.locked.has(id)) run("Unlock Target", () => this.actions.unlock(id)); else run("Lock Target", () => this.lockTracked(id)); break;
       case "CmdDockOrJumpOrActivateGate": {
-        if (e?.kind === "station" || e?.kind === "structure") run("Dock", () => this.actions.dock(id));
-        else if (e?.kind === "stargate") run("Jump", () => this.actions.jump(id));
-        else {
+        const order = e && this.travelFor(e);
+        if (e && order) {
+          if (order.offer === "ready") run(order.title, () => this.useTravel(e, order.kind));
+        } else {
           const travel = e && (this.portalEntry(e) ?? this.wormholeEntry(e));
           if (travel && !travel.disabled) run(travel.title, travel.run);
         }
@@ -4902,11 +4938,11 @@ export class SpaceView {
       const wormhole = this.wormholeEntry(e);
       const planet = this.planetViewEntry(e);
       const portal = this.portalEntry(e);
+      const travel = this.travelFor(e);
       const primary: RadialOption | null = droneRadial ? droneRadial.primary
-        : !ship && (e.kind === "station" || e.kind === "structure" || e.kind === "stargate" || wormhole || e.kind === "wreck" || e.kind === "container" || e.categoryID === 6) ? null
+        : !ship && (travel || wormhole || e.kind === "wreck" || e.kind === "container" || e.categoryID === 6) ? null
+        : travel ? command(travel.action.path, travel.title, icon(travel.action.radial))
         : services.cargoSlot ? command(OPEN_CARGO_LABEL, say(OPEN_CARGO_LABEL, "Open Cargo"), RADIAL_ICON(OPEN_CARGO_ICON))
-        : e.kind === "station" || (e.kind === "structure" && e.typeID !== METENOX_TYPE_ID) ? command(ACTION.dock, say(ACTION.dock, "Dock"), icon(9))
-        : e.kind === "stargate" ? command(ACTION.jump, say(ACTION.jump, "Jump"), icon(39))
         : portal ? command(THROUGH_PORTAL, portal.title, icon(39))
         : wormhole ? { label: wormhole.title, icon: icon(39), disabled: wormhole.disabled, run: run(wormhole.title, wormhole.run) }
         : planet ? { label: planet.title, icon: planet.icon, run: run(planet.title, planet.run) }
@@ -6085,8 +6121,9 @@ export class SpaceView {
     const dist = this.distanceTo(e);
     const warping = this.snapshot?.ship?.mode === "WARP";
     const { celestial: planetMoonBelt, approach, keep, warp, align } = movementOffers(e, dist, ship, maneuver, warping);
-    const dockable = e.kind === "station" || group === 15 || e.kind === "structure";
-    const stargate = e.kind === "stargate" || group === 10;
+    const travel = this.travelFor(e);
+    const dockable = travel?.kind === "dock";
+    const stargate = travel?.kind === "stargate";
     const current = fmtDistance(dist);
     // movementFunctions._GetRangeMenu: the ranges, the current distance (OrbitAtCurrentRange / KeepAtCurrentRange), and
     // Set Default (SetDefaultWarpRange) - the same ranges, each made the action's default (defaultRangeUtils)
@@ -6183,9 +6220,11 @@ export class SpaceView {
     } else if (align) {
       out.push({ path: "UI/Inflight/AlignTo", label: word("UI/Inflight/AlignTo", "Align to"), icon: I("align_to"), run: run("Align", () => this.actions.alignTo(id)) });
     }
-    if (ship && dockable && !warping) out.push({ path: "UI/Inflight/DockInStation", label: word("UI/Inflight/DockInStation", "Dock"), icon: I("dock"), run: run("Dock", () => this.actions.dock(id)) });
-    if (ship && stargate) {
-      out.push({ path: "UI/Inflight/Jump", label: word("UI/Inflight/Jump", "Jump"), icon: I("jump_to"), run: run("Jump", () => this.actions.jump(id)) });
+    if (travel && travel.offer !== "hidden") {
+      const { title, action, offer, reason, kind } = travel;
+      out.push({ path: action.path, label: title, icon: I(action.icon),
+        ...(offer === "ready" ? { run: run(title, () => this.useTravel(e, kind)) }
+          : { disabled: reason ?? word("UI/Common/Unavailable", "Unavailable") }) });
     }
     // (the client's menu shows the movement entries, Look at, Track and the lock as one group)
     // OfferLookAtObject (not the thing looked at) / OfferResetCamera (isLookingAtMe): Look At My Ship on the thing the
@@ -6558,11 +6597,10 @@ export class SpaceView {
   private positionJumpBridge(gate: Entity, ship: Snapshot["ship"], position: THREE.Vector3, width: number, height: number): void {
     const mount = this.options.mountJumpBridge;
     const bridge = gate.jumpBridge;
-    if (!mount || !bridge) return;
     let panel = this.jumpBridgePanels.get(gate.itemID);
     const range = this.camera.position.distanceTo(position);
     const anchor = position.clone().project(this.screenCam);
-    if (!ship || ship.mode === "WARP" || range > 600_000 || anchor.z >= 1 || Math.abs(anchor.x) > 1.05 || Math.abs(anchor.y) > 1.05) {
+    if (!mount || !bridge || !ship || ship.mode === "WARP" || range > 600_000 || anchor.z >= 1 || Math.abs(anchor.x) > 1.05 || Math.abs(anchor.y) > 1.05) {
       if (panel) {
         panel.destroy();
         panel.host.remove();
@@ -6571,17 +6609,20 @@ export class SpaceView {
       return;
     }
     const near = range <= 150_000;
-    const signature = `${bridge.targetSystemID}:${bridge.activationState}:${bridge.chargeTag}:${ship.typeID}:${near}`;
-    const state = { bridge, shipTypeID: ship.typeID, near };
-    if (!panel) {
-      const host = document.createElement("div");
-      host.className = "jump-bridge-bracket";
-      this.brackets.appendChild(host);
-      panel = { host, signature, ...mount(host, gate, state) };
-      this.jumpBridgePanels.set(gate.itemID, panel);
-    } else if (panel.signature !== signature) {
-      panel.signature = signature;
-      panel.update(state);
+    const allowed = this.travelFor(gate)?.offer === "ready";
+    const signature = `${bridge.targetSystemID}:${bridge.activationState}:${bridge.chargeTag}:${ship.typeID}:${near}:${allowed}`;
+    if (panel?.signature !== signature) {
+      const state = { bridge, shipTypeID: ship.typeID, near, allowed, jump: () => this.useTravel(gate, "bridge") };
+      if (!panel) {
+        const host = document.createElement("div");
+        host.className = "jump-bridge-bracket";
+        this.brackets.appendChild(host);
+        panel = { host, signature, ...mount(host, gate, state) };
+        this.jumpBridgePanels.set(gate.itemID, panel);
+      } else {
+        panel.signature = signature;
+        panel.update(state);
+      }
     }
     const raised = position.clone();
     raised.y += 5_500;

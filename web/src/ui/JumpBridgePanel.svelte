@@ -24,6 +24,7 @@
   const shipTypeID = $derived($bridgeState.shipTypeID);
   const chargeTag = $derived($bridgeState.bridge.chargeTag);
   const activation = $derived($bridgeState.bridge.activationState);
+  const alliance = $derived($station.online?.allianceID);
   let target = $state<{ name: string; security: number | null } | null>(null);
   let read = $state.raw<{ value: JumpBridgeCharge; simMs: number } | null | undefined>(undefined);
   let capacitor = $state<{ capacity: number; recharge: number } | null>(null);
@@ -40,7 +41,7 @@
   const insufficient = $derived(charge !== null && cost !== null && charge < cost.chargeGJ);
   const chargedArc = $derived(insufficient ? 0 : Math.max(0, percent - costPercent) * .756);
   const costArc = $derived(Math.min(100, insufficient ? costPercent : percent) * .756);
-  const canJump = $derived(!pending && targetID !== null && activation === 2 && read?.value.validShipType === true);
+  const canJump = $derived(!pending && targetID !== null && $bridgeState.allowed && read?.value.validShipType === true);
 
   onMount(() => {
     flow.requestWords([JUMP_BRIDGE_INITIATE, PERCENT, ...KEYS]);
@@ -59,9 +60,16 @@
     return () => { current = false; };
   });
 
+  // An authorized read for a different hull, destination or pilot alliance
+  // must not enable the jump button while its replacement is in flight.
+  $effect(() => {
+    void targetID; void shipTypeID; void alliance; void activation;
+    read = undefined;
+    readError = "";
+  });
   $effect(() => {
     const itemID = gate.itemID;
-    void chargeTag; void activation; void shipTypeID; void refresh; void $station.online?.allianceID;
+    void chargeTag; void activation; void shipTypeID; void targetID; void refresh; void alliance;
     if (!expanded) return;
     let current = true;
     void flow.jumpBridgeCharge(itemID).then(value => {
@@ -91,7 +99,7 @@
 
   $effect(() => {
     const typeID = gate.typeID, ship = shipTypeID, destination = targetID;
-    void refresh; void $capitalChanged; void $station.online?.allianceID;
+    void refresh; void $capitalChanged; void alliance;
     cost = null;
     if (!expanded || !authorized || typeID === null || ship === null || destination === null) return;
     let current = true;
@@ -113,7 +121,7 @@
   async function jump(): Promise<void> {
     if (!canJump) return;
     pending = true;
-    try { await flow.jumpThroughAnsiblex(gate.itemID); }
+    try { await $bridgeState.jump(); }
     finally { pending = false; }
   }
 </script>

@@ -43,7 +43,7 @@ const { portraitPreviewModifiers, portraitPreviewMorphs, previewSculptRows, port
   bodySculptControls, appearanceWithBodySculpts } = require("./clientData/portraitPreview");
 const { createMultibuyImport } = require("./clientData/importMultibuy");
 const { createSkillplanImport } = require("./clientData/importSkillplan");
-const { createClientBuiltData } = require("./clientData/clientBuiltData");
+const { createClientBuiltData, readJumpBridgeAttributes } = require("./clientData/clientBuiltData");
 const { createPreparedClientData, findPreparedClientData } = require("./clientData/preparedClientData");
 const {
   DUNGEON_OBJECTIVE_GRAPHS, DUNGEON_ARRIVAL_OBJECTIVE_GRAPH, POCHVEN_WORMHOLE_OBJECTIVE_GRAPH, WINTER_NEXUS_OBJECTIVE_GRAPH,
@@ -15351,9 +15351,9 @@ app.get("/api/client-data/contribution-methods", requireAuth, async (req, res, n
   } catch (error) { next(error); }
 });
 
-app.get("/api/client-data/jump-bridge-attributes/:typeID", requireAuth, (req, res, next) => {
+app.get("/api/client-data/jump-bridge-attributes/:typeID", requireAuth, async (req, res, next) => {
   try {
-    res.json({ ok: true, attributes: staticData.getJumpBridgeAttributes(Number(req.params.typeID)) });
+    res.json({ ok: true, attributes: await readJumpBridgeAttributes(clientBuiltData, Number(req.params.typeID)) });
   } catch (error) { next(error); }
 });
 

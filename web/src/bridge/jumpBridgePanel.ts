@@ -9,6 +9,13 @@ export interface JumpBridgeSlim {
   readonly chargeTag: number | null;
 }
 
+/** The destination is a client-side check only. A service outage can keep
+ * both the structure and its link on the grid while activation drops to zero. */
+export function liveBridgeLink(bridge: JumpBridgeSlim | undefined, destinationID = bridge?.targetSystemID): boolean {
+  return typeof destinationID === "number" && Number.isSafeInteger(destinationID) && destinationID > 0 &&
+    bridge?.targetSystemID === destinationID && bridge.activationState !== 0;
+}
+
 export interface JumpBridgeCharge {
   readonly validShipType: boolean;
   readonly chargeGJ: number;

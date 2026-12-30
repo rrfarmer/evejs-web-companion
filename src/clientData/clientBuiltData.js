@@ -197,6 +197,7 @@ const TABLES = Object.freeze({
   // whole, so read by the rows asked for only (rows(), never table()).
   typeDogma: Object.freeze({ loader: "typeDogmaLoader", resource: "res:/staticdata/typedogma.fsdbinary", rowsOnly: true }),
   dscanMineable: Object.freeze({ loader: "spaceComponentsByTypeLoader", resource: "res:/staticdata/spacecomponentsbytype.fsdbinary", attribute: "mineable", rowsOnly: true }),
+  jumpBridges: Object.freeze({ loader: "spaceComponentsByTypeLoader", resource: "res:/staticdata/spacecomponentsbytype.fsdbinary", attribute: "structureJumpBridge", rowsOnly: true }),
   typeChargeGroups: Object.freeze({ loader: "typeDogmaLoader", resource: "res:/staticdata/typedogma.fsdbinary", attribute: "chargeGroups" }),
   // Full raw effect vectors in native OUTER loader order for static indexes;
   // preserve empty vectors and their relation order, not only warmed types.
@@ -805,4 +806,16 @@ function createClientBuiltData({
   };
 }
 
-module.exports = { createClientBuiltData, runLoader, TABLES };
+/** JumpBridge.GetAttributeInfo and validation_rules use the same installed
+ * space component. Read only this hull type, including a zero zone modifier. */
+async function readJumpBridgeAttributes(data, typeID) {
+  if (!Number.isSafeInteger(typeID) || typeID <= 0) return null;
+  const rows = await data.rows("jumpBridges", [typeID]);
+  const row = rows?.[typeID];
+  if (!Number.isSafeInteger(row?.restrictionTypeList) || row.restrictionTypeList <= 0) return null;
+  const zoneModifiers = [1, 2, 3, 4, 5].map(zone => row[`zone${zone}Modifier`]);
+  if (!zoneModifiers.every(value => Number.isFinite(value) && value >= 0)) return null;
+  return { restrictionTypeList: row.restrictionTypeList, zoneModifiers };
+}
+
+module.exports = { createClientBuiltData, readJumpBridgeAttributes, runLoader, TABLES };

@@ -1,6 +1,16 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { jumpBridgeZone, readJumpBridgeCharge, rechargedJumpBridgeGJ } from "./jumpBridgePanel.ts";
+import { liveBridgeLink, jumpBridgeZone, readJumpBridgeCharge, rechargedJumpBridgeGJ } from "./jumpBridgePanel.ts";
+
+test("arrival at the source requires its original link and power even after a long approach", () => {
+  const live = { targetSystemID: 30000208, activationState: 1, chargeTag: 1 };
+  assert.equal(liveBridgeLink(live, 30000208), true);
+  assert.equal(liveBridgeLink({ ...live, chargeTag: 2 }, 30000208), true);
+  assert.equal(liveBridgeLink({ ...live, activationState: 0 }, 30000208), false);
+  assert.equal(liveBridgeLink(live, 30000211), false);
+  assert.equal(liveBridgeLink({ ...live, targetSystemID: null }, 30000208), false);
+  assert.equal(liveBridgeLink(undefined, 30000208), false);
+});
 
 test("24.02 authorized bridge charge is decoded without treating a redaction as zero", () => {
   const klass = { type: "token", value: "jumpbridge.common.jump_bridge_authorized_info.JumpBridgeAuthorizedInfo" };

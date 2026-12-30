@@ -15,6 +15,7 @@ import { unwrapLong, type JsonValue } from "./wire.ts";
 import { decodeMiningBurstServices, decodeCompressionService } from "./miningSupportServices.ts";
 import { decodeCoreMobilityFuel } from "./miningSupportCore.ts";
 import { decodeModuleReach } from "./moduleReach.ts";
+import { JUMP_BRIDGE_GROUP } from "./jumpBridgePanel.ts";
 import type {
   CompressionFacility,
   SpaceEntity,
@@ -138,6 +139,8 @@ function decodeEntity(value: JsonValue): SpaceEntity | null {
   }
   const nameMessageID = idOrNull(raw.nameMessageID);
   const wreckTypeID = idOrNull(raw.wreckTypeID);
+  const bridge = raw.groupID === JUMP_BRIDGE_GROUP ? asObject(raw.jumpBridge) : null;
+  const chargeTag = bridge ? countOrNull(bridge.chargeTag) : null;
   return {
     kind: stringOrNull(raw.kind),
     itemID,
@@ -184,6 +187,9 @@ function decodeEntity(value: JsonValue): SpaceEntity | null {
       raw.dunRotation.every((value): value is number => typeof value === "number" && Number.isFinite(value))
       ? { dunRotation: [raw.dunRotation[0]!, raw.dunRotation[1]!, raw.dunRotation[2]!] as const } : {}),
     ...(raw.poseID !== undefined ? { poseID: countOrNull(raw.poseID) } : {}),
+    ...(bridge && chargeTag !== null ? { jumpBridge: {
+      targetSystemID: idOrNull(bridge.targetSystemID), activationState: countOrNull(bridge.activationState), chargeTag,
+    } } : {}),
     // An Abyssal trace's filament, game mode and whether it is open, where the BFF says them.
     ...(raw.abyssFilamentTypeID !== undefined ? {
       abyssFilamentTypeID: idOrNull(raw.abyssFilamentTypeID),

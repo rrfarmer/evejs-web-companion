@@ -1368,7 +1368,7 @@ import {
 import { alignTo as alignToCall, alignToPosition as alignToPositionCall, alignToBookmark as alignToBookmarkCall, approach as approachCall, approachBookmark as approachBookmarkCall, approachMissionLocation as approachMissionLocationCall, autopilotWarp as autopilotWarpCall, warpToFleetMember as warpToFleetMemberCall, warpFleetToMember as warpFleetToMemberCall, warpToItem as warpToItemCall, warpToMoonMiningPoint as warpToMoonMiningPointCall, goToPoint, keepAtRange as keepAtRangeCall, orbit as orbitCall, stopShip as stopShipCall, warpToBookmark as warpToBookmarkCall, warpToLaunch as warpToLaunchCall, warpToMissionLocation as warpToMissionLocationCall, warpToScanResult as warpToScanResultCall, type FlightNow, type SitesReadIn } from "../bridge/movementWrites.ts";
 import { warpToExpedition as warpToExpeditionCall, warpToMercenaryOperation as warpToMercenaryOperationCall } from "../bridge/movementWrites.ts";
 import { dock as dockCall, dockAtStructure as dockAtStructureCall, enterWormhole as enterWormholeCall, isStation, jump as jumpCall, jumpThroughJumpGate as jumpThroughJumpGateCall, undock as undockCall, WORMHOLE_ENTRY_RANGE_M } from "../bridge/placeChanges.ts";
-import { jumpBridgeZone, readJumpBridgeCharge } from "../bridge/jumpBridgePanel.ts";
+import { jumpBridgeZone, liveBridgeLink, readJumpBridgeCharge } from "../bridge/jumpBridgePanel.ts";
 import { sessionPlace } from "../bridge/sessionPlace.ts";
 import { assembleShip as assembleShipCall, boardCorvette as boardCorvetteCall, boardShip as boardShipCall, CONFIRM_MOVE_TO_NEWBIE_SHIP, ejectFromShip as ejectFromShipCall, selfDestructShip as selfDestructShipCall, abortSelfDestructShip as abortSelfDestructShipCall, jettison as jettisonCall, leaveShip as leaveShipCall, type JettisonOutcome } from "../bridge/shipWrites.ts";
 import { activityIDOf, averagePrices, createJobReckoner, type JobReckoner, type JobReckoning } from "../bridge/industryJobReckoning.ts";
@@ -5474,7 +5474,7 @@ export interface AppFlow {
   stargateJump(gateID: number): Promise<void>;
   enterWormhole(endpointID: number): Promise<void>;
   wormholePolarization(endpointID: number): Promise<WormholePolarization | null>;
-  jumpThroughAnsiblex(structureID: number): Promise<void>;
+  jumpThroughAnsiblex(structureID: number, destinationID: number): Promise<void>;
   jumpBridgeCharge(structureID: number): Promise<ReturnType<typeof readJumpBridgeCharge>>;
   jumpBridgeSystem(systemID: number): Promise<{ readonly name: string; readonly security: number | null } | null>;
   jumpBridgePilotCost(typeID: number, shipTypeID: number, destinationID: number | null): Promise<{ readonly zone: number; readonly chargeGJ: number } | null>;
@@ -47121,8 +47121,17 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     async wormholePolarization(endpointID) {
       return readWormholePolarization(await bridgeAsk("wormholeMgr", "GetWormholePolarization", [endpointID]));
     },
-    async jumpThroughAnsiblex(structureID) {
-      await navigateSystemTo(structureID, GATE_ACTIVATION_RANGE_M, () => runFlightStep("Jump", () => jumpGateStep(structureID)));
+    async jumpThroughAnsiblex(structureID, destinationID) {
+      const shipID = store.flight.get().status?.shipID;
+      if (!shipID) return;
+      await navigateSystemTo(structureID, GATE_ACTIVATION_RANGE_M, async () => {
+        const { snapshot: grid, error } = store.space.get();
+        if (error) throw new Error(error);
+        const gate = grid?.entities.find(e => e.itemID === structureID && !e.isMoribund);
+        if (grid?.stateValid === false || grid?.ship?.itemID !== shipID || !liveBridgeLink(gate?.jumpBridge, destinationID))
+          throw new Error("The ship or jump gate link changed during the approach.");
+        await runFlightStep("Jump", () => jumpGateStep(structureID));
+      });
     },
     async jumpBridgeCharge(structureID) {
       return readJumpBridgeCharge(await bridgeAsk("beyonce", "CallComponentFromClient", [structureID, "structureJumpBridge", "GetJumpBridgeInfo"]));

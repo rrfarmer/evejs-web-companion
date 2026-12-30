@@ -98,7 +98,7 @@
   import { hudSetting, hudSettingNow, setHudSetting, slotOrderOf } from "../store/hudSettings.ts";
   import { createSession, type Session } from "../app/sessions.ts";
   import { setSessionToken, withTokenQuery } from "../app/sessionToken.ts";
-  import { bridgeDo, corpTickers, getDscanHologramTypes, loadAgentPlaces, loadCharacterCreationState, loadContentTags, type CharacterCreationState } from "../app/api.ts";
+  import { bridgeDo, corpTickers, getDscanHologramTypes, loadJumpBridgeAttributes, loadTypeList, loadAgentPlaces, loadCharacterCreationState, loadContentTags, type CharacterCreationState } from "../app/api.ts";
   import { getCharacterSelectionData } from "../bridge/characterSelection.ts";
   import CharacterCreate from "./CharacterCreate.svelte";
   import PlayCharacterSelect from "./PlayCharacterSelect.svelte";
@@ -278,7 +278,8 @@
   import { OPEN_CARGO_LABEL } from "../play/containerInteraction.ts";
   import { ENTER_WORMHOLE_LABEL } from "../bridge/placeChanges.ts";
   import { POLARIZED_LABEL } from "../play/wormholePolarization.ts";
-  import { IN_WARP_HINT_LABEL } from "../bridge/gateActivation.ts";
+  import { ACTIVATE_GATE_LABEL, IN_WARP_HINT_LABEL } from "../bridge/gateActivation.ts";
+  import { bridgeShipCheck, JUMP_USING_BRIDGE } from "../play/gateTravel.ts";
   import type { HudModule } from "../play/shipHud.ts";
   import { CRYSTAL_GROUPS, DOT_DURATION_ATTRIBUTE, MODULE_TOOLTIP_LABELS, moduleRangeParts, moduleTooltipRows, waitingForCharge } from "../play/moduleTooltip.ts";
   import { NewShipHud } from "../play/newShipHud.ts";
@@ -7068,7 +7069,11 @@
         const panel = mount(JumpBridgePanel, { target, props: { session: s, gate, state, simNow: () => liveFeed.simNow() } });
         return { update: next => state.set(next), destroy: () => { void unmount(panel); } };
       },
-      jumpBridge: (id) => s.flow.jumpThroughAnsiblex(id),
+      jumpBridge: (id, destination) => s.flow.jumpThroughAnsiblex(id, destination),
+      bridgeShipAllowed: bridgeShipCheck(async typeID => {
+        const attributes = await loadJumpBridgeAttributes(typeID, s.flow.requestOptions());
+        return attributes ? loadTypeList(attributes.restrictionTypeList, s.flow.requestOptions()) : null;
+      }),
       fleetPortal: (shipID, characterID) => {
         const order = fleetPortalOrder(s.store.fleet.get(), s.store.flight.get().status, shipID, characterID);
         if (!order) return null;
@@ -7290,7 +7295,7 @@
     // the combat notification's moving-mode example text (UI/Accessories/Log/ExampleText)
     s.flow.requestWords([
       "UI/Accessories/Log/ExampleText", "UI/Accessories/Log/ExitMessageMovingMode",
-      ...INDICATION_WORD_LABELS, ...SELECTED_ITEM_TIMER_LABELS, ...OVERVIEW_WORDS, OPEN_CARGO_LABEL, ENTER_WORMHOLE_LABEL, POLARIZED_LABEL, IN_WARP_HINT_LABEL, "UI/Inflight/Messages/ShipFullSpeedHeader", "UI/Commands/SpeedChangedTo",
+      ...INDICATION_WORD_LABELS, ...SELECTED_ITEM_TIMER_LABELS, ...OVERVIEW_WORDS, OPEN_CARGO_LABEL, ENTER_WORMHOLE_LABEL, POLARIZED_LABEL, IN_WARP_HINT_LABEL, ACTIVATE_GATE_LABEL, JUMP_USING_BRIDGE, "UI/Inflight/Messages/ShipFullSpeedHeader", "UI/Commands/SpeedChangedTo",
     ]);
     const combatWord = (label: string, own: string) => { const t = s.store.words.get().templates[label]; return typeof t === "string" ? plainText(t) : own; };
     v.combatMessage.exampleText = () => combatWord("UI/Accessories/Log/ExampleText", "Example Text");

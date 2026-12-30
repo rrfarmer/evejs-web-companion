@@ -339,6 +339,54 @@ test("jump is the client's CmdStargateJump with both gates and the pilot's ship;
   assert.equal(flight.lastAction, "Jump");
 });
 
+test("an Ansiblex approach keeps the original ship and destination until the final in-range read", async () => {
+  const source = 1_990_000_006;
+  const initial = { ...IN_SPACE, shipMode: "STOP", shipSpeedFraction: 0 };
+  const gate = { targetSystemID: JUMPED.solarSystemID, activationState: 1, chargeTag: 0 };
+  const simulate = async (link: typeof gate | null, hull = initial.shipID, approach = false) => {
+    const store = createClientStore();
+    let jumped = false, following = false;
+    const { fetch, requests } = makeFakeFetch((path, _method, body) => {
+      const ok = (payload: object) => ({ status: 200, body: { ok: true, notifications: [], ...payload } });
+      if (path === "/api/bridge/flight/status") return ok({ flight: jumped ? JUMPED : initial });
+      if (path === "/api/bridge/space/snapshot") {
+        const far = approach && !following;
+        return ok({ space: { ...initial,
+          ship: { itemID: far ? initial.shipID : hull, radius: 100, position: { x: 0, y: 0, z: 0 } },
+          entities: [{ itemID: source, groupID: 1408, categoryID: 65, kind: "structure", typeID: 35841,
+            jumpBridge: far ? gate : link, radius: 1200, position: { x: far ? 6100 : 2700, y: 0, z: 0 } }],
+        } });
+      }
+      if (path === "/api/bridge/call") {
+        if (body.method === "CmdFollowBall") following = true;
+        if (body.method === "CmdJumpThroughStructureStargate") jumped = true;
+        return ok({ service: body.service, method: body.method, result: true });
+      }
+      throw new Error(`unexpected ${path}`);
+    });
+    const flow = createAppFlow(store, { fetch });
+    await flow.loadFlightStatus();
+    const send = () => flow.jumpThroughAnsiblex(source, gate.targetSystemID);
+    const orders = () => requests.filter(r => r.path === "/api/bridge/call" && String(r.body.method).startsWith("Cmd")).map(r => r.body);
+    return { send, orders, store };
+  };
+
+  const arrived = await simulate({ ...gate, chargeTag: 1 }, initial.shipID, true);
+  await arrived.send();
+  assert.deepEqual(arrived.orders().map(order => order.method), ["CmdFollowBall", "CmdJumpThroughStructureStargate"]);
+  assert.deepEqual(arrived.orders()[1], { service: "structureJumpBridgeMgr", method: "CmdJumpThroughStructureStargate",
+    args: [source], kwargs: null, pilot: true, confirm: true });
+  assert.equal(arrived.store.flight.get().status?.solarSystemID, JUMPED.solarSystemID);
+
+  const changed = await simulate({ ...gate, targetSystemID: 30000211 }, initial.shipID, true);
+  await assert.rejects(changed.send(), /link changed/);
+  assert.deepEqual(changed.orders().map(order => order.method), ["CmdFollowBall"]);
+  for (const blocked of [await simulate(null), await simulate({ ...gate, activationState: 0 }), await simulate(gate, 9002)]) {
+    await assert.rejects(blocked.send(), /link changed/);
+    assert.deepEqual(blocked.orders(), []);
+  }
+});
+
 test("dock returns the character to a station, by the client's CmdDock with the pilot's ship", async () => {
   const store = createClientStore();
   let docked = false;

@@ -350,6 +350,33 @@ test("the page's jump dispatches CmdStargateJump; the follow-up status shows the
   assert.equal(after.transition.egoReady, true);
 });
 
+test("an Ansiblex jump uses one structure ID and waits for the destination grid", async () => {
+  const gateway = fakeGateway();
+  gateway.state.inSpace = true;
+  gateway.state.shipMode = "STOP";
+  const { baseUrl } = await startTestServer({ gateway });
+  await selectOnServer(baseUrl);
+
+  const service = "structureJumpBridgeMgr", method = "CmdJumpThroughStructureStargate";
+  const source = 1_990_000_006;
+  const send = (args) => apiRequest(baseUrl, "/api/bridge/call", {
+    method: "POST", body: { service, method, args, kwargs: null, pilot: true, confirm: true },
+  });
+  const sent = () => gateway.calls.call.filter(call => call.service === service && call.method === method);
+  assert.equal((await send([source, SHIP_ID])).response.status, 400);
+  assert.equal(sent().length, 0);
+  const jumped = await send([source]);
+  assert.equal(jumped.response.status, 200);
+  assert.equal(jumped.payload.ok, true);
+  assert.deepEqual(sent().map(call => call.args), [[source]]);
+  assert.equal(jumpsSent(gateway).length, 0);
+  const after = (await apiRequest(baseUrl, "/api/bridge/flight/status")).payload.flight;
+  assert.equal(after.solarSystemID, DEST_SYSTEM_ID);
+  assert.equal(after.transition.phase, "ready");
+  assert.equal(after.transition.sceneReady, true);
+  assert.equal(after.transition.egoReady, true);
+});
+
 test("cargo deployment uses a confirmed ship call with one unit from each distinct stack", async () => {
   const gateway = fakeGateway();
   gateway.state.inSpace = true;
@@ -1240,5 +1267,4 @@ test("the warning is known by its name alone, and then names no item; any other 
   assert.equal((await apiRequest(fourth.baseUrl, "/api/bridge/call", { method: "POST", body: undockBody(false) })).payload.error, "CALL_FAILED");
 });
 
-// (The warps to a fleet member, a launch, a scan result and a bookmark, and the structure gate's jump: their routes
-// went on 2026-10-14 with the plumbing's other unasked writes (the loop's item 62), and their tests here with them. The page warps by its own calls: web/src/bridge/movementWrites.ts.)
+// Fleet member, launch, scan result and bookmark warps use the page's own calls in movementWrites.ts.
