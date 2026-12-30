@@ -22764,6 +22764,11 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     };
   };
 
+  const startRangeOrder: ManeuverListener = (order, now) => {
+    cancelSystemNavigation();
+    return indicateManeuver(order, now);
+  };
+
   async function orderedStep(order: (flightNow: () => Promise<FlightNow>) => Promise<void>): Promise<FlightStepResult> {
     const current = callOptions.captureRequestGuard!();
     const before = await api.getFlightStatus(callOptions);
@@ -47007,16 +47012,14 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     async keepAtRange(targetID, range = null) {
       const distance = range ?? defaultDistance("KeepAtRange");
       await fighters.move(["FOLLOW", targetID, Math.max(APPROACH_RANGE_M, distance)], async () => {
-        cancelSystemNavigation();
-        await runFlightStep("Keep at range", () => orderedStep((flightNow) => keepAtRangeCall(bridgeDo, flightNow, targetID, distance, indicateManeuver)));
+        await runFlightStep("Keep at range", () => orderedStep((flightNow) => keepAtRangeCall(bridgeDo, flightNow, targetID, distance, startRangeOrder)));
       });
     },
 
     async orbit(targetID, range = null) {
       const distance = range ?? defaultDistance("Orbit");
       await fighters.move(["ORBIT", targetID, distance], async () => {
-        cancelSystemNavigation();
-        await runFlightStep("Orbit", () => orderedStep((flightNow) => orbitCall(bridgeDo, flightNow, targetID, distance, indicateManeuver)));
+        await runFlightStep("Orbit", () => orderedStep((flightNow) => orbitCall(bridgeDo, flightNow, targetID, distance, startRangeOrder)));
       });
     },
 

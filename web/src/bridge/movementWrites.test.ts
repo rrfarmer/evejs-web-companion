@@ -57,6 +57,30 @@ test("a manual ship order announces the exact maneuver before its call, after va
   await assert.rejects(approach(act, flightNow, 49, -1, show));
   assert.equal(seen.length, 5);
 });
+test("matching manual maneuvers neither flash the HUD nor write, including normalized distances", async () => {
+  const actions: ShipManeuver[] = [];
+  const blink: ManeuverListener = order => { actions.push(order); };
+  for (const [shipMode, range, send, input] of [
+    ["FOLLOW", 50, approach, null], ["FOLLOW", 50, keepAtRange, 1], ["ORBIT", 1000, orbit, 1000.9],
+    ["FOLLOW", 500, keepAtRange, 500], ["ORBIT", 7.5, orbit, 7.5],
+  ] as const) {
+    const { did, act, flightNow } = harness({ ...HERE, shipMode, shipFollow: { targetID: 20, range } });
+    await send(act, flightNow, 20, input, blink);
+    assert.deepEqual(did, ["read"]);
+  }
+  assert.deepEqual(actions, []);
+});
+
+test("a different mode, range or target, a stale follow, or the autopilot still sends its order", async () => {
+  const prior = { ...HERE, shipMode: "FOLLOW", shipFollow: { targetID: 20, range: 50 } };
+  const { asked, act, flightNow } = harness(prior);
+  await orbit(act, flightNow, 20, 50);
+  await approach(act, flightNow, 21);
+  await keepAtRange(act, flightNow, 20, 50.01);
+  await approach(act, async () => ({ ...prior, shipMode: "STOP" }), 20);
+  await approach(act, async () => ({ ...prior, shipFollow: { targetID: 20, range: 0 } }), 20, 0);
+  assert.deepEqual(asked.map(a => a[1]), ["CmdOrbit", "CmdFollowBall", "CmdFollowBall", "CmdFollowBall", "CmdSetSpeedFraction", "CmdFollowBall"]);
+});
 
 test("a refused move withdraws its caption without announcing a follow when the throttle failed", async () => {
   const refusal = new Error("ship busy");

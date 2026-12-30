@@ -107,6 +107,17 @@ export function decodeFlightStatus(raw: JsonValue | undefined): FlightStatus {
   const inSpace = flight.inSpace === true;
   const stationID = idOrNull(flight.stationID);
   const structureID = idOrNull(flight.structureID);
+  const shipID = idOrNull(flight.shipID);
+  const shipMode = typeof flight.shipMode === "string" ? flight.shipMode : null;
+  const follow = flight.shipFollow;
+  let shipFollow: FlightStatus["shipFollow"];
+  if (inSpace && flight.docked !== true && shipID !== null && shipID > 0 && Number.isSafeInteger(shipID) &&
+      (shipMode === "FOLLOW" || shipMode === "ORBIT") && follow && typeof follow === "object" && "targetID" in follow && "range" in follow) {
+    const targetID = idOrNull(follow.targetID), range = floatOrNull(follow.range);
+    if (targetID !== null && Number.isSafeInteger(targetID) && targetID > 0 && targetID !== shipID && range !== null && range >= 0) {
+      shipFollow = { targetID, range };
+    }
+  }
   const sessionChange = decodeSessionChange(flight.sessionChange);
   return {
     ...(sessionChange && { sessionChange }),
@@ -120,7 +131,7 @@ export function decodeFlightStatus(raw: JsonValue | undefined): FlightStatus {
     solarSystemID: idOrNull(flight.solarSystemID),
     stationID,
     structureID,
-    shipID: idOrNull(flight.shipID),
+    shipID,
     shipTypeID: idOrNull(flight.shipTypeID),
     shipGroupID: idOrNull(flight.shipGroupID),
     // Tri-state on purpose: an older BFF omits the field, and "we were not told"
@@ -128,7 +139,8 @@ export function decodeFlightStatus(raw: JsonValue | undefined): FlightStatus {
     // is the failure this file avoids everywhere else.
     shipIsCapsule:
       typeof flight.shipIsCapsule === "boolean" ? flight.shipIsCapsule : null,
-    shipMode: typeof flight.shipMode === "string" ? flight.shipMode : null,
+    shipMode,
+    ...(shipFollow && { shipFollow }),
     shipSpeedFraction: floatOrNull(flight.shipSpeedFraction),
     transition: transitionOrUndefined(flight.transition),
   };

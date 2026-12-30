@@ -521,6 +521,14 @@ only the live session scalars the gateway already holds plus a best-effort
 `spaceRuntime.getEntity` (lazy-required, mirroring `teardownBrowserSession`), so
 it stays within the `_secondary/express` footprint.
 
+On the local game port, movement comes from the pilot's current ball. While
+the ship is following or orbiting, the response can include `shipFollow`
+with `targetID` and `range` in metres. It is absent if the ship has changed,
+the scene is incomplete or a newer order conflicts with the motion. The
+flight controls use it with `shipMode` to skip exact repeats. The bridge
+checks again before sending the command. The autopilot's zero-range
+approach keeps its throttle and follow calls.
+
 ## Ship fitting (R12)
 
 **Fitting is not a dedicated service.** It is the SAME `invbroker` bound-object

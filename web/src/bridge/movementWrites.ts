@@ -45,7 +45,7 @@
 import type { Ask } from "./ask.ts";
 import { DEFAULT_FLEET_FORMATION, type FleetFormation } from "./fleetFormations.ts";
 import type { JsonValue } from "./wire.ts";
-import type { MissionSpot } from "../store/types.ts";
+import type { FlightStatus, MissionSpot } from "../store/types.ts";
 
 /** A point in a solar system, in metres. */
 export interface MovementPoint {
@@ -66,6 +66,8 @@ export interface FlightNow {
   readonly inSpace: boolean;
   readonly shipID: number | null;
   readonly solarSystemID: number | null;
+  readonly shipMode?: FlightStatus["shipMode"];
+  readonly shipFollow?: FlightStatus["shipFollow"];
   /** The player structure the pilot is docked in or controlling, where the read says one; a station's dock says none. */
   readonly structureID?: number | null;
 }
@@ -128,6 +130,9 @@ export type ShipManeuver =
 export type ManeuverListener = (order: ShipManeuver, now: FlightNow) => (() => void) | void;
 
 async function sendManeuver(act: Ask, now: FlightNow, order: ShipManeuver, starting?: ManeuverListener): Promise<void> {
+  // _IsAlreadyFollowingBallAtRange. Leave the zero-range autopilot throttle/follow pair intact.
+  if (order.mode !== "GOTO" && (order.mode !== "FOLLOW" || order.range !== 0) &&
+      order.mode === now.shipMode && order.targetID === now.shipFollow?.targetID && order.range === now.shipFollow.range) return;
   const cancel = starting?.(order, now);
   try {
     if (order.mode === "GOTO") {
@@ -215,8 +220,7 @@ export async function alignTo(act: Ask, flightNow: () => Promise<FlightNow>, tar
  * said. A range of nought is the autopilot's approach, which opens the throttle first. Fails as a call fails, and
  * before any where the range is no distance or the client sends nothing.
  *
- * ⚠ THE CALL COMING BACK IS AN ORDER TAKEN OR HELD BACK, NEVER AN ARRIVAL. The BFF answers the same for a follow
- * the ship was already flying, which it does not send again.
+ * Repeated manual orders can be held back on either side of the bridge. A return does not imply arrival.
  */
 export async function approach(act: Ask, flightNow: () => Promise<FlightNow>, targetID: number, range: number | null = null, starting?: ManeuverListener): Promise<void> {
   const stopAt = range ?? APPROACH_RANGE_M;

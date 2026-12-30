@@ -2082,6 +2082,8 @@ export interface FlightStatus {
    */
   readonly shipIsCapsule: boolean | null;
   readonly shipMode: string | null;
+  /** Present only while the live orbit or follow still matches the last movement order. */
+  readonly shipFollow?: { readonly targetID: number; readonly range: number };
   readonly shipSpeedFraction: number | null;
   /** Present on current BFFs; absent only when talking to an older one. */
   readonly transition?: FlightTransition;

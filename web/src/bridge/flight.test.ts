@@ -6,6 +6,28 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import { decodeFlightStatus } from "./flight.ts";
+import type { JsonValue } from "./wire.ts";
+
+test("only a valid current follow or orbit can suppress a movement order", () => {
+  const shipFollow = { targetID: { type: "long", value: "9988400022009" }, range: 7.5 };
+  const current = { shipMode: "ORBIT", shipFollow, inSpace: true, shipID: 32 };
+  for (const shipMode of ["FOLLOW", "ORBIT"]) {
+    assert.deepEqual(decodeFlightStatus({ ...current, shipMode }).shipFollow, { targetID: 9988400022009, range: 7.5 });
+  }
+  const changes: Readonly<Record<string, JsonValue>>[] = [
+    { shipID: null }, { shipMode: "STOP" }, { shipMode: "GOTO" }, { docked: true }, { inSpace: false },
+  ];
+  for (const change of changes) {
+    assert.equal(decodeFlightStatus({ ...current, ...change }).shipFollow, undefined);
+  }
+  const invalid: JsonValue[] = [
+    null, "invalid", [], {}, { targetID: 9 }, { targetID: 0, range: 5 }, { targetID: 32, range: 50 },
+    { targetID: 9, range: -5 }, { targetID: 9, range: "50" }, { targetID: 9, range: NaN }, { targetID: 2 ** 54, range: 5 },
+  ];
+  for (const bad of invalid) {
+    assert.equal(decodeFlightStatus({ ...current, shipFollow: bad }).shipFollow, undefined);
+  }
+});
 
 test("decodes an in-space snapshot (plain scalars)", () => {
   const status = decodeFlightStatus({

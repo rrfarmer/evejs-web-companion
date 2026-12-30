@@ -3,8 +3,7 @@
 // Each is the client's own call (bridge/movementWrites.ts): beyonce's CmdFollowBall with the thing and a range, as
 // a pilot's write the page means, and never the routes they went by until 2026-10-11. The routes read the pilot's
 // flight before the order, to refuse a pilot that is docked, and after it, for the panel to show. The page reads
-// both itself. What the routes kept of their own (an order held back where the ship already flies it, the
-// throttle opened first through the gateway) is the BFF's still, and is not seen from here.
+// both itself. On the game port the first read can also identify a confirmed repeat before the HUD lights up.
 
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -19,9 +18,9 @@ const follow = (range: number) => ({ service: "beyonce", method: "CmdFollowBall"
 
 type Answer = { readonly status: number; readonly body: unknown };
 /** The pilot's flight in space, its ship flying as said. */
-const flying = (shipMode: string): Answer => {
+const flying = (shipMode: string, shipFollow?: { targetID: number; range: number }): Answer => {
   const body = flightBody(false) as { flight: Record<string, unknown> };
-  return { status: 200, body: { ...body, flight: { ...body.flight, shipMode } } };
+  return { status: 200, body: { ...body, flight: { ...body.flight, shipMode, shipFollow } } };
 };
 
 /**
@@ -77,6 +76,19 @@ test("the HUD sees the validated order before its call and gets a withdrawal on 
   await flow.orbit(THING, 600);
   assert.equal(seen.length, 2);
   assert.equal(steps().filter(step => step.path === "/api/bridge/call").length, 2);
+});
+test("an exact repeat stays quiet, but a pending stop leaves a fresh Approach available", async () => {
+  const following = flying("FOLLOW", { targetID: THING, range: 50 });
+  const { flow, steps } = harness([following, following, flying("FOLLOW"), following]);
+  let pulses = 0;
+  const unsubscribe = flow.onShipManeuver(() => { pulses += 1; });
+  await flow.keepAtRange(THING, 5);
+  assert.deepEqual(steps().map(step => step.path), [STATUS, STATUS]);
+  assert.equal(pulses, 0);
+  await flow.approach(THING);
+  assert.deepEqual(steps().filter(step => step.path === "/api/bridge/call").map(step => step.body), [follow(50)]);
+  assert.equal(pulses, 1);
+  unsubscribe();
 });
 
 test("the panel's Approach is the page's own follow at the client's fifty metres, between two readings of the pilot's flight", async () => {

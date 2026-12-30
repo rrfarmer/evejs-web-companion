@@ -7095,8 +7095,10 @@ test("the ship is already flying an order when its own ball says so, and the pil
   const built = build(IN_SPACE, { ...hand.options, allowed: new Set(["beyonce.MachoBindObject", "beyonce.CmdStop", "beyonce.CmdFollowBall", "beyonce.CmdOrbit"]) });
   const { bridgeSessionID: handle } = await built.pilots.selectCharacter([PILOT, null, true], null, FIELDS);
   const already = (...order) => built.pilots.alreadyFollowing(handle, WHOSE, ...order);
+  const reported = async () => (await built.pilots.readFlightStatus(handle, WHOSE)).flight.shipFollow;
   // Before the server's state has come there is no ball to go by, and nothing is held back.
   assert.equal(already("CmdFollowBall", 9001, 50), false);
+  assert.equal(await reported(), undefined);
   for (const update of recordedUpdates.slice(0, 5)) built.session.notify("DoDestinyUpdate", update.args);
   hand.parks[0].tick();
   const park = hand.parks[0].space.park;
@@ -7106,8 +7108,19 @@ test("the ship is already flying an order when its own ball says so, and the pil
   assert.equal(already("CmdFollowBall", 9001, 50), false, "the ship is doing something else");
 
   flying(BALL_MODES.FOLLOW, 9001, 50);
+  assert.deepEqual(await reported(), { targetID: 9001, range: 50 });
+  park.validState = false;
+  assert.equal(await reported(), undefined, "a retired scene cannot suppress a movement order");
+  assert.equal(already("CmdFollowBall", 9001, 50), false);
+  park.validState = true;
+  const previousShip = built.session.attributes.shipid;
+  built.session.attributes.shipid = 9002;
+  assert.equal(already("CmdFollowBall", 9001, 50), false, "the old ship still has a matching ball during a handoff");
+  assert.equal(await reported(), undefined, "a replacement ship cannot inherit the order");
+  built.session.attributes.shipid = previousShip;
   assert.deepEqual([already("CmdFollowBall", 9001, 50), already("CmdFollowBall", 9002, 50), already("CmdFollowBall", 9001, 51), already("CmdOrbit", 9001, 50)], [true, false, false, false]);
   flying(BALL_MODES.ORBIT, 9001, 5000);
+  assert.deepEqual(await reported(), { targetID: 9001, range: 5000 });
   assert.deepEqual([already("CmdOrbit", 9001, 5000), already("CmdOrbit", 9001, 2500), already("CmdFollowBall", 9001, 5000)], [true, false, false]);
   // The range is compared as the client compares it, with the float the ballpark holds: one a float cannot hold exactly is never "already".
   flying(BALL_MODES.FOLLOW, 9001, 1234.56);
@@ -7118,12 +7131,15 @@ test("the ship is already flying an order when its own ball says so, and the pil
   flying(BALL_MODES.FOLLOW, 9001, 50);
   const parkHandle = (await built.pilots.bindObject("beyonce", "MachoBindObject", [], null, WHOSE, handle)).boundHandle;
   await built.pilots.callBoundMethod("beyonce", "CmdStop", [], null, WHOSE, handle, parkHandle);
+  assert.equal(await reported(), undefined, "the ball has not heard the stop yet");
   assert.equal(already("CmdFollowBall", 9001, 50), false);
   // The order itself, sent, is the last order: held back from then on, for as long as the ball says so.
   await built.pilots.callBoundMethod("beyonce", "CmdFollowBall", [9001, 50], null, WHOSE, handle, parkHandle);
+  assert.deepEqual(await reported(), { targetID: 9001, range: 50 });
   assert.deepEqual([already("CmdFollowBall", 9001, 50), already("CmdFollowBall", 9001, 51)], [true, false]);
   await built.pilots.callBoundMethod("beyonce", "CmdFollowBall", [9002, 50], null, WHOSE, handle, parkHandle);
   assert.equal(already("CmdFollowBall", 9001, 50), false, "another ball was ordered followed since");
+  assert.equal(await reported(), undefined, "an order against a different ball takes priority");
   await built.pilots.callBoundMethod("beyonce", "CmdFollowBall", [9001, 3000], null, WHOSE, handle, parkHandle);
   assert.equal(already("CmdFollowBall", 9001, 50), false, "another range was ordered since");
   await built.pilots.callBoundMethod("beyonce", "CmdOrbit", [9001, 50], null, WHOSE, handle, parkHandle);

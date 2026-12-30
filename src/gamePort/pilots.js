@@ -5514,6 +5514,7 @@ function createGamePortPilots({
       : dock && dock === attribute(entry, "baseID") ? "rolesAtBase" : "rolesAtOther";
     // menucheckers/sessionChecker.py: the seven division take bits at this dock.
     const divisionRoles = wholeOf(entry.session.attributes[divisionRoleField]) ?? 0n;
+    const shipFollow = place.inSpace ? confirmedFollow(entry, place.shipID) : null;
     const sessionChange = sessionChangeSample(entry);
     return {
       flight: {
@@ -5541,6 +5542,7 @@ function createGamePortPilots({
         corporationID: attribute(entry, "corpid"),
         // Movement is the pilot's own ball in its ballpark; nothing to say when docked or before the state has come.
         ...(place.inSpace && entry.space && entry.space.park.validState ? projectFlight(entry.space.park) : { shipMode: null, shipSpeedFraction: null }),
+        ...(shipFollow && { shipFollow: { targetID: shipFollow.targetID, range: shipFollow.range } }),
       },
       notifications: drain(entry),
     };
@@ -5780,15 +5782,23 @@ function createGamePortPilots({
    * client goes by its ballpark alone, which has not yet heard of a stop sent a moment ago; it would hold back the
    * approach that was to follow the stop, and leave the ship stopped.
    */
+  function confirmedFollow(entry, shipID) {
+    const park = entry.space?.park;
+    if (!park?.validState || !shipID || positive(park.ego) !== shipID) return null;
+    const ball = park.ballpark.ball(park.ego);
+    if (!ball || (ball.mode !== BALL_MODE.ORBIT && ball.mode !== BALL_MODE.FOLLOW)) return null;
+    const method = ball.mode === BALL_MODE.ORBIT ? "CmdOrbit" : "CmdFollowBall";
+    const targetID = positive(ball.followId), range = ball.followRange;
+    if (!targetID || !Number.isFinite(range) || range < 0) return null;
+    const last = entry.lastMove;
+    if (last && (last.method !== method || last.targetID !== targetID || last.range !== range)) return null;
+    return { method, targetID, range };
+  }
+
   function alreadyFollowing(bridgeSessionID, sessionFields, method, targetID, range) {
     const entry = held(bridgeSessionID, sessionFields);
-    const park = entry.space ? entry.space.park : null;
-    const ball = park && park.ego !== null ? park.ballpark.ball(park.ego) : null;
-    if (!ball) return false;
-    const mode = method === "CmdOrbit" ? BALL_MODE.ORBIT : BALL_MODE.FOLLOW;
-    if (ball.mode !== mode || ball.followId !== targetID || ball.followRange !== range) return false;
-    const last = entry.lastMove;
-    return last === null || (last.method === method && last.targetID === targetID && last.range === range);
+    const order = confirmedFollow(entry, attribute(entry, "shipid"));
+    return order !== null && order.method === method && order.targetID === targetID && order.range === range;
   }
 
   /**
