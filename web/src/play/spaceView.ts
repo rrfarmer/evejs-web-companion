@@ -687,7 +687,9 @@ const HALF_TURN = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1
 export class SpaceView {
   readonly root = document.createElement("div");
   private readonly renderer = new THREE.WebGLRenderer({ antialias: true, logarithmicDepthBuffer: true });
-  private readonly graphics = watchSpaceCanvas(this.renderer.domElement, () => this.discardLighting());
+  private readonly graphics = watchSpaceCanvas(
+    this.renderer.domElement, () => this.discardLighting(), () => this.renderer.getContext().isContextLost(),
+  );
   /** Space's bloom (the space scenes' Tr2PPBloomEffect): the sun, engine flames, glow maps, weapons fire, lava. */
   private bloom: Bloom | null = null;
   private readonly observatoryEnvironment = new ObservatoryEnvironment();
@@ -695,7 +697,7 @@ export class SpaceView {
    * Space's dynamic exposure: the space scenes have no post-process of their own, so the client gives them
    * res:/dx9/default/postprocess.black (dynamic exposure at its defaults, tone map method 0).
    */
-  private readonly exposure = new DynamicExposure();
+  private exposure = new DynamicExposure();
   private readonly scene = new THREE.Scene();
   private readonly camera = new THREE.PerspectiveCamera(60, 1, 1, 1e13);
   /** The camera as the mirrored canvas shows it: the same place and view, its screen x mirrored (HANDEDNESS). */
@@ -6579,13 +6581,21 @@ export class SpaceView {
   }
 
   private discardLighting(): void {
+    // Unregister the old renderer’s disposal callbacks while its context is
+    // still lost. Otherwise a later resize or dock deletes stale GPU objects.
     this.dropReflections();
+    this.spaceShadows.releaseTargets();
+    this.bloom?.dispose();
+    this.bloom = null;
+    this.exposure.dispose();
+    this.exposure = new DynamicExposure();
     for (const mark of this.marks.values()) {
       (mark.userData.vortex as ObservatoryVortex | undefined)?.invalidateLightmap();
     }
   }
 
   private updateReflections(eye: THREE.Vector3, quality: number, sources: VortexReflection[]): void {
+    if (this.graphics.lost) return;
     // Build from the source cube on the first drawable frame, including after
     // WebGL recovery or when readScene finished while rendering was suspended.
     if (!this.sceneEnv && this.reflectionSky) {
@@ -6598,6 +6608,7 @@ export class SpaceView {
       }
     }
     if (this.reflectionSky && sources.length) {
+      if (this.graphics.lost) return;
       this.reflectionProbe ??= new VortexReflectionProbe(this.renderer, this.reflectionSky);
       const texture = this.reflectionProbe.update(eye, quality, sources);
       if (texture) {
@@ -7449,10 +7460,12 @@ export class SpaceView {
     if (this.graphics.lost || this.options.covered?.()) return;
     renderFlightFrame("Space", this.renderer, () => {
       this.updateReflections(eye, settings.reflectionQuality, reflectionSources);
+      if (this.graphics.lost) return;
       this.sunLight.position.copy(this.sunDir);
       setSmartLightSimulationTime(this.camera, this.live.effectSimNow());
       const ambientOcclusion = settings.shaderQuality === 1 ? 0 : settings.aoQuality;
       this.spaceShadows.render(this.scene, this.camera, this.sunDir, rendering.shadows, shadowClouds, shadowPlanets, sun?.position ?? null, ambientOcclusion);
+      if (this.graphics.lost) return;
       this.bloom ??= bloomFor(this.renderer, this.scene, this.camera, {
         exposure: () => this.exposure, toneMap: 0, quality: () => spaceRendering(),
         depthEffects: () => gfx().shaderQuality === 3, shadows: this.spaceShadows,
@@ -7476,8 +7489,7 @@ export class SpaceView {
         ? { meshes: cloudVolumes.map((vortex) => vortex.cloudOpacityMesh(scattering)), quality: settings.volumetricQuality, scattering }
         : undefined;
       this.bloom.render(environment, crossing.body === null ? sun : null, clouds);
-    });
-    this.graphics.painted();
+    }, this.graphics.painted);
   }
 
   private unlockTracked(id: number): Promise<void> {

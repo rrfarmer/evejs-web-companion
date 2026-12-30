@@ -220,7 +220,10 @@ export class SpaceShadowAtlas {
   private readonly needed = SPLITS.map(() => false);
   private readonly sphere = new THREE.Sphere();
 
-  constructor(private readonly renderer: THREE.WebGLRenderer) {
+  private readonly renderer: THREE.WebGLRenderer;
+
+  constructor(renderer: THREE.WebGLRenderer) {
+    this.renderer = renderer;
     this.sun.shadow = this.shadow;
     atlasByRenderer.set(renderer, {
       ...this.uniforms, ...this.planetShadows, ...SOFT_DEPTH,
@@ -292,7 +295,7 @@ export class SpaceShadowAtlas {
     uniforms.firstShadowSplit.value = 0;
     uniforms.lastShadowSplit.value = -1;
     uniforms.activeShadowSplits.value = 0;
-    if (!enabled && !ambientOcclusion) return;
+    if ((!enabled && !ambientOcclusion) || this.renderer.getContext().isContextLost()) return;
     const renderer = this.renderer;
     view.updateWorldMatrix(true, false);
     scene.updateMatrixWorld();
@@ -358,11 +361,24 @@ export class SpaceShadowAtlas {
     uniforms.shadowAtlas.value = this.shadow.map.depthTexture;
   }
 
+  /** Keep the uniforms bound to the scene, but retire all targets owned by the old context. */
+  releaseTargets(): void {
+    this.mask?.dispose();
+    this.mask = null;
+    this.occlusion?.dispose();
+    this.occlusion = null;
+    this.shadow.dispose();
+    this.shadow.map = null;
+    this.shadow.mapPass = null;
+    this.passTarget.dispose();
+    this.uniforms.shadowAtlas.value = null;
+    this.opaqueShadowMask.value = null;
+    this.opaqueShadowReady.value = false;
+    this.opaqueOcclusionReady.value = false;
+  }
+
   dispose(): void {
     atlasByRenderer.delete(this.renderer);
-    this.mask?.dispose();
-    this.occlusion?.dispose();
-    this.shadow.dispose();
-    this.passTarget.dispose();
+    this.releaseTargets();
   }
 }

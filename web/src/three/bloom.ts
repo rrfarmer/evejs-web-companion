@@ -247,6 +247,8 @@ export function bloomFor(renderer: THREE.WebGLRenderer, scene: THREE.Scene, came
 
   return {
     render: (environment, sun, clouds) => withOpaqueFrame(renderer, () => {
+      const gl = renderer.getContext();
+      if (gl.isContextLost()) return;
       // The graphics settings (gfxSettings.ts) select postprocessing and the
       // shader model independently. The depth model composites environment fog.
       const quality = post.quality?.() ?? { postProcess: true, distortion: true };
@@ -256,6 +258,7 @@ export function bloomFor(renderer: THREE.WebGLRenderer, scene: THREE.Scene, came
       const godRays = depthEffects ? active?.godRays : undefined;
       const needsDepth = !!fog || (!!godRays && !!sun) || !!post.shadows?.needsOpaqueDepth || !!clouds?.meshes.length;
       const normals = softDepth.render(renderer, scene, camera, drawn.width, drawn.height, needsDepth, post.shadows?.needsOpaqueNormals);
+      if (gl.isContextLost()) return;
       post.shadows?.resolveOpaque(camera, drawn.width, drawn.height, normals);
       let cloudOpacity: THREE.Texture | null = null;
       let cloudScattering: THREE.Texture | null = null;
@@ -281,6 +284,7 @@ export function bloomFor(renderer: THREE.WebGLRenderer, scene: THREE.Scene, came
         } finally {
           if (gpuMesh) gpuMesh.visible = particlesVisible;
         }
+        if (gl.isContextLost()) return;
         frame = particlePass.render(renderer, scene, camera, drawn);
         if (quality.distortion) frame = distortion.render(renderer, scene, camera, drawn, frame);
       } finally {
@@ -300,6 +304,7 @@ export function bloomFor(renderer: THREE.WebGLRenderer, scene: THREE.Scene, came
         dofPass ??= new DepthOfFieldPass();
         frame = dofPass.render(renderer, camera, frame, drawn.depthTexture, drawn.width, drawn.height, dof);
       }
+      if (gl.isContextLost()) return;
       highPass.uniforms["frame"]!.value = frame;
       output.uniforms["frame"]!.value = frame;
       const e = post.exposure();

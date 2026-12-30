@@ -78,10 +78,11 @@ export function monitorRenderer(receive: (stats: RenderCounters) => void): () =>
 
 export function renderFlightFrame(
   scene: FlightScene, renderer: { info: PassInfo; domElement: HTMLCanvasElement }, render: () => void,
+  frameComplete?: () => boolean,
 ): void {
-  if (!observers.size) render();
+  const info = observers.size ? renderer.info : null;
+  if (!info) render();
   else {
-    const info = renderer.info;
     const reset = info.autoReset;
     info.autoReset = false;
     try {
@@ -90,6 +91,10 @@ export function renderFlightFrame(
     } finally {
       info.autoReset = reset;
     }
+  }
+  // Leave any requested screenshot pending through a graphics interruption.
+  if (frameComplete && !frameComplete()) return;
+  if (info) {
     const { calls, triangles } = info.render;
     const { textures, geometries } = info.memory;
     const stats = { calls, triangles, textures, geometries };

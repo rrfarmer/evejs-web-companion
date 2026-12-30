@@ -49,6 +49,28 @@ test("PrintScreen takes one PNG after the selected scene draws and before its bu
   assert.equal(screenshotName(new Date(2026, 0, 22, 4, 8, 9)), "2026.01.22.04.08.09.png");
 });
 
+test("an interrupted space frame does not deliver a screenshot or partial counters", async () => {
+  const png = new Blob(["recovered"], { type: "image/png" });
+  let saves = 0;
+  const r = renderer(done => { saves++; done(png); });
+  const screenshot = captureScene("Space", new AbortController().signal);
+  const draw = () => { r.info.render.calls++; };
+  renderFlightFrame("Space", r, draw, () => false);
+  assert.equal(saves, 0);
+  const samples: RenderCounters[] = [];
+  const stop = monitorRenderer(sample => samples.push(sample));
+  try {
+    renderFlightFrame("Space", r, draw, () => false);
+    assert.equal(saves, 0);
+    assert.equal(samples.length, 0);
+    assert.equal(r.info.autoReset, true);
+    renderFlightFrame("Space", r, draw, () => true);
+    assert.equal(saves, 1);
+    assert.equal(samples.length, 1);
+    assert.equal(await screenshot, png);
+  } finally { stop(); }
+});
+
 test("cancelling before encoding finishes cannot save the next pilot's frame", async () => {
   const active = new AbortController();
   let done: BlobCallback | undefined;
