@@ -929,7 +929,7 @@
     const ask = $asked;
     if ((ask?.n ?? null) === typedFor) return;
     typedFor = ask?.n ?? null;
-    typed = ask === null ? "" : String(ask.value);
+    typed = ask === null || ask.startEmpty ? "" : String(ask.value);
     // Selected once its number is in it.
     void tick().then(() => field?.select());
   });

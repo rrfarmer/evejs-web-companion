@@ -10,7 +10,8 @@ import { dailyRewardIDs } from "../bridge/dailyRewards.ts";
 import { ShipStances } from "../bridge/shipStance.ts";
 import { FighterControls } from "../bridge/fighterControls.ts";
 import { ShipClones } from "../bridge/shipClones.ts";
-import { APPROACH_RANGE_M, KEEP_AT_RANGE_DEFAULT_M, ORBIT_DEFAULT_M } from "../bridge/movementWrites.ts";
+import { APPROACH_RANGE_M } from "../bridge/movementWrites.ts";
+import { movementDefaults, distancePrompt, type DistanceAction } from "./movementDefaults.ts";
 import type { FleetFormation } from "../bridge/fleetFormations.ts";
 import { fleetFormationSettings } from "./fleetFormationSettings.ts";
 import { fleetCommand, spaceWarpMember, type FleetWarpTarget } from "../bridge/fleetWarpMenu.ts";
@@ -1772,6 +1773,7 @@ export interface QuantityAsk {
   readonly min: number;
   readonly max: number;
   readonly value: number;
+  readonly startEmpty?: boolean;
   readonly hintLabel: string | null;
   readonly hint: string | null;
   /** The hint label's arguments, where it takes any (UI/Common/SetQtyBetween's min and max). */
@@ -3262,6 +3264,9 @@ export interface AppFlow {
   /** defaultRangeUtils.FetchRangeSetting('WarpTo'): settings.char.ui.defaultTypeWarpToDist[0], default 0. */
   readonly warpDistance: ReadableSignal<number>;
   keepWarpDistance(metres: number): void;
+  defaultDistance(kind: DistanceAction): number;
+  setDefaultDistance(kind: DistanceAction, metres: number): void;
+  askDefaultDistance(kind: DistanceAction): Promise<void>;
   readonly fleetFormation: ReadableSignal<FleetFormation>;
   keepFleetFormation(change: Partial<FleetFormation>): void;
   fleetFormationsDetached(): boolean;
@@ -7434,9 +7439,8 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     }
   }
 
-  // defaultRangeUtils28-68/SetDefaultWarpToDist: WarpTo applies to every hull of this character.
-  // The old browser-wide distance cannot identify which character chose it, so it is not inherited.
-  const warpDistanceSignal = createSignal(0);
+  const { warpDistance, keepWarpDistance, distance: defaultDistance, setDistance: setDefaultDistance } =
+    movementDefaults(store, charUiSetting, setCharUiSetting);
   const { fleetFormation, keepFleetFormation, needsFormationSkills } =
     fleetFormationSettings(store, charUiSetting, setCharUiSetting);
   async function warpFormation(check: () => void) {
@@ -7444,43 +7448,6 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     if (needsFormationSkills()) await loadSkills();
     check();
     return fleetFormation.get();
-  }
-  let warpDistanceFor: number | null | undefined;
-  function readWarpDistance(): number {
-    const characterID = onlineCharacterID();
-    if (characterID !== warpDistanceFor) {
-      warpDistanceFor = characterID;
-      let metres = 0;
-      try {
-        const kept: unknown = JSON.parse(charUiSetting("defaultTypeWarpToDist") ?? "{}");
-        if (kept && typeof kept === "object" && !Array.isArray(kept)) {
-          const value = (kept as Record<string, unknown>)["0"];
-          if (typeof value === "number" && Number.isFinite(value) && value >= 0) metres = value;
-        }
-      } catch { /* Invalid local settings use the native default. */ }
-      warpDistanceSignal.set(metres);
-    }
-    return warpDistanceSignal.get();
-  }
-  const warpDistance: ReadableSignal<number> = {
-    get: readWarpDistance,
-    subscribe(listener) {
-      const stopPilot = store.station.subscribe(() => readWarpDistance());
-      const stopValue = warpDistanceSignal.subscribe(listener);
-      return () => { stopPilot(); stopValue(); };
-    },
-  };
-  function keepWarpDistance(metres: number): void {
-    if (!Number.isFinite(metres) || metres < 0) throw new Error("A warp distance must be a non-negative number.");
-    if (onlineCharacterID() === null) return;
-    readWarpDistance();
-    let kept: Record<string, unknown> = {};
-    try {
-      const parsed: unknown = JSON.parse(charUiSetting("defaultTypeWarpToDist") ?? "{}");
-      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) kept = parsed as Record<string, unknown>;
-    } catch { /* An invalid setting has no dictionary to amend. */ }
-    setCharUiSetting("defaultTypeWarpToDist", JSON.stringify({ ...kept, 0: metres }));
-    warpDistanceSignal.set(metres);
   }
   /** settings.char.autoreload.Get(itemID, 1): on unless the pilot set it off. */
   const autoReloadOn = (moduleID: number): boolean => (charModuleSettings("autoreload")[moduleID] ?? 1) !== 0;
@@ -16154,7 +16121,20 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
   }
   let quantityAnswer: ((quantity: number | null) => void) | null = null;
 
-  /** QtyPopup: an integer by default, or a float with digits; null on Cancel. */
+  async function askDefaultDistance(kind: DistanceAction): Promise<void> {
+    const pilotID = onlineCharacterID();
+    const flight = store.flight.get().status;
+    if (pilotID === null || !flight?.inSpace || !flight.shipID || flight.structureID) return;
+    const generation = hullGeneration;
+    const chosen = await askQuantity(distancePrompt(kind, defaultDistance(kind)));
+    const current = store.flight.get().status;
+    if (chosen === null || generation !== hullGeneration || onlineCharacterID() !== pilotID ||
+        !current?.inSpace || current.structureID || current.shipID !== flight.shipID ||
+        current.solarSystemID !== flight.solarSystemID || current.shipTypeID !== flight.shipTypeID) return;
+    setDefaultDistance(kind, chosen);
+  }
+
+  /** QtyPopup resolves with the chosen number or null on Cancel. */
   function askQuantity(ask: Omit<QuantityAsk, "n">): Promise<number | null> {
     quantityAnswer?.(null);
     dialogsSaidCount += 1;
@@ -45633,6 +45613,9 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     warpFleet,
     warpDistance,
     keepWarpDistance,
+    defaultDistance,
+    setDefaultDistance,
+    askDefaultDistance,
     fleetFormation,
     keepFleetFormation,
     fleetFormationsDetached: () => charUiSetting("fleetFormationStandalone") === "true",
@@ -46712,16 +46695,18 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     },
 
     async keepAtRange(targetID, range = null) {
-      await fighters.move(["FOLLOW", targetID, Math.max(APPROACH_RANGE_M, range ?? KEEP_AT_RANGE_DEFAULT_M)], async () => {
+      const distance = range ?? defaultDistance("KeepAtRange");
+      await fighters.move(["FOLLOW", targetID, Math.max(APPROACH_RANGE_M, distance)], async () => {
         cancelSystemNavigation();
-        await runFlightStep("Keep at range", () => orderedStep((flightNow) => keepAtRangeCall(bridgeDo, flightNow, targetID, range)));
+        await runFlightStep("Keep at range", () => orderedStep((flightNow) => keepAtRangeCall(bridgeDo, flightNow, targetID, distance)));
       });
     },
 
     async orbit(targetID, range = null) {
-      await fighters.move(["ORBIT", targetID, range ?? ORBIT_DEFAULT_M], async () => {
+      const distance = range ?? defaultDistance("Orbit");
+      await fighters.move(["ORBIT", targetID, distance], async () => {
         cancelSystemNavigation();
-        await runFlightStep("Orbit", () => orderedStep((flightNow) => orbitCall(bridgeDo, flightNow, targetID, range)));
+        await runFlightStep("Orbit", () => orderedStep((flightNow) => orbitCall(bridgeDo, flightNow, targetID, distance)));
       });
     },
 

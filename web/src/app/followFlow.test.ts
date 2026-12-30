@@ -143,6 +143,82 @@ test("a follow the call refuses is shown as refused, in the refusal's own words,
 
 const orbitOf = (range: number) => ({ service: "beyonce", method: "CmdOrbit", args: [THING, range], kwargs: null, pilot: true, confirm: true });
 
+test("Selected Item changes a default without giving an order and applies popup limits and Cancel", async () => {
+  const { flow, steps } = harness([flying("STOP")]);
+  await flow.approach(THING);
+  const before = steps();
+  for (const [kind, answer, expected] of [
+    ["WarpTo", 110000, 100000], ["Orbit", 0, 500], ["KeepAtRange", 12400.4, 12400], ["Orbit", null, 500],
+  ] as const) {
+    const pending = flow.askDefaultDistance(kind);
+    const ask = flow.quantityAsked.get()!;
+    assert.equal(ask.startEmpty, kind === "WarpTo");
+    assert.equal(ask.value, flow.defaultDistance(kind));
+    assert.match(ask.hintLabel!, /DistanceHint$/);
+    flow.answerQuantity(ask.n, answer);
+    await pending;
+    assert.equal(flow.defaultDistance(kind), expected);
+    assert.equal(flow.quantityAsked.get(), null);
+  }
+  assert.deepEqual(steps(), before);
+});
+
+test("a movement prompt cannot change a different hull, system or pilot", async () => {
+  for (const change of ["ship", "system", "pilot"] as const) {
+    const { flow, store } = harness([flying("STOP")]);
+    await flow.approach(THING);
+    const status = store.flight.get().status!;
+    const pending = flow.askDefaultDistance("KeepAtRange");
+    const ask = flow.quantityAsked.get()!;
+    if (change === "pilot") {
+      store.apply({ type: "character/online", character: { ...store.station.get().online!, characterID: 719 }, station: null });
+    } else {
+      store.apply({ type: "flight/status", status: { ...status,
+        ...(change === "ship" ? { shipID: SHIP_ID + 1 } : { solarSystemID: SOLAR_SYSTEM_ID + 1 }) } });
+    }
+    flow.answerQuantity(ask.n, 4200);
+    await pending;
+    assert.equal(flow.defaultDistance("KeepAtRange"), 1000, change);
+  }
+});
+
+test("a second quantity window retires the first distance prompt", async () => {
+  const { flow } = harness([flying("STOP")]);
+  await flow.approach(THING);
+  const first = flow.askDefaultDistance("KeepAtRange");
+  const older = flow.quantityAsked.get()!;
+  const second = flow.askDefaultDistance("Orbit");
+  const active = flow.quantityAsked.get()!;
+  flow.answerQuantity(older.n, 17000);
+  await first;
+  assert.equal(flow.quantityAsked.get(), active);
+  flow.answerQuantity(active.n, 20500);
+  await second;
+  assert.equal(flow.defaultDistance("Orbit"), 20500);
+  assert.equal(flow.defaultDistance("KeepAtRange"), 1000);
+});
+
+test("default movement orders agree for the ship and selected fighters, and a one-off distance leaves the default intact", async () => {
+  const { flow, steps } = harness([flying("STOP")]);
+  await flow.approach(THING);
+  flow.setDefaultDistance("Orbit", 7500);
+  flow.setDefaultDistance("KeepAtRange", 12000);
+  const orders: unknown[] = [];
+  const move = flow.fighters.move.bind(flow.fighters);
+  flow.fighters.move = async (order, ship) => { orders.push(order); return move(order, ship); };
+  await flow.orbit(THING);
+  await flow.keepAtRange(THING);
+  await flow.orbit(THING, 500);
+  await flow.keepAtRange(THING, 75);
+  assert.deepEqual(orders, [
+    ["ORBIT", THING, 7500], ["FOLLOW", THING, 12000], ["ORBIT", THING, 500], ["FOLLOW", THING, 75],
+  ]);
+  assert.deepEqual(steps().filter(step => step.path === "/api/bridge/call").map(step => step.body),
+    [follow(50), orbitOf(7500), follow(12000), orbitOf(500), follow(75)]);
+  assert.equal(flow.defaultDistance("Orbit"), 7500);
+  assert.equal(flow.defaultDistance("KeepAtRange"), 12000);
+});
+
 test("the panel's Orbit is the page's own call, between two readings of the pilot's flight: at the range said, cut to a whole number, and at a thousand metres where none is", async () => {
   for (const [range, sent] of [[2500, 2500], [undefined, 1000], [null, 1000], [2500.7, 2500], [5, 5]] as const) {
     const { flow, steps, panel, asked } = harness([flying("STOP"), flying("ORBIT")]);

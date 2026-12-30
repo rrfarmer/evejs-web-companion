@@ -111,6 +111,15 @@ export class RadialMenu {
   private cx = 0;
   private cy = 0;
   private range: number | undefined;
+  /** Only a live, enabled distance slice previews a range on the ship's rack. */
+  onRangePreview: ((metres: number | null) => void) | null = null;
+  private listening: AbortController | null = null;
+
+  private preview(range: number | undefined): void {
+    if (this.range === range) return;
+    this.range = range;
+    this.onRangePreview?.(range ?? null);
+  }
   /**
    * RangeCircle (rangeSize 128, centred, over the slices): rangeShadow (1, 1, 1, 0.4) and the ring masks rangeMaskL / R
    * through the half-filled gaugeFill turned by the range's share - the ring lit clockwise from the hovered option's
@@ -168,18 +177,33 @@ export class RadialMenu {
     this.rangeCanvas.className = "radial-range";
     this.rangeCanvas.style.display = "none";
     this.root.appendChild(this.rangeCanvas);
+    this.root.addEventListener("contextmenu", (e) => e.preventDefault());
+    this.root.addEventListener("click", (e) => { e.stopPropagation(); this.release(e.clientX, e.clientY, true); });
+  }
+
+  // Only an open wheel owns global input. Its HUD may go away on a session change.
+  private listen(): void {
+    this.listening = new AbortController();
+    const { signal } = this.listening;
+    this.lastMoveAt = -Infinity;
     // _OnGlobalMove: a move within 25 ms (250,000 x 100 ns) of the last one taken is dropped, nothing made of it later
     addEventListener("pointermove", (e) => {
       const now = performance.now();
       if (now - this.lastMoveAt < 25) return;
       this.lastMoveAt = now;
       this.move(e.clientX, e.clientY);
-    });
-    addEventListener("pointerup", (e) => { if (this.isOpen && e.button === (this.button === RADIAL_BY_RIGHT ? 2 : this.button)) this.release(e.clientX, e.clientY); });
-    addEventListener("pointerdown", (e) => { if (this.isOpen && !this.root.contains(e.target as Node)) this.close(); }, true);
-    addEventListener("keydown", (e) => { if (e.key === "Escape" && this.isOpen) this.close(); });
-    this.root.addEventListener("contextmenu", (e) => e.preventDefault());
-    this.root.addEventListener("click", (e) => { e.stopPropagation(); this.release(e.clientX, e.clientY, true); });
+    }, { signal });
+    addEventListener("pointerup", (e) => { if (this.isOpen && e.button === (this.button === RADIAL_BY_RIGHT ? 2 : this.button)) this.release(e.clientX, e.clientY); }, { signal });
+    addEventListener("pointerdown", (e) => { if (this.isOpen && !this.root.contains(e.target as Node)) this.close(); }, { capture: true, signal });
+    addEventListener("keydown", e => {
+      if (e.key !== "Escape" || !this.isOpen) return;
+      // Consume this dismissal before the parent window can open Settings or close a map.
+      e.preventDefault();
+      e.stopPropagation();
+      this.close();
+    }, { capture: true, signal });
+    addEventListener("pointercancel", () => this.close(), { signal });
+    addEventListener("blur", () => this.close(), { signal });
   }
 
   get isOpen(): boolean { return this.root.style.display !== "none"; }
@@ -192,6 +216,8 @@ export class RadialMenu {
    * and the selected one at 0.9, in place of the theme's fixed colour.
    */
   open(x: number, y: number, title: string, options: readonly (RadialOption | null)[], button = 0, onClose?: () => void, tint: readonly number[] | null = null): void {
+    if (this.isOpen) this.close();
+    this.listen();
     if (tint) {
       const [r, g, b] = tint.map((c) => Math.round(c * 255));
       this.root.style.setProperty("--radial-slice", `rgba(${r}, ${g}, ${b}, 0.8)`);
@@ -222,6 +248,9 @@ export class RadialMenu {
 
   close(): void {
     if (!this.isOpen) return;
+    this.listening?.abort();
+    this.listening = null;
+    this.preview(undefined);
     if (this.closeTimer !== null) { clearTimeout(this.closeTimer); this.closeTimer = null; }
     this.closing = false;
     this.root.style.pointerEvents = "";
@@ -345,7 +374,7 @@ export class RadialMenu {
       if (index !== null) { this.slots[index]?.el.classList.add("hover"); void playUiEvent("ui_radial_mouseover_play"); }
     }
     const option = index === null ? null : this.slots[index]?.option ?? null;
-    this.range = option && !option.disabled ? rangeAt(option, length) : undefined;
+    this.preview(option && !option.disabled ? rangeAt(option, length) : undefined);
     // RadialMenu.MoveMouseRangeAction -> SetRangeCircle(buttonCont.degree, percOfAllRange)
     this.drawRange(option && !option.disabled ? rangeShareAt(option, length) : null, index === null ? 0 : this.slots[index]!.degree);
     this.sayOption(option ? option.label : null, option && this.range !== undefined ? metres(this.range) : null);
@@ -375,6 +404,7 @@ export class RadialMenu {
     const option = this.slots[index]?.option ?? null;
     if (!option || option.disabled || option.more || !option.run) { if (click) this.close(); return; }
     const range = option.ranges ? this.range : undefined;
+    this.preview(undefined);
     // RadialMenu.ClickButton: ui_radial_select_play, then the menu closes
     void playUiEvent("ui_radial_select_play");
     option.run(range === undefined ? undefined : Math.round(range));

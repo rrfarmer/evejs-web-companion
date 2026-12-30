@@ -31,7 +31,7 @@ import { LegacyHudControls, LEGACY_CONTROL_STYLE } from "./legacyHudControls.ts"
 import { rackInventoryDrop, type RackInventoryDrop } from "../bridge/rackCharges.ts";
 import { INV_FROM_DRAG_TYPE, INV_ITEMS_DRAG_TYPE } from "../ui/droneGroups.ts";
 import { LEGACY_RACK_WIDTH } from "./legacyHudPosition.ts";
-import { legacySlots, type RackCounts } from "./legacyHudLayout.ts";
+import { legacySlots, withinModuleRange, type RackCounts } from "./legacyHudLayout.ts";
 import { DEFAULT_SLOT_ORDER, hudSettingNow } from "../store/hudSettings.ts";
 import { hideLabelShortcutTooltip } from "./labelShortcutTooltip.ts";
 
@@ -327,6 +327,8 @@ const CSS = `
 .ship-hud-root .module-slot.inventory-over, .ship-hud-root .dragging .module-slot:hover { filter: brightness(1.7); }
 .ship-hud-root .slot-sweep.reloading { filter: drop-shadow(0 0 3px white); }
 .ship-hud-root .module-icon.lit, .ship-hud-root .legacy-hit:hover > .module-icon { filter: brightness(1.3); }
+.ship-hud-root .module-icon { transition: filter 100ms ease-in-out; }
+.ship-hud-root .module-slot > .module-icon.range-preview { filter: brightness(1.5); }
 .ship-hud-root .slot-readout { color: #fff; text-align: center; font: bold 10px/12px 'EVE Sans Neue','Segoe UI',sans-serif;
   pointer-events: none; z-index: 2; border-radius: 3px; background: rgba(0,0,0,.88); }
 .ship-hud-root .slot-readout.bank-size { background: #823431; }
@@ -375,6 +377,18 @@ export class ShipHud extends LegacyHudControls {
 
   highlightModule(moduleID: number | null): void {
     for (const [id, slot] of this.slotIcons) slot.icon.classList.toggle("lit", id === moduleID);
+  }
+
+  private rangePreview: number | null = null;
+  rangeParts?: (module: HudModule) => readonly [number, number];
+
+  previewRange(metres: number | null): void {
+    this.rangePreview = metres;
+    for (const [id, slot] of this.slotIcons) {
+      const module = this.overloadButtons.get(id)?.module;
+      const lit = metres !== null && !!module && !!this.rangeParts && withinModuleRange(metres, this.rangeParts(module));
+      slot.icon.classList.toggle("range-preview", lit);
+    }
   }
 
   private readonly gauges: { ctx: CanvasRenderingContext2D; tex: ImageData | null; morph: Morph | null; drawn: number }[] = [];
@@ -796,6 +810,8 @@ export class ShipHud extends LegacyHudControls {
     }
     this.overload = overload ?? null;
     this.checkOverload(modules);
+    // Reloads, heat and effects can change reach under a stationary pointer.
+    if (this.rangePreview !== null) this.previewRange(this.rangePreview);
     for (const m of modules) {
       const slot = this.slotIcons.get(m.itemID);
       if (slot) {

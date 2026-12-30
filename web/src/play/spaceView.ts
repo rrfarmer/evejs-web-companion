@@ -29,6 +29,7 @@ import { useFarBoosters } from "../three/boosterVolumetric.ts";
 import { celestialModel, systemCelestials, setPlanetEnvironment, type CelestialItem } from "../three/celestialModel.ts";
 import { planetDestinations, type OrbitRow } from "./planetMenu.ts";
 import { ShipHud, type HudModule } from "./shipHud.ts";
+import { distanceAction, distanceMenu, type DistanceAction as DefaultDistanceKind } from "../app/movementDefaults.ts";
 import { formatTemplate, plainText } from "../bridge/clientWords.ts";
 import { selectedItemTimerText } from "./selectedItemTimers.ts";
 import { CARGO_HOLD, SHIP_HOLDS } from "../bridge/shipHolds.ts";
@@ -359,8 +360,9 @@ export interface SpaceActions {
   approach(itemID: number): Promise<void>;
   orbit(itemID: number, range?: number): Promise<void>;
   warpTo(itemID: number, range?: number): Promise<void>;
-  warpDistance?(): number;
-  keepWarpDistance?(range: number): void;
+  defaultDistance?(kind: DefaultDistanceKind): number;
+  setDefaultDistance?(kind: DefaultDistanceKind, metres: number): void;
+  askDefaultDistance?(kind: DefaultDistanceKind): Promise<void>;
   fleetWarpEntries?(target: { kind: "item" | "moonMiningPoint"; id: number } | { kind: "scan"; id: string }): readonly ContextEntry[];
   /** movementFunctions.WarpToMiningPointPoint: a moon's mining point, `range` short of it. */
   warpToMoonMiningPoint?(moonID: number, range: number): Promise<void>;
@@ -653,8 +655,7 @@ export function labelText(name: string, distance: number): string {
   return distance ? `${name} ${fmtDistance(distance)}` : name;
 }
 
-/** menusvc.GetDefaultActionDistance: the pilot's default warp, orbit and keep-at-range distances (0, 1,000, 1,000 m). */
-type DefaultDistanceKind = "WarpTo" | "Orbit" | "KeepAtRange";
+/** The standalone viewer has no session. /fly uses the pilot's character settings. */
 const DEFAULT_DISTANCES: Readonly<Record<DefaultDistanceKind, number>> = { WarpTo: 0, Orbit: 1000, KeepAtRange: 1000 };
 export function defaultDistance(kind: DefaultDistanceKind): number {
   try {
@@ -833,13 +834,17 @@ export class SpaceView {
     }
   }
 
-  private warpRange(): number {
-    return this.actions.warpDistance?.() ?? defaultDistance("WarpTo");
+  private actionDistance(kind: DefaultDistanceKind): number {
+    return this.actions.defaultDistance?.(kind) ?? defaultDistance(kind);
   }
 
-  private keepWarpRange(range: number): void {
-    if (this.actions.keepWarpDistance) this.actions.keepWarpDistance(range);
-    else setDefaultDistance("WarpTo", range);
+  private warpRange(): number {
+    return this.actionDistance("WarpTo");
+  }
+
+  private keepDistance(kind: DefaultDistanceKind, metres: number): void {
+    if (this.actions.setDefaultDistance) this.actions.setDefaultDistance(kind, metres);
+    else setDefaultDistance(kind, metres);
   }
 
   /** overviewUtil.IsFleetMember: in a fleet, the thing's owner one of its members. */
@@ -1790,6 +1795,9 @@ export class SpaceView {
       if (accept) this.shipHud.onDropInventory = (flag, moduleID, drop, shift) =>
         void this.act(moduleID ? "Load ammunition" : "Fit module", () => accept(flag, moduleID, drop, shift));
       this.shipHud.sensorVisible = () => this.sensorOverlayOn();
+      const legacy = this.shipHud;
+      legacy.rangeParts = options.rack?.rangeParts;
+      this.radial.onRangePreview = metres => legacy.previewRange(metres);
       this.cameraButton.addEventListener("contextmenu", e => {
         e.preventDefault(); e.stopPropagation();
         this.showCameras();
@@ -3157,8 +3165,8 @@ export class SpaceView {
       out.push({ key: "activateGate", title, icon: icon("jump_to"), run: () => activateGate(id, e.typeID) });
     }
     out.push(
-      { key: "orbit", title: "Orbit", icon: icon("orbit"), run: () => this.actions.orbit(id) },
-      { key: "keep", title: "Keep at Range", icon: icon("keep_at_distance"), run: () => this.actions.keepAtRange(id) },
+      { key: "orbit", title: "Orbit", icon: icon("orbit"), run: () => this.actions.orbit(id, this.actionDistance("Orbit")) },
+      { key: "keep", title: "Keep at Range", icon: icon("keep_at_distance"), run: () => this.actions.keepAtRange(id, this.actionDistance("KeepAtRange")) },
     );
     // ACTIONS_ALWAYS_VISIBLE: Lock Target (Unlock Target, its toggle) always shown, greyed where the menu has neither
     out.push(this.locked.has(id)
@@ -3366,6 +3374,21 @@ export class SpaceView {
         b.disabled = a.disabled ?? false;
         b.innerHTML = `<img src="${a.icon}" alt="">`;
         b.addEventListener("click", () => void this.act(a.title, a.run).then(() => this.refreshTargets()));
+        // SelectedItemButton.GetMenu edits the pilot's default, even if the target
+        // is too close to warp to. It never issues a movement order.
+        const kind = distanceAction(a.key);
+        const ask = this.actions.askDefaultDistance;
+        if (kind && ask) b.addEventListener("contextmenu", ev => {
+          ev.preventDefault();
+          ev.stopPropagation();
+          hideLabelShortcutTooltip();
+          this.radial.close();
+          const { path, label } = distanceMenu(kind);
+          const choose = () => void ask(kind).then(() => this.renderSelected());
+          this.contextMenu.open(ev.clientX, ev.clientY, [{
+            label: this.actions.word?.(path, { typeName: a.title }) ?? label, path, run: choose,
+          }]);
+        });
         row.appendChild(b);
       }
       this.sizeSelectedButtons();
@@ -4660,8 +4683,8 @@ export class SpaceView {
     }
     switch (cmd) {
       case "CmdApproachItem": run("Approach", () => this.actions.approach(id)); break;
-      case "CmdOrbitItem": run("Orbit", () => this.actions.orbit(id)); break;
-      case "CmdKeepItemAtRange": run("Keep at Range", () => this.actions.keepAtRange(id)); break;
+      case "CmdOrbitItem": run("Orbit", () => this.actions.orbit(id, this.actionDistance("Orbit"))); break;
+      case "CmdKeepItemAtRange": run("Keep at Range", () => this.actions.keepAtRange(id, this.actionDistance("KeepAtRange"))); break;
       case "CmdWarpToItem": run("Warp To", () => this.actions.warpTo(id, this.warpRange())); break;
       case "CmdAlignToItem": run("Align To", () => this.actions.alignTo(id)); break;
       case "CmdLockTargetItem": run("Lock Target", () => this.lockTracked(id)); break;
@@ -4829,15 +4852,15 @@ export class SpaceView {
     if (e.isSelf) {
       options = [
         !ship ? null : { label: this.actions.word?.("UI/Inflight/StopMyShip") ?? "Stop Ship", icon: clientTexture("res:/UI/Texture/Icons/44_32_38.png"), run: run("Stop", () => this.actions.stop()) },
-        !ship ? null : { label: this.actions.word?.("UI/Inflight/SetDefaultOrbitDistanceShort") ?? "Set Default Orbit Distance", icon: clientTexture("res:/UI/Texture/classes/RadialMenuActions/setOrbitDefault.png"), ranges: radialRanges(500, 100_000), defaultRange: defaultDistance("Orbit"), run: (r) => setDefaultDistance("Orbit", r ?? defaultDistance("Orbit")) },
+        !ship ? null : { label: this.actions.word?.("UI/Inflight/SetDefaultOrbitDistanceShort") ?? "Set Default Orbit Distance", icon: clientTexture("res:/UI/Texture/classes/RadialMenuActions/setOrbitDefault.png"), ranges: radialRanges(500, 100_000), defaultRange: this.actionDistance("Orbit"), run: (r) => this.keepDistance("Orbit", r ?? this.actionDistance("Orbit")) },
         // the own ship's second level: secondaryCategoryActions[categoryShip] (Look At, Set Interest) and
         // GetMyShipSpecialCaseSecondLevel - Save Location (menuSvc.Bookmark, alwaysAvailable) in space, not in a structure
         { label: "More", icon: "", more: [lookAt, setInterest, { ...bookmark, disabled: !this.actions.saveLocation }] },
-        !ship ? null : { label: this.actions.word?.("UI/Inflight/SetDefaultKeepAtRangeDistanceShort") ?? "Set Default Keep at Range Distance", icon: clientTexture("res:/UI/Texture/classes/RadialMenuActions/setKeepRangeDefault.png"), ranges: radialRanges(50, 100_000), defaultRange: defaultDistance("KeepAtRange"), run: (r) => setDefaultDistance("KeepAtRange", r ?? defaultDistance("KeepAtRange")) },
+        !ship ? null : { label: this.actions.word?.("UI/Inflight/SetDefaultKeepAtRangeDistanceShort") ?? "Set Default Keep at Range Distance", icon: clientTexture("res:/UI/Texture/classes/RadialMenuActions/setKeepRangeDefault.png"), ranges: radialRanges(50, 100_000), defaultRange: this.actionDistance("KeepAtRange"), run: (r) => this.keepDistance("KeepAtRange", r ?? this.actionDistance("KeepAtRange")) },
         { label: this.actions.word?.("UI/Commands/OpenCargoHold") ?? "Open Cargo Hold", icon: icon(35), run: () => ship ? this.options.onNeocom?.("inventory") : this.actions.openShipHold?.("cargo") },
         null,
         showInfo,
-        !ship ? null : { label: this.actions.word?.("UI/Inflight/SetDefaultWarpWithinDistanceShort") ?? "Set Default Warp To Distance", icon: clientTexture("res:/UI/Texture/classes/RadialMenuActions/setWarpDefault.png"), ranges: WARP_RANGES, defaultRange: this.warpRange(), run: (r) => this.keepWarpRange(r ?? this.warpRange()) },
+        !ship ? null : { label: this.actions.word?.("UI/Inflight/SetDefaultWarpWithinDistanceShort") ?? "Set Default Warp To Distance", icon: clientTexture("res:/UI/Texture/classes/RadialMenuActions/setWarpDefault.png"), ranges: WARP_RANGES, defaultRange: this.warpRange(), run: (r) => this.keepDistance("WarpTo", r ?? this.warpRange()) },
       ];
     } else {
       const dist = this.distanceTo(e);
@@ -4896,9 +4919,9 @@ export class SpaceView {
         : { label: this.actions.word?.("UI/Inflight/LockTarget") ?? "Lock Target", icon: icon(17), disabled: !lockable || dist >= (this.actions.shipAttribute?.(76) ?? Infinity), run: run("Lock Target", () => this.lockTracked(id)) };
       options = [
         primary,
-        !maneuver ? null : { label: this.actions.word?.("UI/Inflight/OrbitObject") ?? "Orbit", icon: icon(21), ranges: radialRanges(500, 30000), defaultRange: 1000, run: (r) => run("Orbit", () => this.actions.orbit(id, r))() },
+        !maneuver ? null : { label: this.actions.word?.("UI/Inflight/OrbitObject") ?? "Orbit", icon: icon(21), ranges: radialRanges(500, 30000), defaultRange: this.actionDistance("Orbit"), run: (r) => run("Orbit", () => this.actions.orbit(id, r))() },
         { label: "More", icon: "", more },
-        !maneuver ? null : { label: this.actions.word?.("UI/Inflight/Submenus/KeepAtRange") ?? "Keep at Range", icon: icon(22), ranges: radialRanges(500, 30000), defaultRange: 1000, run: (r) => run("Keep at Range", () => this.actions.keepAtRange(id, r))() },
+        !maneuver ? null : { label: this.actions.word?.("UI/Inflight/Submenus/KeepAtRange") ?? "Keep at Range", icon: icon(22), ranges: radialRanges(500, 30000), defaultRange: this.actionDistance("KeepAtRange"), run: (r) => run("Keep at Range", () => this.actions.keepAtRange(id, r))() },
         lock,
         // GetApproachOption: option1 Align To (44_32_59) where the menu offers it - in warp range - else Approach (44_32_23)
         !maneuver || (!ship && dist >= 150_000) ? null : dist >= 150_000
@@ -6054,8 +6077,8 @@ export class SpaceView {
     const setDefault = (kind: DefaultDistanceKind, values: readonly number[], label: (r: number) => string): ContextEntry => ({
       label: word("UI/Inflight/Submenus/SetDefaultWarpRange", "Set Default"),
       sub: values.map(r => ({
-        label: ((kind === "WarpTo" ? this.warpRange() : defaultDistance(kind)) === r ? "✓ " : "") + label(r),
-        run: () => kind === "WarpTo" ? this.keepWarpRange(r) : setDefaultDistance(kind, r),
+        label: (this.actionDistance(kind) === r ? "✓ " : "") + label(r),
+        run: () => this.keepDistance(kind, r),
       })),
     });
     const ranges = (kind: DefaultDistanceKind, values: readonly number[], currentLabel: string, fn: (r: number) => void): (ContextEntry | null)[] => [
@@ -6138,7 +6161,7 @@ export class SpaceView {
     }
     if (approach) {
       out.push({ path: "UI/Inflight/ApproachObject", label: word("UI/Inflight/ApproachObject", "Approach"), icon: I("approach"), run: run("Approach", () => this.actions.approach(id)) });
-      const orbitD = defaultDistance("Orbit"), keepD = defaultDistance("KeepAtRange");
+      const orbitD = this.actionDistance("Orbit"), keepD = this.actionDistance("KeepAtRange");
       out.push({ path: "UI/Inflight/OrbitObject", label: withDist(word("UI/Inflight/OrbitObject", "Orbit"), orbitD), icon: I("orbit"), run: run("Orbit", () => this.actions.orbit(id, orbitD)),
         sub: ranges("Orbit", orbitRanges, "UI/Inflight/OrbitAtCurrentRange", (r) => void this.act("Orbit", () => this.actions.orbit(id, r))) });
       if (!noKeep) out.push({ path: "UI/Inflight/Submenus/KeepAtRange", label: withDist(word("UI/Inflight/Submenus/KeepAtRange", "Keep at Range"), keepD), icon: I("keep_at_distance"), run: run("Keep at Range", () => this.actions.keepAtRange(id, keepD)),
@@ -6595,6 +6618,7 @@ export class SpaceView {
     this.frameCount++;
     const systemID = this.live.hello?.solarSystemID ?? null;
     if (systemID && systemID !== this.sceneFor) {
+      this.radial.close();
       this.warpTunnel.setSystem(systemID);
       void this.loadScene(systemID);
     }
@@ -6614,6 +6638,7 @@ export class SpaceView {
     // tactical.ProcessSessionChange: a new ship ('shipid' in the change) clears every attacker
     const shipNow = snap?.ship?.itemID ?? null;
     if (shipNow !== this.attackersShipID) {
+      if (this.attackersShipID !== null) this.radial.close();
       // ShipAlertController.OnSessionChanged: a new ship that is a capsule (not by an eject or a stored vessel, not in
       // a structure) - on_entering_capsule: ShipAlertContainer.OnEnteringCapsule, UI/Inflight/CapsuleEjected in red,
       // its opacity 1 to 0 over 2 s

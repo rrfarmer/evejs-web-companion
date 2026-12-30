@@ -2,6 +2,12 @@ import { FIGHTER_TRAY_HEIGHT } from "./legacyFighters.ts";
 import { DEFAULT_SLOT_ORDER } from "../store/hudSettings.ts";
 import type { HudModule, ShipHudState } from "./shipHud.ts";
 
+/** slotsContainer.ChangeOpacityForRange includes the edge of the first falloff band. */
+export function withinModuleRange(metres: number, [optimal, falloff]: readonly [number, number]): boolean {
+  return Number.isFinite(metres) && metres >= 0 && Number.isFinite(optimal) && optimal > 0 &&
+    Number.isFinite(falloff) && metres <= optimal + Math.max(0, falloff);
+}
+
 /** Keep fullscreen view controls off the gauges, the buff bar and any attached fighter tubes. */
 export function legacyHudInsets(raised: boolean, alignTop: boolean, fightersAttached: boolean) {
   const height = raised ? (fightersAttached ? FIGHTER_TRAY_HEIGHT + 10 : 200 + 44) : 0;
