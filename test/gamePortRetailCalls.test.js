@@ -2875,13 +2875,26 @@ test("the ship launches a list of stack tuples and scoops one object at a time",
     assert.equal(drop(args).status, "differs");
   }
   assert.equal(drop([list, 7, false], { extra: 1 }).status, "differs");
-  for (const method of ["Scoop", "ScoopToFleetHangar"]) {
+  for (const method of ["Scoop", "ScoopToFleetHangar", "ScoopToSMA", "StoreVessel"]) {
     const form = retailForm("ship", method, [901]);
     assert.deepEqual([form.status, form.args, form.moniker], ["same", [901], true]);
     for (const args of [[], [0], [[901]], [901, 902]]) assert.equal(retailForm("ship", method, args).status, "differs");
+    assert.equal(retailForm("ship", method, [901], { flag: 90 }).status, "differs");
   }
   assert.equal(retailForm("ship", "Scoop", [901, "test"]).status, "same");
   assert.equal(retailForm("ship", "ScoopToFleetHangar", [901, "test"]).status, "differs");
+});
+
+test("the maintenance bay and stored ship are distinct positional IDs on the ship moniker", () => {
+  for (const method of ["BoardStoredShip", "LaunchFromContainer"]) {
+    const valid = [9001, 9002];
+    const form = retailForm("ship", method, valid);
+    assert.deepEqual([form.status, form.args, form.moniker], ["same", valid, true]);
+    for (const args of [[], [9001], [0, 9001], [9001, -1], ["9001", 9002], [9001, 9001], [9001, 9002, 9003]]) {
+      assert.equal(retailForm("ship", method, args).status, "differs");
+    }
+    assert.equal(retailForm("ship", method, valid, { shipID: 9002 }).status, "differs");
+  }
 });
 
 test("a jettison is the client's with the items as one list, and nothing else", () => {

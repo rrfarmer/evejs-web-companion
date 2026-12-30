@@ -3,10 +3,22 @@ import { decodeInventoryRowsChecked, type VolumeMap } from "../bridge/inventoryS
 import type { ShipConfig } from "../bridge/shipConfig.ts";
 import { isNpcCorporation } from "../bridge/standingsReads.ts";
 import { distanceMeters, surfaceDistanceMeters } from "../space/overview.ts";
-import type { FlightStatus, OnlineCharacterState, OpenContainerState, SpaceSnapshot, StorageOffer } from "../store/types.ts";
+import type { FlightStatus, OnlineCharacterState, OpenContainerState, SpaceEntity, SpaceSnapshot, StorageOffer } from "../store/types.ts";
 export type { StorageOffer } from "../store/types.ts";
 
 export const STORE_VESSEL_LABEL = "UI/Inflight/POS/StoreVesselInSMA";
+export const SCOOP_VESSEL_LABEL = "UI/Inflight/POS/ScoopToShipMaintenanceBay";
+
+/** OfferScoopToShipMaintenanceBay uses the active hull's service attribute.
+ * Occupancy, ownership and space in the bay are decided by the ship service. */
+export function canScoopVessel(
+  target: Pick<SpaceEntity, "itemID" | "typeID" | "groupID" | "categoryID" | "isSelf" | "isMoribund"> | undefined,
+  shipID: number, hasBay: number | null | undefined,
+): boolean {
+  return !!shipID && (hasBay ?? 0) > 0 && !!target?.itemID && !!target.typeID && target.itemID !== shipID &&
+    !target.isSelf && !target.isMoribund && target.categoryID === 6 && !!target.groupID && target.groupID !== 29;
+}
+
 const CONFIGURE_DISTANCE = 5000;
 const MAINTENANCE_ARRAY = 363;
 

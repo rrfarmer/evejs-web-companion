@@ -185,3 +185,55 @@ test("opening a DIFFERENT ship does not show the previous ship's bays meanwhile"
   assert.equal(open?.loaded, false, "and it says so, rather than looking empty");
   assert.deepEqual(open?.bays, [], "the previous hull's bays are gone");
 });
+
+test("the HUD keeps a bay fresh while the inventory window has never opened", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const store = createClientStore();
+  const host = 1990000525;
+  const solarSystemID = 30002187;
+  store.apply({ type: "character/online", station: null, character: { characterID: 140000001, characterName: "Pilot",
+    stationID: null, structureID: null, solarSystemID, corporationID: 1000009 } });
+  store.apply({ type: "flight/status", status: { inSpace: true, docked: false, solarSystemID, stationID: null,
+    structureID: null, shipID: host, shipTypeID: 28352, shipGroupID: 883, shipMode: "STOP", shipSpeedFraction: 0, shipIsCapsule: false } });
+  const moved = (place: number, flag: number, before: number, oldFlag: number) => ({
+    method: "OnItemChange", args: [
+      { type: "packedrow", fields: { itemID: 1990000000, locationID: place, flagID: flag, typeID: 601, categoryID: 6 } },
+      { type: "dict", entries: [[3, before], [4, oldFlag]] },
+    ],
+  });
+  let notifications: ReturnType<typeof moved>[] = [];
+  let reads = 0, used = 0;
+  const { fetch, requests } = fakeFetch(path => {
+    if (path === `/api/bridge/ship/${host}/bays`) {
+      reads++;
+      return { status: 200, body: { ok: true, shipID: host, bays: [
+        { key: "shipMaintenance", present: true, capacity: { capacity: 1000000, used }, items: [] },
+      ] } };
+    }
+    if (path === "/api/bridge/call") return { status: 200, body: { ok: true, service: "ship", method: "GetShipConfiguration",
+      result: { type: "dict", entries: [] }, notifications: notifications.splice(0) } };
+    return { status: 200, body: { ok: true } };
+  });
+  const flow = createAppFlow(store, { fetch });
+  const flush = async () => {
+    await flow.shipConfig(host);
+    t.mock.timers.tick(450);
+    await new Promise<void>(done => setImmediate(done));
+  };
+  await flow.openShipBays(host);
+  assert.equal(store.inventory.get().loaded, false);
+  notifications.push(moved(host, 5, solarSystemID, 0), moved(1234, 90, 9876, 90));
+  await flush();
+  assert.equal(reads, 1, "cargo and another ship have separate feeds");
+  used = 15000;
+  notifications.push(moved(host, 90, solarSystemID, 0), moved(host, 90, host, 90));
+  await flush();
+  assert.equal(reads, 2, "coalesce both notices");
+  assert.equal(store.inventory.get().openShip?.bays[0]?.capacity?.used, used);
+  used = 0;
+  notifications.push(moved(solarSystemID, 0, host, 90));
+  await flush();
+  assert.equal(reads, 3, "the previous location matters on launch");
+  assert.equal(store.inventory.get().openShip?.bays[0]?.capacity?.used, 0);
+  assert.ok(!requests.some(({ path }) => path === "/api/bridge/inventory"));
+});

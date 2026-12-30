@@ -1,4 +1,5 @@
 import { CARGO_HOLD, SHIP_HOLDS } from "../bridge/shipHolds.ts";
+import type { FittingState, OpenShipState } from "../store/types.ts";
 
 // eveCommands.Open…OfActiveShip opens a separate, toggleable view. Keep flag,
 // attribute and localization lookups in the same table as the cargo tracker.
@@ -44,6 +45,24 @@ const treeOrder = ["cargo", "drone", "fighter", "shipMaintenance", "frigateEscap
 export function treeRank(key: string): number {
   const index = treeOrder.indexOf(key);
   return index < 0 ? treeOrder.length : index;
+}
+// The menu and hold tracker follow the flying hull, even before its bay
+// contents arrive. A service flag (907 or 911) is never a volume in m³.
+export function hudBayReadings(shipID: number, fit: Pick<FittingState, "activeShipID" | "shipAttributes">,
+  open: Pick<OpenShipState, "itemID" | "bays"> | null) {
+  const bays = new Map<string, { key: string; used: number | null; capacity: number | null }>();
+  if (fit.activeShipID === shipID && fit.shipAttributes) {
+    for (const { bayKey: key, attributeID } of SHIP_HOLDS) {
+      if (key && attributeID && (fit.shipAttributes[attributeID] ?? 0) > 0) bays.set(key, { key, used: null, capacity: null });
+    }
+  }
+  if (open?.itemID === shipID) {
+    for (const { key, present, capacity } of open.bays) {
+      if (present !== true) continue;
+      bays.set(key, { key, used: capacity?.used ?? null, capacity: capacity?.capacity ?? null });
+    }
+  }
+  return [...bays.values()];
 }
 
 export function additionalSpaceBays(attributes: Attributes | null | undefined, windowBay: string | null) {

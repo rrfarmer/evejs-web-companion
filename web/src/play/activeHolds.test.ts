@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { activeHoldCommand, holdAccess, additionalSpaceBays, treeRank } from "./activeHolds.ts";
+import { activeHoldCommand, holdAccess, hudBayReadings, additionalSpaceBays, treeRank } from "./activeHolds.ts";
 import { CLIENT_SHORTCUTS } from "./clientShortcuts.ts";
 import { BAY_FLAGS } from "../bridge/inventoryWrites.ts";
 import { CARGO_HOLD, SHIP_HOLDS } from "../bridge/shipHolds.ts";
@@ -38,6 +38,21 @@ test("extra bay reads in space skip the cargo, drone and mining feeds", () => {
   assert.deepEqual(additionalSpaceBays(attributes, "itemHangar"), []);
   assert.deepEqual(additionalSpaceBays(attributes, "ore"), []);
   assert.deepEqual(additionalSpaceBays(attributes, "cargo").sort(), ["fighter", "frigateEscape"]);
+});
+
+test("the HUD can open the fitted ship's bays before inventory catches up without inventing a capacity", () => {
+  const fit = { activeShipID: 81, shipAttributes: { 907: 1, 911: 1, 283: 0, 3020: 1 } };
+  const bay = { key: "shipMaintenance", label: "Bay", present: true, capacity: { used: 15000, capacity: 1000000 }, items: [], error: null };
+  const other = { itemID: 82, bays: [{ ...bay, key: "drone" }] };
+  const pending = hudBayReadings(81, fit, null);
+  assert.deepEqual(pending.map(b => b.key).sort(), ["fleet", "frigateEscape", "shipMaintenance"]);
+  assert.ok(pending.every(b => b.used === null && b.capacity === null));
+  assert.deepEqual(hudBayReadings(81, fit, other), pending);
+  assert.deepEqual(hudBayReadings(83, fit, other), []);
+  const read = hudBayReadings(81, fit, { itemID: 81, bays: [bay, { ...bay, key: "fleet", capacity: null }] });
+  assert.deepEqual(read.filter(b => b.key === "shipMaintenance"), [{ key: "shipMaintenance", ...bay.capacity }]);
+  assert.equal(read.find(b => b.key === "fleet")?.used, null);
+  assert.deepEqual(hudBayReadings(82, fit, other), [{ key: "drone", ...bay.capacity }]);
 });
 
 test("ship children place the escape bay between maintenance and fleet regardless of item order", () => {

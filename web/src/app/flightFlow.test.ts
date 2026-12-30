@@ -382,6 +382,100 @@ test("launching from another bay checks warp, then addresses the bay and vessel 
 });
 });
 
+function recoveryFlight(change: "none" | "no-bay" | "session" | "gone" | "pod" | "failed-grid" | "station" | "system" | "fit" | "approach" | "switch") {
+  const store = createClientStore();
+  const pilot = { characterID: 140000001, characterName: "Pilot", stationID: null, structureID: null,
+    solarSystemID: IN_SPACE.solarSystemID, corporationID: 98000000 };
+  const status = { ...IN_SPACE, shipMode: "STOP", shipTypeID: 28352, shipGroupID: 883, shipIsCapsule: false };
+  const host = { itemID: 9001, typeID: status.shipTypeID, groupID: 883, categoryID: 6, isSelf: true,
+    position: { x: 0, y: 0, z: 0 }, radius: 1000 };
+  const hull = { itemID: 9002, typeID: 601, groupID: 237, categoryID: 6, ownerID: pilot.characterID,
+    position: { x: 3509, y: 0, z: 0 }, radius: 10 };
+  const snapshot = decodeSpaceSnapshot({ ...status, entities: [host, hull] });
+  store.apply({ type: "character/online", station: null, character: pilot });
+  store.apply({ type: "flight/status", status });
+  store.apply({ type: "space/snapshot", snapshot, gateLinks: [] });
+  store.apply({ ...store.fitting.get(), type: "fitting/loaded", activeShipID: 9001, shipAttributes: { 907: change === "no-bay" ? 0 : 1 } });
+  let sent = false, following = false;
+  const approach = change === "approach" || change === "switch";
+  const { fetch, requests } = makeFakeFetch((path, _, body) => {
+    const ok = (data: object) => ({ status: 200, body: { ok: true, ...data, notifications: [] } });
+    if (path === "/api/bridge/flight/status") return ok({ flight: change === "session" || (change === "switch" && following) ? { ...status, shipID: 9101 } :
+      change === "station" ? DOCKED : change === "system" ? JUMPED : status });
+    if (path === "/api/bridge/space/snapshot") {
+      if (change === "failed-grid") return { status: 502, body: { ok: false, error: "SNAPSHOT_FAILED" } };
+      if (change === "fit") store.apply({ type: "fitting/cleared" });
+      const target = change === "pod" ? { ...hull, typeID: 670, groupID: 29 } :
+        approach && !following ? { ...hull, position: { ...hull.position, x: 5100 } } : hull;
+      return ok({ space: { ...status, entities: sent || change === "gone" ? [host] : [host, target] } });
+    }
+    if (body.method === "CmdFollowBall") following = true;
+    if (body.method === "ScoopToSMA") sent = true;
+    return ok({ service: body.service, method: body.method, result: null });
+  });
+  return { store, flow: createAppFlow(store, { fetch }), requests };
+}
+
+test("Scoop to Ship Maintenance Bay uses surface range, one ship ID and no session swap", { timeout: 5000 }, async () => {
+  const { store, flow, requests } = recoveryFlight("none");
+  await flow.scoopToMaintenance(9002, 9999);
+  await flow.scoopToMaintenance(9001, 9001);
+  assert.equal(requests.length, 0);
+  await flow.scoopToMaintenance(9002, 9001);
+  assert.deepEqual(calls(requests).filter(c => c.service === "ship").map(c => [c.method, c.args]), [["ScoopToSMA", [9002]]]);
+  assert.equal(store.flight.get().status?.shipID, 9001);
+  assert.equal(store.space.get().snapshot?.entities.some(row => row.itemID === 9002), false);
+});
+
+test("recovery rechecks the active ship and target after navigation reads", { timeout: 5000 }, async () => {
+  for (const change of ["no-bay", "session", "gone", "pod", "failed-grid", "station", "system", "fit"] as const) {
+    const { flow, requests } = recoveryFlight(change);
+    await flow.scoopToMaintenance(9002, 9001);
+    assert.deepEqual(calls(requests), [], change);
+  }
+});
+
+test("recovery approaches once, and Stop or a ship switch cancels the pending scoop", { timeout: 10000 }, async () => {
+  await Promise.all((["arrive", "stop", "switch"] as const).map(async outcome => {
+    const { flow, requests } = recoveryFlight(outcome === "switch" ? "switch" : "approach");
+    const commands = () => calls(requests).filter(c => ["CmdFollowBall", "CmdStop", "ScoopToSMA"].includes(String(c.method)));
+    const recovering = flow.scoopToMaintenance(9002, 9001);
+    if (outcome === "stop") {
+      await waitFor(() => commands().length === 1);
+      await flow.stopShip();
+    }
+    await recovering;
+    const expected = outcome === "arrive" ? ["ScoopToSMA"] : outcome === "stop" ? ["CmdStop"] : [];
+    assert.deepEqual(commands().map(c => c.method), ["CmdFollowBall", ...expected], outcome);
+    assert.deepEqual(commands()[0]?.args, [9002, 50]); // ShipApproach uses const.approachRange.
+  }));
+});
+
+test("launch from the pilot's active bay requires a fresh assembled ship and the same host", async () => {
+  for (const scenario of ["launch", "missing", "packaged", "wrong bay", "no bay", "switched"] as const) {
+    const store = createClientStore();
+    const status = { ...IN_SPACE, shipMode: "STOP", shipTypeID: 28352, shipGroupID: 883, shipIsCapsule: false };
+    store.apply({ type: "character/online", station: null, character: { characterID: 140000001, characterName: "Pilot",
+      corporationID: 98000000, solarSystemID: status.solarSystemID, stationID: null, structureID: null } });
+    store.apply({ type: "flight/status", status });
+    const { requests, fetch } = makeFakeFetch((path, _, body) => {
+      if (path === "/api/bridge/ship/9001/bays?keys=shipMaintenance") {
+        if (scenario === "switched") store.apply({ type: "flight/status", status: { ...status, shipID: 9999 } });
+        const item = { itemID: 9002, typeID: 601, categoryID: 6, singleton: scenario !== "packaged", quantity: 1 };
+        return { status: 200, body: { ok: true, bays: [{ key: scenario === "wrong bay" ? "fleet" : "shipMaintenance",
+          present: scenario !== "no bay", items: scenario === "missing" ? [] : [item] }] } };
+      }
+      return { status: 200, body: { ok: true, service: body.service, method: body.method, result: null, notifications: [] } };
+    });
+    const flow = createAppFlow(store, { fetch });
+    await flow.takeStoredShip("BoardStoredShip", 9001, 9002, 9001);
+    assert.equal(requests.length, 0);
+    await flow.takeStoredShip("LaunchFromContainer", 9001, 9002, 9001);
+    const issued = calls(requests).filter(c => c.service === "ship").map(c => [c.method, c.args]);
+    assert.deepEqual(issued, scenario === "launch" ? [["LaunchFromContainer", [9001, 9002]]] : [], scenario);
+  }
+});
+
 test("docking, switching ships or losing the session invalidates a pending countdown action", async () => {
   const { flow, answer, steps, store, status } = countdownFixture([], false);
   await flow.selfDestructShip(9002, false);

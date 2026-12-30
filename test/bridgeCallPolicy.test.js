@@ -238,6 +238,7 @@ test("the page's writes that swap the pilot's ship are made under the BFF's watc
   assert.equal(swapTargetOf("ship", "BoardStoredShip", [1234]), null);
   assert.equal(swapTargetOf("ship", "StoreVessel", [1234]), null);
   assert.equal(isPageWritePair("ship", "LaunchFromContainer"), true);
+  assert.equal(isPageWritePair("ship", "ScoopToSMA"), true);
   assert.equal(swapTargetOf("structureControl", "BoardStructure", [1030000000001]), 1030000000001);
   assert.equal(swapTargetOf("structureControl", "EjectFromStructure", [9988400004455]), 9988400004455);
   assert.equal(swapTargetOf("structureControl", "EjectFromStructure", [null]), null);
@@ -256,7 +257,7 @@ test("the page's writes that swap the pilot's ship are made under the BFF's watc
     assert.equal(swapsThePilotsShip(service, method), true, `${service}.${method}`);
     assert.equal(PAGE_WRITE_PAIR_KEYS.includes(`${service}.${method}`), true);
   }
-  for (const [service, method] of [["ship", "LaunchFromContainer"], ["dogmaIM", "Activate"], ["dogmaIM", "LeaveShip"], ["ship", "CreateNewbieShip"], ["skillHandler", "SaveNewQueue"], ["ship", ""], [["ship"], "LeaveShip"], ["ship", ["LeaveShip"]], [null, undefined]]) {
+  for (const [service, method] of [["ship", "LaunchFromContainer"], ["ship", "ScoopToSMA"], ["dogmaIM", "Activate"], ["dogmaIM", "LeaveShip"], ["ship", "CreateNewbieShip"], ["skillHandler", "SaveNewQueue"], ["ship", ""], [["ship"], "LeaveShip"], ["ship", ["LeaveShip"]], [null, undefined]]) {
     assert.equal(swapsThePilotsShip(service, method), false, `${service}.${method}`);
   }
   assert.deepEqual([PAGE_WRITE_PAIR_KEYS.includes("ship.LeaveShip"), PAGE_WRITE_PAIR_KEYS.includes("dogmaIM.CreateNewbieShip")], [true, true]);

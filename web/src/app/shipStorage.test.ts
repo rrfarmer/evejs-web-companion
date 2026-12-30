@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { decodeFlightStatus } from "../bridge/flight.ts";
 import { decodeSpaceSnapshot } from "../bridge/space.ts";
-import { readMaintenanceBay, storageCandidate, storageOffer, type StorageScene } from "./shipStorage.ts";
+import { canScoopVessel, readMaintenanceBay, storageCandidate, storageOffer, type StorageScene } from "./shipStorage.ts";
 
 const pilot = { characterID: 140000001, corporationID: 98000000, allianceID: 99000000,
   characterName: "Pilot", stationID: null, structureID: null, solarSystemID: 30000142 };
@@ -21,6 +21,16 @@ const scene = (target = host, fleet = false): StorageScene => ({
 });
 const attributes = async (typeID: number, attribute: number) =>
   typeID === host.typeID && attribute === 907 ? 1 : undefined;
+
+test("scooping into a maintenance bay depends on the active service and a different live non-capsule ship", () => {
+  const target = { ...host, isSelf: false };
+  assert.equal(canScoopVessel(target, active.itemID, 1), true);
+  for (const unavailable of [undefined, null, 0, -1]) assert.equal(canScoopVessel(target, active.itemID, unavailable), false);
+  for (const other of [undefined, active, { ...target, itemID: active.itemID }, { ...target, isMoribund: true },
+    { ...target, groupID: 29 }, { ...target, groupID: null }, { ...array, isSelf: false }]) {
+    assert.equal(canScoopVessel(other, active.itemID, 1), false);
+  }
+});
 const denied = async () => { throw new Error("unrelated pilot or own ship must not request grants"); };
 const resolve = (data: StorageScene) => storageOffer(() => data, host.itemID, attributes, denied);
 

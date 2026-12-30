@@ -234,7 +234,7 @@ const services = {
   ship: [
     "AssembleShip", "Board", "BoardStoredShip", "ConfigureShip", "Drop", "Eject", "FitShips", "GetShipConfiguration",
     "Jettison", "LaunchDrones", "LaunchFromContainer", "LeaveShip", "MachoBindObject",
-    "SafeLogoff", "Scoop", "ScoopDrone", "ScoopToFleetHangar", "ScoopToMobileDepotHold", "StoreVessel", "Undock",
+    "SafeLogoff", "Scoop", "ScoopDrone", "ScoopToFleetHangar", "ScoopToMobileDepotHold", "ScoopToSMA", "StoreVessel", "Undock",
   ],
   skillHandler: [
     "AbortTraining", "ApplyFreeSkillPoints", "CharStartTrainingSkill", "CheckInjectionConstraints",

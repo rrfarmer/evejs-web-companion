@@ -489,7 +489,7 @@ import { ACADEMY_TRAVEL_DECLINED, ACADEMY_UNDOCK_DIALOG, academyShipDeclineDialo
 import { EXORDIUM_REGION, academyFit, academyPlanRequirements, academyStandardType, academyStandardTypes, academyStateOf, academyTutorialLocked, type AcademyCatalogue, type AcademyOffer, type AcademyShipState } from "../bridge/academyShips.ts";
 import { readCloneGrade } from "../bridge/cloneGradeReads.ts";
 import { configureShip as configureShipCall, readShipConfig, type ShipConfig, type ShipConfigKey } from "../bridge/shipConfig.ts";
-import { readMaintenanceBay, sameStorageOffer, storageCandidate, storageOffer, type StorageMenu, type StorageOffer, type StorageScene } from "./shipStorage.ts";
+import { canScoopVessel, readMaintenanceBay, sameStorageOffer, storageCandidate, storageOffer, type StorageMenu, type StorageOffer, type StorageScene } from "./shipStorage.ts";
 import { crimewatchCharacterIDs, decodeClientStates, decodeSecurityStatus } from "../bridge/boundCrimewatch.ts";
 import {
   classifyStandingKind,
@@ -1036,7 +1036,7 @@ const INCURSION_CLASS_CONSTELLATION = 2;
 const OWNER_SYSTEM = 1;
 /** const.UE_LOC (carbon/common/lib/const.py 273): a dialog's value that is one of the client's labels, with its arguments. */
 const UE_LOC = 101;
-import { itemChangeLocations, itemChangeTouchesDroneBay } from "../bridge/droneBayNotices.ts";
+import { itemChangeLocations, itemChangeTouchesDroneBay, itemChangeTouchesShipBays } from "../bridge/droneBayNotices.ts";
 import * as api from "./api.ts";
 import { BUFF_SLOTS } from "../bridge/dbuffs.ts";
 import { BUFF_BAR_FX_GUIDS, decodeDbuffUpdate, decodeEwarNotice, decodeSpecialFx, ewarNoticed, jamNoticed, jammersReset, jammersWithout, NO_BUFFS, shipEffectNoticed, shipEffectsReset, type BuffBarState } from "../bridge/buffBar.ts";
@@ -3722,6 +3722,7 @@ export interface AppFlow {
   scoopToCargo(itemID: number): Promise<void>;
   /** menusvc.RealScoopToFleetHangar: ship.ScoopToFleetHangar(objectID), flown to within reach. */
   scoopToFleetHangar(itemID: number): Promise<void>;
+  scoopToMaintenance(itemID: number, activeShipID: number): Promise<void>;
   scoopFighter(itemID: number, flag: 5 | 155 | 158): Promise<void>;
   /** deploy.DeployAction: LaunchFromShip(items, charID, maxQty=1) - ship.Drop of one of each stack; the holds read again. */
   deployItems(items: readonly DeployItem[], source: DeploymentSource): Promise<void>;
@@ -10285,9 +10286,20 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       void loadFitting().catch(() => {});
     }, HOLD_REFRESH_COALESCE_MS);
   }
+  // Cargo and the four mining holds already have their own live feed.
+  const hudBayFlags = new Set(Object.entries(BAY_FLAGS)
+    .filter(([key]) => !["cargo", "ore", "gas", "ice", "asteroid"].includes(key)).map(([, flag]) => flag));
+  function trackedShipInFlight() {
+    const status = store.flight.get().status;
+    const ship = store.inventory.get().openShip;
+    return status?.inSpace && ship?.itemID === status.shipID ? ship?.itemID : undefined;
+  }
   function inventoryShowsItemChange(args: readonly unknown[]): boolean {
     const inventory = store.inventory.get();
-    if (!inventory.loaded) return false;
+    if (!inventory.loaded) {
+      const hudShip = trackedShipInFlight();
+      return !!hudShip && itemChangeTouchesShipBays(args, hudShip, hudBayFlags);
+    }
     const places = itemChangeLocations(args);
     if (places === null) return true;
     const shown = [inventory.activeShipID, inventory.openShip?.itemID ?? null, inventory.container?.itemID ?? null, inventory.stationID, inventory.structureID ?? null];
@@ -10298,6 +10310,12 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     inventoryRefreshTimer = setTimeout(() => {
       inventoryRefreshTimer = null;
       void (async () => {
+        // The HUD opens the active ship before the inventory window is ever shown.
+        if (!store.inventory.get().loaded) {
+          const shipID = trackedShipInFlight();
+          if (shipID) await openShipBays(shipID);
+          return;
+        }
         await loadInventory();
         // invCache.OnItemChange updates both the old and new cached container.
         // Read the open view from that cache too, including a Trade source.
@@ -22046,16 +22064,17 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
   function cancelSystemNavigation(): void {
     systemNavigation += 1;
   }
-  async function navigateSystemTo(itemID: number, interactionRange: number, arrive: () => Promise<void>): Promise<void> {
+  async function navigateSystemTo(itemID: number, interactionRange: number, arrive: () => Promise<void>,
+    eligible?: (status: FlightStatus) => boolean): Promise<void> {
     autopilot?.abort();
     const token = ++systemNavigation;
     let approaching: number | null = null;
     while (token === systemNavigation) {
       const status = decodeFlightStatus((await api.getFlightStatus(callOptions)).flight);
-      if (token !== systemNavigation || !status.inSpace) return;
+      if (token !== systemNavigation || !status.inSpace || (eligible && !eligible(status))) return;
       if (status.shipMode === null || !/warp/i.test(status.shipMode)) {
         await loadSpaceSnapshot().catch(() => undefined);
-        if (token !== systemNavigation) return;
+        if (token !== systemNavigation || (eligible && !eligible(status))) return;
         const step = decideCloseIn(itemID, interactionRange, measureSpace(store.space.get().snapshot ?? null), approaching, MENU_WARP_RANGE_M);
         if (step === null) {
           systemNavigation += 1;
@@ -24088,6 +24107,30 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       await bridgeDo("ship", "ScoopToFleetHangar", [itemID]);
       await loadMiningHolds().catch(() => {});
     });
+  }
+  async function scoopToMaintenance(itemID: number, activeShipID: number): Promise<void> {
+    const start = store.flight.get().status;
+    const pilot = store.station.get().online?.characterID;
+    const generation = hullGeneration;
+    // GetCloseAndTryCommand can outlive the original menu, flight or ship.
+    const eligible = (current: FlightStatus) => {
+      const { snapshot, error } = store.space.get();
+      const fitting = store.fitting.get();
+      const target = snapshot?.entities.find(e => e.itemID === itemID);
+      return !error && generation === hullGeneration && flyingShip(activeShipID, pilot) && current.inSpace && !current.structureID &&
+        current.shipID === activeShipID && !!current.solarSystemID && current.solarSystemID === start?.solarSystemID &&
+        fitting.activeShipID === activeShipID && snapshot?.inSpace === true && snapshot.stateValid !== false &&
+        snapshot.shipID === activeShipID && snapshot.solarSystemID === current.solarSystemID &&
+        target?.geometryAvailable !== false && canScoopVessel(target, activeShipID, fitting.shipAttributes?.[907]);
+    };
+    if (!start || !eligible(start)) return;
+    await navigateSystemTo(itemID, CARGO_INTERACTION_RANGE_M, async () => {
+      await runMutation(async () => {
+        if (!eligible(start)) return false;
+        await bridgeDo("ship", "ScoopToSMA", [itemID]);
+      });
+      await Promise.all([loadMiningHolds(), loadSpaceSnapshot()]);
+    }, eligible);
   }
   async function scoopFighter(itemID: number, flag: 5 | 155 | 158): Promise<void> {
     const start = store.flight.get().status;
@@ -44451,7 +44494,8 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       await runMutation(async () => {
         if (own) {
           const holds = decodeShipBays((await api.getShipBays(hostID, callOptions, ["shipMaintenance"])).bays);
-          if (!holds.some(h => h.key === "shipMaintenance" && h.items?.some(row => row.itemID === itemID && row.categoryID === 6))) return false;
+          if (!holds.some(h => h.key === "shipMaintenance" && h.present &&
+              h.items?.some(row => row.itemID === itemID && row.categoryID === 6 && row.singleton))) return false;
         } else if (!bay?.maintenance || !sameStorageOffer(bay.maintenance, await vesselOffer(hostID, "open"))) {
           if (store.inventory.get().container === bay) await openContainer(null);
           throw new Error("This ship maintenance bay is no longer available.");
@@ -46314,6 +46358,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     renameSpaceItem,
     scoopToCargo,
     scoopToFleetHangar,
+    scoopToMaintenance,
     scoopFighter,
     corporationAllianceID,
     placeBounty,

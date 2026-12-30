@@ -213,7 +213,7 @@
   import { militiaStationFactions, relevantMilitiaPage } from "../bridge/militiaEnlistment.ts";
   import { agencyRequests, openAgencyGroup, SEASONS_GROUP_ID } from "./agencyRequests.ts";
   import { deliveryAccess, dockedInventoryCommand, type DockedInventoryTarget } from "../play/dockedInventory.ts";
-  import { activeHoldCommand, holdAccess, type HoldTarget } from "../play/activeHolds.ts";
+  import { activeHoldCommand, holdAccess, hudBayReadings, type HoldTarget } from "../play/activeHolds.ts";
   import { dropOnShipCargo } from "../play/cargoDrop.ts";
   import { isModularShip } from "../bridge/fittingLoad.ts";
   import { stanceCommands } from "../bridge/shipStance.ts";
@@ -6814,6 +6814,7 @@
       openCargo: (id) => s.flow.openCargo(id),
       scoopToCargo: (id) => s.flow.scoopToCargo(id),
       scoopToFleetHangar: (id) => s.flow.scoopToFleetHangar(id),
+      scoopToMaintenance: (id, active) => s.flow.scoopToMaintenance(id, active),
       canRecoverFighter: id => s.flow.fighters.canRecover(id),
       scoopFighter: (id, flag) => s.flow.scoopFighter(id, flag),
       fleetMembersHere: () => {
@@ -7253,17 +7254,14 @@
             if (current()) notify({ kind: "info", title: "Cargo hold", detail: error instanceof Error ? error.message : String(error) });
           });
       },
-      loadShipHolds: async () => {
+      loadShipHolds: async shipID => {
         await s.flow.loadMiningHolds().catch(() => {});
-        const shipID = s.store.space.get().snapshot?.ship?.itemID ?? null;
-        if (shipID !== null) await s.flow.openShipBays(shipID).catch(() => {});
+        const flight = s.store.flight.get().status;
+        if (!disposed && session === s && flight?.inSpace && flight.shipID === shipID) {
+          await s.flow.openShipBays(shipID).catch(() => {});
+        }
       },
-      shipBays: (shipID) => {
-        const open = s.store.inventory.get().openShip;
-        if (!open || open.itemID !== shipID) return null;
-        return open.bays.filter((b) => b.present && b.capacity && b.capacity.capacity > 0)
-          .map((b) => ({ key: b.key, used: b.capacity?.used ?? null, capacity: b.capacity?.capacity ?? null }));
-      },
+      shipBays: shipID => hudBayReadings(shipID, s.store.fitting.get(), s.store.inventory.get().openShip),
       autopilotOn: () => s.flow.autopilotOn.get(),
       controllingStructure: fixed,
       fightersSelected: () => s.flow.fighters.navigation().ids.length > 0,

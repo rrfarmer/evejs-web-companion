@@ -38,7 +38,7 @@ import { formatTemplate, plainText } from "../bridge/clientWords.ts";
 import { selectedItemTimerText } from "./selectedItemTimers.ts";
 import { CARGO_HOLD, SHIP_HOLDS } from "../bridge/shipHolds.ts";
 /** openFunctions.GetOpenShipHoldMenus' entries in its order: [the page's bay key, label, own words]. */
-const OPEN_HOLD_ENTRIES: readonly (readonly [string, string, string])[] = [["cargo", "UI/Commands/OpenCargoHold", "Open Cargohold"], ["drone", "UI/Commands/OpenDroneBay", "Open Drone Bay"], ["fighter", "UI/Commands/OpenFighterBay", "Open Fighter Bay"], ["shipMaintenance", "UI/Commands/OpenShipMaintenanceBay", "Open Ship Maintenance Bay"], ["fleet", "UI/Commands/OpenFleetHangar", "Open Fleet Hangar"], ["fuel", "UI/Commands/OpenFuelBay", "Open Fuel Bay"], ["ore", "UI/Commands/OpenGeneralMiningHold", "Open General Mining Hold"], ["gas", "UI/Commands/OpenGasHold", "Open Gas Hold"], ["mineral", "UI/Commands/OpenMineralHold", "Open Mineral Hold"], ["salvage", "UI/Commands/OpenSalvageHold", "Open Salvage Hold"], ["ship", "UI/Commands/OpenShipHold", "Open Ship Hold"], ["smallShip", "UI/Commands/OpenSmallShipHold", "Open Small Ship Hold"], ["mediumShip", "UI/Commands/OpenMediumShipHold", "Open Medium Ship Hold"], ["largeShip", "UI/Commands/OpenLargeShipHold", "Open Large Ship Hold"], ["industrialShip", "UI/Commands/OpenIndustrialShipHold", "Open Industrial Ship Hold"], ["ammo", "UI/Commands/OpenAmmoHold", "Open Ammo Hold"], ["commandCenter", "UI/Commands/OpenCommandCenterHold", "Open Command Center Hold"], ["planetary", "UI/PI/Common/OpenPlanetaryCommoditiesHold", "Open Planetary Commodities Hold"], ["quafe", "UI/Commands/OpenQuafeBay", "Open Quafe Bay"], ["corpse", "UI/Commands/OpenCorpseBay", "Open Corpse Bay"], ["booster", "UI/Commands/OpenBoosterBay", "Open Booster Bay"], ["subsystem", "UI/Commands/OpenSubsystemBay", "Open Subsystem Bay"], ["mobileDepot", "UI/Commands/OpenMobileDepotHold", "Open Mobile Depot Hold"], ["colony", "UI/Commands/OpenInfrastructureHold", "Open Infrastructure Hold"], ["expedition", "UI/Commands/OpenExpeditionHold", "Open Expedition Hold"]];
+const OPEN_HOLD_ENTRIES: readonly (readonly [string, string, string])[] = [["cargo", "UI/Commands/OpenCargoHold", "Open Cargohold"], ["drone", "UI/Commands/OpenDroneBay", "Open Drone Bay"], ["fighter", "UI/Commands/OpenFighterBay", "Open Fighter Bay"], ["frigateEscape", "UI/Commands/OpenFrigateEscapeBay", "Open Frigate Escape Bay"], ["shipMaintenance", "UI/Commands/OpenShipMaintenanceBay", "Open Ship Maintenance Bay"], ["fleet", "UI/Commands/OpenFleetHangar", "Open Fleet Hangar"], ["fuel", "UI/Commands/OpenFuelBay", "Open Fuel Bay"], ["ore", "UI/Commands/OpenGeneralMiningHold", "Open General Mining Hold"], ["gas", "UI/Commands/OpenGasHold", "Open Gas Hold"], ["mineral", "UI/Commands/OpenMineralHold", "Open Mineral Hold"], ["salvage", "UI/Commands/OpenSalvageHold", "Open Salvage Hold"], ["ship", "UI/Commands/OpenShipHold", "Open Ship Hold"], ["smallShip", "UI/Commands/OpenSmallShipHold", "Open Small Ship Hold"], ["mediumShip", "UI/Commands/OpenMediumShipHold", "Open Medium Ship Hold"], ["largeShip", "UI/Commands/OpenLargeShipHold", "Open Large Ship Hold"], ["industrialShip", "UI/Commands/OpenIndustrialShipHold", "Open Industrial Ship Hold"], ["ammo", "UI/Commands/OpenAmmoHold", "Open Ammo Hold"], ["commandCenter", "UI/Commands/OpenCommandCenterHold", "Open Command Center Hold"], ["planetary", "UI/PI/Common/OpenPlanetaryCommoditiesHold", "Open Planetary Commodities Hold"], ["quafe", "UI/Commands/OpenQuafeBay", "Open Quafe Bay"], ["corpse", "UI/Commands/OpenCorpseBay", "Open Corpse Bay"], ["booster", "UI/Commands/OpenBoosterBay", "Open Booster Bay"], ["subsystem", "UI/Commands/OpenSubsystemBay", "Open Subsystem Bay"], ["mobileDepot", "UI/Commands/OpenMobileDepotHold", "Open Mobile Depot Hold"], ["colony", "UI/Commands/OpenInfrastructureHold", "Open Infrastructure Hold"], ["expedition", "UI/Commands/OpenExpeditionHold", "Open Expedition Hold"]];
 import { NewShipHud } from "./newShipHud.ts";
 import { hudSetting, hudSettingNow, setHudSetting } from "../store/hudSettings.ts";
 import { activeTargetID, activeTargetName } from "./activeTarget.ts";
@@ -99,7 +99,7 @@ import { ALERT_ANIMATION_MS, ALERT_DURATION_MS, CAPACITOR, CapsuleWarning, HULL,
 import { LocationBanner, DEPLETION_COLORS, DEPLETION_FORMATTED_LABEL, DEPLETION_LABELS, PLANET_TYPE_LABELS, beltOriginalCounts, depletionStatus, dungeonOriginalCounts, locationNameParts, RESOURCE_HARVESTING_ARCHETYPES } from "./locationBanner.ts";
 import { shipIndication, shipStoppingText, warpProgress } from "../space/actionIndication.ts";
 import { flightCaption, maneuverIndication, TemporaryCaption, WarpArrival } from "./flightCaption.ts";
-import { STORE_VESSEL_LABEL, type StorageMenu, type StorageOffer } from "../app/shipStorage.ts";
+import { canScoopVessel, SCOOP_VESSEL_LABEL, STORE_VESSEL_LABEL, type StorageMenu, type StorageOffer } from "../app/shipStorage.ts";
 import type { FlightNow, ShipManeuver } from "../bridge/movementWrites.ts";
 import { TargetBar, type TargetBarEntry } from "./targetBar.ts";
 import { ECM_TIME_LEFT, targetWeapons, type TargetWeapon } from "./targetWeapons.ts";
@@ -432,6 +432,7 @@ export interface SpaceActions {
   scoopToCargo?(itemID: number): Promise<void>;
   /** menusvc.RealScoopToFleetHangar: ship.ScoopToFleetHangar(objectID), flown to within reach. */
   scoopToFleetHangar?(itemID: number): Promise<void>;
+  scoopToMaintenance?(itemID: number, activeShipID: number): Promise<void>;
   canRecoverFighter?(itemID: number): boolean;
   scoopFighter?(itemID: number, flag: 5 | 155 | 158): Promise<void>;
   /** GetFleetMemberMenu's members: the fleet's in the ballpark, not the pilot, with their names and the watchlist's. */
@@ -504,7 +505,7 @@ export interface SpaceActions {
   /** menusvc._DroneMenu's orders for the drones: PerformPrimaryAction (Engage Target / Mine with Drone / Salvage), Return and Orbit, Return to Drone Bay, Scoop to Drone Bay. */
   droneOrder?(kind: "primary" | "orbit" | "bay" | "scoop" | "abandon", droneIDs: readonly number[]): void;
   /** The ship's holds read (fill and capacity), for the new HUD's cargo indicator. */
-  loadShipHolds?(): Promise<void>;
+  loadShipHolds?(shipID: number): Promise<void>;
   /** ShipCargo().OnDropData: an inventory drag dropped on the HUD's cargo button, moved into the cargo hold. */
   dropOnCargo?(data: DataTransfer, shift: boolean): void;
   /** The new HUD safety badge's selector opened at the badge's box, or shut (null). */
@@ -6678,6 +6679,11 @@ export class SpaceView {
         }
       }
     }
+    const hostID = this.snapshot?.ship?.itemID;
+    if (ship && hostID && this.actions.scoopToMaintenance && canScoopVessel(e, hostID, this.actions.shipAttribute?.(907))) {
+      scoops.push({ path: SCOOP_VESSEL_LABEL, label: word(SCOOP_VESSEL_LABEL, "Scoop to Ship Maintenance Bay"),
+        run: run("Scoop", () => this.actions.scoopToMaintenance!(id, hostID)) });
+    }
     // a drone's: its drone entries under a line of their own, after Add ... to Overview, and its scoops in that same
     // group, no line between (read through gridcheck on a pilot's own Mining Drone I: Return and Orbit, Return to Drone
     // Bay, Scoop to Cargo Hold, Scoop to Fleet Hangar together)
@@ -7481,12 +7487,12 @@ export class SpaceView {
       // HoldTracker reads the ship's holds as it loads), then kept by the item notices
       if (this.holdsReadFor !== ego.itemID) {
         this.holdsReadFor = ego.itemID;
-        void this.actions.loadShipHolds?.();
+        void this.actions.loadShipHolds?.(ego.itemID);
       }
       // the mining read's holds, and the ship's other bays from its bays read (the tracker holds every one)
       const mined = (this.options.miningSurvey?.()?.holds ?? []).filter((h) => h.present);
       const bays = (this.actions.shipBays?.(ego.itemID) ?? []).filter((b) => !mined.some((h) => h.key === b.key));
-      const holds = [...mined, ...bays.map((b) => ({ key: b.key, label: b.key, present: true, capacity: { used: b.used ?? 0, capacity: b.capacity ?? 0 } }))];
+      const holds = [...mined, ...bays.map((b) => ({ key: b.key, label: b.key, present: true, capacity: { used: b.used, capacity: b.capacity } }))];
       const cargo = mined.find(h => h.key === CARGO_HOLD.bayKey && !h.error)?.capacity;
       if (cargo) this.healthSounds.cargo(cargo.capacity, cargo.used, healthNotificationSettings.get());
       // the cargo indicator names each hold as the client does (invControllers.GetNameForFlag: "Mining Hold", "Cargo Hold")

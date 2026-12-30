@@ -71,3 +71,15 @@ export function itemChangeTouchesDroneBay(args: readonly unknown[], shipID: numb
   }
   return was.get(IX_LOCATION_ID) === shipID && was.get(IX_FLAG) === FLAG_DRONE_BAY;
 }
+
+/** An inventory change omits the columns which stayed the same. Resolve
+ * each flag against its own ship, even for a move between two bays. */
+export function itemChangeTouchesShipBays(args: readonly unknown[], shipID: number, flags: ReadonlySet<number>): boolean {
+  const item = fieldsOf(args[0]);
+  const was = changeOf(args[1]);
+  if (!item || !was) return true;
+  const tracked = (place: unknown, flag: unknown) =>
+    place === shipID && (typeof flag !== "number" || flags.has(flag));
+  return tracked(item.locationID, item.flagID) ||
+    tracked(was.get(IX_LOCATION_ID) ?? item.locationID, was.get(IX_FLAG) ?? item.flagID);
+}
