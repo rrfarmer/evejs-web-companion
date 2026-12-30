@@ -1395,6 +1395,7 @@ import { validateRouteRemovals, validateNewRoutes, type PlanetRouteFacts, type R
 import { validExtractorDraft } from "../bridge/extractorSurvey.ts";
 import type { ExtractorHead } from "../store/types.ts";
 import { PendingOverloads } from "./pendingOverload.ts";
+import { ModuleReactivations, REACTIVATION_DELAY } from "../bridge/moduleReactivation.ts";
 import { activateModule as activateModuleCall, createDefaultEffects, createModuleRepairs, createOverloadEffects, createWeaponGrouping, deactivateModule as deactivateModuleCall, loadAmmo as loadAmmoCall, rackOverloadIDs, repairWaitMs, setModuleOnline as setModuleOnlineCall, setOverload as setOverloadCall, unloadAmmo as unloadAmmoCall, type ModuleActionResult, type ModuleDeps } from "../bridge/dogmaWrites.ts";
 import { keptByType, keptTypeAttributes, keptWhereKnown } from "../bridge/keptTypeFacts.ts";
 import { moduleActivation, type ModuleActivation } from "../nav/moduleActivation.ts";
@@ -5110,6 +5111,8 @@ export interface AppFlow {
   starMapActivity(mode: StarMapActivityMode): Promise<{ systems: readonly StarMapActivity[]; homeSystemID: number | null }>;
   /** A module's repair begun by this page (its bank's: the module's own, else a slave's), or null. */
   moduleRepairOf(itemID: number): { readonly startedAtMs: number; readonly durationMs: number } | null;
+  /** The last effective stop and next activation, in simulation milliseconds. */
+  moduleReactivationOf(itemID: number, facts: DogmaTypeFacts | null, simNow: number): readonly [number, number] | null;
   /** A precursor turret's current bonus and max-damage deadline as last sent by dogma. */
   precursorSpoolOf(itemID: number): { readonly current?: number; readonly deadline?: number } | undefined;
   /** A module type's effect of the overload category (null: it has none), asked once a type and kept. */
@@ -7282,6 +7285,15 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
   const moduleRepairs = createModuleRepairs(bridgeDo, { ended: () => { void loadSpaceSnapshot().catch(() => {}); } });
   const targetOrders = new Map<number, { action: "Lock" | "Unlock" }>();
   const pendingOverloads = new PendingOverloads();
+  const moduleReactivations = new ModuleReactivations((id) => {
+    const characterID = onlineCharacterID();
+    const shipID = controlledRack() ?? store.flight.get().status?.shipID;
+    const fit = store.fitting.get();
+    if (!characterID || !shipID || shipID !== fit.activeShipID || !fit.slots.some(slot => slot.module?.itemID === id)) return null;
+    const item = store.dogma.get().allInfo?.ships.find(i => Number(i.itemID) === id);
+    const delay = item?.attributes.find(a => a.attributeID === REACTIVATION_DELAY)?.value;
+    return { shipID, characterID, delayMs: typeof delay === "number" && Number.isFinite(delay) ? delay : null };
+  });
   store.space.subscribe(() => {
     const snapshot = store.space.get().snapshot;
     if (!snapshot?.inSpace) targetOrders.clear();
@@ -8359,6 +8371,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     locationRead = null;
     systemEffects.observe(null);
     shipSharing.reset();
+    moduleReactivations.reset();
     cameraTaskReporter.reset();
     resetExpeditionNotifications();
     expeditionJobsSnapshot = null;
@@ -10031,6 +10044,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     }
     if (method === "OnGodmaShipEffect") {
       applyCycleNotification(args);
+      moduleReactivations.observe(args);
       // shipUI / hudLayer.ProcessShipEffect: an effect that ends with an error puts that dialog up
       // (prompt_player_fsd_dialog(error[0], error[1])) - a laser stopped on a full hold (MiningDronesDeactivatedCargoHoldNowFull),
       // on an emptied rock (MiningDronesDeactivatedAsteroidEmpty), a launcher out of charges (NoCharges)
@@ -10442,6 +10456,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     consumingBoosters = null;
     inventoryMoves.clear();
     precursorSpools.clear();
+    moduleReactivations.reset();
     if (fittingRefreshTimer !== null) clearTimeout(fittingRefreshTimer);
     fittingRefreshTimer = null;
     containerReadGeneration += 1;
@@ -16263,6 +16278,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
 
   /** A dialog put up by its name, with the values for it and the page's own words for it (dialogsSaid). */
   function sayDialog(dialog: string, values: JsonValue | null, fallback: string, fallbackType?: RemoteDialogFallbackType): void {
+    if (dialog === "ModuleReactivationDelayed2") moduleReactivations.delayed(values, options.effectSimNow?.());
     // An answer kept for it (_handle_player_fsd_dialog, 59 to 64): not put up.
     if (dialogAnswerKept(dialog) !== null) return;
     dialogsSaidCount += 1;
@@ -33062,6 +33078,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       moonCommand = null;
       moonLaser.leave();
       pendingOverloads.reset();
+      moduleReactivations.reset();
       rackRefreshes.clear();
       resetDroneReads();
     }
@@ -47503,6 +47520,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     starMapActivity,
     precursorSpoolOf: (itemID) => precursorSpools.get(itemID),
     moduleRepairOf,
+    moduleReactivationOf: (itemID, facts, simNow) => moduleReactivations.period(itemID, facts, simNow),
     repairModule,
     setWeaponBanks,
     groupAllReadiness: (link: boolean) => weaponGrouping.readiness(link),

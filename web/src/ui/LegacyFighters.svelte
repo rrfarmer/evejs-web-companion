@@ -6,6 +6,7 @@
   import type { FighterTube, TubeTask } from "../bridge/fighterControls.ts";
   import { ATTRIBUTE_FIGHTER_SQUADRON_MAX_SIZE as MAX_SIZE, type FighterAbilitySlot } from "../bridge/dogma/fighters.ts";
   import { cooldownRemaining, cycleRemaining, restrictedAbility, slotKey } from "../bridge/fighterAbilities.ts";
+  import { reactivationDial } from "../play/legacyTimers.ts";
   import { fighterDashes, fighterGeometry, fighterInSpace, fighterPosition, sameTube, tubeProgress, type FighterPosition } from "../play/legacyFighters.ts";
   import type { SpaceView } from "../play/spaceView.ts";
   import type { ModuleTooltipRow } from "../play/moduleTooltip.ts";
@@ -449,6 +450,7 @@
                   {@const state = $panel.abilities.get(slotKey(squad.itemID, slot))}
                   {@const cycle = state?.cycle}
                   {@const left = cooldownRemaining(state, now)}
+                  {@const dial = !cycle && !state?.pending ? reactivationDial(state?.cooldown, now) : null}
                   {@const remaining = cycle && now ? cycleRemaining(cycle, now) : 0}
                   {@const title = label(spec.displayNameID) || "Ability " + (slot + 1)}
                   {@const restricted = restrictedAbility(spec, security)}
@@ -460,10 +462,10 @@
                     "Shift-click for matching selected squadrons"].filter(Boolean)}
                   {@const warning = risk?.key === slotKey(squad.itemID, slot) ? risk.level : null}
                   <button class="ability" type="button" data-ability={slot} data-ability-target={target}
-                    data-safety={warning}
+                    data-safety={warning} data-pending={state?.pending?.kind} aria-busy={!!state?.pending}
                     aria-label={title} aria-pressed={!!cycle} aria-describedby={"ability-hint-" + tube.flag + "-" + slot}
                     class:running={!!cycle} class:pending={!!state?.pending} class:cooling={!cycle && !!left}
-                    style:bottom={slot * 50 + "px"} style:--progress={cycle && now ? (100 - 100 * remaining / cycle.duration) + "%" : "0%"}
+                    style:bottom={slot * 50 + "px"}
                     onmouseenter={e => abilityTip(e, squad.itemID, slot, spec, () => ({ title, details }))}
                     onmouseleave={() => clearAbilityTip(true)}
                     disabled={locked || !state || !!state.pending || !cycle && (restricted || left > 0 || state.charges === 0)}
@@ -471,10 +473,13 @@
                     <span hidden id={"ability-hint-" + tube.flag + "-" + slot}>{details.join(" · ")}
                       {#if warning}{warning === "criminal" ? "Criminal" : "Suspect"} action blocked by safety{/if}
                     </span>
+                    {#if dial}<i class="legacy-reactivation" aria-hidden="true" style:--time-left={dial.angle}></i>{/if}
                     {#if spec.iconFile}<img src={clientTexture(spec.iconFile)} alt="" />{:else}F{slot + 1}{/if}
+                    {#if cycle}
+                      <i class="legacy-cycle" aria-hidden="true" style:--p={now ? (360 - 360 * remaining / cycle.duration) + "deg" : "0deg"}></i>
+                    {/if}
                     {#if state?.charges != null}<b>{state.charges}</b>{/if}
-                    {#if state?.pending}<span>…</span>
-                    {:else if left && !cycle}<span>{now ? Math.ceil(left / 1000) + "s" : "…"}</span>{/if}
+                    {#if !state?.pending && left && !cycle}<span>{dial ? Math.ceil(dial.remainingMs / 1000) + "s" : "…"}</span>{/if}
                   </button>
                 {/if}
               {/each}
@@ -562,26 +567,36 @@
     width: 48px; height: 48px; position: absolute; border-radius: 50%;
     background: url("/client-res/ui/texture/classes/shipui/fighters/slotfighterability.png") center / 64px no-repeat;
   }
-  .ability img { width: 32px; height: 32px; }
-  .ability.running::after {
-    content: ""; position: absolute; inset: 0; border-radius: 50%;
-    background: conic-gradient(#9cf372 var(--progress), #22492083 0);
-    mask: radial-gradient(circle, transparent 58%, black 60%);
+  .ability img { width: 32px; height: 32px; position: relative; }
+  .ability:enabled:is(:hover,:focus-visible)::after {
+    content: ""; position: absolute; inset: 2px; pointer-events: none;
+    background: url("/client-res/ui/texture/classes/shipui/slothilite.png") center / contain no-repeat;
+    mix-blend-mode: plus-lighter;
   }
-  .ability.running { box-shadow: 0 0 9px #71ce5a; }
+  .ability:enabled:active { background-position: center calc(50% + 2px); }
+  .ability:enabled:active > *, .ability:enabled:active::before, .ability:enabled:active::after { transform: translateY(2px); }
   .ability[data-safety="criminal"] { --risk: #dd0000; }
   .ability[data-safety="suspect"] { --risk: #fbb338; }
-  .ability[data-safety]::before {
-    content: ""; position: absolute; inset: -6px; pointer-events: none;
-    background: radial-gradient(circle, transparent 16px, var(--risk) 21px);
+  .ability:is(.running,[data-safety])::before {
+    content: ""; position: absolute; inset: -8px; pointer-events: none;
     mask: url("/client-res/ui/texture/classes/shipui/slotglow.png") center / 64px no-repeat;
+    background-color: var(--risk, rgb(61, 171, 41));
   }
-  .ability.pending { animation: waiting .5s infinite alternate; }
-  @keyframes waiting { to { filter: brightness(2); } }
-  .ability.cooling { opacity: .95; }
+  .ability.running::before { animation: ability-wave 1s ease-in-out infinite alternate; }
+  .ability[data-pending="stop"]::before { background-color: rgb(255, 33, 0); }
+  .ability[data-pending="start"] img { animation: ability-wave .5s ease-in-out infinite alternate; }
+  @keyframes ability-wave { from { opacity: .75; } to { opacity: .15; } }
+  .legacy-fighters .ability:is(.cooling,.pending) { opacity: 1; }
   .ability.cooling img { opacity: .45; }
-  .ability :is(b,span) { position: absolute; padding: 0 3px; background: #080b10e0; border-radius: 2px; }
-  .ability b { bottom: 4px; right: 4px; font-size: 10px; }
+  .ability span { position: absolute; padding: 0 3px; background: #080b10e0; border-radius: 2px; }
+  .ability b {
+    position: absolute; bottom: 6px; right: 8px; width: 24px; font-size: 10px; line-height: 10px;
+    text-align: center; isolation: isolate;
+  }
+  .ability b::before {
+    content: ""; position: absolute; inset: 0; z-index: -1; background: black;
+    mask: url("/client-res/ui/texture/classes/shipui/slotquantityunderlay.png") center / 100% 100% no-repeat;
+  }
   .legacy-fighters p {
     position: absolute; left: 0; right: 0; bottom: 118px; margin: 0; background: #11171bed;
     border-left: 2px solid #fd9f58; padding: 8px; pointer-events: auto;

@@ -28,6 +28,7 @@
 import { fmtAmt } from "../bridge/pyNumbers.ts";
 import { WeaponGroupButton } from "./weaponGroupButton.ts";
 import { LegacyHudControls, LEGACY_CONTROL_STYLE } from "./legacyHudControls.ts";
+import { reloadRamp, type ReactivationDial } from "./legacyTimers.ts";
 import { speedDial } from "./legacySpeed.ts";
 import { rackInventoryDrop, type RackInventoryDrop } from "../bridge/rackCharges.ts";
 import { INV_FROM_DRAG_TYPE, INV_ITEMS_DRAG_TYPE } from "../ui/droneGroups.ts";
@@ -83,6 +84,8 @@ export interface HudModule {
   icon: string;
   /** How far through its cycle a running module is, 0..1; null when not cycling or not known. */
   cycle?: number | null;
+  /** Countdown after the module's last confirmed stop, sampled on the simulation clock. */
+  reactivation?: ReactivationDial | null;
   /** The type has an effect of the overload category (null: not known yet). */
   overloadable?: boolean | null;
   /** Its overload effect is on (the snapshot's overloadedModuleIDs). */
@@ -353,7 +356,7 @@ const CSS = `
   -webkit-mask: var(--glow) center / 100% 100% no-repeat; mask: var(--glow) center / 100% 100% no-repeat;
   animation: ship-hud-slot-blink 1s cubic-bezier(0.3333, 0, 0.6667, 1) infinite alternate; }
 @keyframes ship-hud-slot-blink { from { opacity: 0.75; } to { opacity: 0.15; } }
-.ship-hud-root .slot-glow.winding-down { background-color: rgb(239, 114, 57); }
+.ship-hud-root .slot-glow.winding-down { background-color: rgb(255, 33, 0); }
 .ship-hud-root .slot-glow.repairing { background-color: rgb(255, 255, 255); animation: ship-hud-repair-glow 2500ms linear infinite; }
 @keyframes ship-hud-repair-glow { 0% { opacity: 0.9; } 50% { opacity: 0; } 100% { opacity: 0.9; } }
 .ship-hud-root .slot-target-blink { animation: ship-hud-target-blink 500ms step-end infinite; }
@@ -364,10 +367,8 @@ const CSS = `
 @keyframes ship-hud-ol-on { from { filter: brightness(1.8); } to { filter: brightness(1); } }
 .ship-hud-root .ol-pending-off { animation: ship-hud-ol-off 0.5s ease-in infinite; }
 @keyframes ship-hud-ol-off { from { opacity: 0.2; } to { opacity: 1; } }
-.ship-hud-root .slot-sweep { position: absolute; pointer-events: none; border-radius: 50%;
-  background: conic-gradient(rgba(255, 255, 255, 0.22) var(--p, 0deg), transparent 0);
-  -webkit-mask: radial-gradient(circle, transparent 58%, #000 60%, #000 70%, transparent 72%);
-  mask: radial-gradient(circle, transparent 58%, #000 60%, #000 70%, transparent 72%); }
+.ship-hud-root .module-slot .legacy-reactivation { translate: none; top: 0; left: 0; }
+.ship-hud-root .module-slot .legacy-reactivation::after { z-index: 1; }
 `;
 
 interface Morph { shown: number; from: number; to: number; start: number; }
@@ -840,6 +841,9 @@ export class ShipHud extends LegacyHudControls {
         const count = m.charge && !m.charge.crystal && m.charge.quantity > 0 ? fmtAmt(m.charge.quantity) : "";
         if (slot.qty.textContent !== count) slot.qty.textContent = count;
         slot.qty.style.display = count ? "" : "none";
+        const dial = !m.active && !m.repair && m.reactivation;
+        if (slot.dial.hidden === !!dial) slot.dial.hidden = !dial;
+        if (dial) slot.dial.style.setProperty("--time-left", dial.angle);
       }
       const now = Date.now();
       const window = m.windingDown;
@@ -853,10 +857,9 @@ export class ShipHud extends LegacyHudControls {
       // The cycle, as the client's ramps sweep round a running module (ShipModuleButtonRamps): a share of the ring.
       const sw = this.sweeps.get(m.itemID);
       if (sw) {
-        const reload = m.reload && m.reload.durationMs > 0 ? (now - m.reload.startedAtMs) / m.reload.durationMs : -1;
-        const reloading = reload >= 0 && reload < 1;
-        sw.classList.toggle("reloading", reloading);
-        const p = reloading ? reload : winding ? remaining : m.active && typeof m.cycle === "number" ? Math.max(0, Math.min(1, m.cycle)) : null;
+        const reload = reloadRamp(m.reload, now, m.reactivation);
+        sw.classList.toggle("reloading", reload !== null);
+        const p = reload ?? (winding ? remaining : m.active && typeof m.cycle === "number" ? Math.max(0, Math.min(1, m.cycle)) : null);
         sw.style.display = p === null ? "none" : "";
         if (p !== null) sw.style.setProperty("--p", `${(p * 360).toFixed(1)}deg`);
       }
@@ -864,7 +867,7 @@ export class ShipHud extends LegacyHudControls {
   }
 
   /** The slots' overload buttons and the racks' (by "Hi" / "Med" / "Lo"), with what they stand for now. */
-  private readonly slotIcons = new Map<number, { icon: HTMLImageElement; qty: HTMLDivElement }>();
+  private readonly slotIcons = new Map<number, { icon: HTMLImageElement; qty: HTMLDivElement; dial: HTMLElement }>();
   private readonly overloadButtons = new Map<number, { img: HTMLImageElement; module: HudModule; state: string }>();
   /** The slots' damage states (DamageStateCont), with the damage they show. */
   private readonly damageStates = new Map<number, { img: HTMLImageElement; damage: number; ramps: HTMLDivElement; turns: { mask: HTMLDivElement; tex: HTMLImageElement }[]; repair: { startedAtMs: number; durationMs: number; share: number } | null }>();
@@ -1064,6 +1067,11 @@ export class ShipHud extends LegacyHudControls {
           slot.removeAttribute("title");
           slot.setAttribute("aria-label", module.name ?? hint.textContent);
           hint.hidden = true;
+          const dial = document.createElement("i");
+          dial.className = "legacy-reactivation";
+          dial.setAttribute("aria-hidden", "true");
+          dial.hidden = true;
+          slot.appendChild(dial);
           const button = document.createElement("img");
           button.draggable = false;
           button.src = module.icon;
@@ -1074,18 +1082,17 @@ export class ShipHud extends LegacyHudControls {
           button.className = "module-icon";
           const qty = div(slot, 26, 36, 26, 12, "quantityParent");
           qty.className = "slot-readout";
-          this.slotIcons.set(module.itemID, { icon: button, qty });
+          this.slotIcons.set(module.itemID, { icon: button, qty, dial });
           // slotGlow.png tinted GLOWCOLOR, as a mask over the colour
           const glow = document.createElement("div");
-          place(glow, 10, 10, 44, 44);
+          place(glow, 0, 0, 64, 64);
           glow.className = "slot-glow";
           glow.style.setProperty("--glow", `url("${TEX.slotGlow}")`);
           slot.appendChild(glow);
           glow.style.display = module.active ? "" : "none";
           this.glows.set(module.itemID, glow);
           const sweep = document.createElement("div");
-          place(sweep, 8, 8, 48, 48);
-          sweep.className = "slot-sweep";
+          sweep.className = "slot-sweep legacy-cycle";
           sweep.style.display = "none";
           slot.appendChild(sweep);
           this.sweeps.set(module.itemID, sweep);

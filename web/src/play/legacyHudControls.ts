@@ -46,6 +46,30 @@ export const LEGACY_HUD_WORDS = [
 
 export const LEGACY_CONTROL_STYLE = COMPASS_STYLE + SENSOR_FILTER_STYLE + SCANNER_STYLE + `
 .ship-hud-root [hidden] { display: none !important; }
+/* Fighter abilities and fitted modules use the same 64px cycle art and 50px reactivation dial.
+ * DashedCircle starts at pi / 2, with half a gap at each end of the 18-dash trace. */
+.legacy-cycle, .legacy-reactivation {
+  position: absolute; top: 50%; left: 50%; translate: -50% -50%; width: 64px; height: 64px; pointer-events: none;
+}
+.legacy-cycle {
+  opacity: .5;
+  background: url("${ship}slotrampleft.png") left center / 32px 64px no-repeat,
+              url("${ship}slotrampright.png") right center / 32px 64px no-repeat;
+  mask: conic-gradient(from 180deg, black var(--p, 0deg), transparent 0);
+}
+.legacy-reactivation::before {
+  content: ""; position: absolute; inset: 0; background: black;
+  mask: url("${ship}slotsolidbackground.png") center / contain no-repeat;
+}
+.legacy-reactivation::after {
+  content: ""; position: absolute; inset: 7px; opacity: .3;
+  background: repeating-conic-gradient(from 180deg, transparent 1deg, white 3deg 17deg, transparent 19deg 20deg);
+  mask: radial-gradient(circle, transparent 18.5px, black 19.5px 24.5px, transparent 25px),
+        conic-gradient(from 180deg, black var(--time-left, 0deg), transparent 0);
+  mask-composite: intersect;
+  animation: legacy-reactivation-pulse 1.5s ease-in-out infinite;
+}
+@keyframes legacy-reactivation-pulse { 50% { opacity: .18; } }
 .ship-hud-root [data-name="CapacitorContainer"] { touch-action: none; cursor: ew-resize; }
 .ship-hud-root .legacy-button {
   position: absolute; width: 36px; height: 36px; min-width: 0; min-height: 0; padding: 0; border: 0;

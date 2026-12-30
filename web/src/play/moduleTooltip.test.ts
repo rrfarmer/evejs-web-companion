@@ -71,6 +71,13 @@ test("a mining laser: its name and shortcut, its optimal range, its amount per c
   ]);
 });
 
+test("a reactivation reading uses its local attribute label ahead of a simultaneous reload", () => {
+  const base = facts({ attributeName: id => id === 669 ? "Reactivation Delay" : null, reload: { remainingMs: 6000, durationMs: 10000 } });
+  const rows = moduleTooltipRows({ ...base, reactivationText: "02:17" }, word, fmtDist);
+  assert.deepEqual(rows.slice(1).map(row => [row.text, row.value]), [["Reactivation Delay", "02:17"], ["Reloading, 6s", undefined]]);
+  assert.equal(moduleTooltipRows(base, word, fmtDist).length, 2);
+});
+
 test("a reload can arrive before the charge type, quantity and effective range", () => {
   const notice = { chargeTypeID: 185, startedAtMs: 5000, durationMs: 10000 };
   const empty = facts({ typeID: 484, groupID: 55, turret: true, attrs: { 54: 1000 } });

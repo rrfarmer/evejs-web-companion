@@ -294,6 +294,8 @@
   import { bridgeShipCheck, JUMP_USING_BRIDGE } from "../play/gateTravel.ts";
   import type { HudModule } from "../play/shipHud.ts";
   import { CRYSTAL_GROUPS, DOT_DURATION_ATTRIBUTE, MODULE_TOOLTIP_LABELS, moduleRangeParts, moduleTooltipRows, waitingForCharge } from "../play/moduleTooltip.ts";
+  import { reactivationDial } from "../play/legacyTimers.ts";
+  import { REACTIVATION_DELAY } from "../bridge/moduleReactivation.ts";
   import { NewShipHud } from "../play/newShipHud.ts";
   import { LEGACY_HUD_WORDS } from "../play/legacyHudControls.ts";
   import { legacyHudInsets } from "../play/legacyHudLayout.ts";
@@ -6517,7 +6519,7 @@
       return typeFacts.get(typeID) ?? null;
     };
     // (and the pools' resonances for the HUD health tooltip: shield 271/274/273/272, armor 267/270/269/268, hull 113/110/109/111)
-    const TIP_ATTRIBUTES = [37, 160, 84, 83, 68, 67, 90, 97, 20, 105, 114, 118, 117, 116, DOT_DURATION_ATTRIBUTE, 271, 274, 273, 272, 267, 270, 269, 268, 113, 110, 109, 111];
+    const TIP_ATTRIBUTES = [REACTIVATION_DELAY, 37, 160, 84, 83, 68, 67, 90, 97, 20, 105, 114, 118, 117, 116, DOT_DURATION_ATTRIBUTE, 271, 274, 273, 272, 267, 270, 269, 268, 113, 110, 109, 111];
     const attributeLook = new Map<number, { readonly icon: string | null; readonly nameID: number | null }>();
     void s.flow.attributeDisplay(TIP_ATTRIBUTES).then((found) => {
       for (const [id, d] of found ?? []) attributeLook.set(id, { icon: d.iconFile ? `/client-res/${d.iconFile.replace(/^res:\//i, "").toLowerCase()}` : null, nameID: d.displayNameID });
@@ -6612,6 +6614,9 @@
         ...readings,
         numInGroup: slaves.length ? slaves.length + 1 : 0,
         shortcut,
+        reactivationText: m.reactivation
+          ? shortFormInterval(BigInt(Math.ceil(m.reactivation.remainingMs)) * 10_000n, s.store.words.get().templates, "minute", "second")
+          : null,
         reload: m.reload ? { remainingMs: m.reload.startedAtMs + m.reload.durationMs - Date.now(), durationMs: m.reload.durationMs } : null,
         damagePercent: (m.damage ?? 0) * 100,
         repairing: repair !== null,
@@ -7439,6 +7444,7 @@
           const { moduleCycles: cycles, moduleStops } = s.store.targeting.get();
           const shipID = s.store.flight.get().status?.shipID;
           const now = Date.now();
+          const simNow = live?.effectSimNow() ?? live?.simNow() ?? 0;
           const out: HudModule[] = [];
           for (const slot of slots) {
             const m = slot.module;
@@ -7454,7 +7460,6 @@
             // GetUnavailableWindow (UNAVAILABLE_WINDING_DOWN): switched off while running, it finishes the cycle the
             // stop was asked in; the cycles start where the running one was seen to, one length after another.
             const running = active.has(m.itemID);
-            factsOf(m.typeID); // asked now, so its tooltip has them when it opens
             const stop = currentStop(moduleStops?.[m.itemID], shipID, now);
             if (!running || stop) stopAskedAt.delete(m.itemID);
             const asked = stopAskedAt.get(m.itemID);
@@ -7472,6 +7477,7 @@
               overloadPending: s.flow.moduleOverloadPending(m.itemID),
               groupSize: tray.size(m.itemID),
               repair: s.flow.moduleRepairOf(m.itemID),
+              reactivation: running ? null : reactivationDial(s.flow.moduleReactivationOf(m.itemID, typeFact, simNow), simNow),
               charge: charge ? { typeID: charge.typeID, quantity: charge.quantity, crystal: chargeGroup !== null && CRYSTAL_GROUPS.has(chargeGroup) } : null,
               windingDown,
               targetID: running ? cycle?.targetID ?? null : null,

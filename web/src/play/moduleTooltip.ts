@@ -6,6 +6,7 @@
 import { formatNumeric } from "../bridge/pyNumbers.ts";
 import { fmtDist } from "../space/overview.ts";
 import type { ModuleReload } from "../store/types.ts";
+import { REACTIVATION_DELAY } from "../bridge/moduleReactivation.ts";
 
 /** A reload can beat both the hold's quantity and the new charge's effective attributes.
  * A completed reload stays in the fitting history after a subsequent unload. */
@@ -50,6 +51,7 @@ export interface ModuleTooltipFacts {
   readonly damagePercent: number;
   readonly repairing: boolean;
   readonly charge: { readonly typeID: number; readonly groupID: number | null; readonly quantity: number; readonly name: string } | null;
+  readonly reactivationText?: string | null;
   readonly reload?: { remainingMs: number; durationMs: number } | null;
   readonly chargePending?: boolean;
   /** The module's effective attribute (GetAccurateAttributeValue), null where it has none. */
@@ -477,6 +479,9 @@ export function moduleTooltipRows(f: ModuleTooltipFacts, word: TooltipWord, fmtD
     const crystal = f.charge.groupID !== null && CRYSTAL_GROUPS.has(f.charge.groupID);
     const text = crystal ? `<b>${f.charge.name}</b>` : word("UI/Inflight/ModuleRacks/AmmoNameWithQty", { qty: f.charge.quantity, ammoTypeID: f.charge.typeID });
     if (text !== null) out.push({ icon: f.typeIcon(f.charge.typeID), iconSize: 26, tech: f.typeTech?.(f.charge.typeID) ?? null, text });
+  }
+  if (f.reactivationText) {
+    out.push({ icon: null, iconSize: 24, text: f.attributeName(REACTIVATION_DELAY) || "Reactivation Delay", value: f.reactivationText });
   }
   if (f.reload && f.reload.durationMs > 0 && f.reload.remainingMs > 0) {
     const { durationMs, remainingMs } = f.reload;
