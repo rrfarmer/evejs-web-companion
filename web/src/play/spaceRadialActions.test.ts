@@ -98,6 +98,20 @@ test("an occupied ship cannot be boarded with a wheel opened while it was empty"
   assert.equal(orders, 1);
 });
 
+test("a return wheel never changes a lost FLEX seat into an ejection", () => {
+  const sent: string[] = [];
+  const menu = objectMenu([
+    entry(ACTION.boardPrevious, () => { sent.push("previous"); }, "Board Previous Ship"),
+    entry(ACTION.eject, () => { sent.push("eject"); }, "Eject"),
+  ]);
+  let current = menu;
+  const back = radialCommand(menu, () => current)(ACTION.boardPrevious, "Board Previous Ship", "icon");
+  back.run?.();
+  current = objectMenu([entry(ACTION.release, () => { sent.push("release"); }, "Release Control")]);
+  back.run?.();
+  assert.deepEqual(sent, ["previous"]);
+});
+
 test("Cancel Locking Attempt uses the live callback and cannot change to Unlock during a drag", () => {
   let cancelled = 0, unlocked = 0;
   let menu = objectMenu([entry(ACTION.lock)]);

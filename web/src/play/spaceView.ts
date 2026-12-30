@@ -126,7 +126,9 @@ import { CombatMessage } from "./combatMessage.ts";
 import { bracketListCompact, bracketListDelay } from "./radialSettings.ts";
 import { RadialMenu, RADIAL_CSS, RADIAL_ICON, WARP_RANGES, holdToOpen, radialRanges, type RadialOption } from "./radialMenu.ts";
 import { ACTION, canBoardInSpace, keepRestricted, lockAction, movementOffers, objectMenu, radialCommand, type ObjectMenu } from "./spaceRadialActions.ts";
-import { METENOX_BOARD_RANGE, METENOX_DEPOSIT_RANGE, METENOX_MATERIAL_RANGE, METENOX_TYPE_ID } from "../bridge/autoMoonMining.ts";
+import { canBoardFlex } from "../bridge/flex.ts";
+import { isFlexStructure } from "../bridge/structureBrowserFilters.ts";
+import { METENOX_DEPOSIT_RANGE, METENOX_MATERIAL_RANGE, METENOX_TYPE_ID } from "../bridge/autoMoonMining.ts";
 import { hideMetenoxBeam, updateMetenoxPresentation } from "./metenoxPresentation.ts";
 import { JUMP_BRIDGE_GROUP, type JumpBridgeSlim } from "../bridge/jumpBridgePanel.ts";
 import { THROUGH_PORTAL, inPortalRange, samePortalOrder, type PortalOrder } from "./fleetPortal.ts";
@@ -222,7 +224,7 @@ export interface SpaceViewOptions {
   mapInFront?(): boolean;
   openAutoMoonMiner?: (structureID: number) => Promise<void>;
   openMoonMaterialBay?: (structureID: number) => Promise<void>;
-  boardMetenox?: (structureID: number) => Promise<void>;
+  boardFlexStructure?: (structureID: number, typeID: number) => Promise<void>;
   transferMetenoxFuel?: (structureID: number, shipID: number) => Promise<void>;
   mountJumpBridge?: (host: HTMLElement, gate: Entity, state: JumpBridgePanelState) =>
     { update(state: JumpBridgePanelState): void; destroy(): void };
@@ -540,7 +542,7 @@ export interface SpaceActions {
   autopilotOn?(): boolean;
   controllingStructure?(): boolean;
   fightersSelected?(): boolean;
-  releaseGunnerSeat?(structureID: number): void;
+  releaseGunnerSeat?(structureID: number, eject?: boolean): void;
   targetBarInset?(): number;
 }
 
@@ -3180,6 +3182,10 @@ export class SpaceView {
     const portal = this.portalEntry(e);
     if (portal) out.push(portal);
     else if (e.categoryID === 6 || e.isSelf) out.push({ key: "board", title: this.actions.word?.("UI/Inflight/BoardShip") ?? "Board Ship", icon: icon("board"), run: async () => this.currentObjectMenu(e)?.get(ACTION.board)?.run?.() });
+    if (!e.isSelf && e.typeID && isFlexStructure(e.typeID)) out.push({
+      key: "boardStructure", title: this.actions.word?.(ACTION.boardStructure) ?? "Board Structure", icon: icon("board"),
+      run: async () => this.currentObjectMenu(e)?.get(ACTION.boardStructure)?.run?.(),
+    });
     const travel = this.travelFor(e);
     if (travel) {
       const { kind, title, action, offer, reason } = travel;
@@ -3220,7 +3226,7 @@ export class SpaceView {
     // SelectedItemWnd.ReconstructButtons: a button whose entry the object's menu has not now is drawn disabled
     // (MenuHints/NoReasonGiven where no reason is known)
     const PATH: Record<string, string> = {
-      approach: ACTION.approach, align: ACTION.align, warp: ACTION.warp, dock: ACTION.dock, board: ACTION.board, cargo: OPEN_CARGO_LABEL,
+      approach: ACTION.approach, align: ACTION.align, warp: ACTION.warp, dock: ACTION.dock, board: ACTION.board, boardStructure: ACTION.boardStructure, cargo: OPEN_CARGO_LABEL,
       orbit: ACTION.orbit, keep: ACTION.keep, lock: ACTION.lock, unlock: ACTION.unlock,
       look: "UI/Inflight/LookAtObject", track: "UI/Inflight/SetAsCameraInterest", info: "UI/Commands/ShowInfo",
       scoop: "UI/Drones/ScoopDroneToBay", jumpThrough: THROUGH_PORTAL, moonPoint: "UI/Inflight/WarpToMoonMiningPoint",
@@ -3266,7 +3272,9 @@ export class SpaceView {
     // button's is its label path's alone (_GetDisabledMenuLabel: Warp to Within)
     const orders = this.navigationOrders();
     return out.map((a) => {
-      if (!orders.allows(CMD_BY_ACTION[a.key]) || (!orders.ship && ["moonPoint", "scoop", "board"].includes(a.key))) {
+      const needsShip = a.key === "moonPoint" || a.key === "scoop" || a.key === "boardStructure" ||
+        (a.key === "board" && !this.inFlexSeat());
+      if (!orders.allows(CMD_BY_ACTION[a.key]) || (!orders.ship && needsShip)) {
         return { ...a, disabled: true, disabledReason: "Unavailable while controlling a structure." };
       }
       const path = PATH[a.key];
@@ -3310,14 +3318,33 @@ export class SpaceView {
     } : null;
   }
 
+  private inFlexSeat(): boolean {
+    const type = this.snapshot?.ship?.typeID;
+    return !!type && isFlexStructure(type) && !!this.actions.controllingStructure?.();
+  }
+
+  canBoardStructure(id: number, typeID: number): boolean {
+    const ship = this.snapshot?.ship, park = this.live.park;
+    if (!ship || ship.mode === "WARP" || this.actions.controllingStructure?.() || !park.validState) return false;
+    const target = this.snapshot?.entities.find(e => e.itemID === id);
+    return !!target && target.categoryID === 65 && !target.isSelf && target.typeID === typeID &&
+      park.ballpark.balls.has(id) && canBoardFlex(typeID, park.slimItems.get(id)?.get("state"), this.distanceTo(target));
+  }
+
+  canBoardFromStructure(id: number, shipID: number): boolean {
+    const ship = this.snapshot?.ship, park = this.live.park;
+    if (!ship || ship.itemID !== id || !this.inFlexSeat() || !park.validState ||
+        !park.slimItems.has(shipID) || !park.ballpark.balls.has(shipID)) return false;
+    const target = this.snapshot?.entities.find(e => e.itemID === shipID);
+    return !!target && !target.isMoribund && canBoardInSpace(target, this.distanceTo(target), true, ship.mode === "WARP");
+  }
+
   private metenoxEntries(entity: Entity): ItemAction[] {
     const ship = this.snapshot?.ship;
     if (entity.typeID !== METENOX_TYPE_ID || this.actions.controllingStructure?.() || !ship || ship.mode === "WARP" || ship.itemID === entity.itemID) return [];
     const distance = this.distanceTo(entity);
-    const { boardMetenox, transferMetenoxFuel, openMoonMaterialBay } = this.options;
+    const { transferMetenoxFuel, openMoonMaterialBay } = this.options;
     const entries: ItemAction[] = [];
-    if (boardMetenox && distance <= METENOX_BOARD_RANGE) entries.push({ key: "board-metenox", title: "Board Structure",
-      icon: clientTexture("res:/UI/Texture/eveicon/control_icons/board_32px.png"), run: () => boardMetenox(entity.itemID) });
     if (transferMetenoxFuel && distance < METENOX_DEPOSIT_RANGE) entries.push({ key: "transfer-metenox", title: "Access Hangar Transfer",
       icon: clientTexture("res:/UI/Texture/eveicon/control_icons/open_cargo_32px.png"), run: () => transferMetenoxFuel(entity.itemID, ship.itemID) });
     if (openMoonMaterialBay && distance < METENOX_MATERIAL_RANGE) entries.push({ key: "moon-material-bay", title: "Open Moon Material Bay",
@@ -3349,7 +3376,7 @@ export class SpaceView {
     const dist = this.distanceTo(e);
     const cargoLabel = selectedCargo(e, false) === "hidden" ? "" : this.actions.word?.(OPEN_CARGO_LABEL) ?? "Open Cargo";
     const wormholeLabel = e.groupID === WORMHOLE_GROUP ? this.actions.word?.(ENTER_WORMHOLE_LABEL) ?? "Enter Wormhole" : "";
-    const metenoxRange = e.typeID === METENOX_TYPE_ID ? `${dist <= METENOX_BOARD_RANGE}:${dist < METENOX_DEPOSIT_RANGE}:${dist < METENOX_MATERIAL_RANGE}` : "";
+    const metenoxRange = e.typeID === METENOX_TYPE_ID ? `${dist < METENOX_DEPOSIT_RANGE}:${dist < METENOX_MATERIAL_RANGE}` : "";
     const gateSecurity = e.groupID === 10 ? this.options.systemSecurity?.((e as Entity & { jumpSystemID?: number | null }).jumpSystemID ?? 0) ?? null : null;
     const available = this.objectMenuFor(e);
     const availableNow = JSON.stringify([...available].map(([path, entry]) => [path, entry.label]));
@@ -4893,14 +4920,15 @@ export class SpaceView {
     const command = radialCommand(menu, () => this.currentObjectMenu(e));
     const { ship, maneuver } = this.navigationOrders();
     if (e.isSelf) {
+      const leave = menu.has(ACTION.boardPrevious) ? ACTION.boardPrevious : ACTION.release;
       options = [
-        !ship ? (menu.has(ACTION.release)
-          ? command(ACTION.release, "Release Control", RADIAL_ICON("res:/UI/Texture/classes/RadialMenuActions/releaseStructureControl.png")) : null)
+        !ship ? (menu.has(leave)
+          ? command(leave, menu.get(leave)!.label, RADIAL_ICON("res:/UI/Texture/classes/RadialMenuActions/releaseStructureControl.png")) : null)
           : e.groupID === 29 ? command(ACTION.stopPod, "Stop My Capsule", icon(38)) : command(ACTION.stop, "Stop Ship", icon(38)),
         !ship ? null : { label: this.actions.word?.("UI/Inflight/SetDefaultOrbitDistanceShort") ?? "Set Default Orbit Distance", icon: clientTexture("res:/UI/Texture/classes/RadialMenuActions/setOrbitDefault.png"), ranges: radialRanges(500, 100_000), defaultRange: this.actionDistance("Orbit"), run: (r) => this.keepDistance("Orbit", r ?? this.actionDistance("Orbit")) },
         // the own ship's second level: secondaryCategoryActions[categoryShip] (Look At, Set Interest) and
         // GetMyShipSpecialCaseSecondLevel - Save Location (menuSvc.Bookmark, alwaysAvailable) in space, not in a structure
-        { label: "More", icon: "", more: [lookAt, setInterest, { ...bookmark, disabled: !this.actions.saveLocation }] },
+        { label: "More", icon: "", more: ship ? [lookAt, setInterest, { ...bookmark, disabled: !this.actions.saveLocation }] : [lookAt, setInterest] },
         !ship ? null : { label: this.actions.word?.("UI/Inflight/SetDefaultKeepAtRangeDistanceShort") ?? "Set Default Keep at Range Distance", icon: clientTexture("res:/UI/Texture/classes/RadialMenuActions/setKeepRangeDefault.png"), ranges: radialRanges(50, 100_000), defaultRange: this.actionDistance("KeepAtRange"), run: (r) => this.keepDistance("KeepAtRange", r ?? this.actionDistance("KeepAtRange")) },
         command(ACTION.hold, say(ACTION.hold, "Open Cargo Hold"), icon(35)),
         null,
@@ -4929,6 +4957,7 @@ export class SpaceView {
           ? { label: this.actions.word?.("UI/Inflight/WarpToMoonMiningPoint", { distance: fmtDistance(this.warpRange()) }) ?? "Warp to Moon Mining Point", icon: RADIAL_ICON("res:/UI/Texture/eveicon/control_icons/warp_to_mining_point_16px.png"), run: run("Warp", () => this.actions.warpToMoonMiningPoint!(id, this.warpRange())) }
           : null);
       }
+      if (e.typeID && isFlexStructure(e.typeID)) more.push(command(ACTION.boardStructure, say(ACTION.boardStructure, "Board Structure"), icon(40)));
       if (drill) more.push({ label: drill.title, icon: drill.icon, run: run(drill.title, drill.run) });
       for (const entry of this.metenoxEntries(e)) more.push({ label: entry.title, icon: entry.icon, run: run(entry.title, entry.run) });
       // GetObjectsSecondaryActions appends the component commands after the type's own entries.
@@ -4942,7 +4971,7 @@ export class SpaceView {
       const portal = this.portalEntry(e);
       const travel = this.travelFor(e);
       const primary: RadialOption | null = droneRadial ? droneRadial.primary
-        : !ship && (travel || wormhole || e.kind === "wreck" || e.kind === "container" || e.categoryID === 6) ? null
+        : !ship && (travel || wormhole || e.kind === "wreck" || e.kind === "container" || (e.categoryID === 6 && !this.inFlexSeat())) ? null
         : travel ? command(travel.action.path, travel.title, icon(travel.action.radial))
         : services.cargoSlot ? command(OPEN_CARGO_LABEL, say(OPEN_CARGO_LABEL, "Open Cargo"), RADIAL_ICON(OPEN_CARGO_ICON))
         : portal ? command(THROUGH_PORTAL, portal.title, icon(39))
@@ -6048,7 +6077,12 @@ export class SpaceView {
     const I = (name: string) => `res:/UI/Texture/eveicon/control_icons/${name}_16px.png`;
     const showInfo: ContextEntry = { path: "UI/Commands/ShowInfo", label: word("UI/Commands/ShowInfo", "Show Info"), info: true, run: () => this.options.showInfo?.(id, e.typeID ?? null) };
     if (e.isSelf) {
-      if (!ship && e.typeID === METENOX_TYPE_ID) return [showInfo];
+      if (!ship && this.inFlexSeat()) return [
+        { path: "UI/Inflight/ResetCamera", label: word("UI/Inflight/ResetCamera", "Look At My Ship"), run: () => this.focusOn(null) },
+        showInfo, null,
+        { path: ACTION.boardPrevious, label: word(ACTION.boardPrevious, "Board Previous Ship"), run: () => this.actions.releaseGunnerSeat?.(id) },
+        { path: ACTION.eject, label: word(ACTION.eject, "Eject"), run: () => this.actions.releaseGunnerSeat?.(id, true) },
+      ];
       if (!ship) return [
         { path: "UI/Inflight/ResetCamera", label: word("UI/Inflight/ResetCamera", "Look At My Ship"), run: () => this.focusOn(null) },
         showInfo, null,
@@ -6146,7 +6180,12 @@ export class SpaceView {
     const warpRanges = [0, 10000, 20000, 30000, 50000, 70000, 100000];
     const within = (r: number) => word("UI/Inflight/WarpToWithin", `Within ${fmtDistance(r)}`, { distance: fmtDistance(r) });
     const out: (ContextEntry | null)[] = [];
-    if (this.actions.boardShip && canBoardInSpace(e, dist, ship, warping)) {
+    const board = this.options.boardFlexStructure;
+    if (board && e.typeID && isFlexStructure(e.typeID) && this.canBoardStructure(id, e.typeID)) {
+      const typeID = e.typeID, label = word(ACTION.boardStructure, "Board Structure");
+      out.push({ path: ACTION.boardStructure, label, run: run(label, () => board(id, typeID)) });
+    }
+    if (this.actions.boardShip && canBoardInSpace(e, dist, ship || this.inFlexSeat(), warping)) {
       out.push({ path: ACTION.board, label: word(ACTION.board, "Board Ship"), run: () => this.actions.boardShip?.(id, e.typeID) });
     }
     // The drone's own entries (menusvc._DroneMenu) fall in menuUtil's groups as the client sorts them: Engage / Mine /
@@ -7078,6 +7117,7 @@ export class SpaceView {
         capacitorMax: this.options.rack?.capacitor?.().max ?? null,
         speed, maxSpeed: ego.maxVelocity ?? null, warping: ego.mode === "WARP",
         controllingStructure: this.actions.controllingStructure?.(),
+        controllingFlex: this.inFlexSeat(),
         // the ring segments by each pool's max HP (shieldCapacity 263, armorHP 265, hp 9), the wanted speed fraction
         shieldMax: this.actions.shipAttribute?.(263) ?? null, armorMax: this.actions.shipAttribute?.(265) ?? null, hullMax: this.actions.shipAttribute?.(9) ?? null,
         desiredRatio: ego.speedFraction ?? null,

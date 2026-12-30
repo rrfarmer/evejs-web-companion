@@ -33,7 +33,7 @@ export const LEGACY_HUD_WORDS = [
   ABOVE_FULLSCREEN, "UI/Accessories/Log/EnterMessageMovingMode", "UI/Accessories/Log/ExitMessageMovingMode",
   H + "ClickToToggle", "UI/Inflight/ResetFighterPosition",
   "UI/Crimewatch/SafetyLevel/ModuleRestrictionTooltip",
-  H + "DisplaySensorOverlay", H + "DisplayZoomButtons", H + "BlinkCargo", H + "LockOverloadState", H + "ReleaseControl",
+  H + "DisplaySensorOverlay", H + "DisplayZoomButtons", H + "BlinkCargo", H + "LockOverloadState", H + "ReleaseControl", H + "BoardPreviousShipFromFlex",
   "Tooltips/Hud/Scanners", "Tooltips/Hud/Scanners_description", ...scannerActions.map(a => a.path),
   "UI/Inflight/Options", "Tooltips/Hud/CargoHold", "UI/Inflight/ShowTacticalOverlay",
   TRACK_HOLD, TRACKED_HOLD, "Tooltips/Hud/CargoHoldStructure_description",
@@ -73,11 +73,20 @@ export const LEGACY_CONTROL_STYLE = COMPASS_STYLE + SCANNER_STYLE + `
 .ship-hud-root .legacy-button.options { background: transparent; width: 20px; height: 20px; }
 .ship-hud-root .legacy-button.options img { width: 16px; height: 16px; }
 .ship-hud-root .legacy-button:is(.options,.fighter-toggle) img { filter: drop-shadow(0 1px 1px #000) drop-shadow(0 0 1px #000); }
+/* The visible bottom of the 72px-radius, 90-degree release sector.
+   The transparent corners must not release control or steal gauge clicks. */
 .ship-hud-root .legacy-button.release {
-  width: 104px; height: 44px; clip-path: none; border-radius: 0;
+  width: 104px; height: 44px; border-radius: 0;
+  clip-path: path("M 24 0 H 80 L 102.912 22.912 A 72 72 0 0 1 1.088 22.912 Z");
   background: url("${ship}buttonbody.png") center / contain no-repeat;
 }
-.ship-hud-root .legacy-button.release img { width: 104px; height: 44px; }
+.ship-hud-root .legacy-button.release::after {
+  content: ""; position: absolute; inset: 0; pointer-events: none;
+  mask: url("${ship}releasearrow.png") center / contain no-repeat;
+  background: #ac5428; opacity: .5;
+}
+.ship-hud-root .legacy-button.release:enabled:is(:hover,:focus-visible) { filter: none; }
+.ship-hud-root .legacy-button.release:enabled:is(:hover,:focus-visible)::after { opacity: 1; }
 .ship-hud-root .legacy-button :is(.load,.cargo-blink) {
   position: absolute; inset: 0; opacity: 0; pointer-events: none;
   mask: url("${ship}utilbtnglow.png") center / contain no-repeat;
@@ -313,11 +322,11 @@ export class LegacyHudControls {
     });
     this.safety.addEventListener("mouseleave", () => this.safetyLeft());
 
-    this.release = this.button(this.root, 547, 127, "Release control", ship + "releasearrow.png",
+    this.release = this.button(this.root, 547, 127, "Release control", null,
       () => this.onCommand("ReleaseControl"));
     this.release.hidden = true;
     this.release.classList.add("release");
-    this.tip(this.release, () => this.word(H + "ReleaseControl") ?? "Release control");
+    this.tip(this.release, () => this.releaseLabel());
 
     const switcher = this.fighterButton = this.button(this.root, 658, 142, "Toggle fighter controls",
       "/client-res/ui/texture/classes/shipui/fighters/togglemodules_up.png", () => this.fighters?.toggle());
@@ -483,9 +492,19 @@ export class LegacyHudControls {
     if (this.autopilot.getAttribute("aria-pressed") !== String(on)) this.autopilot.setAttribute("aria-pressed", String(on));
   }
 
+  private releaseLabel(): string {
+    return this.state?.controllingFlex
+      ? this.word(H + "BoardPreviousShipFromFlex") ?? "Board Previous Ship"
+      : this.word(H + "ReleaseControl") ?? "Release Control";
+  }
+
   protected updateControls(state: ShipHudState): void {
     this.state = state;
     const fixed = !!state.controllingStructure;
+    if (fixed) {
+      const label = this.releaseLabel();
+      if (this.release.ariaLabel !== label) this.release.ariaLabel = label;
+    }
     if (this.release.hidden === fixed || this.lastShip !== (state.shipID ?? null)) {
       this.gaugeTip.clear();
       this.reading = undefined;

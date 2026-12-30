@@ -102,6 +102,13 @@ New browser profiles start with the classic round ship HUD. A saved preview choi
 4. When the tooltip says **Ready to Fire**, click the drill once. The window's **Fire Laser** button issues the same order. Watch the green progress ring during the 30-second cycle. The drill returns to stopped when the server clears the extraction.
 5. If you take over while a laser is firing, the dial resumes the remaining cycle. In the last five seconds the chunk disappears. A new controller may see **Checking extraction** briefly until the server clears the schedule. Both controls wait for a chunk held by this refinery before offering another shot.
 
+## Board a FLEX structure
+
+1. Fly within 6,550 m of an online Ansiblex, Pharolux, Tenebrex or Metenox. Your pilot needs the right to take control.
+2. Choose **Board Structure** in Selected Item or under **More** on the radial menu. Boarding from a ship leaves it unpiloted on the grid. Read the warning before accepting.
+3. Click the lower arrow on the round HUD to **Board Previous Ship**. The ship must still be nearby and available. To board a different empty ship, select it and choose **Board Ship**.
+4. To leave in a capsule, right-click the capacitor and choose **Eject**. When you boarded from a capsule, the lower arrow also returns you to that capsule.
+
 ## Check a portrait
 
 * Before creating a new pilot, choose **Customize appearance**. Pick the clothing, camera, lighting and backdrop. F1 through F4 select the four shot slots. **Use portrait** returns to the identity form. The new pilot is created only when the form is confirmed.

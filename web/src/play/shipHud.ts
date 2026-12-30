@@ -167,6 +167,7 @@ export interface HudHold {
 
 export interface ShipHudState {
   readonly controllingStructure?: boolean;
+  readonly controllingFlex?: boolean;
   shieldMax?: number | null;
   armorMax?: number | null;
   hullMax?: number | null;

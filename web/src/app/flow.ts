@@ -554,14 +554,15 @@ import { classifyDistributionAgentConversation, selectDistributionAgent } from "
 import { SERVER_REFUSAL_KEYS, isSessionChangeSettling, refusalWords as sayRefusalWords } from "../bridge/refusals.ts";
 import { decodeKillRights, type KillRight } from "../bridge/killRights.ts";
 import { decodeCombatDamage } from "../bridge/combatDamage.ts";
-import { isListValue, readDictEntry, readDictPairs, readKeyVal, readPlainJsonField, readCRowset, readRowField, readRowsetRows, unwrapBool, unwrapLong, unwrapReal, type CallKwargs, type JsonValue } from "../bridge/wire.ts";
+import { isListValue, readDictEntry, readDictPairs, readKeyVal, readPlainJsonField, readCRowset, readRowField, readRowsetRows, unwrapBool, unwrapLong, unwrapReal, unwrapText, type CallKwargs, type JsonValue } from "../bridge/wire.ts";
+import { createFlexControl } from "./flexControl.ts";
 import { createMoonLaser, createMoonScheduleWatch, type MoonFracture } from "./moonSchedule.ts";
 import { STANDUP_MOON_DRILL, type MoonDrillEffect } from "../bridge/moonDrillFx.ts";
 import { canManageMoonPull, decodeCorporationMoonPulls, decodeMoonResources, decodeMoonSchedule, hasMoonStationManagerRole, MOON_YIELD_ATTRIBUTE_ID, moonRefineryHull, moonRefineryYieldMultiplier,
   MOON_FRACTURE_MS, moonFuelExpiry, moonMiningID, moonPullDuration, sameMoonPull,
   type CorporationMoonSchedule, type MoonOrePricing, type MoonPull, type MoonRefinery, type MoonResource, type MoonSchedule } from "../bridge/moonMining.ts";
 import { CARGO_DEPOSIT_FLAGS, decodeAutoMoonDetails, decodeAutoMoonQuantities, FUEL_BLOCK_GROUP_ID, METENOX_ACCESS_SETTING,
-  METENOX_CONTROL_SETTING, METENOX_DRILL_SLOT, METENOX_DRILL_TYPE_ID, METENOX_FUEL_FLAG, METENOX_GAS_TYPE_ID, METENOX_TYPE_ID,
+  METENOX_DRILL_SLOT, METENOX_DRILL_TYPE_ID, METENOX_FUEL_FLAG, METENOX_GAS_TYPE_ID, METENOX_TYPE_ID,
   type AutoMoonDetails, type AutoMoonMiner, type MoonMaterialBay } from "../bridge/autoMoonMining.ts";
 import { readStructureCargo, changeStructureCargo, fittedFighterCapacity, checkedStructureRows, structureBayVolume, type StructureCargo, type StructureOrder } from "../bridge/structureCargo.ts";
 import { missingStructureCharges, serviceQuestion, serviceSelection, structureFuelPerDay, structureService, type ServiceChange } from "../bridge/structureFitting.ts";
@@ -5144,8 +5145,7 @@ export interface AppFlow {
   loadMoonMaterialBay(structureID: number, transfer?: api.MoonMaterialTransfer): Promise<MoonMaterialBay>;
   loadMetenoxDeposit(shipID: number): Promise<readonly InventoryItemRow[]>;
   depositMetenoxFuel(structureID: number, shipID: number, itemIDs: readonly number[]): Promise<readonly number[]>;
-  boardMetenox(structureID: number): Promise<{ miner: AutoMoonMiner; previousShipID: number | null } | null>;
-  leaveMetenox(structureID: number, previousShipID: number | null): Promise<void>;
+  readonly flexControl: ReturnType<typeof createFlexControl>;
   readMetenoxIdentity(structureID: number): Promise<AutoMoonMiner>;
   loadControlledMetenox(structureID: number): Promise<{ fuel: readonly InventoryItemRow[]; moduleID: number }>;
   startMetenoxDrill(structureID: number): Promise<void>;
@@ -7030,6 +7030,18 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
   const accessGroupsChanged = createSignal(0);
   const moonFuelChanged = createSignal(0);
   const structureCargoChanged = createSignal(0);
+  const flexControl = createFlexControl({
+    read: bridgeAsk, write: bridgeDo,
+    guard: () => callOptions.captureRequestGuard!(),
+    flight: async () => decodeFlightStatus((await api.getFlightStatus(callOptions)).flight),
+    refresh: loadFlightStatus,
+    confirmBoarding: () => askDialog("BoardingFlexStructure", null, "Board the structure and leave your ship in space?"),
+    denied: () => sayDialog("StructureDefenseDenied", null, "You do not have permission to board this structure."),
+    cannotBoard: () => {
+      const info = templateWords("UI/Inflight/HUDOptions/CantBoardShipFromStructure", {}, "You cannot board that ship from this structure.");
+      sayDialog("CustomInfo", { type: "dict", entries: [["info", info]] }, info, "info");
+    },
+  });
   const moonLaser = createMoonLaser();
   const moonFracturing = moonLaser.current;
   const moonDrillInStasis = createSignal<number | null>(null);
@@ -32702,6 +32714,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
   // manual step can await the refresh; the autopilot tick voids it (the loop must
   // not block on a panel refresh). Name resolution is always fire-and-forget.
   function observeFlightStatus(status: FlightStatus): Promise<void> {
+    flexControl.observe(status);
     const previous = store.flight.get().status;
     const previousSystemID = previous?.solarSystemID ?? null;
     const seatChange = changedDockedControl(previous, status);
@@ -33437,12 +33450,12 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     const info = await bridgeAsk("structureDirectory", "GetStructureInfo", [structureID]);
     const typeID = moonMiningID(readKeyVal(info, "typeID"));
     if ((typeID !== 35835 && typeID !== 35836) || dockedStructureID() !== structureID) return null;
-    const name = readKeyVal(info, "itemName");
+    const name = unwrapText(readKeyVal(info, "itemName"));
     const canControl = unwrapBool(await bridgeAsk("structureSettings", "CharacterHasSetting", [structureID, 17])) === true;
     if (dockedStructureID() !== structureID) return null;
     return {
       id: structureID,
-      name: typeof name === "string" && name.length > 0 ? name : typeID === 35835 ? "Athanor" : "Tatara",
+      name: name || (typeID === 35835 ? "Athanor" : "Tatara"),
       ownerID: moonMiningID(readKeyVal(info, "ownerID")),
       canControl,
     };
@@ -35242,11 +35255,11 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     const typeID = moonMiningID(readKeyVal(info, "typeID"));
     const ownerID = moonMiningID(readKeyVal(info, "ownerID"));
     const solarSystemID = moonMiningID(readKeyVal(info, "solarSystemID"));
-    const name = readKeyVal(info, "itemName");
+    const name = unwrapText(readKeyVal(info, "itemName"));
     if (typeID !== METENOX_TYPE_ID || ownerID === null || solarSystemID === null) {
       throw new Error("The Metenox could not be found.");
     }
-    return { id: structureID, name: typeof name === "string" && name ? name : "Metenox", ownerID, solarSystemID };
+    return { id: structureID, name: name || "Metenox", ownerID, solarSystemID };
   }
 
   async function openAutoMoonMiner(structureID: number): Promise<AutoMoonMiner | null> {
@@ -35311,37 +35324,6 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     const result = await bridgeDo("structureCargoDelivery", "DropOffItems", [[...new Set(itemIDs)], shipID, structureID]);
     const moved = Array.isArray(result) ? result : result && typeof result === "object" && "items" in result && Array.isArray(result.items) ? result.items : [];
     return moved.map(moonMiningID).filter((id): id is number => id !== null);
-  }
-
-  async function boardMetenox(structureID: number): Promise<{ miner: AutoMoonMiner; previousShipID: number | null } | null> {
-    const current = callOptions.captureRequestGuard!();
-    const before = decodeFlightStatus((await api.getFlightStatus(callOptions)).flight);
-    if (!before.inSpace || before.structureID !== null || before.shipID === null) return null;
-    const miner = await readMetenoxIdentity(structureID);
-    current();
-    if (miner.solarSystemID !== before.solarSystemID) return null;
-    if (!unwrapBool(await bridgeAsk("structureSettings", "CharacterHasSetting", [structureID, METENOX_CONTROL_SETTING]))) {
-      current();
-      sayDialog("StructureDefenseDenied", null, "You do not have permission to board this structure.");
-      return null;
-    }
-    if (!before.shipIsCapsule && !await askDialog("BoardingFlexStructure", null, "Board the structure and leave your ship in space?")) return null;
-    current();
-    const afterPrompt = await readFlightNow();
-    current();
-    if (!afterPrompt.inSpace || afterPrompt.structureID !== null || afterPrompt.shipID !== before.shipID) return null;
-    await bridgeDo("structureControl", "BoardStructure", [structureID]);
-    await loadFlightStatus();
-    return { miner, previousShipID: before.shipIsCapsule ? null : before.shipID };
-  }
-
-  async function leaveMetenox(structureID: number, previousShipID: number | null): Promise<void> {
-    const current = callOptions.captureRequestGuard!();
-    const flight = await readFlightNow();
-    current();
-    if (flight.shipID !== structureID || flight.structureID !== structureID) throw new Error("You are no longer controlling this moon drill.");
-    await bridgeDo("structureControl", "EjectFromStructure", [previousShipID]);
-    await loadFlightStatus();
   }
 
   async function loadControlledMetenox(structureID: number): Promise<{ fuel: readonly InventoryItemRow[]; moduleID: number }> {
@@ -47067,8 +47049,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     loadMoonMaterialBay,
     loadMetenoxDeposit,
     depositMetenoxFuel,
-    boardMetenox,
-    leaveMetenox,
+    flexControl,
     loadControlledMetenox,
     readMetenoxIdentity,
     startMetenoxDrill,

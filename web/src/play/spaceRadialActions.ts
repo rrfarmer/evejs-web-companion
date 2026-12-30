@@ -1,3 +1,4 @@
+import { BOARDING_DISTANCE } from "../bridge/flex.ts";
 import type { ContextEntry } from "./contextMenu.ts";
 import type { RadialOption } from "./radialMenu.ts";
 
@@ -11,6 +12,9 @@ export const ACTION = {
   unlock: "UI/Inflight/UnlockTarget",
   cancel: "UI/Inflight/CancelLockTarget",
   board: "UI/Inflight/BoardShip",
+  boardStructure: "UI/Inflight/BoardStructure",
+  boardPrevious: "UI/Inflight/HUDOptions/BoardPreviousShipFromFlex",
+  eject: "UI/Inflight/EjectFromShip",
   dock: "UI/Inflight/DockInStation",
   jump: "UI/Inflight/Jump",
   hold: "UI/Commands/OpenCargoHold",
@@ -44,7 +48,7 @@ export function canBoardInSpace(target: {
   characterID?: number | null;
 }, distance: number, flying: boolean, warping: boolean): boolean {
   return flying && !warping && target.categoryID === 6 && !target.isSelf &&
-    !(target.isInteractive ?? !!target.characterID) && distance >= 0 && distance <= 6550;
+    !(target.isInteractive ?? !!target.characterID) && distance >= 0 && distance <= BOARDING_DISTANCE;
 }
 
 interface MovementTarget {

@@ -136,6 +136,7 @@
   import CustomsOffice from "./CustomsOffice.svelte";
   import type { MoonRefinery } from "../bridge/moonMining.ts";
   import { METENOX_TYPE_ID, type AutoMoonMiner, type MoonMaterialBay } from "../bridge/autoMoonMining.ts";
+  import type { FlexExit } from "../app/flexControl.ts";
   import PlayInfoPanels from "./PlayInfoPanels.svelte";
   import FlyDronesWindow from "./FlyDronesWindow.svelte";
   import FighterControlsWindow from "./FighterControls.svelte";
@@ -1515,28 +1516,39 @@
   }
   let metenoxTransfer = $state.raw<{ structureID: number; shipID: number } | null>(null);
   let metenoxControl = $state.raw<{ miner: AutoMoonMiner; previousShipID: number | null } | null>(null);
-  let boardingMetenox = false;
   async function transferToMetenox(structureID: number, shipID: number): Promise<void> {
     metenoxTransfer = { structureID, shipID };
     open("metenoxTransfer");
   }
-  async function boardMetenox(structureID: number): Promise<void> {
+  async function boardFlexStructure(structureID: number, typeID: number): Promise<void> {
+    const pilot = session, scene = view;
+    if (!pilot || !scene) return;
+    const result = await pilot.flow.flexControl.board(structureID, typeID,
+      () => session === pilot && scene === view && scene.canBoardStructure(structureID, typeID));
+    if (!result || session !== pilot || result.site.typeID !== METENOX_TYPE_ID) return;
+    metenoxControl = { miner: result.site, previousShipID: result.previousShipID };
+    open("metenoxFuel");
+  }
+  async function exitFlex(structureID: number, order: FlexExit): Promise<void> {
     const pilot = session;
-    if (!pilot || boardingMetenox) return;
-    boardingMetenox = true;
-    try {
-      const result = await pilot.flow.boardMetenox(structureID);
-      if (!result || session !== pilot) return;
-      metenoxControl = result;
-      open("metenoxFuel");
-    } finally { boardingMetenox = false; }
+    if (!pilot) return;
+    const left = await pilot.flow.flexControl.exit(structureID, order,
+      shipID => session === pilot && view?.canBoardFromStructure(structureID, shipID) === true);
+    if (!left || pilot !== session) return;
+    if (metenoxControl?.miner.id === structureID) {
+      metenoxControl = null;
+      wins = closeWindow(wins, "metenoxFuel");
+    }
   }
   async function leaveMetenox(): Promise<void> {
-    if (!session || !metenoxControl) return;
-    const { miner, previousShipID } = metenoxControl;
-    await session.flow.leaveMetenox(miner.id, previousShipID);
-    metenoxControl = null;
-    wins = closeWindow(wins, "metenoxFuel");
+    if (!metenoxControl) return;
+    await exitFlex(metenoxControl.miner.id, { kind: metenoxControl.previousShipID === null ? "eject" : "previous" });
+  }
+  function leaveFlexFromSpace(id: number, order: FlexExit): void {
+    const pilot = session;
+    void exitFlex(id, order).catch(reason => {
+      if (session === pilot) notify({ kind: "danger", title: "Structure Control", detail: (reason as Error).message });
+    });
   }
   let moonDetailsRequest = 0;
   async function showAutoMoonMiner(structureID: number): Promise<void> {
@@ -2001,6 +2013,7 @@
     if (dockedStructureID === null) return;
     session?.flow.requestWords(["UI/Station/ViewHangar", "UI/Station/ViewOutside", "UI/Station/ViewHangarHint", "UI/Station/ViewOutsideHint",
       "UI/Commands/TakeStructureControl", "UI/Inflight/HUDOptions/ReleaseControl", "UI/Station/TakeControlHint",
+      "UI/Inflight/HUDOptions/BoardPreviousShipFromFlex", "UI/Inflight/HUDOptions/CantBoardShipFromStructure", "UI/Inflight/BoardStructure",
       "Tooltips/Hud/CargoHold", "Tooltips/Hud/CargoHoldStructure_description", "UI/Ship/FighterBay",
       "UI/Station/MayNotTakeControlHint", "UI/Station/UndockingInProgressHint", "UI/Station/Lobby/Disabled",
       "UI/Station/LPStore", "UI/Medical/Medical", "UI/Station/Repairshop", "UI/Station/CharacterRecustomization"]);
@@ -6590,7 +6603,15 @@
       loggingOffSafely: () => !!s.flow.safeLogoff.get(),
       selfDestructShip: (id, capsule) => { void s.flow.selfDestructShip(id, capsule).catch(() => {}); },
       abortSelfDestructShip: (id) => { void s.flow.abortSelfDestructShip(id).catch(() => {}); },
-      boardShip: (id, typeID) => { void s.flow.boardSpaceShip(id, typeID).catch(() => {}); },
+      boardShip: (id, typeID) => {
+        const status = s.store.flight.get().status;
+        if (s !== session) return;
+        if (hasControlSeat(status)) {
+          if (status?.inSpace && status.shipID) leaveFlexFromSpace(status.shipID, { kind: "ship", shipID: id });
+          return;
+        }
+        void s.flow.boardSpaceShip(id, typeID).catch(() => {});
+      },
       setName: (id, current) => { namingItem = { itemID: id, value: current }; s.flow.requestWords(["UI/Menusvc/SetName", "UI/Menusvc/TypeInNewName", "UI/Common/PleaseTypeSomething", "UI/Common/Buttons/OK", "UI/Common/Buttons/Cancel"]); },
       inFleet: () => s.store.fleet.get().availability === "ready",
       fleetCommander: () => {
@@ -6987,10 +7008,11 @@
       autopilotOn: () => s.flow.autopilotOn.get(),
       controllingStructure: fixed,
       fightersSelected: () => s.flow.fighters.navigation().ids.length > 0,
-      releaseGunnerSeat: (id) => {
-        if (s !== session || !controllingStructure || dockedStructureID !== id) return;
-        if (controllingMetenox) void leaveMetenox();
-        else void changeStructureControl(false);
+      releaseGunnerSeat: (id, eject) => {
+        const status = s.store.flight.get().status;
+        if (s !== session || !hasControlSeat(status) || status?.shipID !== id) return;
+        if (status.inSpace) leaveFlexFromSpace(id, { kind: eject ? "eject" : "previous" });
+        else if (controllingStructure && dockedStructureID === id) void changeStructureControl(false);
       },
       targetBarInset: () => gunnerBottom,
       runCommand: (cmd) => {
@@ -7099,7 +7121,7 @@
       jumpThroughFleet: order => s.flow.jumpThroughFleet(order),
       openAutoMoonMiner: showAutoMoonMiner,
       openMoonMaterialBay: showMoonMaterialBay,
-      boardMetenox,
+      boardFlexStructure,
       transferMetenoxFuel: transferToMetenox,
       wormholePolarization: (id) => s.flow.wormholePolarization(id),
       overviewNotice: (text) => s.flow.sayDialog("CustomNotify", { type: "dict", entries: [["notify", text]] }, text),
