@@ -245,6 +245,8 @@
   import { SpaceView, type Entity } from "../play/spaceView.ts";
   import type { FlightMiningSurvey } from "../play/miningSurveyWave.ts";
   import MiningOverlayControl from "./MiningOverlayControl.svelte";
+  import LegacyMoonDrill from "./LegacyMoonDrill.svelte";
+  import { onlineMoonDrill } from "../play/moonDrill.ts";
   import HudSafetySelector from "./HudSafetySelector.svelte";
   import { ContextMenu, type ContextEntry } from "../play/contextMenu.ts";
   import { memberMenu, rankLabel, type MemberMenuPlace } from "../bridge/fleetMemberMenu.ts";
@@ -2043,6 +2045,7 @@
   const structureControlCorpRole = $derived($station?.online?.corpRole ?? null);
   let moonRefinery = $state.raw<MoonRefinery | null>(null);
   let schedulableRefineryID = $state<number | null>(null);
+  const activeDrill = $derived(onlineMoonDrill(moonRefinery, $flight?.status, $fitting));
   // The bar wraps at narrow widths and can grow when the server gives a reason for refusing a change.
   let gunnerBottom = 0;
   function measureGunnerControls(node: HTMLElement) {
@@ -2105,7 +2108,7 @@
     const refineryID = moonRefinery?.id;
     void $station?.structureServiceIDs;
     schedulableRefineryID = null;
-    if (!pilot || !controllingStructure || refineryID === undefined) return;
+    if (!pilot || !controllingStructure || refineryID === undefined || activeDrill === null) return;
     let current = true;
     void pilot.flow.hasMoonSchedulingAccess(refineryID).then(allowed => {
       if (current && allowed) schedulableRefineryID = refineryID;
@@ -2115,12 +2118,13 @@
 
   async function openRefinerySchedule(structureID: number): Promise<void> {
     const pilot = session;
-    if (!pilot || schedulableRefineryID !== structureID) return;
+    if (!pilot || activeDrill === null || moonRefinery?.id !== structureID) return;
     try {
       const allowed = await pilot.flow.hasMoonSchedulingAccess(structureID);
-      if (pilot !== session || schedulableRefineryID !== structureID) return;
+      if (pilot !== session || activeDrill === null || moonRefinery?.id !== structureID) return;
+      schedulableRefineryID = allowed ? structureID : null;
       if (allowed) open("moonMining");
-      else schedulableRefineryID = null;
+      else notify({ kind: "danger", title: "Moon Mining", detail: "The moon mining service is unavailable." });
     } catch (cause) {
       if (pilot === session) notify({ kind: "danger", title: "Moon Mining", detail: (cause as Error).message });
     }
@@ -4188,7 +4192,7 @@
       inventoryPrimary = true;
       inventoryVaultRequested = false;
     }
-    if (tab === "moonMining" && (!moonRefinery || !controllingStructure)) return;
+    if (tab === "moonMining" && (!moonRefinery || activeDrill === null || schedulableRefineryID !== moonRefinery.id)) return;
     if (tab === "autoMoonMiner" && !autoMoonMiner) return;
     if (tab === "moonMaterialBay" && !moonMaterialBay) return;
     if (tab === "metenoxTransfer" && !metenoxTransfer || tab === "metenoxFuel" && !metenoxControl) return;
@@ -7561,7 +7565,9 @@
           title={dockedViewWord("Tooltips/Hud/CargoHoldStructure_description", "Open structure cargo")}
           onclick={() => openStructureCargo()}>{dockedViewWord("Tooltips/Hud/CargoHold", "Cargo Hold")}</button>
         <button type="button" disabled={structureControlPending} onclick={() => toggleAppWindow("fitting")}>Fitting</button>
-        {#if moonRefinery}<button type="button" disabled={structureControlPending} onclick={() => open("moonMining")}>Moon Mining</button>{/if}
+        {#if newHudOn && moonRefinery && activeDrill !== null}
+          <button type="button" disabled={structureControlPending} onclick={() => openRefinerySchedule(moonRefinery!.id)}>Moon Mining</button>
+        {/if}
         <button type="button" class="lobby-release-control" disabled={structureControlPending}
           onclick={() => changeStructureControl(false)}>{dockedViewWord("UI/Inflight/HUDOptions/ReleaseControl", "Release Control")}</button>
         {#if structureControlError}<div role="alert">{structureControlError}</div>{/if}
@@ -7569,6 +7575,12 @@
     {/if}
     {#if controllingMetenox}
       <button class="metenox-controls" onclick={reopenMetenoxFuel}>Fuel Bay</button>
+    {/if}
+    {#if !newHudOn && controllingStructure && moonRefinery && activeDrill !== null && session && view?.legacyHud?.root}
+      {#key activeDrill}
+        <LegacyMoonDrill legacyRoot={view.legacyHud.root} flow={session.flow} store={session.store} structureID={moonRefinery.id}
+          openSchedule={openRefinerySchedule} onError={detail => notify({ kind: "danger", title: "Moon Mining", detail })} />
+      {/key}
     {/if}
     {#if !inControlSeat && !docked && session}
       <MiningOverlayControl store={session.store} survey={flightMiningSurvey} legacyRoot={view?.legacyHud?.root}

@@ -47,6 +47,7 @@ New browser profiles start with the classic round ship HUD. A saved preview choi
 * Right-click **Holds & Bays** and choose **Track Hold/Bay**. The selected hold controls the bottom-up indicator and the blue percentage in the tooltip. Your choice is saved for this pilot and ship type. Left-click opens the ship’s cargo hold, brings a covered hold forward or closes a visible one. Drag items from a bay onto the HUD button to move them to cargo. Hold Shift as you drop one stack to choose a quantity.
 * Click **Holds & Bays** for **Active ship**. Select the ship for cargo, select a bay to see its contents, or Shift-click a bay to open it separately. In the window menu, **Always show full tree** adds the other locations you can reach from Inventory. Search, compact mode and sidebar visibility belong to each window. Boarding another ship updates the tree.
 * On a ship with an integrated scanner, click **Mining Surveyor** beside the capacitor to survey nearby asteroids. Fit and online a Mining Survey Chipset for a detailed scan. Right-click the button for **Open Scan Results Window**, **Open Mining Ledger** or **Disable Mining Survey Overlay**. Click a result to select it. Ctrl-click to lock a rock within targeting range.
+* Take control of an Athanor or Tatara with an online Standup Moon Drill I. The drill and the smaller **Extraction Scheduling** button appear beside the capacitor. Hover over the drill for its state and remaining time. Releasing control closes the planner and removes both controls.
 * To cancel a pending target lock, open that target’s radial menu and choose **Cancel Locking Attempt** at the bottom. Once the target locks, reopen the wheel to choose **Unlock Target**. A scan result shows a shrinking frame during the attempt and a target icon once the rock is locked.
 * Click the bottom speed arc to set a fraction of maximum speed. The ends have stop and full-speed buttons. The center capacitor opens the ship menu on right-click. Drag the capacitor to move the HUD sideways. It snaps to center within eight pixels. The saved offset belongs to the current pilot. Moving the HUD also moves the attached fighter tray and the effect bar. If a window covers the rack, move either the window or the dial.
 * The HUD options menu has **Always above fullscreen views**. It starts off. Enable it to use the legacy dial, modules or fighters over the star map and Planet Mode. Use **F10** to open or close the map and **Ctrl+F9** to hide or restore the interface. The map and planet tools leave room on the edge where the HUD sits.
@@ -92,6 +93,13 @@ New browser profiles start with the classic round ship HUD. A saved preview choi
 3. Warp near a moon, align to it, wait for your ship to turn and activate the launcher. No target lock is required. The probe travels along the ship's heading. The destination comes from its initial velocity and the first global body along that path.
 4. The clock begins at launch. You can close the window or travel within the system. Leaving the system or docking ends tracking of unfinished probes. Completed surveys remain available for this pilot session.
 5. Open a moon to inspect quantities and use **Copy to Clipboard** for tab-separated results. The export includes full ore fractions, type IDs, system IDs, parent planet IDs and moon IDs. Deleting a scan asks for confirmation.
+
+## Run a manual moon extraction
+
+1. Dock at a powered refinery near a moon mining beacon. Check the core, fuel and service slot in **Holds & Bays** and **Fitting**. The hull must finish coming online before you can activate the drill.
+2. Take control. Click the stopped drill or the smaller scheduling button. Choose the chunk's ready time in UTC, review projected ore and the calendar option, then select **Start Extraction**.
+3. The main button stays inactive while the chunk is moving. The smaller button still opens the schedule. A Station Manager in the owning corporation can stop a pull before it is ready.
+4. When the tooltip says **Ready to Fire**, click the drill once. The window's **Fire Laser** button issues the same order. Watch the green progress ring during the 30-second cycle. The drill returns to stopped when the server clears the extraction.
 
 ## Check a portrait
 

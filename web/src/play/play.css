@@ -459,7 +459,7 @@ button { font: inherit; color: inherit; }
 }
 .ship-hud-root .tactical-modes button[aria-pressed="true"] { box-shadow: inset 0 0 10px #6ecde788; outline: 1px solid #62cbe8; }
 .ship-hud-root .tactical-modes button:enabled:is(:hover,:focus-visible) { filter: brightness(1.5); }
-.ship-hud-root:has(.tactical-modes:not([hidden]), .flight-mining-control) [data-name="slotsContainer"] { margin-left: 32px; }
+.ship-hud-root:has(.tactical-modes:not([hidden]), .flight-mining-control, .legacy-moon-drill) [data-name="slotsContainer"] { margin-left: 32px; }
 .tactical-modes button:enabled:is(:hover, :focus-visible) { background: #304a58; border-color: #accedd; }
 .ship-hud-vignette { position: absolute; inset: 0; z-index: 6; pointer-events: none; opacity: 0; }
 .ship-hud-vignette::before, .ship-hud-vignette::after { content: ""; position: absolute; left: 50%; width: min(1024px, 100%); height: 256px;

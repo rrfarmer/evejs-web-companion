@@ -54,12 +54,12 @@ export const LEGACY_CONTROL_STYLE = COMPASS_STYLE + SCANNER_STYLE + `
 .ship-hud-root .legacy-button[aria-pressed="true"] { --button-face: #1e465af0; }
 .ship-hud-root .legacy-button:enabled:active { --button-face: #40677bef; }
 /* LeftSideButton.OnMouseDown moves down two pixels. Keep the pick circle and scanner anchor still. */
-.ship-hud-root :is(.legacy-buttons,.flight-mining-control) .legacy-button:enabled:hover:active {
+.ship-hud-root :is(.legacy-buttons,.flight-mining-control,.legacy-moon-drill) .legacy-button:enabled:hover:active {
   background-position: center calc(50% + 2px);
 }
-.ship-hud-root :is(.legacy-buttons,.flight-mining-control) .legacy-button:enabled:hover:active :is(img,.load,.cargo-blink,.pulse),
-.ship-hud-root :is(.legacy-buttons,.flight-mining-control) .legacy-button:enabled:hover:active::before,
-.ship-hud-root :is(.legacy-buttons,.flight-mining-control) .legacy-button:enabled:hover:active::after { translate: 0 2px; }
+.ship-hud-root :is(.legacy-buttons,.flight-mining-control,.legacy-moon-drill) .legacy-button:enabled:hover:active :is(img,.load,.cargo-blink,.pulse),
+.ship-hud-root :is(.legacy-buttons,.flight-mining-control,.legacy-moon-drill) .legacy-button:enabled:hover:active::before,
+.ship-hud-root :is(.legacy-buttons,.flight-mining-control,.legacy-moon-drill) .legacy-button:enabled:hover:active::after { translate: 0 2px; }
 .ship-hud-root .legacy-button[aria-pressed="true"]::before {
   content: ""; position: absolute; inset: 2px; border-radius: 50%; border: 1px solid #73c9ff;
   box-shadow: inset 0 0 8px #30b4efad; pointer-events: none;
@@ -153,6 +153,7 @@ export class LegacyHudControls {
   private tracked = "cargo";
   private reading: HudHold | undefined;
   private state: ShipHudState | null = null;
+  protected get controllingStructure(): boolean { return !!this.state?.controllingStructure; }
 
   private fighters: { toggle: () => void; selectShip: (ctrl: boolean) => void; reset: () => void } | null = null;
   private fighterButton!: HTMLButtonElement;
@@ -492,6 +493,7 @@ export class LegacyHudControls {
       this.lastShip = state.shipID ?? null;
       this.autopilot.disabled = fixed;
       this.release.hidden = !fixed;
+      this.root.classList.toggle("structure-control", fixed);
       for (const selector of ["StopButton", "MaxSpeedButton"]) {
         const b = this.root.querySelector<HTMLElement>('[data-name="' + selector + '"]');
         if (b) b.hidden = fixed;

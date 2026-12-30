@@ -1,8 +1,9 @@
 import { filetimeToUnixMs } from "./activity.ts";
+import type { DogmaStatic } from "./dogma/location.ts";
 import type { BoundDogmaAllInfo } from "./boundDogma.ts";
 import { isListValue, readDictPairs, readKeyVal, unwrapLong, unwrapReal } from "./wire.ts";
 
-// Build 3698585, moonmining/const.py and the half-hour scheduler in planningCont.py.
+// Build 3724492, moonmining/const.py and the half-hour scheduler in planningCont.py.
 export const MIN_MOON_PULL_SECONDS = 518460;
 export const MAX_MOON_PULL_SECONDS = 4838400;
 export const MOON_FRACTURE_MS = 30_000;
@@ -12,7 +13,7 @@ export const MOON_PLAN_BLOCK_MS = 4 * MOON_PLAN_HOUR_MS;
 export const MOON_PLAN_SPAN_MS = MAX_MOON_PULL_SECONDS * 1000;
 export const MOON_PLAN_ZOOM_MS = 96 * MOON_PLAN_HOUR_MS;
 const MOON_YIELD_PER_DAY_M3 = 720_000;
-const MOON_YIELD_ATTRIBUTE_ID = 2704;
+export const MOON_YIELD_ATTRIBUTE_ID = 2704;
 
 export interface MoonRefinery {
   readonly id: number;
@@ -112,9 +113,23 @@ function positiveYieldMultiplier(value: unknown): number | null {
   return multiplier !== null && multiplier > 0 ? multiplier : null;
 }
 
-export function moonRefineryYieldMultiplier(dogma: BoundDogmaAllInfo | null, structureID: number): number | null {
-  const refinery = dogma?.ships.find(item => moonMiningID(item.itemID) === structureID && item.categoryID === 65);
-  return positiveYieldMultiplier(refinery?.attributes.find(attribute => attribute.attributeID === MOON_YIELD_ATTRIBUTE_ID)?.value);
+export function moonRefineryHull(dogma: BoundDogmaAllInfo | null, structureID: number) {
+  return dogma?.ships.find(item => moonMiningID(item.itemID) === structureID && item.categoryID === 65 &&
+    (item.typeID === 35835 || item.typeID === 35836)) ?? null;
+}
+
+export function moonRefineryYieldMultiplier(dogma: BoundDogmaAllInfo | null, structureID: number, facts?: DogmaStatic | null): number | null {
+  const refinery = moonRefineryHull(dogma, structureID);
+  if (!refinery?.typeID) return null;
+  const instance = refinery.attributes.find(attribute => attribute.attributeID === MOON_YIELD_ATTRIBUTE_ID);
+  // An unmodified refinery need not carry 2704 in GetAllInfo. Dogma falls
+  // through to the type, then the attribute definition. Do not mask a bad
+  // live value, or substitute another hull's base yield on a failed read.
+  if (instance) return positiveYieldMultiplier(instance.value);
+  const type = facts?.types[refinery.typeID];
+  if (!type) return null;
+  const base = type.attributes.find(([id]) => id === MOON_YIELD_ATTRIBUTE_ID);
+  return positiveYieldMultiplier(base ? base[1] : facts?.attributes[MOON_YIELD_ATTRIBUTE_ID]?.defaultValue);
 }
 
 export function estimateMoonOutput(resources: readonly MoonResource[], durationSeconds: number, multiplier: number,

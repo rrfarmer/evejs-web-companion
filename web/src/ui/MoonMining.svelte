@@ -34,8 +34,6 @@
   let calendarPublished = $state(false);
   let pending = $state(false);
   let mounted = false;
-  let reading = false;
-  let readAgain = false;
 
   const pull = $derived(schedule?.pull ?? null);
   const calendarEventID = $derived(schedule?.calendarEventID ?? null);
@@ -130,27 +128,16 @@
     }
   }
 
-  async function refresh(): Promise<void> {
-    if (reading) { readAgain = true; return; }
-    reading = true;
-    try {
-      const result = await flow.loadMoonSchedule(refinery.id);
-      if (!mounted) return;
-      clockOffsetMs = result.nowMs - Date.now();
-      now = result.nowMs;
-      if (result.pull === null && (plannedAtMs === null || (schedule?.pull && moonPullDuration(plannedAtMs, now) === null))) {
-        planRange = moonPlanRange(now);
-        plannedAtMs = moonPlanMinimum(now);
-      }
-      if (result.pull === null && schedule?.pull) void readYield();
-      schedule = result;
-      scheduleError = "";
-    } catch (error) {
-      if (mounted) scheduleError = (error as Error).message;
-    } finally {
-      reading = false;
-      if (mounted && readAgain) { readAgain = false; void refresh(); }
+  function acceptSchedule(result: MoonSchedule): void {
+    clockOffsetMs = result.nowMs - Date.now();
+    now = result.nowMs;
+    if (result.pull === null && (plannedAtMs === null || (schedule?.pull && moonPullDuration(plannedAtMs, now) === null))) {
+      planRange = moonPlanRange(now);
+      plannedAtMs = moonPlanMinimum(now);
     }
+    if (result.pull === null && schedule?.pull) void readYield();
+    schedule = result;
+    scheduleError = "";
   }
 
   async function run(action: () => Promise<void>): Promise<void> {
@@ -158,7 +145,6 @@
     actionError = "";
     try {
       await action();
-      if (mounted) await refresh();
     } catch (error) {
       if (mounted) actionError = (error as Error).message;
     } finally {
@@ -170,13 +156,14 @@
     mounted = true;
     void readResources();
     void readYield();
-    // The store subscription supplies the initial read. Periodic reads also catch updates missed during reconnects.
-    const stop = flow.moonExtractionChanged.subscribe(() => { void refresh(); });
+    const stop = flow.watchMoonSchedule(refinery.id, update => {
+      if (update.schedule) acceptSchedule(update.schedule);
+      else scheduleError = update.error;
+    });
     const stopFuel = flow.moonFuelChanged.subscribe(() => { if (!pull) void readFuel(); });
     const clock = setInterval(() => { now = Date.now() + clockOffsetMs; }, 1000);
-    const poll = setInterval(() => { void refresh(); }, 5000);
     const fuelPoll = setInterval(() => { if (!pull) void readFuel(); }, 15_000);
-    return () => { mounted = false; stop(); stopFuel(); clearInterval(clock); clearInterval(poll); clearInterval(fuelPoll); };
+    return () => { mounted = false; stop(); stopFuel(); clearInterval(clock); clearInterval(fuelPoll); };
   });
 </script>
 

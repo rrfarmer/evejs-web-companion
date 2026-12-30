@@ -98,6 +98,43 @@ test("starting a pull checks live fuel and sends nothing when the pilot declines
 const refineryID = 1990026318;
 const scheduleRead = "GetExtractionAndEventIDFromStructureID";
 
+test("an unbonused refinery uses the installed dogma value, a fitted multiplier wins, and a stale hull supplies no yield", async () => {
+  const { store } = drillFixture();
+  let itemID = refineryID;
+  let live: number | null = null;
+  let base: number | null = null;
+  let defaults = 0;
+  const entry = (values: Record<string, unknown>) => ({ type: "object", name: "util.KeyVal",
+    args: { type: "dict", entries: Object.entries(values) } });
+  const fetcher: typeof fetch = async input => {
+    const url = new URL(String(input), "http://127.0.0.1");
+    if (url.pathname === "/api/bridge/bound-dogma") {
+      const hull = entry({ itemID, invItem: { type: "packedrow", fields: { itemID, typeID: 35835, categoryID: 65 } },
+        attributes: { type: "dict", entries: live === null ? [] : [[2704, live]] } });
+      return Response.json({ ok: true, reads: { GetAllInfo: { result: entry({ activeShipID: itemID,
+        shipInfo: { type: "dict", entries: [[itemID, hull]] } }) } } });
+    }
+    assert.equal(url.pathname, "/api/client-data/dogma-types");
+    assert.equal(url.searchParams.get("typeIDs"), "35835");
+    assert.equal(url.searchParams.get("attributeIDs"), "2704");
+    defaults++;
+    return Response.json({ ok: true, available: true, types: { 35835: { attributes: base === null ? [] : [[2704, base]] } },
+      effects: {}, attributes: { 2704: { defaultValue: 1 } } });
+  };
+  const read = () => createAppFlow(store, { fetch: fetcher }).loadMoonYieldMultiplier(refineryID);
+  assert.equal(await read(), 1);
+  base = 1.01;
+  assert.equal(await read(), 1.01);
+  live = 1.02;
+  assert.equal(await read(), 1.02);
+  live = 0;
+  assert.equal(await read(), null);
+  itemID++;
+  live = null;
+  assert.equal(await read(), null);
+  assert.equal(defaults, 2);
+});
+
 function drillFixture() {
   const store = createClientStore();
   const dock = { structureID: refineryID, stationID: null, solarSystemID: 30002249 };

@@ -555,7 +555,8 @@ import { SERVER_REFUSAL_KEYS, isSessionChangeSettling, refusalWords as sayRefusa
 import { decodeKillRights, type KillRight } from "../bridge/killRights.ts";
 import { decodeCombatDamage } from "../bridge/combatDamage.ts";
 import { isListValue, readDictEntry, readDictPairs, readKeyVal, readPlainJsonField, readCRowset, readRowField, readRowsetRows, unwrapBool, unwrapLong, unwrapReal, type CallKwargs, type JsonValue } from "../bridge/wire.ts";
-import { canManageMoonPull, decodeCorporationMoonPulls, decodeMoonResources, decodeMoonSchedule, hasMoonStationManagerRole, moonRefineryYieldMultiplier,
+import { createMoonScheduleWatch } from "./moonSchedule.ts";
+import { canManageMoonPull, decodeCorporationMoonPulls, decodeMoonResources, decodeMoonSchedule, hasMoonStationManagerRole, MOON_YIELD_ATTRIBUTE_ID, moonRefineryHull, moonRefineryYieldMultiplier,
   MOON_FRACTURE_MS, moonMiningID, moonPullDuration, sameMoonPull,
   type CorporationMoonSchedule, type MoonOrePricing, type MoonPull, type MoonRefinery, type MoonResource, type MoonSchedule } from "../bridge/moonMining.ts";
 import { CARGO_DEPOSIT_FLAGS, decodeAutoMoonDetails, decodeAutoMoonQuantities, FUEL_BLOCK_GROUP_ID, METENOX_ACCESS_SETTING,
@@ -5131,6 +5132,7 @@ export interface AppFlow {
   loadMoonResources(structureID: number): Promise<readonly MoonResource[]>;
   loadMoonOrePricing(typeIDs: readonly number[]): Promise<ReadonlyMap<number, MoonOrePricing>>;
   loadMoonSchedule(structureID: number): Promise<MoonSchedule>;
+  watchMoonSchedule: ReturnType<typeof createMoonScheduleWatch>;
   loadMoonYieldMultiplier(structureID: number): Promise<number | null>;
   loadMoonFuelExpiry(structureID: number): Promise<number | null>;
   openAutoMoonMiner(structureID: number): Promise<AutoMoonMiner | null>;
@@ -33584,11 +33586,11 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
 
   async function loadMoonSchedule(structureID: number): Promise<MoonSchedule> {
     const current = refinerySeat(structureID);
+    const fracture = moonFracturing.get();
     const result = await bridgeAsk("moonExtractions", "GetExtractionAndEventIDFromStructureID", []);
     current();
     const schedule = decodeMoonSchedule(result, structureID, serverNow());
-    const fracture = moonFracturing.get();
-    if (fracture?.structureID === structureID && !sameMoonPull(fracture.pull, schedule.pull)) moonFracturing.set(null);
+    if (fracture === moonFracturing.get() && fracture?.structureID === structureID && !sameMoonPull(fracture.pull, schedule.pull)) moonFracturing.set(null);
     return schedule;
   }
 
@@ -33608,12 +33610,15 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
   }
 
   async function loadMoonYieldMultiplier(structureID: number): Promise<number | null> {
-    assertRefineryControl(structureID);
-    const current = callOptions.captureRequestGuard!();
+    const current = refinerySeat(structureID);
     const { allInfo } = await api.boundDogma(callOptions);
     current();
-    assertRefineryControl(structureID);
-    return moonRefineryYieldMultiplier(allInfo.value, structureID);
+    const hull = moonRefineryHull(allInfo.value, structureID);
+    if (!hull?.typeID) return null;
+    const facts = hull.attributes.some(attr => attr.attributeID === MOON_YIELD_ATTRIBUTE_ID)
+      ? null : await dogmaStaticFor([hull.typeID], [MOON_YIELD_ATTRIBUTE_ID]);
+    current();
+    return moonRefineryYieldMultiplier(allInfo.value, structureID, facts);
   }
 
   async function loadStructureBrowser(systemID: number, corporation = false): Promise<StructureBrowserDirectory> {
@@ -46997,6 +47002,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     loadMoonResources,
     loadMoonOrePricing,
     loadMoonSchedule,
+    watchMoonSchedule: createMoonScheduleWatch(moonExtractionChanged, loadMoonSchedule),
     loadMoonYieldMultiplier,
     loadMoonFuelExpiry,
     openAutoMoonMiner,

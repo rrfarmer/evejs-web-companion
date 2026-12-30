@@ -325,6 +325,7 @@ const CSS = `
   background: radial-gradient(circle closest-side, #06090de0 0 71%, #06090da8 85%, transparent 91%);
 }
 .ship-hud-root .rack-overload { background: radial-gradient(circle, #05080cf0 0 5px, transparent 7px); }
+.ship-hud-root.structure-control .rack-overload { display: none; }
 .ship-hud-root .module-slot {
   clip-path: circle(44%); cursor: pointer; background: radial-gradient(circle, #070b10ce 0 19px, transparent 23px);
 }
@@ -791,6 +792,9 @@ export class ShipHud extends LegacyHudControls {
 
   /** Return true when the command was handled, including the lock warning. */
   toggleRackOverload(rack: "Hi" | "Med" | "Lo"): boolean {
+    // SlotsContainer has no rack heat controls in a structure seat. Consume
+    // the shortcut silently, including the frame before the new fit arrives.
+    if (this.controllingStructure) return true;
     const b = this.rackButtons.get(rack);
     if (!b || b.activationID === null || !this.overload) return false;
     const order = heatOrder(b.active ? "On" : "Off", hudSettingNow("lockOverload"), this.overloadAllowed());
