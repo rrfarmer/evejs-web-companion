@@ -989,6 +989,39 @@ class XmppChatSession {
     }
   }
 
+  // EveSharper sends the occupants before our own presence. That whole
+  // batch can beat the game-port session change, even on a return trip.
+  // Keep one destination's latest state per pilot until both agree.
+  deferLocalPresence(roomName, characterID, unavailable, xml) {
+    if (this.earlyLocalPresence && Date.now() - this.earlyLocalPresence.at >= RESYNC_RETRY_MS) {
+      this.earlyLocalPresence = null;
+    }
+    const early = this.earlyLocalPresence;
+    if (positiveInt(roomName.split("_").pop()) === this.localSystemID) {
+      if (early?.roomName !== roomName) return false;
+      early.members.delete(characterID);
+      if (characterID === this.characterID) {
+        this.earlyLocalPresence = null;
+        if (!unavailable) {
+          for (const stanza of early.members.values()) this.onPresence(stanza);
+        }
+      }
+      return false;
+    }
+    if (unavailable) {
+      if (early?.roomName === roomName) {
+        if (characterID === this.characterID) this.earlyLocalPresence = null;
+        else early.members.delete(characterID);
+      }
+    } else if (characterID) {
+      if (early?.roomName !== roomName) {
+        this.earlyLocalPresence = { roomName, at: Date.now(), members: new Map() };
+      }
+      this.earlyLocalPresence.members.set(characterID, xml);
+    }
+    return true;
+  }
+
   /**
    * A room occupant arrived, left, or was announced when we joined.
    *
@@ -1030,12 +1063,7 @@ class XmppChatSession {
     const channel = this.channelOf(roomName);
     const local = channel === "local";
     const unavailable = /\btype=['"](?:unavailable|leave)['"]/i.test(xml);
-    if (this.login && local && this.localSystemID && positiveInt(roomName.split("_").pop()) !== this.localSystemID) {
-      if (characterID === this.characterID && !unavailable && !this.leftRooms.has(roomJid)) {
-        this.earlyLocalPresence = { roomName, xml };
-      }
-      return;
-    }
+    if (this.login && local && this.localSystemID && this.deferLocalPresence(roomName, characterID, unavailable, xml)) return;
     const previousLocalRoom = local ? this.rooms.get("local")?.roomName : null;
     // Our own join answer names the room the server RESOLVED our alias to.
     // That is the only way this client ever learns a real room name.
@@ -1445,6 +1473,8 @@ class XmppChatSession {
     }
     this.idleChecks.clear();
     this.activityAtMs.clear();
+    this.cancelLocalRecovery();
+    this.earlyLocalPresence = null;
   }
 
   /** GetWindowNameForGroup (xmppchatsvc.py 895-907), confirmed in the original pyc. */
@@ -1520,19 +1550,29 @@ class XmppChatSession {
     // a reader's asking has the channels asked for again.
     this.systemChannelsAskedAtMs = Date.now();
     if (!Array.isArray(localMove)) return;
-    clearTimeout(this.localRecovery);
+    this.cancelLocalRecovery();
     clearTimeout(this.localSpeakerExpiry);
     this.localSpeakerExpiry = null;
     const early = this.earlyLocalPresence;
-    this.earlyLocalPresence = null;
-    if (early && positiveInt(early.roomName.split("_").pop()) === this.localSystemID) this.onPresence(early.xml);
+    if (early && positiveInt(early.roomName.split("_").pop()) === this.localSystemID && Date.now() - early.at < RESYNC_RETRY_MS) {
+      const own = early.members.get(this.characterID);
+      if (own) this.onPresence(own);
+    } else {
+      this.earlyLocalPresence = null;
+    }
     this.localChanged();
     if (this.localSystemID && !this.rooms.has("local")) {
       this.localRecovery = setTimeout(() => {
+        this.localRecovery = null;
         if (this.ready && !this.rooms.has("local")) this.joinSystemChannels(this.localSystemID).catch(() => {});
       }, RESYNC_RETRY_MS);
       this.localRecovery.unref?.();
     }
+  }
+
+  cancelLocalRecovery() {
+    clearTimeout(this.localRecovery);
+    this.localRecovery = null;
   }
 
   /**
@@ -1567,6 +1607,7 @@ class XmppChatSession {
       joinedFor: channel === "local" ? positiveInt(roomName.split("_").pop()) : 0,
       pending: null,
     });
+    if (channel === "local") this.cancelLocalRecovery();
     this.rememberSessionRoom(channel, roomName, roomJid);
     this.watchChannel(channel);
   }
@@ -2398,7 +2439,11 @@ class XmppChatSession {
 
 
   async read(channel, context = {}) {
-    await this.ensureChannel(channel, context);
+    // Local stays open but empty between the session change and the
+    // destination presence. This is a read-only state. A writer still needs
+    // a real joined room, and a missing room after resync is still an error.
+    const moving = channel === "local" && this.login && this.ready && this.localRecovery && !this.rooms.has(channel);
+    if (!moving) await this.ensureChannel(channel, context);
     this.assertChatCurrent(context);
     return this.snapshot(channel, context.limit);
   }
@@ -2476,7 +2521,7 @@ class XmppChatSession {
 
   close() {
     this.closed = true;
-    clearTimeout(this.localRecovery);
+    this.cancelLocalRecovery();
     clearTimeout(this.localSpeakerExpiry);
     this.rejectRoomInfoRequests();
     for (const room of this.rooms.values()) {
