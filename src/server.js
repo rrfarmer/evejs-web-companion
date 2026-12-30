@@ -3202,7 +3202,7 @@ app.get("/api/bridge/inventory", requireAuth, async (req, res, next) => {
         listOf(hangarSpec, ITEM_FLAG_HANGAR),
         listOf(cargoSpec, ITEM_FLAG_CARGO_HOLD),
       ]);
-      let shipCapacity = cargoSpec && typeof gamePortPilots?.shipAttribute === "function"
+      let shipCapacity = onGamePort && cargoSpec && typeof gamePortPilots?.shipAttribute === "function"
         ? await gamePortPilots.shipAttribute(ATTRIBUTE_CAPACITY, { userid: held.accountID }, held.bridgeSessionID)
         : null;
       if (localCapacity && cargoSpec && shipCapacity == null) {
