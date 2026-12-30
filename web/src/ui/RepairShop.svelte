@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import type { AppFlow, AssetRepairShop } from "../app/flow.ts";
-  import type { RepairQuotePart } from "../bridge/repairQuotes.ts";
+  import { repairDisplayCost, type RepairQuotePart } from "../bridge/repairQuotes.ts";
   import { formatTemplate, plainText } from "../bridge/clientWords.ts";
   import { iskWords } from "../bridge/questions.ts";
   import type { ClientStore } from "../store/clientStore.ts";
@@ -123,6 +123,11 @@
   const percent = (part: RepairQuotePart) => part.damage === null ? 0 : Math.ceil(part.damage) / (part.maxHealth || 1) * 100;
   const average = $derived(parts.reduce((sum, part) => sum + percent(part), 0) / (parts.length || 1));
 
+  function costText(cost: number, label: typeof LABELS.total | typeof LABELS.lineCost): string {
+    const amount = repairDisplayCost(cost);
+    return word(label, label === LABELS.total ? `Repair cost ${isk(amount)}` : isk(amount), { isk: amount });
+  }
+
   function damageText(part: RepairQuotePart): string {
     if (part.damage === null || part.maxHealth === null) return "—";
     const dmg = Math.ceil(part.damage);
@@ -151,7 +156,7 @@
     {#if shop.list.kind === "quote"}
       <div class="repair-summary">
         <span>{word(LABELS.average, `Average damage ${average.toFixed(1)}%`, { damage: average })}</span>
-        <span>{total === null ? "Repair cost unavailable" : word(LABELS.total, `Repair cost ${isk(total)}`, { isk: Math.ceil(total) })}</span>
+        <span>{total === null ? "Repair cost unavailable" : costText(total, LABELS.total)}</span>
       </div>
     {/if}
     {#if shop.error}<div class="repair-status" role="status">{shop.error}</div>{/if}
@@ -168,7 +173,7 @@
           <span class="repair-type">{#if row.typeID !== null}<TypeIcon typeID={row.typeID} {name} size="sm" />{/if}<span title={name}>{name}</span></span>
           {#if "damage" in row}
             <span>{damageText(row)}</span>
-            <span>{row.cost === null ? "—" : word(LABELS.lineCost, isk(Math.ceil(row.cost)), { isk: Math.ceil(row.cost) })}</span>
+            <span>{row.cost === null ? "—" : costText(row.cost, LABELS.lineCost)}</span>
           {/if}
         </button>
       {:else}

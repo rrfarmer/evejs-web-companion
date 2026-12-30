@@ -155,6 +155,13 @@ export function repairTargets(
   return ids;
 }
 
+/** The legacy quote displays whole ISK rounded up. Settle to cents first,
+ * like FacilityRepairRules.Cents, so a fraction of a cent from multiplication
+ * cannot add a whole ISK. The payment still uses the unrounded quote. */
+export function repairDisplayCost(isk: number): number {
+  return Math.ceil(Math.round(isk * 100) / 100);
+}
+
 /**
  * What the whole quote would cost, or null unless EVERY quoted item carried a
  * price. A total summed over only the rows we could read would understate the

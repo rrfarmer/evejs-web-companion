@@ -7,7 +7,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { decodeRepairQuotes, repairButtonWords, repairChargeWords, repairQuoteTotal, repairTargets } from "./repairQuotes.ts";
+import { decodeRepairQuotes, repairButtonWords, repairChargeWords, repairDisplayCost, repairQuoteTotal, repairTargets } from "./repairQuotes.ts";
 
 function part(fields: Record<string, unknown>): unknown {
   return { type: "packedrow", fields };
@@ -147,6 +147,19 @@ test("EveSharper's headed quote prices only the damaged fitted module and settle
   assert.deepEqual(rows, [{ itemID: 9001, damagedParts: 1, repairItemIDs: [7050], cost: 12.25,
     parts: [quoted(7050, { typeID: 439, damage: 1.2, maxHealth: 40, cost: 12.25 })] }]);
   assert.deepEqual(repairTargets(rows), [7050]);
+});
+
+test("the burned-out 1MN afterburner displays the 7,104 ISK charged by the station", () => {
+  const [quote] = decodeRepairQuotes(quotes([[9001, stationQuote([7050, 439, 46, 40, 40, 1, 177.60000000000002])]]));
+  assert.ok(quote && quote.parts[0]);
+  assert.equal(quote.cost, 7104.000000000001);
+  assert.equal(quote.parts[0].cost, quote.cost);
+  assert.equal(repairDisplayCost(quote.parts[0].cost), 7104);
+  assert.equal(repairDisplayCost(quote.cost), 7104);
+  assert.equal(repairDisplayCost(12.25), 13);
+  assert.equal(repairDisplayCost(7104.01), 7105);
+  assert.equal(repairDisplayCost(0), 0);
+  assert.equal(repairQuoteTotal([quote]), 7104.000000000001);
 });
 
 test("incomplete rowset cells cannot redirect a repair to the hull or produce a free price", () => {
