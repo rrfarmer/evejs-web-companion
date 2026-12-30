@@ -279,6 +279,39 @@ test("gunner movement orders never include the structure, even on the ship-selec
   assert.equal(sentToShip, 1);
 });
 
+test("both drone return shortcuts order all deployed fighters without replacing navigation or consuming the drone key", async () => {
+  const second = deployed + 2;
+  const { ctrl, writes } = make({ ask: async () => read([tube], [outside, [161, second, firbolg, 4]]) });
+  await ctrl.attach(ship, 4, true);
+  ctrl.selectObject(deployed, false);
+  ctrl.command("CmdToggleShipSelection");
+  assert.equal(ctrl.command("CmdDronesReturnAndOrbit"), false);
+  assert.deepEqual(ctrl.navigation(), { ship: true, ids: [deployed] });
+  assert.equal(ctrl.command("CmdDronesReturnToBay"), false);
+  assert.deepEqual(writes, [
+    ["fighterMgr", "ExecuteMovementCommandOnFighters", [list(deployed, second), "ORBIT", ship, 1500]],
+    ["fighterMgr", "RecallFightersToTubes", [list(deployed, second)]],
+  ]);
+});
+
+test("drone keys leave a docked, empty or failed fighter assignment alone", async () => {
+  const { ctrl, writes } = make();
+  const orders = () => {
+    assert.equal(ctrl.command("CmdDronesReturnAndOrbit"), false);
+    assert.equal(ctrl.command("CmdDronesReturnToBay"), false);
+  };
+  await ctrl.attach(ship, 3, false);
+  orders();
+  await ctrl.attach(ship, 0, true);
+  orders();
+  assert.deepEqual(writes, []);
+  const failed = make({ ask: async () => read([tube], [tube]) });
+  await failed.ctrl.attach(ship, 3, true);
+  assert.equal(failed.ctrl.command("CmdDronesReturnAndOrbit"), false);
+  assert.equal(failed.ctrl.command("CmdDronesReturnToBay"), false);
+  assert.deepEqual(failed.writes, []);
+});
+
 test("movement follows selected deployed fighters, with ship included explicitly or by default", async () => {
   const { ctrl, writes } = make();
   await ctrl.attach(ship, 4, true);

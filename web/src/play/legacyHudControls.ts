@@ -111,15 +111,23 @@ export const LEGACY_CONTROL_STYLE = COMPASS_STYLE + SENSOR_FILTER_STYLE + SCANNE
 }
 .ship-hud-root.with-compass .fighter-toggle { translate: 16px 0; }
 .ship-hud-root.fighters-attached [data-name="slotsContainer"] { display: none; }
+.ship-hud-root.fighter-ship-selected::before,
 .ship-hud-root.fighter-ship-selected::after {
   content: ""; position: absolute; top: 50%; left: 50%; translate: -50% -50%;
   width: 172px; height: 172px; pointer-events: none;
-  background: url("/client-res/ui/texture/classes/shipui/fighters/selectionbracketlarge.png") center / contain no-repeat,
-    url("/client-res/ui/texture/classes/shipui/fighters/selectionringlarge.png") center / contain no-repeat;
+}
+.ship-hud-root.fighter-ship-selected::before {
+  background: url("/client-res/ui/texture/classes/shipui/fighters/selectionringlarge.png") center / contain no-repeat;
   animation: fighter-select-in 200ms;
 }
+.ship-hud-root.fighter-ship-selected::after {
+  background: url("/client-res/ui/texture/classes/shipui/fighters/selectionbracketlarge.png") center / contain no-repeat;
+  animation: fighter-flash 200ms;
+}
+.ship-hud-root.with-compass.fighter-ship-selected::before,
 .ship-hud-root.with-compass.fighter-ship-selected::after { width: 206px; height: 206px; }
 @keyframes fighter-select-in { from { opacity: .2; } }
+@keyframes fighter-flash { from { filter: brightness(3); } to { filter: brightness(1); } }
 .ship-hud-root .legacy-health { pointer-events:auto; clip-path: polygon(0 0,100% 0,100% 100%,75% 100%,63% 63%,37% 63%,25% 100%,0 100%); }
 .ship-hud-root .legacy-heat { pointer-events: auto; clip-path: ellipse(50% 100% at 50% 100%); }
 .ship-hud-root .legacy-buttons { position: absolute; right: 680px; top: 49px; width: 64px; height: 132px; }

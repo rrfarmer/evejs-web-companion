@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import type { FighterPanel } from "../bridge/fighterControls.ts";
 import { slotKey, type AbilityState } from "../bridge/fighterAbilities.ts";
-import { fighterDashes, fighterGeometry, fighterRackPlan, fighterPosition, tubeProgress } from "./legacyFighters.ts";
+import { fighterDashes, fighterGeometry, fighterRackPlan, fighterPosition, sameTube, squadronOnGrid, tubeProgress } from "./legacyFighters.ts";
 
 test("the loading ring follows simulation time and can resume in the middle of refuelling", () => {
   const period = [1000, 6000] as const;
@@ -59,6 +59,40 @@ function fixture(): FighterPanel {
     loading: false, busy: false, error: null, warning: null,
   };
 }
+
+test("a tray command needs the current carrier and a matching live fighter on its grid", () => {
+  const t = fixture().tubes[0]!;
+  const fighter = { itemID: 11, typeID: 1, categoryID: 87 };
+  const grid = { ship: { itemID: 8 }, entities: [fighter] };
+  for (const task of ["INSPACE", "LANDING", "RECALLING"] as const) {
+    assert.equal(squadronOnGrid(8, { ...t, task }, grid), true);
+  }
+  for (const task of ["READY", "REFUELLING", "LAUNCHING", "EMPTY"] as const) {
+    assert.equal(squadronOnGrid(8, { ...t, task }, grid), false);
+  }
+  assert.equal(squadronOnGrid(8, { ...t, squadron: null }, grid), false);
+  assert.equal(squadronOnGrid(9, t, grid), false);
+  assert.equal(squadronOnGrid(8, t, null), false);
+  assert.equal(squadronOnGrid(8, t, { ...grid, ship: null }), false);
+  for (const diff of [{ itemID: 12 }, { typeID: 7 }, { categoryID: 6 }, { isMoribund: true }]) {
+    assert.equal(squadronOnGrid(8, t, { ...grid, entities: [{ ...fighter, ...diff }] }), false);
+  }
+});
+
+test("a fighter menu follows its assignment through damage and expires on release, landing or ship changes", () => {
+  const p = fixture(), tube = p.tubes[0]!;
+  const before = tube.squadron!;
+  const same = (change: Partial<FighterPanel>) => sameTube({ ...p, ...change }, 8, tube);
+  assert.ok(same({ tubes: [{ ...tube, squadron: { ...before, squadronSize: 3 } }] }));
+  assert.ok(!same({ tubes: [{ ...tube, squadron: { ...before, itemID: 19 } }] }));
+  assert.ok(!same({ tubes: [{ ...tube, task: "LANDING" }] }));
+  assert.ok(!same({ tubes: [] }));
+  assert.ok(!same({ shipID: 9 }));
+  assert.ok(!same({ inSpace: false }));
+  const empty = { ...tube, task: "EMPTY" as const, squadron: null };
+  assert.ok(sameTube({ ...p, tubes: [empty] }, 8, empty));
+  assert.ok(!sameTube(p, 8, empty));
+});
 
 test("the attached fighter rack takes the key and groups selected deployed fighters by ability", () => {
   const p = fixture();

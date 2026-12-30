@@ -130,6 +130,8 @@ import { panelErrorWords } from "../bridge/refusals.ts";
 import { PlayWindow, clientTexture } from "./window.ts";
 import { actionPanelDefaults, selectedItemLayout } from "./actionPanelDefaults.ts";
 import { legacyCaptionWidth } from "./legacyHudPosition.ts";
+import { squadronOnGrid } from "./legacyFighters.ts";
+import type { FighterTube } from "../bridge/fighterControls.ts";
 import { StanceButtons } from "./stanceButtons.ts";
 import { alternateCamerasAllowed, cameraChoices, FlightCamera, type CameraMode } from "./flightCamera.ts";
 import { PovInstrument } from "./povInstrument.ts";
@@ -6396,6 +6398,20 @@ export class SpaceView {
     }
     if (!best) return false;
     this.runCombat(combat, best.id);
+    return true;
+  }
+
+  squadronOnGrid(shipID: number | null, tube: FighterTube): boolean {
+    return !this.stopped && squadronOnGrid(shipID, tube, this.snapshot);
+  }
+
+  /** A tray command targets the clicked squadron, leaving the actors selected for navigation.
+   * Consume an unavailable target too, so key-up cannot redirect the order to an overview row. */
+  combatOnSquadron(shipID: number | null, tube: FighterTube): boolean {
+    const command = this.combat?.cmd ?? this.modifierCombat();
+    if (!command) return false;
+    if (tube.squadron && this.squadronOnGrid(shipID, tube)) this.runCombat(command, tube.squadron.itemID);
+    else if (this.combat) this.combat.executed = true;
     return true;
   }
 

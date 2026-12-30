@@ -6,7 +6,7 @@
   import type { FighterTube, TubeTask } from "../bridge/fighterControls.ts";
   import { ATTRIBUTE_FIGHTER_SQUADRON_MAX_SIZE as MAX_SIZE, type FighterAbilitySlot } from "../bridge/dogma/fighters.ts";
   import { cooldownRemaining, cycleRemaining, restrictedAbility, slotKey } from "../bridge/fighterAbilities.ts";
-  import { fighterDashes, fighterGeometry, fighterInSpace, fighterPosition, tubeProgress, type FighterPosition } from "../play/legacyFighters.ts";
+  import { fighterDashes, fighterGeometry, fighterInSpace, fighterPosition, sameTube, tubeProgress, type FighterPosition } from "../play/legacyFighters.ts";
   import type { SpaceView } from "../play/spaceView.ts";
   import type { ModuleTooltipRow } from "../play/moduleTooltip.ts";
   import { ContextMenu, type ContextEntry } from "../play/contextMenu.ts";
@@ -62,6 +62,17 @@
   let width = $state(innerWidth), height = $state(innerHeight);
   let saved = $state<FighterPosition | null>(null);
   let lastFlag: number | null = null;
+  const host = $derived($panel.shipID);
+  let menuTube = $state.raw<{ shipID: number | null; tube: FighterTube; onGrid: boolean; locked: boolean } | null>(null);
+  $effect(() => {
+    if (host) lastFlag = null;
+  });
+  function checkMenu() {
+    if (!menuTube || !menu.isOpen) return;
+    const { shipID, tube, onGrid } = menuTube;
+    if (!visible || locked !== menuTube.locked || !sameTube($panel, shipID, tube) || (onGrid && !view()?.squadronOnGrid(shipID, tube))) menu.close();
+  }
+  $effect(checkMenu);
   let drag: { x: number; y: number; pointerID: number; moved: boolean } | null = null;
   let dragEnded = false;
   const layout = $derived(fighterGeometry($panel.tubes.length, { w: width, h: height },
@@ -141,7 +152,7 @@
     const tick = () => readings = Object.fromEntries(ids.map(id => [id, view()?.fighterTelemetry(id) ?? null]));
     tick();
     showDistance = false;
-    const read = setInterval(tick, 1000);
+    const read = setInterval(() => { checkMenu(); tick(); }, 1000);
     const change = setInterval(() => showDistance = !showDistance, 3000);
     return () => { clearInterval(read); clearInterval(change); };
   });
@@ -204,7 +215,8 @@
   function select(event: MouseEvent, tube: FighterTube) {
     hideLabelShortcutTooltip();
     if (!tube.squadron) { tubeMenu(event, tube); return; }
-    controls.selectTube(tube.flag, event.ctrlKey, event.shiftKey ? lastFlag : null);
+    if (!event.ctrlKey && !event.shiftKey && view()?.combatOnSquadron(host, tube)) return;
+    if (!event.shiftKey || lastFlag !== null) controls.selectTube(tube.flag, event.ctrlKey, event.shiftKey ? lastFlag : null);
     lastFlag = tube.flag;
   }
   function all(launch: boolean) {
@@ -255,11 +267,14 @@
           flow.askDialog("ConfirmAbandonFighter", { type: "dict", entries: [] },
             "Abandon this squadron in space? You will lose control of these fighters.", "yesno", { defaultAnswer: "no" })) });
     }
-    if (squad) {
-      entries.push({ label: "Show Info", info: true, run: () => showInfo({ kind: "type", typeID: squad.typeID, itemID: squad.itemID }) }, null);
-    }
+    const space = view();
+    const ordinary = squad && space?.squadronOnGrid(host, tube) ? space.menuEntriesFor(squad.itemID) : null;
+    if (ordinary?.length) entries.push(null, ...ordinary, null);
+    else if (squad) entries.push({ label: "Show Info", info: true,
+      run: () => showInfo({ kind: "type", typeID: squad.typeID, itemID: squad.itemID }) }, null);
     entries.push({ label: "Open Fighter Bay", run: onBay }, { label: "Refresh", run: () => void controls.refresh() });
     const at = (event.currentTarget as HTMLElement).getBoundingClientRect();
+    menuTube = { shipID: host, tube, onGrid: !!ordinary, locked };
     menu.open(event.clientX || at.left, event.clientY || at.top, entries);
   }
 
@@ -460,12 +475,18 @@
   .face .role { position: absolute; bottom: 18px; width: 16px; height: 16px; }
   .health, .task-ring, .rim, .selected { position: absolute; inset: 0; width: 86px; height: 86px; }
   .rim { background: url("/client-res/ui/texture/classes/shipui/fighters/fighteritemoverlay.png") center / contain no-repeat; }
-  .selected {
-    background: url("/client-res/ui/texture/classes/shipui/fighters/selectionbracket.png") center / contain no-repeat,
-      url("/client-res/ui/texture/classes/shipui/fighters/selectionring.png") center / contain no-repeat;
+  .selected::before {
+    content: ""; position: absolute; inset: 0;
+    background: url("/client-res/ui/texture/classes/shipui/fighters/selectionring.png") center / contain no-repeat;
     animation: squad-select .2s;
   }
+  .selected::after {
+    content: ""; position: absolute; inset: 0;
+    background: url("/client-res/ui/texture/classes/shipui/fighters/selectionbracket.png") center / contain no-repeat;
+    animation: squad-flash .2s;
+  }
   @keyframes squad-select { from { opacity: .2; } }
+  @keyframes squad-flash { from { filter: brightness(3); } to { filter: brightness(1); } }
   .status, .reading { white-space: nowrap; padding: 0 4px; background: #03080d80; border-radius: 2px; }
   .status { color: #c5c5c5; }
   .reading { font-size: 11px; }

@@ -45,6 +45,24 @@ export function fighterInSpace(task: TubeTask) {
   return task === "INSPACE" || task === "RECALLING" || task === "LANDING";
 }
 
+/** A roster can outlive its ball during landing, boarding or a system change. */
+export function squadronOnGrid(shipID: number | null, tube: FighterTube, scene: {
+  ship: { itemID: number } | null;
+  entities: readonly { itemID: number; typeID: number | null; categoryID: number | null; isMoribund?: boolean }[];
+} | null): boolean {
+  const squad = tube.squadron;
+  return !!shipID && !!squad && fighterInSpace(tube.task) && scene?.ship?.itemID === shipID &&
+    scene.entities.some(e => e.itemID === squad.itemID && e.typeID === squad.typeID && e.categoryID === 87 && !e.isMoribund);
+}
+
+/** Menu actions belong to the assignment they were built for, including an empty launch tube. */
+export function sameTube(panel: FighterPanel, shipID: number | null, tube: FighterTube): boolean {
+  if (!shipID || !panel.inSpace || panel.shipID !== shipID) return false;
+  const now = panel.tubes.find(t => t.flag === tube.flag);
+  return now?.task === tube.task && now.squadron?.itemID === tube.squadron?.itemID &&
+    now.squadron?.typeID === tube.squadron?.typeID;
+}
+
 /** The health line spans 265 degrees at radius 30. A missing fighter leaves an unlit dash.
  * Damage applies to the last live fighter. Zero shield is a valid reading. */
 export function fighterDashes(count: number, maximum: number | undefined, deployed: boolean, shield: number | null) {

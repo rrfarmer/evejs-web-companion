@@ -145,6 +145,7 @@
   import PlayInfoPanels from "./PlayInfoPanels.svelte";
   import FlyDronesWindow from "./FlyDronesWindow.svelte";
   import FighterControlsWindow from "./FighterControls.svelte";
+  import { isFighterShortcut } from "../bridge/fighterControls.ts";
   import StructureCargoWindow from "./StructureCargo.svelte";
   import Locations from "./Locations.svelte";
   import FpsMonitor from "./FpsMonitor.svelte";
@@ -5832,6 +5833,10 @@
       e.preventDefault();
       void quitGame();
       return;
+    }
+    if (isFighterShortcut(cmd)) {
+      if (e.defaultPrevented || systemMenu || document.querySelector('.client-dialog, [aria-modal="true"]')) return;
+      if (e.repeat) { e.preventDefault(); return; }
     }
     if (cmd === "CmdToggleAutopilot") {
       if (e.defaultPrevented) return;

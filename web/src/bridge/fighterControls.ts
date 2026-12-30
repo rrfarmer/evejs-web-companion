@@ -54,6 +54,11 @@ export const fighterCommands = [
   "CmdToggleTubeSelection_0", "CmdToggleTubeSelection_1", "CmdToggleTubeSelection_2", "CmdToggleTubeSelection_3", "CmdToggleTubeSelection_4",
 ] as const;
 
+const controllerOrbit = 1500;
+export function isFighterShortcut(cmd: string): boolean {
+  return cmd === "CmdDronesReturnToBay" || cmd === "CmdDronesReturnAndOrbit" || fighterCommands.some(name => name === cmd);
+}
+
 const cleanState = (): FighterPanel => ({
   shipID: null, inSpace: false, structure: false, tubes: [], stock: null, selected: new Set(), shipSelected: false,
   abilities: new Map(), slots: new Map(), incoming: [],
@@ -390,7 +395,10 @@ export class FighterControls {
   }
 
   command(cmd: string): boolean {
-    if (!fighterCommands.some(name => name === cmd)) return false;
+    if (!isFighterShortcut(cmd)) return false;
+    // These keys also go to the drone handler, even on a carrier with a fighter tray.
+    if (cmd === "CmdDronesReturnToBay") { void this.recall(); return false; }
+    if (cmd === "CmdDronesReturnAndOrbit") { void this.orbitShip(false); return false; }
     const s = this.state.get();
     if (!s.shipID) return true;
     switch (cmd) {
@@ -610,7 +618,7 @@ export class FighterControls {
   async moveOne(itemID: number, action: "orbit" | "stop") {
     const p = this.state.get();
     if (!p.inSpace || !p.shipID || !p.tubes.some(t => t.task === "INSPACE" && t.squadron?.itemID === itemID)) return;
-    await this.moveFighters([itemID], action === "orbit" ? ["ORBIT", p.shipID, 1500] : ["STOP"]);
+    await this.moveFighters([itemID], action === "orbit" ? ["ORBIT", p.shipID, controllerOrbit] : ["STOP"]);
   }
 
   private async moveFighters(ids: readonly number[], orders: FighterMovement) {
@@ -623,8 +631,11 @@ export class FighterControls {
     }
   }
 
-  async orbitShip() {
-    const id = this.state.get().shipID;
-    if (id) await this.move(["ORBIT", id, 1500]);
+  /** The panel's orbit button uses the selection. The shared drone shortcut calls every flight home. */
+  async orbitShip(selectedOnly = true) {
+    const p = this.state.get();
+    if (!p.inSpace || !p.shipID || p.error || p.loading || p.busy) return;
+    const ids = this.pick(selectedOnly).filter(deployed).map(t => t.squadron.itemID);
+    if (ids.length) await this.moveFighters(ids, ["ORBIT", p.shipID, controllerOrbit]);
   }
 }
