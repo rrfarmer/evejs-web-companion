@@ -29,6 +29,27 @@ test("a linked bank exposes only its master and unlinks even when the master is 
   assert.equal(weaponTray({}).canGroup(slots), true);
 });
 
+test("an offline or missing member disables the whole bank and the worst damage stays visible", () => {
+  const tray = weaponTray({ 3: [1, 2] });
+  const master = gun(3).module!;
+  const guns = [gun(1), gun(2), gun(3)];
+  const values = { 1: 0.6, 2: 0.18, 3: 0.4, 4: 1 };
+  assert.deepEqual(tray.condition(master, guns, values), { online: true, damage: 0.6 });
+  assert.deepEqual(tray.condition(master, [gun(1), gun(2, 561, false), gun(3)], values), { online: false, damage: 0.6 });
+  assert.deepEqual(tray.condition(master, guns.slice(1), values), { online: false, damage: 0.6 });
+  assert.deepEqual(tray.condition(gun(3, 561, false).module!, guns, {}), { online: false, damage: 0 });
+  assert.deepEqual(tray.condition(master, guns, { 2: 1 }), { online: false, damage: 1 });
+  assert.deepEqual(tray.condition(master, guns, {}), { online: true, damage: 0 });
+});
+
+test("burnout alone disables the affected module before the offline flag arrives", () => {
+  const tray = weaponTray({});
+  const slots = [gun(1), gun(2)];
+  const damage = { 1: 1, 2: 0.18 };
+  assert.deepEqual(tray.condition(slots[0]!.module!, slots, damage), { online: false, damage: 1 });
+  assert.deepEqual(tray.condition(slots[1]!.module!, slots, damage), { online: true, damage: 0.18 });
+});
+
 test("group-all remains available for a split type, but each different type gets its own bank", () => {
   const guns = [gun(1), gun(2), gun(3), gun(4)];
   assert.equal(weaponTray({ 1: [2], 3: [4] }).canGroup(guns), true);

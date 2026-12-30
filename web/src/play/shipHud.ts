@@ -931,7 +931,12 @@ export class ShipHud extends LegacyHudControls {
     const damage = m.damage ?? 0;
     if (damage === d.damage) return;
     d.damage = damage;
-    if (!(damage >= 0.0001)) { d.img.style.display = "none"; return; }
+    if (!(damage >= 0.0001)) {
+      d.img.style.display = "none";
+      d.img.removeAttribute("title");
+      d.img.classList.remove("slot-damage-blink");
+      return;
+    }
     d.img.src = TEX.slotDamage(Math.max(1, Math.trunc(damage * 8)));
     for (const t of d.turns) t.tex.src = d.img.src;
     d.img.style.display = "";
@@ -1070,7 +1075,7 @@ export class ShipHud extends LegacyHudControls {
           button.src = module.icon;
           button.alt = "";
           place(button, 8, 8, 48, 48);
-          button.style.opacity = module.online ? "1" : "0.4";
+          button.style.opacity = module.online ? "1" : "0.25";
           slot.appendChild(button);
           button.className = "module-icon";
           const qty = div(slot, 26, 36, 26, 12, "quantityParent");
@@ -1101,8 +1106,8 @@ export class ShipHud extends LegacyHudControls {
           slot.addEventListener("click", e => {
             e.stopPropagation();
             const m = entry.module;
-            if (e.shiftKey && m.overloadable) { ol.click(); return; }
-            if (!m.passive && !this.refuseIfUnavailable(m.itemID)) onModule?.(m);
+            if (e.shiftKey) { this.toggleModuleOverload(m.itemID); return; }
+            if (!this.refuseIfUnavailable(m.itemID)) onModule?.(m);
           });
           slot.addEventListener("mouseenter", () => this.onModuleHover?.(entry.module));
           slot.addEventListener("mouseleave", () => this.onModuleHover?.(null));

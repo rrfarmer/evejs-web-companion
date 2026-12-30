@@ -7166,18 +7166,17 @@
         fighterKey: (family, slot, active) => fighterTray?.rackKey(family, slot, active) ?? false,
         jams: () => s.flow.buffBar.get().activeJams,
         modules: () => {
-          const active = new Set(s.store.space.get().snapshot?.ship?.activeModuleIDs ?? []);
-          const overloaded = new Set(s.store.space.get().snapshot?.ship?.overloadedModuleIDs ?? []);
-          // each module's damage over its hp, its bank's worst (GetModuleGroupDamage: a master's button stands for the bank)
-          const damage = s.store.space.get().snapshot?.ship?.moduleDamage ?? {};
-          const banks = s.store.space.get().snapshot?.ship?.weaponBanks ?? {};
-          const tray = weaponTray(banks);
-          const damageOf = (id: number) => Math.max(damage[id] ?? 0, ...((banks[id] ?? []) as readonly number[]).map((slave) => damage[slave] ?? 0));
+          const ship = s.store.space.get().snapshot?.ship;
+          const slots = s.store.fitting.get().slots ?? [];
+          const active = new Set(ship?.activeModuleIDs ?? []);
+          const overloaded = new Set(ship?.overloadedModuleIDs ?? []);
+          const damage = ship?.moduleDamage ?? {};
+          const tray = weaponTray(ship?.weaponBanks ?? {});
           const { moduleCycles: cycles, moduleStops } = s.store.targeting.get();
           const shipID = s.store.flight.get().status?.shipID;
           const now = Date.now();
           const out: HudModule[] = [];
-          for (const slot of s.store.fitting.get().slots ?? []) {
+          for (const slot of slots) {
             const m = slot.module;
             if (!m || tray.isMember(m.itemID) || (slot.family !== "high" && slot.family !== "mid" && slot.family !== "low")) continue;
             // The cycle's start and length are the server's effect notice's (OnGodmaShipEffect, riding an OnMultiEvent).
@@ -7204,8 +7203,8 @@
             const charge = m.charge && m.charge.quantity > 0 ? m.charge : null;
             const typeFact = factsOf(m.typeID);
             const chargeGroup = charge ? factsOf(charge.typeID)?.groupID ?? null : null;
-            out.push({ family: slot.family, index: slot.index, itemID: m.itemID, typeID: m.typeID, groupID: m.groupID ?? typeFact?.groupID ?? null, name: typeNames[String(m.typeID)]?.[0] ?? undefined, online: m.online, active: running, icon: typeIconUrl(charge ? charge.typeID : m.typeID) ?? "", cycle: pct === null ? null : pct / 100,
-              overloadable: overloadable.get(m.typeID) ?? null, overloaded: overloaded.has(m.itemID), damage: damageOf(m.itemID),
+            out.push({ family: slot.family, index: slot.index, itemID: m.itemID, typeID: m.typeID, groupID: m.groupID ?? typeFact?.groupID ?? null, name: typeNames[String(m.typeID)]?.[0] ?? undefined, active: running, icon: typeIconUrl(charge ? charge.typeID : m.typeID) ?? "", cycle: pct === null ? null : pct / 100,
+              overloadable: overloadable.get(m.typeID) ?? null, overloaded: overloaded.has(m.itemID), ...tray.condition(m, slots, damage),
               overloadPending: s.flow.moduleOverloadPending(m.itemID),
               groupSize: tray.size(m.itemID),
               repair: s.flow.moduleRepairOf(m.itemID),
@@ -7240,11 +7239,7 @@
             s.flow.sayDialog("CustomNotify", { type: "dict", entries: [["notify", text]] }, text);
             return;
           }
-          // PrimaryActivate: an offline module is not asked for - ClickOffllineGroup for a weapon bank's master (IsMaster) with
-          // a member offline, else ClickOffllineModule (notifies)
-          const bankSlaves = ((s.store.space.get().snapshot?.ship?.weaponBanks ?? {})[m.itemID] ?? []) as readonly number[];
-          const slaveOffline = bankSlaves.some((id) => s.store.fitting.get().slots.find((sl) => sl.module?.itemID === id)?.module?.online === false);
-          if (bankSlaves.length && (!m.online || slaveOffline) && !running) {
+          if ((m.groupSize ?? 1) > 1 && !m.online && !running) {
             s.flow.sayDialog("ClickOffllineGroup", null, "You cannot activate this group because one or more of its modules are offline. Please use the fitting window to turn all individual modules online first.", "notify");
             return;
           }

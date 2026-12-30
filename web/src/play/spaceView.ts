@@ -3810,7 +3810,7 @@ export class SpaceView {
       return;
     }
     const targetID = this.activeLock();
-    if (targetID !== null || current.active || !current.online) {
+    if (targetID !== null || current.active || current.passive || !current.online) {
       void this.act(current.name ?? "Module", () => rack.use(current, targetID));
       return;
     }
@@ -4473,7 +4473,7 @@ export class SpaceView {
     // otherwise the slot's PrimaryActivate (an offline module says ClickOffllineModule there, a winding-down one flashes)
     if (!m) { this.sayDisabled(); return; }
     if (slot[1] === "Activate") {
-      if (m.passive || (this.shipHud instanceof NewShipHud && this.shipHud.overloadModeOn && m.overloadable === false)) {
+      if (this.shipHud instanceof NewShipHud && (m.passive || (this.shipHud.overloadModeOn && m.overloadable === false))) {
         this.sayDisabled();
         return;
       }
