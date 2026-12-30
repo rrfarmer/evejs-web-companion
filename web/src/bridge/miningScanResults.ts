@@ -1,10 +1,25 @@
 import { distanceMeters, surfaceDistanceMeters } from "../space/overview.ts";
 import { SCAN_RANGE_M } from "../nav/surveyScan.ts";
-import type { MiningExtraction, SpaceSnapshot, SurveyResult } from "../store/types.ts";
+import type { FittingState, MiningExtraction, SpaceSnapshot, SurveyResult } from "../store/types.ts";
 import { readDictEntry, readKeyVal, unwrapLong } from "./wire.ts";
 
 export const INTEGRATED_MINING_SCANNER = 5978;
 export const MINING_SCANNER_UPGRADE = 5979;
+
+/** The survey button, its shortcut and the results window must belong to the same
+ * hull. A boarding update can reach the session, fitting and park in any order. */
+export function miningScannerTier(
+  shipID: number | null | undefined,
+  space: Pick<SpaceSnapshot, "inSpace" | "shipID"> | null,
+  fit: Pick<FittingState, "activeShipID" | "shipAttributes">,
+): number | null {
+  const id = shipID ?? space?.shipID;
+  if (!id || id !== fit.activeShipID || (space && (!space.inSpace || space.shipID !== id))) return null;
+  const attrs = fit.shipAttributes;
+  if (!((attrs?.[INTEGRATED_MINING_SCANNER] ?? 0) > 0)) return null;
+  const upgrade = Math.trunc(attrs?.[MINING_SCANNER_UPGRADE] ?? 0);
+  return upgrade === 1 || upgrade === 2 ? upgrade : 0;
+}
 
 export function miningSurveyDepletion(
   method: "OnOreMined" | "OnOreMinedByOther",

@@ -95,6 +95,20 @@ test("a malformed holds payload decodes to an empty list rather than throwing", 
 
 // --- The survey scanner -----------------------------------------------------
 
+test("a game-port list of survey tuples preserves long deposit IDs, zero and missing quantities", () => {
+  const results = decodeSurveyResults({ type: "list", items: [
+    [{ type: "long", value: "4100020551374848" }, 1230, { type: "long", value: "14837" }],
+    [4001, 1228, 0],
+    [4002, 1228, null],
+    [null, 1230, 65],
+  ] });
+  assert.deepEqual(results, [
+    { itemID: 4100020551374848, yieldTypeID: 1230, remainingQuantity: 14837 },
+    { itemID: 4001, yieldTypeID: 1228, remainingQuantity: 0 },
+    { itemID: 4002, yieldTypeID: 1228, remainingQuantity: null },
+  ]);
+});
+
 test("survey triples decode, and a scanned EMPTY rock keeps its real zero", () => {
   const survey = decodeSurveyResults([
     [50001248, 1230, 4200],

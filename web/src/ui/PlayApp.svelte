@@ -185,7 +185,7 @@
   import { cloneBayAvailable } from "../bridge/jumpClones.ts";
   import { requestSheetPanel, sheetActivePanel } from "./characterSheetPanels.ts";
   import ScannerWindows from "./ScannerWindows.svelte";
-  import { INTEGRATED_MINING_SCANNER } from "../bridge/miningScanResults.ts";
+  import { miningScannerTier, miningScanInWarp } from "../bridge/miningScanResults.ts";
   import MiningScanWindowActions from "./MiningScanWindowActions.svelte";
   import FleetInvitation from "./FleetInvitation.svelte";
   import InfoWindows from "./InfoWindows.svelte";
@@ -4218,11 +4218,9 @@
     open("reprocessing");
   }
   function canOpenMiningScan() {
-    if (docked || !session) return false;
-    const fit = session.store.fitting.get();
-    const activeShip = session.store.space.get().snapshot?.shipID ?? session.store.flight.get().status?.shipID;
-    return fit.activeShipID !== null && fit.activeShipID === activeShip &&
-      (fit.shipAttributes?.[INTEGRATED_MINING_SCANNER] ?? 0) > 0;
+    if (docked || inControlSeat || !session) return false;
+    const { flight, space, fitting } = session.store;
+    return miningScannerTier(flight.get().status?.shipID, space.get().snapshot, fitting.get()) !== null;
   }
   function miningScannerRequired() {
     notify({ kind: "info", title: "Mining Scan Results", detail: "Undock in a ship with an integrated mining scanner." });
@@ -5688,7 +5686,7 @@
       const space = view;
       if (!pilot || !space || !canOpenMiningScan() || miningSurveyBusy.get()) return;
       // MiningOverlayController.perform_scan: in warp, message_player(UI/Mining/MiningScannerDisabledWhileWarping) and no scan
-      if (space.snapshot?.ship?.mode === "WARP") {
+      if (miningScanInWarp(space.snapshot)) {
         const t = pilot.store.words.get().templates["UI/Mining/MiningScannerDisabledWhileWarping"];
         const text = typeof t === "string" && t !== "" ? plainText(t) : "The mining scanner cannot be used while warping.";
         pilot.flow.sayDialog("CustomNotify", { type: "dict", entries: [["notify", text]] }, text);
@@ -7573,7 +7571,7 @@
       <button class="metenox-controls" onclick={reopenMetenoxFuel}>Fuel Bay</button>
     {/if}
     {#if !inControlSeat && !docked && session}
-      <MiningOverlayControl store={session.store} survey={flightMiningSurvey}
+      <MiningOverlayControl store={session.store} survey={flightMiningSurvey} legacyRoot={view?.legacyHud?.root}
         openResults={() => open("miningScan")} openLedger={() => open("miningLedger")} disable={disableMiningOverlay} requestWords={(labels) => session?.flow.requestWords(labels)} />
     {/if}
     {#if !newHudOn}

@@ -29,6 +29,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const { once } = require("events");
 
+const { localFlight, sessionCookieName } = require("../src/config");
 const { createApp } = require("../src/server");
 
 const COOKIE_TOKEN = "raw-signed-login-cookie";
@@ -372,7 +373,7 @@ async function startTestServer(options = {}) {
 async function apiRequest(baseUrl, path, options = {}) {
   const headers = { "content-type": "application/json", ...(options.headers || {}) };
   if (options.authenticated !== false) {
-    headers.cookie = `evejs_web_poc=${COOKIE_TOKEN}`;
+    headers.cookie = `${sessionCookieName}=${COOKIE_TOKEN}`;
   }
   const response = await ORIGINAL_FETCH(`${baseUrl}${path}`, {
     method: options.method || "GET",
@@ -393,6 +394,13 @@ async function docked(overrides, options = {}) {
 
 function boundOf(gateway, service, method) {
   return gateway.calls.boundCall.filter((c) => c.service === service && c.method === method);
+}
+
+// The game port computes hold sizes from dogma and catalog data. GetCapacity
+// belongs only to the gateway fixture, even when a local reading is missing.
+function assertCapacityCalls(gateway, flags) {
+  const sent = boundOf(gateway, "invbroker", "GetCapacity").map((c) => Number(c.args[0]));
+  assert.deepEqual(sent, localFlight ? [] : flags);
 }
 
 test.afterEach(async () => {
@@ -424,11 +432,7 @@ test("the hold read asks for the WHOLE ladder, cargo included", async () => {
     [FLAG_ORE_HOLD, FLAG_GAS_HOLD, FLAG_ICE_HOLD, FLAG_ASTEROID_HOLD, FLAG_CARGO],
     "the ladder is read in order, and cargo is the fallback rung",
   );
-  // The capacity of each rung is read too, so a fill can be shown.
-  assert.deepEqual(
-    boundOf(gateway, "invbroker", "GetCapacity").map((c) => Number(c.args[0])),
-    [FLAG_ORE_HOLD, FLAG_GAS_HOLD, FLAG_ICE_HOLD, FLAG_ASTEROID_HOLD, FLAG_CARGO],
-  );
+  assertCapacityCalls(gateway, askedFlags);
 });
 
 // A barge-like hull: a mining hold (generalMiningHoldCapacity, 1556) and
@@ -458,7 +462,7 @@ test("a known hull reads only the holds its TYPE carries, as the retail client d
   const { response, payload } = await apiRequest(baseUrl, "/api/bridge/ship/ore-hold");
   assert.equal(response.status, 200, JSON.stringify(payload));
   assert.deepEqual(boundOf(gateway, "invbroker", "List").map((c) => Number(c.args[0])), [FLAG_ORE_HOLD, FLAG_CARGO]);
-  assert.deepEqual(boundOf(gateway, "invbroker", "GetCapacity").map((c) => Number(c.args[0])), [FLAG_ORE_HOLD, FLAG_CARGO]);
+  assertCapacityCalls(gateway, [FLAG_ORE_HOLD, FLAG_CARGO]);
 
   // The answer keeps its shape: every rung is named, the unread ones absent.
   assert.deepEqual(payload.holds.map((hold) => hold.key), ["ore", "gas", "ice", "asteroid", "cargo"]);
@@ -472,7 +476,7 @@ test("a known hull reads only the holds its TYPE carries, as the retail client d
   }
 });
 
-test("gateway mining capacity keeps None and zero absent and only fills in a missing size from the hull", async () => {
+test("mining capacity respects the configured source, including absent and zero gateway readings", async () => {
   const { gateway, baseUrl } = await docked(undefined, { staticData: hullStaticData() });
   gateway.state.shipTypeID = BARGE_TYPE_ID;
   // Wire None is explicit, unlike a missing capacity field.
@@ -485,7 +489,9 @@ test("gateway mining capacity keeps None and zero absent and only fills in a mis
     const { response, payload } = await apiRequest(baseUrl, "/api/bridge/ship/ore-hold");
     assert.equal(response.status, 200);
     const ore = payload.holds.find((hold) => hold.key === "ore");
-    assert.deepEqual([ore.present, ore.capacity, ore.error], [expected.capacity > 0, expected, null]);
+    const size = localFlight ? { capacity: 27500, used: null } : expected;
+    assert.deepEqual([ore.present, ore.capacity, ore.error], [size.capacity > 0, size, null]);
+    if (localFlight) assertCapacityCalls(gateway, []);
   }
 });
 
@@ -494,34 +500,31 @@ test("a hull type the static data does not know still reads the whole ladder", a
   gateway.state.shipTypeID = 999999;
   const { response, payload } = await apiRequest(baseUrl, "/api/bridge/ship/ore-hold");
   assert.equal(response.status, 200);
-  assert.equal(boundOf(gateway, "invbroker", "List").length, 5);
-  assert.equal(boundOf(gateway, "invbroker", "GetCapacity").length, 5);
-  assert.deepEqual(payload.holds.find((hold) => hold.key === "ice").capacity, { capacity: 1000, used: 40 });
+  const flags = boundOf(gateway, "invbroker", "List").map(c => Number(c.args[0]));
+  assert.equal(flags.length, 5);
+  assertCapacityCalls(gateway, flags);
+  assert.deepEqual(payload.holds.find((hold) => hold.key === "ice").capacity, localFlight ? null : { capacity: 1000, used: 40 });
 });
 
 test("a hull type reported for a different ship than the bound one is not trusted", async () => {
   // Flight status names the ship it typed; while a ship change settles that
   // can be another ship than the one the read binds, so every hold is read.
-  //
-  // (The boarding that sets this up waits for the ship change to settle, which with this stand-in it never does.
-  // The wait is on a clock of the test's own, which each wait moves on: on the server's it was forty real seconds.)
-  let clockMs = 0;
   const { gateway, baseUrl } = await docked({
     async readFlightStatus() {
       return { flight: { docked: true, stationID: ORIGIN_STATION_ID, solarSystemID: ORIGIN_SYSTEM_ID,
         shipID: SHIP_ID + 1, shipTypeID: BARGE_TYPE_ID }, notifications: [] };
     },
-  }, { staticData: hullStaticData(), transitionNow: () => clockMs, transitionSleep: async (ms) => { clockMs += ms; } });
-  assert.ok(clockMs > 0, "the boarding waited for the ship to change");
-  await apiRequest(baseUrl, "/api/bridge/ship/ore-hold");
-  assert.equal(boundOf(gateway, "invbroker", "List").length, 5);
+  }, { staticData: hullStaticData() });
+  const { response, payload } = await apiRequest(baseUrl, "/api/bridge/ship/ore-hold");
+  assert.equal(response.status, 200, JSON.stringify(payload));
+  assert.equal(payload.activeShipID, SHIP_ID);
+  const flags = [FLAG_ORE_HOLD, FLAG_GAS_HOLD, FLAG_ICE_HOLD, FLAG_ASTEROID_HOLD, FLAG_CARGO];
+  assert.deepEqual(boundOf(gateway, "invbroker", "List").map(c => Number(c.args[0])), flags);
+  assertCapacityCalls(gateway, flags);
 });
 
 test("GET /bays?keys= reads ONLY the bays asked for", async () => {
-  // The full read costs one GetCapacity per candidate flag — twenty-seven of
-  // them. That is fine once for a panel and far too much for a bot that wants
-  // to know how much room the ore hold has before reaching into a can, so the
-  // loot path names the two or three bays it cares about.
+  // No game-port dogma in this fixture. Local flight must report an unknown size explicitly.
   const { gateway, baseUrl } = await docked();
   const { response, payload } = await apiRequest(
     baseUrl,
@@ -530,19 +533,20 @@ test("GET /bays?keys= reads ONLY the bays asked for", async () => {
   assert.equal(response.status, 200, JSON.stringify(payload));
   assert.deepEqual(payload.bays.map((bay) => bay.key), ["cargo", "ore"]);
 
-  const flags = boundOf(gateway, "invbroker", "GetCapacity").map((call) => Number(call.args[0]));
-  assert.equal(flags.length, 2, `only the named bays were read, got ${flags.join(",")}`);
-  assert.ok(flags.includes(FLAG_ORE_HOLD));
+  assertCapacityCalls(gateway, [FLAG_CARGO, FLAG_ORE_HOLD]);
+  if (localFlight) {
+    for (const bay of payload.bays) {
+      assert.deepEqual([bay.present, bay.capacity, bay.items, bay.error], [null, null, null, "NO_CAPACITY_REPORTED"]);
+    }
+  }
 });
 
 test("GET /bays with no keys still reads the whole enumeration", async () => {
   const { gateway, baseUrl } = await docked();
   const { payload } = await apiRequest(baseUrl, `/api/bridge/ship/${SHIP_ID}/bays`);
   assert.ok(payload.bays.length > 20, "every candidate bay is still reported");
-  assert.ok(
-    boundOf(gateway, "invbroker", "GetCapacity").length > 20,
-    "and every one of them was actually read",
-  );
+  assert.equal(boundOf(gateway, "invbroker", "GetCapacity").length, localFlight ? 0 : payload.bays.length);
+  if (localFlight) assert.ok(payload.bays.every(bay => bay.error === "NO_CAPACITY_REPORTED"));
 });
 
 test("GET /bays?keys= with nothing recognisable is refused, not silently widened", async () => {
@@ -594,12 +598,13 @@ test("a hold row says WHAT it is — group and category ride along, flagID still
 });
 
 test("a hold the hull does not have is marked absent, not shown as empty", async () => {
-  const { baseUrl } = await docked();
+  const { gateway, baseUrl } = await docked(undefined, { staticData: hullStaticData() });
+  gateway.state.shipTypeID = BARGE_TYPE_ID;
   const { payload } = await apiRequest(baseUrl, "/api/bridge/ship/ore-hold");
 
   const byKey = new Map(payload.holds.map((hold) => [hold.key, hold]));
   assert.equal(byKey.get("ore").present, true, "the fixture hull has an ore hold");
-  assert.equal(byKey.get("ore").capacity.capacity, 5000);
+  assert.equal(byKey.get("ore").capacity.capacity, localFlight ? 27500 : 5000);
   assert.equal(byKey.get("ore").items.length, 1);
   // No gas bay on this hull: reported as absent so the page can leave it out
   // rather than drawing a meaningless 0 / 0 bar.

@@ -1,7 +1,7 @@
 <script lang="ts">
   import { notePanelClosed, panelDelay } from "../play/labelShortcutTooltip.ts";
   import type { ClientStore } from "../store/clientStore.ts";
-  import { INTEGRATED_MINING_SCANNER, MINING_SCANNER_UPGRADE, miningScanInWarp } from "../bridge/miningScanResults.ts";
+  import { miningScannerTier, miningScanInWarp } from "../bridge/miningScanResults.ts";
   import type { FlightMiningSurvey } from "../play/miningSurveyWave.ts";
   import { hudSetting, hudSettingNow } from "../store/hudSettings.ts";
   import { plainText } from "../bridge/clientWords.ts";
@@ -9,8 +9,11 @@
   import { onDestroy } from "svelte";
   import { placePointerPanel } from "../play/labelShortcutTooltip.ts";
   import { playUiEvent } from "../play/uiAudio.ts";
-  let { store, survey, openResults, openLedger, disable, requestWords }: {
+  import { portal } from "./portal.ts";
+  import { shortcutOf } from "../play/shortcutKeys.ts";
+  let { store, survey, legacyRoot, openResults, openLedger, disable, requestWords }: {
     store: ClientStore;
+    legacyRoot?: HTMLElement;
     survey: FlightMiningSurvey;
     openResults: () => void;
     openLedger: () => void;
@@ -31,15 +34,14 @@
     const t = $words.templates["UI/Mining/MiningScannerUpgradeRequired"];
     return typeof t === "string" && t !== "" ? plainText(t.replace(/\{module_name\}/g, "Mining Survey Chipset")) : null;
   });
-  /** The tooltip (UtilityButton's command tooltip, then the ore value scale): where it stands, null while hidden. */
-  let tip = $state<{ anchor: DOMRect } | null>(null);
-  // MiningScannerButton has no tooltipPointer: the panel's own default_pointerDirection, POINT_BOTTOM_2 (above the
-  // button, centred), with pointerPanel.UpdatePanelPosition's fallbacks; placed again as its lines settle
+  // Keep the anchor live when changing the HUD edge or fitting in a new system.
+  let tip = $state.raw<{ button: HTMLElement; shortcut: string } | null>(null);
   let tipEl = $state<HTMLDivElement | null>(null);
   $effect(() => {
-    const el = tipEl, anchor = tip?.anchor;
-    if (!el || !anchor) return;
-    const place = () => placePointerPanel(el, anchor, "BOTTOM_2");
+    const el = tipEl, button = tip?.button;
+    if (!el || !button) return;
+    const edge = $hudTop && !newHud ? "TOP_2" : "BOTTOM_2";
+    const place = () => placePointerPanel(el, button.getBoundingClientRect(), edge);
     place();
     const seen = new ResizeObserver(place);
     seen.observe(el);
@@ -52,7 +54,10 @@
     const el = e.currentTarget as HTMLElement;
     if (tipTimer) clearTimeout(tipTimer);
     // no GetTooltipDelay: the generic delay, the renew time while a panel shows or just closed
-    tipTimer = setTimeout(() => { const r = el.getBoundingClientRect(); tip = { anchor: r }; }, panelDelay(tip !== null));
+    tipTimer = setTimeout(() => {
+      tipTimer = null;
+      if (el.isConnected && el.matches(":hover")) tip = { button: el, shortcut: shortcutOf("CmdMiningScan") };
+    }, panelDelay(tip !== null));
   }
   function tipOff(): void { if (tipTimer) clearTimeout(tipTimer); tipTimer = null; if (tip !== null) notePanelClosed(); tip = null; }
   const flight = $derived(store.flight);
@@ -81,23 +86,21 @@
     set(on);
     return { update: set, destroy: () => wave?.cancel() };
   }
-  const shipID = $derived($space.snapshot?.shipID ?? $flight.status?.shipID);
-  const supported = $derived(shipID != null && shipID === $fitting.activeShipID &&
-    ($fitting.shipAttributes?.[INTEGRATED_MINING_SCANNER] ?? 0) > 0);
-  const detailed = $derived(($fitting.shipAttributes?.[MINING_SCANNER_UPGRADE] ?? 0) > 0);
+  const tier = $derived(miningScannerTier($flight.status?.shipID, $space.snapshot, $fitting));
   const active = $derived($mining.surveyAtMs !== null);
-  const compass = hudSetting("showSensorOverlay");
   const hudTop = hudSetting("shipuialigntop");
-  // The new HUD (hud/client/utility_buttons/mining_scanner_button.py): a 32 px utility button in the utility column at
-  // band (25, 122), its glyph by the scanner upgrade tier; the classic HUD keeps its labelled control.
   const newHud = hudSettingNow("shipHudNew_preview");
-  const tier = $derived(($fitting.shipAttributes?.[MINING_SCANNER_UPGRADE] ?? 0));
-  // _GLYPH_BY_TIER: MiningScan.TIER_2 (1) mining_overlay_toggle_local, TIER_3 (2) fleet_shared, any other the default
-  // (mining.MiningScan: TIER_1 0, TIER_2 1, TIER_3 2; the tier is int(attributeMiningScannerUpgrade))
-  const glyph = $derived(`/client-res/ui/texture/eveicon/control_icons/mining_overlay_toggle_${Math.trunc(tier) === 2 ? "fleet_shared" : Math.trunc(tier) === 1 ? "local" : "default"}_16px.png`);
+  const glyph = $derived(`/client-res/ui/texture/eveicon/control_icons/mining_overlay_toggle_${tier === 2 ? "fleet_shared" : tier === 1 ? "local" : "default"}_${newHud ? 16 : 32}px.png`);
+
+  // ShipUI owns the legacy control. It travels with the dial through dragging,
+  // viewport changes and switching to the map. The preview keeps its own column.
+  function attach(node: HTMLElement, parent: HTMLElement | undefined) {
+    if (!newHud && parent) return portal(node, parent);
+  }
 
   function run() {
     // UtilityButton.OnClick: SOUND_BUTTON_CLICK
+    tipOff();
     void playUiEvent("ui_button_soft4_play");
     void survey.scan().catch(() => {});
   }
@@ -107,7 +110,13 @@
    * (eveicon.mining) and, with the overlay on, a separator and Disable (eveicon.close) - the client's context menu.
    */
   const optionsMenu = new ContextMenu();
-  onDestroy(() => optionsMenu.close());
+  onDestroy(() => { tipOff(); optionsMenu.close(); });
+  $effect(() => {
+    if (tier === null || (!newHud && !legacyRoot)) {
+      tipOff();
+      optionsMenu.close();
+    }
+  });
   function showOptions(event: MouseEvent) {
     event.preventDefault();
     const icon = (n: string) => `res:/UI/Texture/eveicon/system_icons/${n}_16px.png`;
@@ -119,12 +128,14 @@
   }
 </script>
 
-{#if supported}
-  <div class={newHud ? "new-hud-mining" : "flight-mining-control"} class:busy={$busy} class:active class:compass={$compass}
-    class:hud-top={$hudTop} role="group" aria-label="Mining overlay controls">
-    <button type="button" class="util mining-overlay-scan" onclick={run} oncontextmenu={(e) => { tipOff(); showOptions(e); }}
-      aria-label={detailed ? "Detailed mining scan" : "Basic mining scan"} aria-pressed={active} aria-busy={$busy}
-      onmouseenter={tipOn} onmouseleave={tipOff} disabled={(!newHud && $busy) || miningScanInWarp($space.snapshot)}>
+{#if tier !== null && (newHud || legacyRoot)}
+  <div class={newHud ? "new-hud-mining" : "flight-mining-control"} class:busy={$busy} class:active
+    use:attach={legacyRoot} class:hud-top={$hudTop} role="group" aria-label="Mining overlay controls">
+    <button type="button" class="util mining-overlay-scan" class:legacy-button={!newHud}
+      onclick={run} oncontextmenu={(e) => { tipOff(); showOptions(e); }}
+      aria-label={tier > 0 ? "Detailed mining scan" : "Basic mining scan"} aria-pressed={active} aria-busy={$busy}
+      onmouseenter={tipOn} onmouseleave={tipOff} disabled={newHud ? miningScanInWarp($space.snapshot) : $busy}>
+      {#if !newHud && (active || $busy)}<span class="load"></span>{/if}
       <span class="pulse" use:scanPulse={$busy}></span><img src={glyph} alt="" width="16" height="16" />
     </button>
     {#if tip}
@@ -134,7 +145,7 @@
       <div class="mining-tip" bind:this={tipEl}>
         <div class="mt-frame"></div>
         <div class="mt-body">
-          <b>{say("Tooltips/Hud/MiningScan", "Mining Surveyor")}</b>
+          <b>{say("Tooltips/Hud/MiningScan", "Mining Surveyor")}{#if tip.shortcut}<span class="mt-shortcut">{tip.shortcut}</span>{/if}</b>
           <span class="mt-desc">{say("Tooltips/Hud/MiningScan_description", "Survey nearby minable asteroids")}</span>
           <span class="mt-label">{say("UI/Mining/OreValue", "Ore Value")}</span>
           <span class="mt-bar"></span>
@@ -147,21 +158,14 @@
 {/if}
 
 <style>
-  .flight-mining-control {
-    position: absolute; left: calc(50% + 76px); bottom: 82px; z-index: 4;
-    width: 36px; height: 36px;
-  }
-  .flight-mining-control.compass { margin-left: 16px; }
-  .flight-mining-control.hud-top, .new-hud-mining.hud-top { bottom: auto; top: 82px; }
-  .flight-mining-control .util {
-    position: relative; display: grid; place-items: center; padding: 0; width: 36px; height: 36px;
-    border: 0; border-radius: 50%; pointer-events: auto; cursor: pointer;
-    background: var(--legacy-button-bg);
-  }
-  .flight-mining-control .util img { width: 24px; height: 24px; }
-  .flight-mining-control.active .util { box-shadow: inset 0 0 9px #6ecde799; }
-  .flight-mining-control .util:hover:enabled { filter: brightness(1.5); }
-  .flight-mining-control .util:disabled { opacity: .6; cursor: default; }
+  /* MiningScanButtons aligns with the stance column plus 8 + 2 px padding. */
+  .flight-mining-control { position: absolute; left: 676px; top: 82px; width: 36px; height: 36px; }
+  :global(.ship-hud-root.with-compass) .flight-mining-control { margin-left: 16px; }
+  .flight-mining-control .util { inset: 0; }
+  .flight-mining-control .legacy-button .load { opacity: .6; }
+  .flight-mining-control .legacy-button .pulse { background-size: 36px 36px; }
+  .new-hud-mining.hud-top { bottom: auto; top: 82px; }
+  .mt-shortcut { margin-left: 8px; padding: 0 4px; background: #ffffff24; font-weight: normal; }
   .mining-tip { position: fixed; z-index: 100000; pointer-events: none; padding: 16px; font: 14px var(--font); color: rgba(255, 255, 255, 0.75); }
   .mt-frame { position: absolute; inset: 0; opacity: 0.75; border-style: solid; border-width: 0; border-image-source: url(/client-res/ui/texture/classes/framewithpointer/background_04.png); border-image-slice: 19 fill; border-image-width: 19px; border-image-outset: 15px; }
   /* LoadGeneric2ColumnTemplate: cells 8 apart, EveLabelMedium / TextBody lines 18 high (the live client, gridcheck g232:

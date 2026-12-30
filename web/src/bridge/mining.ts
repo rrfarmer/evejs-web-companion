@@ -12,7 +12,7 @@
 // screen that nobody computed — a full belt shown as mined out, or a station's
 // ISK tax shown as free.
 
-import { unwrapLong, type JsonValue } from "./wire.ts";
+import { isListValue, unwrapLong, type JsonValue } from "./wire.ts";
 import type {
   HoldCapacity,
   HoldItem,
@@ -130,11 +130,12 @@ export function decodeMiningHolds(raw: JsonValue | undefined): readonly MiningHo
  * rock with no ore, it is a row we could not read.
  */
 export function decodeSurveyResults(raw: JsonValue | undefined): readonly SurveyResult[] {
-  if (!Array.isArray(raw)) {
-    return [];
-  }
+  // miningScanMgr.perform_scan returns a Python list of tuples. The game
+  // port preserves the list tag, while older recordings use a plain array.
+  const rows = isListValue(raw) ? raw.items : raw;
+  if (!Array.isArray(rows)) return [];
   const results: SurveyResult[] = [];
-  for (const entry of raw as JsonValue[]) {
+  for (const entry of rows) {
     const triple = Array.isArray(entry) ? (entry as JsonValue[]) : null;
     if (triple === null) {
       continue;

@@ -1,13 +1,35 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { basicMiningScan, miningBracketReadout, miningScanInWarp, miningScanRows } from "./miningScanResults.ts";
+import { basicMiningScan, miningBracketReadout, miningScanInWarp, miningScanRows, miningScannerTier } from "./miningScanResults.ts";
+
+test("the survey button follows the active hull through basic, upgraded and shared scans", () => {
+  const park = { shipID: 22, inSpace: true };
+  const fit = { activeShipID: 22, shipAttributes: { 5978: 1 } };
+  assert.equal(miningScannerTier(22, park, fit), 0);
+  for (const [value, tier] of [[1, 1], [2, 2], [1.9, 1], [3, 0], [0, 0]] as const) {
+    assert.equal(miningScannerTier(22, park, { ...fit, shipAttributes: { ...fit.shipAttributes, 5979: value } }), tier);
+  }
+  assert.equal(miningScannerTier(22, park, { activeShipID: 22, shipAttributes: { 5979: 2 } }), null);
+});
+
+test("a stale fitting or park cannot enable a survey on a different ship", () => {
+  const park = { shipID: 22, inSpace: true };
+  const fit = { activeShipID: 22, shipAttributes: { 5978: 1 } };
+  assert.equal(miningScannerTier(33, park, fit), null);
+  assert.equal(miningScannerTier(22, { ...park, shipID: 33 }, fit), null);
+  assert.equal(miningScannerTier(22, park, { ...fit, activeShipID: 33 }), null);
+  assert.equal(miningScannerTier(22, { ...park, inSpace: false }, fit), null);
+  assert.equal(miningScannerTier(22, null, fit), 0);
+  assert.equal(miningScannerTier(null, park, fit), 0);
+  assert.equal(miningScannerTier(null, null, fit), null);
+});
 
 test("selected asteroid labels distinguish basic, estimated, locked and depleted quantities", () => {
   const rock = { itemID: 11, yieldTypeID: 1230, remainingQuantity: 848 };
-  assert.deepEqual(miningBracketReadout({ ...rock, remainingQuantity: null }, false, 5, 1), ["Value 5 ISK/m³"]);
-  assert.match(miningBracketReadout(rock, false, 5, 1).at(-1) ?? "", /^Quantity ≈ 800 units$/);
-  assert.match(miningBracketReadout(rock, true, 5, 1).at(-1) ?? "", /^Quantity 848 units$/);
-  assert.deepEqual(miningBracketReadout({ ...rock, remainingQuantity: 0 }, true, null, 1), ["Value unknown"]);
+  assert.deepEqual(miningBracketReadout({ ...rock, remainingQuantity: null }, false, 5, 1), ["Value 5 ISK / m³"]);
+  assert.deepEqual(miningBracketReadout(rock, false, 5, 1), ["Value 5 ISK / m³", "Total Value 4,240.00 ISK", "Quantity Approx. 800 Units"]);
+  assert.deepEqual(miningBracketReadout(rock, true, 5, 1), ["Value 5 ISK / m³", "Total Value 4,240.00 ISK", "Quantity 848 Units"]);
+  assert.deepEqual(miningBracketReadout({ ...rock, remainingQuantity: 0 }, true, null, 1), ["Value Unknown"]);
 });
 import type { SpaceEntity, SpaceShipStatus, SpaceSnapshot } from "../store/types.ts";
 

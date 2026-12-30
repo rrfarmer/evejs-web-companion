@@ -566,7 +566,7 @@ import { missingStructureCharges, serviceQuestion, serviceSelection, structureFu
 import { decodeCargoScan, decodeShipScan, groupShipScanHardware, type CargoScanResult, type ShipScanGroup, type ShipScanResult } from "../bridge/scannerResults.ts";
 import { decodeSurveyNotice } from "../bridge/moonSurvey.ts";
 import { createMoonSurvey, type MoonSurvey } from "./moonSurvey.ts";
-import { basicMiningScan, INTEGRATED_MINING_SCANNER, miningScanInWarp, miningSurveyDepletion, type MiningScanTypeFacts } from "../bridge/miningScanResults.ts";
+import { basicMiningScan, miningScannerTier, miningScanInWarp, miningSurveyDepletion, type MiningScanTypeFacts } from "../bridge/miningScanResults.ts";
 import {
   canViewCorporationMiningLedger, decodeCorporationMiningLedger, decodeMiningLedger, decodeMiningObservers,
   type CorporationMiningLedgerEntry, type MiningLedgerEntry, type MiningLedgerFacts, type MiningLedgerObserver, type MiningLedgerYield,
@@ -33299,9 +33299,8 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       if (before && (!current?.inSpace || current.shipID !== before.shipID ||
           current.solarSystemID !== before.solarSystemID || miningScanInWarp(current))) return null;
 
-      const fitting = store.fitting.get();
-      const integrated = current?.inSpace && current.shipID === fitting.activeShipID &&
-        (fitting.shipAttributes?.[INTEGRATED_MINING_SCANNER] ?? 0) > 0;
+      const integrated = current?.inSpace &&
+        miningScannerTier(store.flight.get().status?.shipID, current, store.fitting.get()) !== null;
       if (result.asked === false && !integrated) {
         store.apply({ type: "mining/survey-error", message: "No scan was made: this ship has no mining scanner upgrade." });
         return null;

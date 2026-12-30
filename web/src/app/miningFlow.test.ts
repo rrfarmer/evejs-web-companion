@@ -68,6 +68,16 @@ function holdsBody(): unknown {
   return { ok: true, activeShipID: 9001, stationID: 60003760, holds: HOLDS };
 }
 
+const hangarInfo = { service: "invbroker", method: "GetSelfInvItem", args: [], kwargs: null, pilot: true, of: "hangar" };
+const safetyList = { service: "invbroker", method: "List", args: [], kwargs: { flag: 36 }, pilot: true, of: "hangar" };
+
+function hangarRead(body: Record<string, unknown>) {
+  const result = body.method === "GetSelfInvItem"
+    ? { type: "packedrow", fields: { itemID: 60003760, typeID: 1531 } }
+    : { type: "list", items: [] };
+  return { status: 200, body: { ok: true, service: "invbroker", method: body.method, result, notifications: [] } };
+}
+
 /**
  * The page's own unloading into the pilot's hangar (app/flow.ts, unloadToOwnHangar, since 2026-10-14): the pilot's
  * flight docked, the hangar's move through the generic call, and the holds read before it and after it, holding after
@@ -80,6 +90,7 @@ function unloading(stays: (asked: number[]) => number[] | null) {
       return { status: 200, body: { ok: true, flight: { inSpace: false, docked: true, solarSystemID: 30000142, stationID: 60003760, structureID: null, shipID: 9001 }, notifications: [] } };
     }
     if (path === "/api/bridge/call" && body.service === "invbroker") {
+      if (body.method === "GetSelfInvItem" || body.method === "List") return hangarRead(body);
       const args = body.args as unknown[];
       asked = body.method === "MultiAdd" ? (args[0] as number[]) : [args[0] as number];
       return { status: 200, body: { ok: true, service: "invbroker", method: body.method, result: null, notifications: [] } };
@@ -180,6 +191,20 @@ test("runSurveyScan lands what the scanner saw, with its zeroes intact", async (
   assert.equal(survey.length, 2);
   assert.equal(survey[1]?.remainingQuantity, 0, "a mined-out rock is a real answer");
   assert.ok((store.mining.get().surveyAtMs ?? 0) > 0, "the scan is timestamped");
+});
+
+test("an EveSharper detailed scan reaches the HUD with the asteroid IDs used by the grid", async () => {
+  const store = createClientStore();
+  const { fetch, requests } = makeFakeFetch(() => ({
+    status: 200,
+    body: { ok: true, asked: true, scannerUpgrade: 1, notifications: [],
+      results: { type: "list", items: [[{ type: "long", value: "4100020551374849" }, 1228, 908]] } },
+  }));
+  const flow = createAppFlow(store, { fetch });
+  const rows = await flow.runSurveyScan();
+  assert.deepEqual(rows, [{ itemID: 4100020551374849, yieldTypeID: 1228, remainingQuantity: 908 }]);
+  assert.deepEqual(store.mining.get().survey, rows);
+  assert.deepEqual(requests.map(r => r.path), ["/api/bridge/mining/scan"]);
 });
 
 test("disabling the overlay clears scan data and discards a survey response already in flight", async () => {
@@ -307,6 +332,7 @@ test("unloadMiningHolds reports success quietly, and re-reads the holds", async 
   await flow.unloadMiningHolds([ORE_STACK_ID]);
   // The hangar's own Add, the whole stack, from the ship it lies in, as the page moves one stack (bridge/inventoryWrites.ts).
   assert.deepEqual(requests.filter((entry) => entry.path === "/api/bridge/call").map((entry) => entry.body), [
+    hangarInfo,
     { service: "invbroker", method: "Add", args: [ORE_STACK_ID, 9001], kwargs: { qty: 500, flag: 4 }, pilot: true, confirm: true, of: "hangar" },
   ]);
   const state = store.mining.get();
@@ -462,8 +488,14 @@ function windowFlow(options: { docked?: boolean; hangarRefused?: boolean } = {})
     if (path === "/api/bridge/flight/status") {
       return { status: 200, body: { ok: true, flight: { inSpace: options.docked === false, docked: options.docked !== false, solarSystemID: 30000142, stationID: options.docked === false ? null : 60003760, structureID: null, shipID: 9001 }, notifications: [] } };
     }
-    // The unloading into the pilot's own hangar is the page's own since 2026-10-14 (app/flow.ts, unloadToOwnHangar).
-    if (path === "/api/bridge/call" && body.service === "invbroker") return { status: 200, body: { ok: true, service: "invbroker", method: body.method, result: null, notifications: [] } };
+    if (path === "/api/bridge/call" && body.service === "invbroker") {
+      if (body.method === "GetSelfInvItem" || body.method === "List") return hangarRead(body);
+      return { status: 200, body: { ok: true, service: "invbroker", method: body.method, result: null, notifications: [] } };
+    }
+    if (path === "/api/bridge/call" && body.service === "itemLocking" && body.method === "GetItemsByLocation") {
+      assert.deepEqual(body.args, [60003760]);
+      return { status: 200, body: { ok: true, service: body.service, method: body.method, result: { type: "dict", entries: [] }, notifications: [] } };
+    }
     if (path === "/api/bridge/inventory") {
       hangarReads += 1;
       // (A refused hangar is the window's read after the refining; the refining's own read of the places is answered.)
@@ -474,21 +506,26 @@ function windowFlow(options: { docked?: boolean; hangarRefused?: boolean } = {})
     }
     throw new Error(`unexpected ${path}`);
   });
-  const paths = () => requests.map((entry) => entry.path);
+  const paths = () => requests.map(({ path, body }) => {
+    if (path !== "/api/bridge/call") return path;
+    if (body.method === "List") assert.deepEqual(body, safetyList);
+    if (body.method === "GetSelfInvItem") assert.deepEqual(body, hangarInfo);
+    return String(body.method);
+  });
   return { store, flow: createAppFlow(store, { fetch }), paths };
 }
 
 test("the Mining window's read is the holds, and the hangar too where the pilot is docked; in space the holds alone; a hangar that cannot be read fails nothing", async () => {
   const docked = windowFlow();
   await docked.flow.loadMiningWindow();
-  assert.deepEqual(docked.paths(), ["/api/bridge/ship/ore-hold", "/api/bridge/inventory"]);
+  assert.deepEqual(docked.paths(), ["/api/bridge/ship/ore-hold", "/api/bridge/inventory", "List"]);
   assert.deepEqual([docked.store.mining.get().holdsLoaded, docked.store.inventory.get().hangar.rows.map((each) => each.itemID)], [true, [7700001]]);
   const inSpace = windowFlow({ docked: false });
   await inSpace.flow.loadMiningWindow();
   assert.deepEqual(inSpace.paths(), ["/api/bridge/ship/ore-hold"]);
   const refused = windowFlow({ hangarRefused: true });
   await refused.flow.loadMiningWindow();
-  assert.deepEqual([refused.paths(), refused.store.mining.get().holdsLoaded, refused.store.mining.get().holdsError], [["/api/bridge/ship/ore-hold", "/api/bridge/inventory"], true, null]);
+  assert.deepEqual([refused.paths(), refused.store.mining.get().holdsLoaded, refused.store.mining.get().holdsError], [["/api/bridge/ship/ore-hold", "/api/bridge/inventory", "List"], true, null]);
 });
 
 test("after an unloading and after a refining the hangar is read again where the pilot is docked, for what went into it and what was made", async () => {
@@ -496,11 +533,11 @@ test("after an unloading and after a refining the hangar is read again where the
   await unloaded.flow.unloadMiningHolds([ORE_STACK_ID]);
   // (The flight, the holds read for the stacks, the hangar's move and the holds read for what stayed; then the
   // window's reads.)
-  assert.deepEqual(unloaded.paths(), ["/api/bridge/flight/status", "/api/bridge/ship/ore-hold", "/api/bridge/call", "/api/bridge/ship/ore-hold", "/api/bridge/ship/ore-hold", "/api/bridge/inventory"]);
+  assert.deepEqual(unloaded.paths(), ["/api/bridge/flight/status", "/api/bridge/ship/ore-hold", "GetSelfInvItem", "GetItemsByLocation", "Add", "/api/bridge/ship/ore-hold", "/api/bridge/ship/ore-hold", "/api/bridge/inventory", "List"]);
   const refined = windowFlow();
   await refined.flow.reprocessItems([7700001]);
   // (The flight and the hangar read for the stack's place, the plant's call, then the window's reads.)
-  assert.deepEqual(refined.paths(), ["/api/bridge/flight/status", "/api/bridge/inventory", "/api/bridge/call", "/api/bridge/ship/ore-hold", "/api/bridge/inventory"]);
+  assert.deepEqual(refined.paths(), ["/api/bridge/flight/status", "/api/bridge/inventory", "Reprocess", "/api/bridge/ship/ore-hold", "/api/bridge/inventory", "List"]);
   assert.deepEqual([refined.store.mining.get().silentDecline, refined.store.mining.get().actionError], [null, null]);
   // In space the unloading is refused before anything else is asked (as its route refused it), and no hangar is
   // read; and a hangar that cannot be read fails no refining.
