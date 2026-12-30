@@ -1385,7 +1385,8 @@ import { planExtractorEdits, type ExtractorEdit } from "../bridge/extractorEdits
 import { validateRouteRemovals, validateNewRoutes, type PlanetRouteFacts, type RouteEdits } from "../bridge/planetRouting.ts";
 import { validExtractorDraft } from "../bridge/extractorSurvey.ts";
 import type { ExtractorHead } from "../store/types.ts";
-import { activateModule as activateModuleCall, createDefaultEffects, createModuleRepairs, createOverloadEffects, createWeaponGrouping, deactivateModule as deactivateModuleCall, loadAmmo as loadAmmoCall, repairWaitMs, setModuleOnline as setModuleOnlineCall, setOverload as setOverloadCall, unloadAmmo as unloadAmmoCall, type ModuleActionResult, type ModuleDeps } from "../bridge/dogmaWrites.ts";
+import { PendingOverloads } from "./pendingOverload.ts";
+import { activateModule as activateModuleCall, createDefaultEffects, createModuleRepairs, createOverloadEffects, createWeaponGrouping, deactivateModule as deactivateModuleCall, loadAmmo as loadAmmoCall, rackOverloadIDs, repairWaitMs, setModuleOnline as setModuleOnlineCall, setOverload as setOverloadCall, unloadAmmo as unloadAmmoCall, type ModuleActionResult, type ModuleDeps } from "../bridge/dogmaWrites.ts";
 import { keptByType, keptTypeAttributes, keptWhereKnown } from "../bridge/keptTypeFacts.ts";
 import { moduleActivation, type ModuleActivation } from "../nav/moduleActivation.ts";
 import type { AmmoPlace, AmmoSession } from "../bridge/dogmaWrites.ts";
@@ -5074,6 +5075,8 @@ export interface AppFlow {
    * in its own words. A module with no overload effect is not asked of it.
    */
   setModuleOverload(itemID: number, overloaded: boolean): Promise<void>;
+  /** Queued change for a cycling module, or null when its heat state is settled. */
+  moduleOverloadPending(itemID: number): boolean | null;
   /** The star map's universe (api.loadStarMap), read once a flow. */
   loadStarMap(): Promise<import("./api.ts").StarMapData>;
   starMapActivity(mode: StarMapActivityMode): Promise<{ systems: readonly StarMapActivity[]; homeSystemID: number | null }>;
@@ -7213,6 +7216,11 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
   // The scanner's four orders, as the client's scan service makes them (bridge/scannerWrites.ts).
   const scannerWrites = createScannerWrites(bridgeDo);
   const moduleRepairs = createModuleRepairs(bridgeDo, { ended: () => { void loadSpaceSnapshot().catch(() => {}); } });
+  const pendingOverloads = new PendingOverloads();
+  store.space.subscribe(() => {
+    const snapshot = store.space.get().snapshot;
+    if (snapshot?.ship && !isSceneBlind(snapshot.inSpace, snapshot)) pendingOverloads.observe(snapshot.ship);
+  });
   // The ship's weapons linked and unlinked all at once, with the wait the client's button keeps between two of a kind.
   const weaponGrouping = createWeaponGrouping(bridgeDo);
   /**
@@ -9643,6 +9651,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     // ends every repair it began. So does the page.
     if (sessionNames?.some((name) => GODMA_SESSION_NAMES.has(name))) {
       hackBoard.set(null);
+      pendingOverloads.reset();
       void moduleRepairs.endAll();
     }
     if (sessionNames?.some(name => name === "solarsystemid" || name === "structureid")) moonSurvey.leaveSystem();
@@ -32661,6 +32670,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     } : null;
     if (changedHull) {
       hullGeneration++;
+      pendingOverloads.reset();
       rackRefreshes.clear();
       resetDroneReads();
     }
@@ -36291,15 +36301,11 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
    * A genuine refusal still throws and lands in actionError, untouched.
    */
   /**
-   * Start or stop overloading a module.
-   *
-   * ⚠ VERIFIED AGAINST THE SNAPSHOT, not the 200. Overloading is a state the
-   * server owns and ends on its own, and this server has a habit of answering
-   * success for writes that did nothing (LoadAmmo, Deactivate, ApplyFreeSkill
-   * Points all do). So the snapshot's own overloaded list is the authority —
-   * and a `null` list is "we could not tell", which is NOT a decline.
+   * A cycling module can be acknowledged now and change heat at its next boundary.
+   * Keep verifying idle writes and unknown receipts against the re-read.
    */
   async function setModuleOverload(itemID: number, overloaded: boolean): Promise<void> {
+    const order = pendingOverloads.begin();
     await runTargetingAction(
       overloaded ? "Overload" : "Stop overloading",
       async () => {
@@ -36309,15 +36315,24 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
         if (module === null) throw new Error("That module is not fitted to this ship.");
         const effectID = await overloadEffects.of(module.typeID);
         if (effectID === null) throw new Error("That module cannot be overloaded.");
-        await setOverloadCall(bridgeDo, itemID, effectID, overloaded);
+        if (!pendingOverloads.current(order, itemID)) return false;
+        return setOverloadCall(bridgeDo, itemID, effectID, overloaded);
       },
-      () => loadSpaceSnapshot().catch(() => {}),
-      () => {
+      async acknowledged => {
+        if (!pendingOverloads.current(order, itemID)) return;
+        if (acknowledged) {
+          const ship = store.space.get().snapshot?.ship ?? null;
+          pendingOverloads.accept(order, [itemID, ...(ship?.weaponBanks?.[itemID] ?? [])], overloaded, ship);
+        }
+        await loadSpaceSnapshot().catch(() => {});
+      },
+      acknowledged => {
+        if (!pendingOverloads.current(order, itemID)) return true;
         const list = store.space.get().snapshot?.ship?.overloadedModuleIDs ?? null;
         if (list === null) {
-          return true; // Unknown is not a decline.
+          return true;
         }
-        return list.includes(itemID) === overloaded;
+        return list.includes(itemID) === overloaded || (acknowledged && pendingOverloads.pending(itemID) === overloaded);
       },
       overloaded
         ? "The server accepted that and the module is not overloaded, and gave no reason."
@@ -39153,6 +39168,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     retireInventoryPasswords();
     closeMedalDesigner();
     sessionCloseGeneration += 1;
+    pendingOverloads.reset();
     // Stop producers before attempting release. A refused or ambiguous release
     // keeps the token and pilot held, with automation stopped for reconciliation.
     stopMiningController();
@@ -44758,10 +44774,16 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
 
     async setRackOverload(moduleID, overloaded) {
       // godma.OverloadRack and StopOverloadRack (2081, 2126): the module named, the rack's modules answered.
+      const order = pendingOverloads.begin();
       await runTargetingAction(
         overloaded ? "Overload rack" : "Stop overloading rack",
         () => bridgeDo("dogmaIM", overloaded ? "OverloadRack" : "StopOverloadRack", [moduleID]),
-        () => loadSpaceSnapshot().catch(() => {}),
+        async response => {
+          const selected = new Set(rackOverloadIDs(response));
+          const fitted = store.fitting.get().slots.flatMap(slot => slot.module && selected.has(slot.module.itemID) ? [slot.module.itemID] : []);
+          pendingOverloads.accept(order, fitted, overloaded, store.space.get().snapshot?.ship ?? null);
+          await loadSpaceSnapshot().catch(() => {});
+        },
         () => true,
         "",
       );
@@ -46801,6 +46823,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     activateModule,
     deactivateModule,
     setModuleOverload,
+    moduleOverloadPending: itemID => pendingOverloads.pending(itemID),
     overloadEffectOf: (typeID: number) => overloadEffects.of(typeID),
     typeDogmaFacts: async (typeID: number) => (await infoTypeFacts([typeID]))[typeID] ?? null,
     chargePortionOf: async (moduleTypeID: number, chargeTypeID: number, quantity: number) => {

@@ -7135,6 +7135,7 @@
             const chargeGroup = charge ? factsOf(charge.typeID)?.groupID ?? null : null;
             out.push({ family: slot.family, index: slot.index, itemID: m.itemID, typeID: m.typeID, groupID: m.groupID ?? typeFact?.groupID ?? null, name: typeNames[String(m.typeID)]?.[0] ?? undefined, online: m.online, active: running, icon: typeIconUrl(charge ? charge.typeID : m.typeID) ?? "", cycle: pct === null ? null : pct / 100,
               overloadable: overloadable.get(m.typeID) ?? null, overloaded: overloaded.has(m.itemID), damage: damageOf(m.itemID),
+              overloadPending: s.flow.moduleOverloadPending(m.itemID),
               groupSize: tray.size(m.itemID),
               repair: s.flow.moduleRepairOf(m.itemID),
               charge: charge ? { typeID: charge.typeID, quantity: charge.quantity, crystal: chargeGroup !== null && CRYSTAL_GROUPS.has(chargeGroup) } : null,

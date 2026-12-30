@@ -86,6 +86,8 @@ export interface HudModule {
   overloadable?: boolean | null;
   /** Its overload effect is on (the snapshot's overloadedModuleIDs). */
   overloaded?: boolean;
+  /** Acknowledged heat order for the next cycle. */
+  overloadPending?: boolean | null;
   /** Number of weapons controlled by this button, including the master. */
   groupSize?: number;
   /** Its damage over its hp, 0..1 - its bank's worst (GetModuleGroupDamage); 0 or left out: none. */
@@ -796,11 +798,10 @@ export class ShipHud extends LegacyHudControls {
     const entry = this.overloadButtons.get(itemID);
     if (!entry || !this.overload) return this.onRackDisabled();
     const m = entry.module;
-    const order = heatOrder(slotHeatState(m), hudSettingNow("lockOverload"), this.overloadAllowed(), !!entry.pending);
+    const order = heatOrder(slotHeatState(m), hudSettingNow("lockOverload"), this.overloadAllowed(), m.overloadPending != null);
     if (order === "locked") return this.onOverloadLocked();
     if (order === "disabled") return this.onRackDisabled();
     const on = order === "start";
-    entry.pending = { on, until: performance.now() + 10_000 };
     void playUiEvent(on ? "hud_module_overload_play" : "hud_module_overload_stop");
     this.overload.module(m, on);
   }
@@ -859,7 +860,7 @@ export class ShipHud extends LegacyHudControls {
 
   /** The slots' overload buttons and the racks' (by "Hi" / "Med" / "Lo"), with what they stand for now. */
   private readonly slotIcons = new Map<number, { icon: HTMLImageElement; qty: HTMLDivElement }>();
-  private readonly overloadButtons = new Map<number, { img: HTMLImageElement; module: HudModule; state: string; pending: { on: boolean; until: number } | null }>();
+  private readonly overloadButtons = new Map<number, { img: HTMLImageElement; module: HudModule; state: string }>();
   /** The slots' damage states (DamageStateCont), with the damage they show. */
   private readonly damageStates = new Map<number, { img: HTMLImageElement; damage: number; ramps: HTMLDivElement; turns: { mask: HTMLDivElement; tex: HTMLImageElement }[]; repair: { startedAtMs: number; durationMs: number; share: number } | null }>();
   private readonly rackButtons = new Map<string, { img: HTMLImageElement; activationID: number | null; active: boolean }>();
@@ -872,7 +873,6 @@ export class ShipHud extends LegacyHudControls {
    * (activationID), On (StopOverloadingRack) where the rack has overload effects and none is off, else Off.
    */
   private checkOverload(modules: readonly HudModule[]): void {
-    const now = performance.now();
     for (const m of modules) {
       this.setDamage(m);
       const b = this.overloadButtons.get(m.itemID);
@@ -880,11 +880,12 @@ export class ShipHud extends LegacyHudControls {
       b.module = m;
       // UpdateOverloadState: while an overload asked for is pending, the button blinks - BlinkIn from 1.8 to 1 going
       // on, from 0.2 to 1 going off, 0.5 s, round and round - until the server's state says it is done
-      if (b.pending && (!!m.overloaded === b.pending.on || now > b.pending.until)) b.pending = null;
-      b.img.classList.toggle("ol-pending-on", b.pending?.on === true);
-      b.img.classList.toggle("ol-pending-off", b.pending?.on === false);
       const state = slotHeatState(m);
-      const hint = state === "Disabled" ? "" : this.word(HEAT_LABELS[state]) ?? (state === "On" ? "Turn off overload" : "Turn on overload");
+      const pending = state === "Disabled" ? null : m.overloadPending;
+      b.img.classList.toggle("ol-pending-on", pending === true);
+      b.img.classList.toggle("ol-pending-off", pending === false);
+      const hintState = pending == null ? state : pending ? "On" : "Off";
+      const hint = hintState === "Disabled" ? "" : this.word(HEAT_LABELS[hintState]) ?? (hintState === "On" ? "Turn off overload" : "Turn on overload");
       const key = `${state}:${m.overloadable ? 5 : 6}`;
       if (b.img.title !== hint) b.img.title = hint;
       if (key === b.state) continue;
@@ -1084,7 +1085,7 @@ export class ShipHud extends LegacyHudControls {
             badge.className = "slot-readout bank-size";
           }
           // its overload button (ToggleOverload), above the slot's own click
-          const entry = { img: ol, module, state: "", pending: null as { on: boolean; until: number } | null };
+          const entry = { img: ol, module, state: "" };
           this.moduleTip(slot, () => entry.module);
           slot.addEventListener("click", e => {
             e.stopPropagation();

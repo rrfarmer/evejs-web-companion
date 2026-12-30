@@ -30,12 +30,19 @@ import { deferredStop, observeDeferredShutdown, type ModuleStop } from "./module
 import { isTransportTransient } from "./refusals.ts";
 import type { FlightNow } from "./movementWrites.ts";
 import { hasSpaceView } from "./flight.ts";
-import type { JsonValue } from "./wire.ts";
+import { isListValue, unwrapLong, type JsonValue } from "./wire.ts";
 import { hashedSetOrder, wholeHashOf } from "./py27DictOrder.ts";
 
-/** A module overloaded (`on`) or cooled, with the ID of its own overload effect. Fails as the call fails. */
-export async function setOverload(act: Ask, moduleID: number, effectID: number, on: boolean): Promise<void> {
-  await act("dogmaIM", on ? "Overload" : "StopOverload", [moduleID, effectID]);
+/** EveSharper acknowledges a single order with its module ID. Only the snapshot proves the effect. */
+export async function setOverload(act: Ask, moduleID: number, effectID: number, on: boolean): Promise<boolean> {
+  const answer = await act("dogmaIM", on ? "Overload" : "StopOverload", [moduleID, effectID]);
+  return Number(unwrapLong(answer)) === moduleID;
+}
+
+/** Rack replies name the modules the server selected, which can be a subset of the fitted rack. */
+export function rackOverloadIDs(answer: JsonValue): number[] {
+  const items = isListValue(answer) ? answer.items : Array.isArray(answer) ? answer : [];
+  return items.map(item => Number(unwrapLong(item))).filter(id => Number.isSafeInteger(id) && id > 0);
 }
 
 /** What a client knows of a module type's overload effect without asking the server. */

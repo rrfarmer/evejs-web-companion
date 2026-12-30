@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { createModuleRepairs, createOverloadEffects, createWeaponGrouping, loadAmmo, repairWaitMs, setOverload, unloadAmmo } from "./dogmaWrites.ts";
+import { createModuleRepairs, createOverloadEffects, createWeaponGrouping, loadAmmo, rackOverloadIDs, repairWaitMs, setOverload, unloadAmmo } from "./dogmaWrites.ts";
 import type { Ask } from "./ask.ts";
 import type { JsonValue } from "./wire.ts";
 
@@ -20,7 +20,7 @@ function asking(answer: JsonValue | Error) {
 
 test("a module is overloaded by godma's Overload, the module and its overload effect by place", async () => {
   const { act, asked } = asking(9988400023312);
-  await setOverload(act, 9988400023312, 3001, true);
+  assert.equal(await setOverload(act, 9988400023312, 3001, true), true);
   assert.deepEqual(asked, [["dogmaIM", "Overload", [9988400023312, 3001]]]);
 });
 
@@ -32,6 +32,14 @@ test("and cooled by StopOverload, with the same two", async () => {
 
 test("setOverload fails as the call fails", async () => {
   await assert.rejects(() => setOverload(asking(new Error("DontHaveThermoDynamicsSkill")).act, 1, 3001, true), /DontHaveThermoDynamicsSkill/);
+});
+
+test("rack and module receipts read the server's IDs and ignore missing or invalid values", async () => {
+  assert.deepEqual(rackOverloadIDs([7, null, true, 0, -1, 2.5, "x", { type: "long", value: "8" }]), [7, 8]);
+  assert.deepEqual(rackOverloadIDs({ type: "list", items: [3, 10] }), [3, 10]);
+  assert.deepEqual(rackOverloadIDs(null), []);
+  assert.equal(await setOverload(asking({ type: "long", value: "77" }).act, 77, 3001, true), true);
+  assert.equal(await setOverload(asking(null).act, 77, 3001, false), false);
 });
 
 // ── What a type's overload effect is ─────────────────────────────────────────

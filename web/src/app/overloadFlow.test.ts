@@ -12,6 +12,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createAppFlow } from "./flow.ts";
+import { PendingOverloads } from "./pendingOverload.ts";
 import { createClientStore } from "../store/clientStore.ts";
 import { fittingBody, namesBody, spaceBody, SOLAR_SYSTEM_ID } from "./botFixtures.ts";
 
@@ -22,7 +23,12 @@ const MINER = { itemID: 9988400037240, typeID: 17482 };
 const WEB_OVERLOAD_EFFECT = 3001;
 
 /** A flow with the fixture ship's fitting read, over a BFF that knows the two types' overload effects. */
-async function harness(options: { readonly effectsFail?: () => boolean; readonly webEffect?: () => unknown } = {}) {
+async function harness(options: {
+  readonly effectsFail?: () => boolean;
+  readonly webEffect?: () => unknown;
+  readonly deferred?: boolean;
+  readonly reply?: (method: string, moduleID: number) => unknown;
+} = {}) {
   const store = createClientStore();
   store.apply({ type: "character/online", character: {
     characterID: 140000005, characterName: "Test", stationID: null,
@@ -34,6 +40,7 @@ async function harness(options: { readonly effectsFail?: () => boolean; readonly
   const calls: Record<string, unknown>[] = [];
   const routes: string[] = [];
   const overloaded = new Set<number>();
+  const active = new Set<number>();
   const flow = createAppFlow(store, { livePush: false, fetch: async (input, init) => {
     const url = new URL(String(input), "http://bff.test");
     const path = url.pathname;
@@ -50,7 +57,7 @@ async function harness(options: { readonly effectsFail?: () => boolean; readonly
         overloadEffectID: Object.fromEntries(asked.map(typeID => [String(typeID), typeID === WEB.typeID ? (options.webEffect ? options.webEffect() : WEB_OVERLOAD_EFFECT) : null])) };
     }
     if (path === "/api/bridge/space/snapshot") {
-      const space = spaceBody() as { space: { ship: Record<string, unknown> } };
+      const space = spaceBody({ activeModuleIDs: [...active] }) as { space: { ship: Record<string, unknown> } };
       space.space.ship.overloadedModuleIDs = [...overloaded];
       result = space;
     }
@@ -58,14 +65,15 @@ async function harness(options: { readonly effectsFail?: () => boolean; readonly
     if (path === "/api/bridge/call" && body.service === "dogmaIM") {
       calls.push(body);
       const moduleID = Number((body.args as number[])[0]);
-      if (body.method === "Overload") overloaded.add(moduleID);
-      if (body.method === "StopOverload") overloaded.delete(moduleID);
-      result = { ok: true, service: "dogmaIM", method: body.method, result: moduleID, notifications: [] };
+      if (!options.deferred && body.method === "Overload") overloaded.add(moduleID);
+      if (!options.deferred && body.method === "StopOverload") overloaded.delete(moduleID);
+      const answer = options.reply ? options.reply(body.method, moduleID) : moduleID;
+      result = { ok: true, service: "dogmaIM", method: body.method, result: answer, notifications: [] };
     }
     return Response.json(result);
   } });
   await flow.loadFitting();
-  return { store, flow, effectReads, calls, routes };
+  return { store, flow, effectReads, calls, routes, active, overloaded };
 }
 
 const call = (method: string, moduleID: number, effectID: number) =>
@@ -130,4 +138,92 @@ test("where a type's overload effect cannot be read nothing is sent, and it is a
   assert.deepEqual(calls, [call("Overload", WEB.itemID, WEB_OVERLOAD_EFFECT)]);
   assert.equal(effectReads.length, 2);
   assert.equal(store.targeting.get().actionError, null);
+});
+
+test("a running module waits for the effect instead of reporting a declined start or stop", async () => {
+  const { flow, store, active, overloaded } = await harness({ deferred: true });
+  active.add(WEB.itemID);
+  await flow.loadSpaceSnapshot();
+  for (const on of [true, false]) {
+    await flow.setModuleOverload(WEB.itemID, on);
+    assert.equal(store.targeting.get().silentDecline, null);
+    assert.equal(flow.moduleOverloadPending(WEB.itemID), on);
+    assert.equal(store.space.get().snapshot?.ship?.overloadedModuleIDs?.includes(WEB.itemID), !on);
+    await flow.loadSpaceSnapshot();
+    assert.equal(flow.moduleOverloadPending(WEB.itemID), on);
+    if (on) overloaded.add(WEB.itemID);
+    else overloaded.delete(WEB.itemID);
+    await flow.loadSpaceSnapshot();
+    assert.equal(flow.moduleOverloadPending(WEB.itemID), null);
+  }
+});
+
+test("a tagged rack receipt marks only the named cycling modules and permits a single-slot cancellation", async () => {
+  const { flow, store, active, calls, overloaded } = await harness({
+    deferred: true, reply: (method, id) => method.endsWith("Rack")
+      ? { type: "list", items: [{ type: "long", value: String(id) }, 444] } : id,
+  });
+  for (const id of [WEB.itemID, MINER.itemID, 444]) active.add(id);
+  await flow.loadSpaceSnapshot();
+  await flow.setRackOverload(WEB.itemID, true);
+  assert.equal(flow.moduleOverloadPending(WEB.itemID), true);
+  assert.equal(flow.moduleOverloadPending(MINER.itemID), null);
+  assert.equal(flow.moduleOverloadPending(444), null);
+  await flow.setModuleOverload(WEB.itemID, false);
+  assert.equal(flow.moduleOverloadPending(WEB.itemID), null);
+  assert.equal(store.targeting.get().silentDecline, null);
+  overloaded.add(WEB.itemID);
+  await flow.loadSpaceSnapshot();
+  await flow.setRackOverload(WEB.itemID, false);
+  assert.equal(flow.moduleOverloadPending(WEB.itemID), false);
+  overloaded.clear();
+  await flow.loadSpaceSnapshot();
+  assert.equal(flow.moduleOverloadPending(WEB.itemID), null);
+  assert.deepEqual(calls.map(c => [c.method, c.args]), [
+    ["OverloadRack", [WEB.itemID]], ["StopOverload", [WEB.itemID, WEB_OVERLOAD_EFFECT]], ["StopOverloadRack", [WEB.itemID]],
+  ]);
+});
+
+test("an idle no-op or an unrelated reply still reports a silent decline", async () => {
+  for (const running of [true, false]) {
+    const { flow, store, active } = await harness({
+      deferred: true, reply: () => running ? MINER.itemID : WEB.itemID,
+    });
+    if (running) active.add(WEB.itemID);
+    await flow.loadSpaceSnapshot();
+    await flow.setModuleOverload(WEB.itemID, true);
+    assert.match(String(store.targeting.get().silentDecline), /not overloaded/);
+    assert.equal(flow.moduleOverloadPending(WEB.itemID), null);
+  }
+});
+
+test("ending a cycle clears the receipt even when heat never took effect", async () => {
+  const { flow, active } = await harness({ deferred: true });
+  active.add(WEB.itemID);
+  await flow.loadSpaceSnapshot();
+  await flow.setModuleOverload(WEB.itemID, true);
+  assert.equal(flow.moduleOverloadPending(WEB.itemID), true);
+  active.clear();
+  await flow.loadSpaceSnapshot();
+  assert.equal(flow.moduleOverloadPending(WEB.itemID), null);
+});
+
+test("late rack responses do not overwrite a newer module order or follow the pilot into another hull", () => {
+  const orders = new PendingOverloads();
+  const ship = { itemID: 88, activeModuleIDs: [1, 2], overloadedModuleIDs: [] as number[], moduleDamage: {} };
+  const first = orders.begin();
+  orders.accept(orders.begin(), [1], false, ship);
+  orders.accept(first, [1, 2], true, ship);
+  assert.deepEqual([orders.pending(1), orders.pending(2)], [null, true]);
+  orders.observe({ ...ship, activeModuleIDs: null, overloadedModuleIDs: null });
+  assert.equal(orders.pending(2), true);
+  orders.observe({ ...ship, itemID: 99 });
+  assert.equal(orders.pending(2), null);
+  const previous = orders.begin();
+  orders.reset();
+  orders.accept(previous, [1], true, ship);
+  assert.equal(orders.pending(1), null);
+  orders.accept(orders.begin(), [1], true, ship);
+  orders.observe({ ...ship, moduleDamage: { 1: 1 } });
+  assert.equal(orders.pending(1), null);
 });
