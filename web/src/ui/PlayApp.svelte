@@ -149,6 +149,7 @@
   import { currentStop } from "../bridge/moduleShutdown.ts";
   import { cloneFacility } from "../bridge/shipClones.ts";
   import { CYNO_WORDS, shipCynoMenu } from "../play/cynoDestinations.ts";
+  import { deploymentSource } from "../bridge/deployItems.ts";
   import { availableInSystem } from "../play/systemLocations.ts";
   import FlyInventoryWindow from "./FlyInventoryWindow.svelte";
   import FilterCreationWindow from "./FilterCreationWindow.svelte";
@@ -5556,27 +5557,18 @@
     toggleAppWindow(tab);
   }
 
-  /**
-   * navigation.OnDropData for inventory items: the deployable ones (HasDeployComponent, deployableTypes.json from the
-   * client) put into space by deploy.DeployAction - CannotDeployRequireFleet first where one needs a fleet and the pilot
-   * has none - and nothing for any other item.
-   */
-  let deployable: Promise<ReadonlyMap<number, boolean>> | null = null;
-  async function deployDropped(items: InvItemsDragPayload): Promise<void> {
+  function deployDropped(data: DataTransfer): void {
     const s = session;
     if (!s) return;
-    deployable ??= fetch("/client-assets/deployableTypes.json").then((r) => (r.ok ? r.json() : null))
-      .then((j: { types?: [number, boolean][] } | null) => new Map(j?.types ?? []) as ReadonlyMap<number, boolean>).catch(() => new Map<number, boolean>());
-    const types = await deployable;
-    const deploy = items.filter((i) => types.has(i.typeID));
-    if (!deploy.length) return;
-    const fleet = s.store.fleet.get();
-    const needsFleet = deploy.find((i) => types.get(i.typeID));
-    if (needsFleet && fleet.availability !== "ready") {
-      s.flow.sayDialog("CannotDeployRequireFleet", { type: "dict", entries: [["deployTypeID", needsFleet.typeID]] }, "You must be in a fleet to deploy that.");
-      return;
-    }
-    await s.flow.deployItems(deploy.map((i) => i.itemID)).catch(() => {});
+    let items: InvItemsDragPayload;
+    let from: import("../store/types.ts").InventoryPlace | null;
+    try {
+      items = JSON.parse(data.getData(INV_ITEMS_DRAG_TYPE));
+      from = JSON.parse(data.getData(INV_FROM_DRAG_TYPE));
+    } catch { return; }
+    const source = deploymentSource(s.store.flight.get().status, from);
+    if (!source || !Array.isArray(items) || !items.length) return;
+    void s.flow.deployItems(items, source);
   }
 
   // Space: the SpaceView, made when the pilot is in space and let go when docked.
@@ -7517,10 +7509,9 @@
           }
           return;
         }
-        const items = e.dataTransfer?.getData(INV_ITEMS_DRAG_TYPE);
-        if (!items || docked) return;
+        if (!e.dataTransfer?.types.includes(INV_ITEMS_DRAG_TYPE) || docked) return;
         e.preventDefault();
-        void deployDropped(JSON.parse(items) as InvItemsDragPayload);
+        deployDropped(e.dataTransfer);
       }}></div>
     {#if controllingStructure && !controllingMetenox && planetInMode === null}
       <section use:measureGunnerControls class="gunner-controls" aria-label="Structure control">

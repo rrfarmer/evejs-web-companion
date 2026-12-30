@@ -16,6 +16,8 @@ import { fleetFormationSettings } from "./fleetFormationSettings.ts";
 import { fleetCommand, spaceWarpMember, type FleetWarpTarget } from "../bridge/fleetWarpMenu.ts";
 import { cynoDirectory, type CynoMode } from "../bridge/capitalNavigation.ts";
 import { sendCynoOrder, requireCynoSource, currentCynoDestination, type CynoOrder } from "../bridge/cynoTravel.ts";
+import { deployableSelection, deploymentStacks, launchForSelf, type DeployItem, type DeploymentSource } from "../bridge/deployItems.ts";
+import { spaceComponents } from "../space/deployables.ts";
 import type { CynoBeaconStructure } from "../bridge/structures.ts";
 import { getCharacterSelectionData } from "../bridge/characterSelection.ts";
 import { SHIP_SKINR_GATEWAY, decodeShipSkinrCapacity, decodeShipSkinrDesign, decodeShipSkinrEntries, decodeShipSkinrEntry,
@@ -3696,7 +3698,7 @@ export interface AppFlow {
   scoopToFleetHangar(itemID: number): Promise<void>;
   scoopFighter(itemID: number, flag: 5 | 155 | 158): Promise<void>;
   /** deploy.DeployAction: LaunchFromShip(items, charID, maxQty=1) - ship.Drop of one of each stack; the holds read again. */
-  deployItems(itemIDs: readonly number[]): Promise<void>;
+  deployItems(items: readonly DeployItem[], source: DeploymentSource): Promise<void>;
   /** itemCompression.CompressItemInSpace(item, ballID): whether the stack was compressed (an answer other than None). */
   compressItemAt(itemID: number, facilityBallID: number): Promise<boolean>;
   /** bountySvc.GetBounties: each owner's bounty (0 where none), the owners named. */
@@ -8027,7 +8029,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     return status?.docked && status.shipID != null && status.shipID === status.structureID ? status.shipID : null;
   }
 
-  async function readRackHold(shipID: number, key: string): Promise<readonly InventoryItemRow[]> {
+  async function readShipHold(shipID: number, key: string): Promise<readonly InventoryItemRow[]> {
     const hold = await api.getShipBays(shipID, callOptions, [key]);
     if (hold.shipID !== shipID) return [];
     return decodeShipBays(hold.bays).find(bay => bay.key === key && bay.present && !bay.error)?.items ?? [];
@@ -8065,7 +8067,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     if (!current()) return;
     const rows = structureID !== null
       ? (await loadStructureCargo(structureID)).rows.filter(row => row.flagID === origin.flag)
-      : await readRackHold(shipID, origin.key);
+      : await readShipHold(shipID, origin.key);
     if (!current()) return;
     if (moduleID === null) {
       const hardware = cargoModule(drop.items, rows, shipID);
@@ -23863,24 +23865,62 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       await Promise.all([loadInventory(), loadMiningHolds()]).catch(() => {});
     });
   }
-  async function deployItems(itemIDs: readonly number[]): Promise<void> {
-    // eveMisc.LaunchFromShip: what is not a drone goes by GetShipAccess().Drop(oldItems, whoseBehalfID, ignoreWarning);
-    // the answer is each stack's new items, or (message, values) where it was refused, each said as its UserError
-    const stacks = itemIDs.filter((id) => Number.isSafeInteger(id) && id > 0).map((itemID) => [itemID, 1]);
-    if (!stacks.length) return;
-    const answer = await bridgeDo("ship", "Drop", [stacks as JsonValue, null, false]);
-    const said = new Set<string>();
-    for (const [, seq] of readDictPairs(answer)) {
-      const each: readonly JsonValue[] = isListValue(seq) ? seq.items : Array.isArray(seq) ? (seq as JsonValue[]) : [];
-      for (const v of each) {
-        const pair: readonly JsonValue[] | null = Array.isArray(v) ? (v as JsonValue[]) : isListValue(v) ? v.items : null;
-        if (!pair || typeof pair[0] !== "string" || said.has(pair[0])) continue;
-        said.add(pair[0]);
-        const notify = readDictEntry(pair[1], "notify");
-        sayDialog(pair[0], (pair[1] ?? null) as JsonValue, typeof notify === "string" ? notify : pair[0]);
+  let pendingDeployment: number | null = null;
+  async function deployItems(items: readonly DeployItem[], source: DeploymentSource): Promise<void> {
+    const characterID = onlineCharacterID();
+    if (!characterID || pendingDeployment === hullGeneration || !items.length) return;
+    const current = callOptions.captureRequestGuard!();
+    const generation = pendingDeployment = hullGeneration;
+    const fleetID = store.fleet.get().authoritativeFleetID;
+    const requireSource = () => {
+      current();
+      const flight = store.flight.get().status;
+      if (generation !== hullGeneration || onlineCharacterID() !== characterID || !flight?.inSpace || flight.structureID ||
+          flight.shipID !== source.shipID || flight.solarSystemID !== source.systemID) {
+        throw Error("Your ship or system changed. Select the items again.");
       }
+    };
+    try {
+      const { deploy } = await spaceComponents();
+      const selected = deployableSelection(items, deploy);
+      if (!selected.length) return;
+      requireSource();
+      const needsFleet = selected.find(i => deploy.get(i.typeID));
+      if (needsFleet && !fleetID) {
+        sayDialog("CannotDeployRequireFleet", { type: "dict", entries: [["deployTypeID", needsFleet.typeID]] }, "You must be in a fleet to deploy that.");
+        return;
+      }
+      const hold = () => store.mining.get().holds.find(h => h.present && h.key === source.hold);
+      const extra = hold() ? null : await readShipHold(source.shipID, source.hold);
+      const verify = () => {
+        requireSource();
+        if (needsFleet && store.fleet.get().authoritativeFleetID !== fleetID) throw Error("The fleet changed. Select the items again.");
+        return deploymentStacks(selected, extra ?? hold()?.items ?? null);
+      };
+      const send = fencedDo(() => { verify(); });
+      const submit = (ignoreWarning: boolean) => launchForSelf(send, verify(), characterID, ignoreWarning);
+      const launched = await submit(false).catch(async error => {
+        const refused = refusalDialogOf(error);
+        if (!refused || !["LaunchCPWarning", "LaunchUpgradePlatformWarning"].includes(refused.dialog)) throw error;
+        requireSource();
+        await wordsNow([`dialog:${refused.dialog}/title`, `dialog:${refused.dialog}/body`]).catch(() => {});
+        requireSource();
+        if (!await askDialog(refused.dialog, refused.values, "Launch this item into space?", "yesno", { defaultAnswer: "no" })) return null;
+        return submit(true);
+      });
+      if (!launched) return;
+      current();
+      announceLaunch(launched.byStack);
+      for (const [dialog, { values, fallback }] of launched.refusals) sayDialog(dialog, values, fallback);
+      if (generation === hullGeneration) await loadMiningHolds();
+    } catch (cause) {
+      if (isSessionLost(cause) || (cause instanceof BridgeCallError && cause.code === "SESSION_REQUEST_RETIRED")) return;
+      if (generation !== hullGeneration || characterID !== onlineCharacterID()) return;
+      const words = flightRefusalWords(cause);
+      if (!sayRefusalDialog(cause, words)) sayDialog("CustomNotify", null, words);
+    } finally {
+      if (pendingDeployment === generation) pendingDeployment = null;
     }
-    await loadMiningHolds().catch(() => {});
   }
   // itemCompression.CompressItemInSpace: what was made told to the pilot (ItemCompression_CompressedItemInSpace with the
   // source type, the output type and quantity); the call's UserError put up as the client's handler puts it up, and
@@ -35734,6 +35774,11 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
   }
 
   const itemLaunchListeners = new Set<(ids: ReadonlyMap<number, readonly number[]>) => void>();
+  function announceLaunch(ids: ReadonlyMap<number, readonly number[]>): void {
+    for (const listener of itemLaunchListeners) {
+      try { listener(ids); } catch { /* Keep the other inventory and drone views up to date. */ }
+    }
+  }
   async function launchDrones(itemIDs: readonly number[]): Promise<void> {
     // The whole stack, as the retail client's Launch does: the panel picks
     // stacks, the bay it was drawn from says how many are in each.
@@ -35806,7 +35851,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       const notify = readDictEntry(tuple[1] ?? null, "notify");
       sayDialog(label, (tuple[1] ?? null) as JsonValue, typeof notify === "string" ? notify : label);
     }
-    if (decodedLaunch && decodedLaunch.byStack.size) for (const listener of itemLaunchListeners) { try { listener(decodedLaunch.byStack); } catch { /* a listener's fault is its own */ } }
+    if (decodedLaunch?.byStack.size) announceLaunch(decodedLaunch.byStack);
     const read = await readDroneUpdate((rows) => {
       const out = new Set(rows.map((drone) => drone.itemID));
       return named.some((droneID) => !out.has(droneID));
@@ -45132,7 +45177,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
         return current() && flight?.inSpace && flight.shipID === shipID && store.fitting.get().activeShipID === shipID;
       };
       if (!inShip()) return;
-      const row = (await readRackHold(shipID, hold)).find(r => r.itemID === chargeItemID && r.categoryID === 8 && r.quantity > 0);
+      const row = (await readShipHold(shipID, hold)).find(r => r.itemID === chargeItemID && r.categoryID === 8 && r.quantity > 0);
       if (!row || !inShip() || await chargeSkillsRefusal(row.typeID) !== null || !inShip()) return;
       const banks = heldWeaponBanks();
       const isSlave = (moduleID: number): boolean => [...banks.values()].some((slaves) => slaves.includes(moduleID));

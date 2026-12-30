@@ -350,6 +350,27 @@ test("the page's jump dispatches CmdStargateJump; the follow-up status shows the
   assert.equal(after.transition.egoReady, true);
 });
 
+test("cargo deployment uses a confirmed ship call with one unit from each distinct stack", async () => {
+  const gateway = fakeGateway();
+  gateway.state.inSpace = true;
+  const { baseUrl } = await startTestServer({ gateway });
+  await selectOnServer(baseUrl);
+  const send = (args, extra = {}) => apiRequest(baseUrl, "/api/bridge/call", {
+    method: "POST", body: { service: "ship", method: "Drop", args, pilot: true, confirm: true, ...extra },
+  });
+  const sent = () => gateway.calls.call.filter(c => c.service === "ship" && c.method === "Drop").map(c => c.args);
+  const launch = [{ type: "list", items: [[901, 1], [902, 1]] }, 7, false];
+  for (const rows of [[], [901], [[901, 2]], [[901, 1], [901, 1]], [[0, 1]], [[902]], [["901", 1]]]) {
+    assert.equal((await send([{ type: "list", items: rows }, 7, false])).response.status, 400);
+  }
+  for (const extra of [{ kwargs: { now: true } }, { of: SHIP_ID }, { pilot: false }, { confirm: false }]) {
+    assert.ok((await send(launch, extra)).response.status >= 400);
+  }
+  assert.deepEqual(sent(), []);
+  assert.equal((await send(launch)).response.status, 200);
+  assert.deepEqual(sent(), [launch]);
+});
+
 test("ship clone invitations require a confirmed pilot, exactly one invitee and no caller-supplied ship or price", async () => {
   const gateway = fakeGateway();
   gateway.state.inSpace = true;

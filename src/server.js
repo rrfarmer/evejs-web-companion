@@ -1302,6 +1302,12 @@ app.post("/api/bridge/call", requireAuth, async (req, res, next) => {
       return;
     }
   }
+  if (write && body.service === "ship" && body.method === "Drop") {
+    const form = retailForm(body.service, body.method, body.args ?? [], body.kwargs ?? null);
+    if (form.status === "differs" || body.of != null || body.kwargs != null || !form.args[0].items.every(pair => pair[1] === 1)) {
+      return res.status(400).json({ ok: false, error: "INVALID_REQUEST", message: "Choose one unit from each cargo stack to launch." });
+    }
+  }
   if (body.service === "hackingMgr") {
     const args = Array.isArray(body.args) ? body.args : [];
     const hasTile = body.method === "ClickedOnTile" || body.method === "UsedUtilityElement";

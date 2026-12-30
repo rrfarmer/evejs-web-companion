@@ -1,4 +1,4 @@
-// The space components the 3698585 client reads for deployables and other space objects, from deployableTypes.json
+// The space components the 3724492 client reads for deployables and other space objects, from deployableTypes.json
 // (tools/client-extract/deployableTypes.py through gridcheck): which types deploy (and need a fleet to), and which carry
 // the activate, scoop, cargoBay (its accessRange, allowFreeForAll) and fitting (its range) components.
 
@@ -19,7 +19,10 @@ let loading: Promise<SpaceComponents> | null = null;
 
 /** The components, read once. */
 export function spaceComponents(): Promise<SpaceComponents> {
-  loading ??= fetch("/client-assets/deployableTypes.json").then((r) => (r.ok ? r.json() : null)).then((j: {
+  loading ??= fetch("/client-assets/deployableTypes.json").then(r => {
+    if (!r.ok) throw Error("The local deployable list is unavailable.");
+    return r.json();
+  }).then((j: {
     types?: [number, boolean][];
     components?: { activate?: number[]; scoop?: number[]; cargoBay?: Record<string, [number, boolean]>; fitting?: Record<string, number> };
   } | null) => {

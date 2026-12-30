@@ -52,6 +52,8 @@
   import { resolvedName, nameKey, type NameRef } from "../store/names.ts";
   import { CORP_PROJECTS_DIVISION, divisionLabel } from "../bridge/inventoryShip.ts";
   import { SHIP_HOLDS, CARGO_HOLD } from "../bridge/shipHolds.ts";
+  import { deploymentSource, deployableSelection } from "../bridge/deployItems.ts";
+  import { spaceComponentsNow } from "../space/deployables.ts";
   import { additionalSpaceBays } from "../play/activeHolds.ts";
   // TreeViewEntry.OnMouseEnter: PlaySound(uiconst.SOUND_ENTRY_HOVER), ui_button_soft2_play
   import { playUiEvent } from "../play/uiAudio.ts";
@@ -142,6 +144,7 @@
   const fitting = store.fitting;
 
   const MENU = { market: "UI/Inventory/ItemActions/ViewTypesMarketDetails", buy: "UI/Inventory/ItemActions/BuyThisType", buyAll: "UI/Market/MarketQuote/BuyAll", compare: "UI/Compare/CompareButton",
+    launchSelf: "UI/Inventory/ItemActions/LaunchForSelf",
     jettison: "UI/Inventory/ItemActions/Jettison", launch: "UI/Drones/LaunchDrone", info: "UI/Commands/ShowInfo", contracts: "UI/Inventory/ItemActions/FindInContracts",
     assets: "UI/Inventory/ItemActions/FindPersonalAssets", quickbar: "UI/Inventory/ItemActions/AddTypeToMarketQuickbar", compress: "UI/Commands/Compress",
     consumeBooster: CONSUME_BOOSTER_LABEL, plugIn: PLUG_IN_LABEL, resculpt: RESCULPT_CERTIFICATE_LABEL, compressNone: "UI/Compression/FailureToCompressAny",
@@ -1114,6 +1117,14 @@
     // (items in a can or a wreck are not in the ship: no Compress, and no Jettison - IsJettisonable's jettisonableFlags,
     // read through gridcheck on Tritanium in a jetcan: Show Info | market | Compare)
     const inShip = !docked && !(fromBay === "container" || fromBay.startsWith("temp:"));
+    const launchFrom = inShip && spaceHull ? deploymentSource($flightState.status, placeOf(fromBay)) : null;
+    if (launchFrom && launchFrom.shipID === spaceHull) {
+      const deploy = deployableSelection(items, spaceComponentsNow().deploy);
+      if (deploy.length && deploy.length === items.length) entries.push({
+        label: count(word(MENU.launchSelf, "Launch for Self"), deploy.length), path: MENU.launchSelf,
+        run: () => { selected = []; moveError = ""; void flow.deployItems(deploy, launchFrom); },
+      }, 1);
+    }
     // itemCheckers.IsJettisonable: a hold among inventorycommon.const.jettisonableFlags (cargo, the mining, mineral,
     // ammo, planetary, asteroid, gas, ice, colony resources and expedition holds - not fuel, fleet, maintenance or the
     // ship holds), and no ship

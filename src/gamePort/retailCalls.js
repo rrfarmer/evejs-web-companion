@@ -1539,6 +1539,19 @@ const scooping = (args, kwargs) => (args.length === 1 && Array.isArray(args[0]) 
 const jettisoning = (args, kwargs) => (args.length === 1 && Array.isArray(args[0]) && args[0].length > 0 && args[0].every((each) => Number.isSafeInteger(each) && each > 0)
   && Object.keys(kwargs).length === 0 ? {} : { status: "differs", note: "The client sends the items as one list of their IDs, and nothing else." });
 
+/** eveMisc.LaunchFromShip builds a list whose individual stacks are tuples. */
+function cargoLaunch(args, kwargs) {
+  const [sources, owner, ignoreWarning] = args;
+  const stacks = list(sources);
+  if (args.length !== 3 || stacks?.type !== "list" || !Array.isArray(stacks.items) || !stacks.items.length ||
+      !stacks.items.every(row => Array.isArray(row) && row.length === 2 && row.every(wholeAndPositive)) ||
+      new Set(stacks.items.map(row => row[0])).size !== stacks.items.length ||
+      (owner !== null && !wholeAndPositive(owner)) || typeof ignoreWarning !== "boolean" || Object.keys(kwargs).length) {
+    return { status: "differs", note: "Launch requires a list of distinct item and quantity pairs, an owner or None, and the warning flag." };
+  }
+  return { args: [stacks, owner, ignoreWarning], status: stacks === sources ? "same" : "reshaped" };
+}
+
 /** industrySvc.CompleteJob (150) and CancelJob (160): the job, and the job's own solar system (idCheckers.IsSolarSystem), and nothing else. */
 /** One ID alone, a whole number above nought, and nothing by keyword. */
 const oneIDAlone = (what) => (args, kwargs) => (args.length === 1 && Number.isSafeInteger(args[0]) && args[0] > 0 && Object.keys(kwargs).length === 0
@@ -3824,6 +3837,14 @@ const RETAIL_CALLS = Object.freeze({
   "autoMoonMining.RequestMiningDetails": same("moonmining/autoMoonMining/client/auto_moon_miner_service.py:16", "Read the selected moon drill's fuel, harvest time and output bay using its solar system and structure IDs."),
   "autoMoonMining.RequestMiningCycleOutput": same("moonmining/autoMoonMining/client/auto_moon_miner_service.py:20", "Read the selected moon drill's per-cycle output using its solar system and structure IDs."),
   "ship.Jettison": judged(`${INV_ITEM_FUNCTIONS}:63`, jettisoning, "GetShipAccess().Jettison(itemIDs), the items as one list, from an item's menu (and a node graph's action, with no confirmation). Recorded twice, each on the bind of the ship's Moniker for the solar system, with one list of one ID and no keywords, and answered two lists: what went to a can, and what was launched for itself."),
+  "ship.Drop": judged("eve/client/script/util/eveMisc.py:31", cargoLaunch,
+    "LaunchFromShip sends the source stacks together on the active ship's moniker. DeployAction supplies the character and limits each stack to one unit."),
+  "ship.Scoop": judged("eve/client/script/ui/services/menusvc.py:3258",
+    (args, kwargs) => (args.length === 1 || (args.length === 2 && typeof args[1] === "string")) &&
+      wholeAndPositive(args[0]) && !Object.keys(kwargs).length ? {} : { status: "differs", note: "Scoop takes the object and optionally a container password." },
+    "Collect an object into the active ship's cargo hold."),
+  "ship.ScoopToFleetHangar": judged("eve/client/script/ui/services/menusvc.py:3293", oneIDAlone("the object to scoop"),
+    "Collect an object into the active ship's fleet hangar."),
   "ship.LeaveShip": judged(`${STATION_SVC}:248`, leavingTheShip, "station.TryLeaveShip: gameui.GetShipAccess().LeaveShip(shipid), for the ship the pilot is in and no other, docked; from the item's menu and before a clone jump. In a structure, structureDocking.LeaveShip makes the same call and then makes the capsule it answers active. In space the menu ejects. In no recording."),
   "dogmaIM.CreateNewbieShip": judged(`${STATION_SVC}:613`, boardingACorvette, "station.CreateNewbieShip: sm.RemoteSvc('dogmaIM').CreateNewbieShip(shipID, locationID), by the service's name, for the ship the pilot is in and where it is docked (session.stationid or session.structureid). The client asks the pilot first unless it is in a capsule, and refuses by itself aboard a corvette. From the lobby's corvette button and no other place. In no recording."),
   "ship.AssembleShip": reshaped(

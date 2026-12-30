@@ -2850,6 +2850,29 @@ test("a scoop is the client's with the drones as one list, and nothing else", ()
   }
 });
 
+test("the ship launches a list of stack tuples and scoops one object at a time", () => {
+  const drop = (args, kwargs = null) => retailForm("ship", "Drop", args, kwargs);
+  const sources = [[901, 1], [1054657192170, 1]];
+  const list = { type: "list", items: sources };
+  const same = drop([list, 7, false]);
+  assert.deepEqual([same.status, same.args, same.kwargs, same.moniker], ["same", [list, 7, false], null, true]);
+  assert.match(same.source, /eveMisc\.py:31$/);
+  assert.deepEqual(drop([sources, 7, false]).args, same.args);
+  assert.equal(drop([sources, null, true]).status, "reshaped");
+  for (const args of [[], [[], 7, false], [[901], 7, false], [[[901, 1], [901, 1]], 7, false],
+    [[[-1, 1]], 7, false], [[[901, 0]], 7, false], [list, "7", false], [list, 7, 1]]) {
+    assert.equal(drop(args).status, "differs");
+  }
+  assert.equal(drop([list, 7, false], { extra: 1 }).status, "differs");
+  for (const method of ["Scoop", "ScoopToFleetHangar"]) {
+    const form = retailForm("ship", method, [901]);
+    assert.deepEqual([form.status, form.args, form.moniker], ["same", [901], true]);
+    for (const args of [[], [0], [[901]], [901, 902]]) assert.equal(retailForm("ship", method, args).status, "differs");
+  }
+  assert.equal(retailForm("ship", "Scoop", [901, "test"]).status, "same");
+  assert.equal(retailForm("ship", "ScoopToFleetHangar", [901, "test"]).status, "differs");
+});
+
 test("a jettison is the client's with the items as one list, and nothing else", () => {
   // invItemFunctions.py 63: ship.Jettison(itemIDs), with itemIDs = itemsByID.keys(). Both recordings of it have one
   // list of one ID (beyond 32 bits, as an item's is) and no keywords, on the ship's Moniker.
