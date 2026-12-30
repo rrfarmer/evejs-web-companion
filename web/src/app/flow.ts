@@ -7702,9 +7702,27 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     if (basePrice === null || basePrice === 0 || !hp || !pastePrice || multiplier === null) return 0;
     return Math.ceil((damage * (basePrice / hp) * multiplier) / pastePrice);
   }
-  /** godma's IsBeingRepaired (2234 to 2242): the module, or one of its bank's slaves, among the repairs begun. */
+  /** Follow the same weapon group as the HUD, even between a regroup and the next dogma priming. */
+  function rackMembers(moduleID: number): readonly number[] {
+    const ship = store.space.get().snapshot?.ship;
+    if (ship?.weaponBanks && ship.itemID === store.fitting.get().activeShipID) {
+      return ship.weaponBanks[moduleID] ?? [];
+    }
+    return heldWeaponBanks().get(moduleID) ?? [];
+  }
+
+  /** GetModuleGroupDamage and ShowRepairLeft display the most damaged member on the single button. */
+  function moduleRepairOf(moduleID: number) {
+    let longest = moduleRepairs.repairOf(moduleID);
+    for (const id of rackMembers(moduleID)) {
+      const repair = moduleRepairs.repairOf(id);
+      if (repair && (!longest || repair.durationMs > longest.durationMs)) longest = repair;
+    }
+    return longest;
+  }
+
   function isBeingRepaired(moduleID: number): boolean {
-    return moduleRepairs.beingRepaired(moduleID) || (heldWeaponBanks().get(moduleID) ?? []).some((slave) => moduleRepairs.beingRepaired(slave));
+    return moduleRepairOf(moduleID) !== null;
   }
   /** slotsContainer.GetModuleType (127 to 134): the module whose button is in the slot of this flag, a slave having none. */
   function rackButtonModule(flag: number) {
@@ -36345,7 +36363,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
    * character's repair rate, both godma's own from its priming. The damage is the ship's reading of it, a share
    * of the module's hit points.
    */
-  async function repairWaitOf(itemID: number): Promise<number> {
+  async function repairWaitOf(itemID: number, bankOrder = false): Promise<number> {
     const primed = (): { hp: number | null; rate: number | null } => {
       const info = store.dogma.get().allInfo;
       const module = info?.ships.find((item) => Number(item.itemID) === itemID) ?? null;
@@ -36356,7 +36374,10 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       await loadDogma();
       known = primed();
     }
-    const share = store.space.get().snapshot?.ship?.moduleDamage?.[itemID] ?? null;
+    // The damage map omits intact guns. A grouped repair still names each one, and a False
+    // receipt for the intact member starts no timer. A missing map cannot give a safe wait.
+    const damage = store.space.get().snapshot?.ship?.moduleDamage;
+    const share = damage?.[itemID] ?? (bankOrder && damage != null ? 0 : null);
     if (known.hp === null || known.rate === null || !(known.rate > 0) || share === null) {
       throw new Error("How long that repair takes could not be worked out, so it was not begun.");
     }
@@ -44677,7 +44698,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
         entries.push({ kind: "autoReload", on, text: on ? said(racks("AutoReloadOff"), "Stop reloading by itself") : said(racks("AutoReloadOn"), "Reload by itself") });
       }
       // GetSlaveModules (469), and GetMyLevel (470): the trained level, None (below every number) where it is not had.
-      const slaves = heldWeaponBanks().get(moduleID) ?? [];
+      const slaves = rackMembers(moduleID);
       const thermodynamics = skills?.get(TYPE_THERMODYNAMICS)?.trainedSkillLevel ?? null;
       // 471 to 494, by the module's effects as godma's dict of them iterates.
       for (const effect of (staticData === null ? null : godmaEffectsOf(staticData, module.typeID)) ?? []) {
@@ -44792,14 +44813,14 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     async repairRackModule(moduleID) {
       // RepairModule (560 to 586): the module's repair begun, then each slave's; a want of paste
       // (NotEnoughRepairMaterialToFinishAllRepairs) kept and raised once the rest were asked, any other at once.
-      const slaves = heldWeaponBanks().get(moduleID) ?? [];
+      const slaves = rackMembers(moduleID);
       await runTargetingAction(
         "Repair",
         async () => {
           let wanting: unknown = null;
           for (const id of [moduleID, ...slaves]) {
             try {
-              await moduleRepairs.begin(id, await repairWaitOf(id));
+              await moduleRepairs.begin(id, await repairWaitOf(id, slaves.length > 0));
             } catch (error) {
               if (refusalDialogOf(error)?.dialog !== "NotEnoughRepairMaterialToFinishAllRepairs") throw error;
               wanting = error;
@@ -44815,7 +44836,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
 
     async cancelRackRepair(moduleID) {
       // CancelRepair (592 to 601): StopRepairModule of the module and each slave, each only where it is being repaired.
-      for (const id of [moduleID, ...(heldWeaponBanks().get(moduleID) ?? [])]) await moduleRepairs.end(id).catch(() => {});
+      for (const id of [moduleID, ...rackMembers(moduleID)]) await moduleRepairs.end(id).catch(() => {});
     },
 
     async repairRackModules(moduleIDs) {
@@ -46833,8 +46854,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     loadStarMap: () => (starMapLoading ??= api.loadStarMap(callOptions).catch((error) => { starMapLoading = null; throw error; })),
     starMapActivity,
     precursorSpoolOf: (itemID) => precursorSpools.get(itemID),
-    moduleRepairOf: (itemID: number) => moduleRepairs.repairOf(itemID)
-      ?? (heldWeaponBanks().get(itemID) ?? []).map((slave) => moduleRepairs.repairOf(slave)).find((r) => r !== null) ?? null,
+    moduleRepairOf,
     repairModule,
     setWeaponBanks,
     groupAllReadiness: (link: boolean) => weaponGrouping.readiness(link),

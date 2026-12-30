@@ -945,7 +945,7 @@ export class ShipHud extends LegacyHudControls {
       if (d.repair) { d.repair = null; d.ramps.style.display = "none"; d.img.style.visibility = ""; glow?.classList.remove("repairing"); if (glow && !m.active) glow.style.display = "none"; }
       return;
     }
-    if (!d.repair || d.repair.startedAtMs !== r.startedAtMs) d.repair = { ...r, share: m.damage ?? d.damage };
+    if (!d.repair || d.repair.startedAtMs !== r.startedAtMs || d.repair.durationMs !== r.durationMs) d.repair = { ...r, share: m.damage ?? d.damage };
     if (glow) { glow.classList.add("repairing"); glow.style.display = ""; }
     if (!(d.repair.share > 0) || !(d.repair.durationMs > 0)) return;
     const done = Math.max(0, Math.min(1, (Date.now() - d.repair.startedAtMs) / d.repair.durationMs));

@@ -8210,8 +8210,8 @@
   .restore-fighters { position: absolute; left: 50%; top: 8px; z-index: 9; color: #dae9ed; font: inherit; border: 1px solid #60787f; padding: 5px 12px; background: #141a1ee8; }
   .fly-invitations, .fly-trades { --char-bar-h: 0px; }
   .fly-fade { position: fixed; inset: 0; background: #000; pointer-events: none; z-index: 15; opacity: 0; }
-  /* the layer's windows take the pointer; the info windows' own full-size layer does not (its windows do) */
-  .fly-windows :global(> :not(.info-window-layer, .calendar-window-layer, .fighter-layer)) { pointer-events: auto; }
+  /* Only windows take the pointer. The weapon-to-target trace crosses the firing slot itself. */
+  .fly-windows :global(> :not(.info-window-layer, .calendar-window-layer, .fighter-layer, .module-hairlines)) { pointer-events: auto; }
   .fly-hangar { position: absolute; inset: 0; }
   .fly-hangar :global(.hangar-view) { position: absolute; inset: 0; }
   .fly-neocom { position: absolute; left: 0; top: 0; bottom: 0; width: 44px; }

@@ -18,6 +18,10 @@ import { fittingBody, namesBody, spaceBody, SHIP_ID, SOLAR_SYSTEM_ID } from "./b
 const CHARACTER = 140000005;
 // One of the fixture ship's fitted modules, with 40 hit points of its own, a quarter of them gone.
 const WEB = { itemID: 9988400023312, typeID: 527, hp: 40, damage: 0.25 };
+const MASTER = 9988400037300, MEMBER = 9988400037301;
+const guns = [MASTER, MEMBER].map((itemID, index) => ({
+  itemID, typeID: 561, flagID: 29 + index, groupID: 74, name: "75mm Gatling Rail I", groupName: "Hybrid Weapon",
+}));
 // The character mends 10 hit points a minute: 10 points take a minute, and godma waits a second more.
 const REPAIR_RATE = 10;
 const THE_WAIT_MS = 61_000;
@@ -36,11 +40,12 @@ const infoEntry = (itemID: number, typeID: number, locationID: number, flagID: n
  * dogmaIM.GetAllInfo as the BFF hands it on: the ship (with hit points of its own, which are not the module's), its
  * module with its hit points (9), and the character with its repair rate (1267).
  */
-const allInfo = (rate: number | null, hp: number | null): unknown => ({ ok: true, reads: { GetAllInfo: { error: null, result: keyVal([
+const allInfo = (rate: number | null, hp: number | null, grouped: boolean): unknown => ({ ok: true, reads: { GetAllInfo: { error: null, result: keyVal([
   ["activeShipID", SHIP_ID],
   ["shipInfo", { type: "dict", entries: [
     [SHIP_ID, infoEntry(SHIP_ID, 17480, 60003760, 0, 6, [[9, 5000]])],
     [WEB.itemID, infoEntry(WEB.itemID, WEB.typeID, SHIP_ID, 19, 7, hp === null ? [[3, 0]] : [[9, hp], [3, 0]])],
+    ...(grouped ? guns.map(gun => [gun.itemID, infoEntry(gun.itemID, gun.typeID, SHIP_ID, gun.flagID, 7, [[9, 40]])]) : []),
   ] }],
   ["charInfo", [{ type: "dict", entries: [[CHARACTER, infoEntry(CHARACTER, 1373, 60003760, 0, 3, rate === null ? [] : [[1267, rate]])]] }, null]],
   ["shipState", []],
@@ -50,7 +55,13 @@ const allInfo = (rate: number | null, hp: number | null): unknown => ({ ok: true
 ]) } } });
 
 /** A flow in the fixture ship, one module damaged, over a BFF that answers a repair's beginning with `begins`. */
-async function harness(options: { readonly begins?: () => unknown; readonly rate?: number | null; readonly hp?: number | null; readonly damage?: number } = {}) {
+async function harness(options: {
+  readonly begins?: (itemID: number) => unknown;
+  readonly rate?: number | null;
+  readonly hp?: number | null;
+  readonly damage?: number;
+  readonly bank?: readonly [number, number];
+} = {}) {
   const store = createClientStore();
   store.apply({ type: "character/online", character: {
     characterID: CHARACTER, characterName: "Test", stationID: null,
@@ -60,18 +71,21 @@ async function harness(options: { readonly begins?: () => unknown; readonly rate
   const calls: Record<string, unknown>[] = [];
   const routes: string[] = [];
   let damage: number = options.damage ?? WEB.damage;
+  const damaged: Record<number, number> = {};
+  options.bank?.forEach((share, i) => { if (share > 0) damaged[guns[i]!.itemID] = share; });
   /** Notices the server has for the pilot: they come with the next reading of the ship. */
   const pending: unknown[] = [];
   const flow = createAppFlow(store, { livePush: false, fetch: async (input, init) => {
     const path = new URL(String(input), "http://bff.test").pathname;
     const body = init?.body ? JSON.parse(String(init.body)) : {};
     let result: unknown = { ok: true };
-    if (path === "/api/bridge/fitting") result = fittingBody();
+    if (path === "/api/bridge/fitting") result = fittingBody({ extraModules: options.bank ? guns : [] });
     if (path === "/api/names") result = namesBody(body);
-    if (path === "/api/bridge/bound-dogma") result = allInfo(options.rate === undefined ? REPAIR_RATE : options.rate, options.hp === undefined ? WEB.hp : options.hp);
+    if (path === "/api/bridge/bound-dogma") result = allInfo(options.rate === undefined ? REPAIR_RATE : options.rate, options.hp === undefined ? WEB.hp : options.hp, !!options.bank);
     if (path === "/api/bridge/space/snapshot") {
       const space = spaceBody() as { space: { ship: Record<string, unknown> }; notifications?: unknown[] };
-      space.space.ship.moduleDamage = damage > 0 ? { [String(WEB.itemID)]: damage } : {};
+      space.space.ship.moduleDamage = { ...damaged, ...(damage > 0 ? { [WEB.itemID]: damage } : {}) };
+      if (options.bank) space.space.ship.weaponBanks = { [MASTER]: [MEMBER] };
       space.notifications = pending.splice(0);
       result = space;
     }
@@ -79,9 +93,12 @@ async function harness(options: { readonly begins?: () => unknown; readonly rate
     if (path === "/api/bridge/call" && body.service === "dogmaIM") {
       calls.push(body);
       let answer: unknown = true;
-      if (body.method === "InitiateModuleRepair" && options.begins) answer = options.begins();
-      // The server mends the module when the repair is stopped, and not before.
-      if (body.method === "StopModuleRepair") damage = 0;
+      const id = Number(body.args[0]);
+      if (body.method === "InitiateModuleRepair" && options.begins) answer = options.begins(id);
+      if (body.method === "StopModuleRepair") {
+        if (id === WEB.itemID) damage = 0;
+        delete damaged[id];
+      }
       if (answer instanceof Error) return Response.json({ ok: false, error: "CALL_REFUSED", message: answer.message }, { status: 409 });
       result = { ok: true, service: "dogmaIM", method: body.method, result: answer, notifications: [] };
     }
@@ -186,4 +203,66 @@ test("a change of ship or of place ends every repair begun, as godma's own sessi
   context.mock.timers.tick(THE_WAIT_MS);
   await settle();
   assert.equal(calls.length, 2);
+});
+
+test("a grouped button follows its most damaged gun, including a longer repair on a linked member", async context => {
+  context.mock.timers.enable({ apis: ["setTimeout"] });
+  const { flow, calls, store } = await harness({ bank: [0.125, 0.25] });
+  await flow.repairRackModule(MASTER);
+  assert.deepEqual(calls, [call("InitiateModuleRepair", MASTER), call("InitiateModuleRepair", MEMBER)]);
+  assert.equal(store.targeting.get().actionError, null);
+  assert.equal(flow.moduleRepairOf(MASTER)?.durationMs, 60_000);
+  context.mock.timers.tick(31_000);
+  await settle();
+  assert.deepEqual(calls.slice(2), [call("StopModuleRepair", MASTER)]);
+  assert.equal(flow.moduleRepairOf(MASTER)?.durationMs, 60_000);
+  context.mock.timers.tick(30_000);
+  await settle();
+  assert.deepEqual(calls.slice(3), [call("StopModuleRepair", MEMBER)]);
+  assert.equal(flow.moduleRepairOf(MASTER), null);
+});
+
+test("one Cancel Repair on a bank stops each started gun exactly once", async context => {
+  context.mock.timers.enable({ apis: ["setTimeout"] });
+  const { flow, calls } = await harness({ bank: [0.25, 0.125] });
+  await flow.repairRackModule(MASTER);
+  await flow.cancelRackRepair(MASTER);
+  assert.equal(flow.moduleRepairOf(MASTER), null);
+  assert.equal(flow.moduleRepairOf(MEMBER), null);
+  context.mock.timers.tick(THE_WAIT_MS);
+  await settle();
+  assert.deepEqual(calls.slice(2), [call("StopModuleRepair", MASTER), call("StopModuleRepair", MEMBER)]);
+});
+
+for (const damaged of [MASTER, MEMBER]) {
+  test(`a linked repair visits both guns and only times the damaged ${damaged === MASTER ? "master" : "member"}`, async context => {
+    context.mock.timers.enable({ apis: ["setTimeout"] });
+    const { flow, calls, store } = await harness({
+      bank: damaged === MASTER ? [0.25, 0] : [0, 0.25],
+      begins: id => id === damaged,
+    });
+    await flow.repairRackModule(MASTER);
+    assert.deepEqual(calls, [call("InitiateModuleRepair", MASTER), call("InitiateModuleRepair", MEMBER)]);
+    assert.equal(store.targeting.get().actionError, null);
+    assert.equal(flow.moduleRepairOf(MASTER)?.durationMs, 60_000);
+    context.mock.timers.tick(THE_WAIT_MS);
+    await settle();
+    assert.deepEqual(calls.slice(2), [call("StopModuleRepair", damaged)]);
+    assert.equal(flow.moduleRepairOf(MASTER), null);
+  });
+}
+
+test("an insufficient paste refusal on the master still lets its linked member start", async context => {
+  context.mock.timers.enable({ apis: ["setTimeout"] });
+  const { flow, calls, store } = await harness({
+    bank: [0.5, 0.125],
+    begins: id => id === MASTER ? new Error("NotEnoughRepairMaterialToFinishAllRepairs") : true,
+  });
+  await flow.repairRackModule(MASTER);
+  assert.deepEqual(calls, [call("InitiateModuleRepair", MASTER), call("InitiateModuleRepair", MEMBER)]);
+  assert.deepEqual(flow.dialogsSaid.get().map(request => request.dialog), ["NotEnoughRepairMaterialToFinishAllRepairs"]);
+  assert.equal(store.targeting.get().actionErrorSaid, true);
+  assert.equal(flow.moduleRepairOf(MASTER)?.durationMs, 30_000);
+  await flow.cancelRackRepair(MASTER);
+  assert.deepEqual(calls.slice(2), [call("StopModuleRepair", MEMBER)]);
 });
