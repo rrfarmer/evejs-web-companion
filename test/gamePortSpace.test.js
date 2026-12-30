@@ -442,6 +442,19 @@ test("survey rays receive Destiny's global membership even for bodies beyond the
   assert.equal(grid.entities.find(entity => entity.itemID === 40000402).isGlobal, undefined);
 });
 
+test("boarding sees a ship become interactive even if its slim item did not change", () => {
+  const park = undockedPark();
+  const id = 1990004517;
+  park.ballpark.addBall({ id, isFree: true, isInteractive: false, radius: 41, x: 5000 });
+  park.slimItems.set(id, new Map(Object.entries({ itemID: id, typeID: 601, groupID: 25, categoryID: 6, ownerID: 90000021 })));
+  const ship = () => projectSpace(park, { solarSystemID: SYSTEM, shipID: undock.shipID }).entities.find(row => row.itemID === id);
+  assert.equal(ship()?.isInteractive, false);
+  park.ballpark.setBallInteractive(id, true);
+  assert.equal(ship()?.isInteractive, true);
+  park.ballpark.setBallInteractive(id, false);
+  assert.equal(ship()?.isInteractive, false);
+});
+
 test("an authored hack cache projects both its dungeon object and localization IDs", () => {
   const park = undockedPark();
   const itemID = 9988400001511;
@@ -520,7 +533,7 @@ test("the snapshot of a real grid: every ball that has a slim item, with movemen
   // The pilot's own ship.
   assert.deepEqual(row(undock.shipID), {
     kind: "ship", itemID: undock.shipID, typeID: 588, groupID: 237, categoryID: 6, name: "Reaper", ownerID: undock.characterID,
-    radius: ball.radius, position: { ...ball.newPos }, velocity: { ...ball.newVel }, isSelf: true, isFree: true, warFactionID: null,
+    radius: ball.radius, position: { ...ball.newPos }, velocity: { ...ball.newVel }, isSelf: true, isFree: true, isInteractive: true, warFactionID: null,
     shieldRatio: 1, armorRatio: 1, hullRatio: 1,
     characterID: undock.characterID, corporationID: 1000044, allianceID: null, securityStatus: 0, maxVelocity: 341, mode: "GOTO",
     targetEntityID: null, capacitorRatio: null, isNpc: false, npcEntityType: null, hostileResponseThreshold: null, compressionFacility: null,

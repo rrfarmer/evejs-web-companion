@@ -203,6 +203,7 @@ function decodeEntity(value: JsonValue): SpaceEntity | null {
     // The activate space component state (component_activate) and the ball flags the menus read, where the BFF says them.
     ...(typeof raw.componentActive === "boolean" ? { componentActive: raw.componentActive } : {}),
     ...(raw.isFree === true ? { isFree: true } : {}),
+    ...(typeof raw.isInteractive === "boolean" ? { isInteractive: raw.isInteractive } : {}),
     ...(raw.isGlobal === true ? { isGlobal: true } : {}),
     ...(raw.isMoribund === true ? { isMoribund: true } : {}),
     // R25 slice B — ship rows only. An ABSENT isNpc decodes to FALSE, which is

@@ -8,6 +8,13 @@ import assert from "node:assert/strict";
 import { decodeSpaceSnapshot, decodeTargetIDs, egoPosition, isSceneBlind } from "./space.ts";
 import type { JsonValue } from "./wire.ts";
 
+test("an empty hull and an unknown occupancy flag remain distinct", () => {
+  for (const value of [true, false, null, 0, "false"] as const) {
+    const scene = decodeSpaceSnapshot({ inSpace: true, entities: [{ itemID: 35, kind: "ship", isInteractive: value }] });
+    assert.equal(scene.entities[0]?.isInteractive, typeof value === "boolean" ? value : undefined);
+  }
+});
+
 test("a full snapshot decodes into overview rows and a ship readout", () => {
   const snapshot = decodeSpaceSnapshot({
     inSpace: true,

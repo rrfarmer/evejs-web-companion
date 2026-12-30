@@ -257,9 +257,10 @@ function projectEntity(park, ball, slim, ego, placed) {
     position: vector(placed(ball).p),
     velocity: vector(placed(ball).v),
     isSelf: ego !== null && ball.id === ego,
-    // The ball's own flags the menus read: free (CelestialChecker.IsFree, ball.isFree) and moribund (IsDead).
+    // CelestialChecker reads the ball's free, interactive and moribund flags.
     ...(ball.isGlobal ? { isGlobal: true } : {}),
     ...(ball.isFree ? { isFree: true } : {}),
+    ...(categoryID === CATEGORY.SHIP ? { isInteractive: ball.isInteractive } : {}),
     ...(ball.isMoribund ? { isMoribund: true } : {}),
     ...healthOf(park.damageState.get(ball.id), seen === undefined ? 0 : park.currentTime - seen),
   };

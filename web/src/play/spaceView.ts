@@ -124,6 +124,7 @@ import { DynamicExposure } from "../three/exposure.ts";
 import { CombatMessage } from "./combatMessage.ts";
 import { bracketListCompact, bracketListDelay } from "./radialSettings.ts";
 import { RadialMenu, RADIAL_CSS, RADIAL_ICON, WARP_RANGES, holdToOpen, radialRanges, type RadialOption } from "./radialMenu.ts";
+import { ACTION, canBoardInSpace, keepRestricted, lockAction, movementOffers, objectMenu, radialCommand, type ObjectMenu } from "./spaceRadialActions.ts";
 import { METENOX_BOARD_RANGE, METENOX_DEPOSIT_RANGE, METENOX_MATERIAL_RANGE, METENOX_TYPE_ID } from "../bridge/autoMoonMining.ts";
 import { hideMetenoxBeam, updateMetenoxPresentation } from "./metenoxPresentation.ts";
 import { JUMP_BRIDGE_GROUP, type JumpBridgeSlim } from "../bridge/jumpBridgePanel.ts";
@@ -161,6 +162,7 @@ export interface Entity {
   componentActive?: boolean;
   /** The ball is free (ball.isFree) and moribund (ball.isMoribund); absent where not. */
   isFree?: boolean;
+  isInteractive?: boolean;
   isMoribund?: boolean;
 }
 
@@ -1543,6 +1545,7 @@ export class SpaceView {
   private seenSystem: number | null = null;
   private readonly flashEl = document.createElement("div");
   private readonly radial = new RadialMenu();
+  private radialTarget: number | null = null;
   private readonly contextMenu = new ContextMenu();
   /** Where the view's windows go (SpaceViewOptions.windowLayer). */
   private get layer(): HTMLElement { return this.options.windowLayer?.element ?? this.root; }
@@ -3104,18 +3107,18 @@ export class SpaceView {
   /**
    * The Selected Item window's actions in the client's order (inflight/selectedItemWnd.py GetActions,
    * selectedItemConst.ACTIONS_ALWAYS_VISIBLE read from the compiled module: the decompiled source prints its places):
-   * Approach, or Align To for a thing far enough to warp to; Warp To Within; the thing's own (Dock for a station,
+   * Approach, or Align To when the menu offers it; Warp To Within; the thing's own (Dock for a station,
    * Jump for a stargate, Open Cargo for a container); then always Orbit, Keep at Range, Lock or Unlock, Look At and Show Info, and Set as Camera
    * Interest (camera_track).
    */
   // (each button's icon actionConst.ICON_BY_ACTIONID's eveicon at the button's size, as SelectedItemWnd._ApplyButtonSize
   // sets it - not selectedItemConst's older ICON_* paths; read live, g328)
-  private actionsFor(e: Entity): ItemAction[] {
+  private actionsFor(e: Entity, available = this.objectMenuFor(e)): ItemAction[] {
     const id = e.itemID;
     const icon = (name: string) => clientTexture(`res:/UI/Texture/eveicon/control_icons/${name}_32px.png`);
-    const far = this.distanceTo(e) >= 150_000;
+    const align = available.has(ACTION.align);
     const out: ItemAction[] = [
-      far
+      align
         ? { key: "align", title: "Align To", icon: icon("align_to"), run: () => this.actions.alignTo(id) }
         : { key: "approach", title: "Approach", icon: icon("approach"), run: () => this.actions.approach(id) },
       { key: "warp", title: `Warp To Within ${fmtDistance(this.warpRange())}`, icon: icon("warp_to"), run: () => this.actions.warpTo(id, this.warpRange()) },
@@ -3126,7 +3129,7 @@ export class SpaceView {
       run: async () => this.actions.droneOrder?.("scoop", [id]) });
     const portal = this.portalEntry(e);
     if (portal) out.push(portal);
-    else if (e.categoryID === 6 || e.isSelf) out.push({ key: "board", title: this.actions.word?.("UI/Inflight/BoardShip") ?? "Board Ship", icon: icon("board"), run: async () => {} });
+    else if (e.categoryID === 6 || e.isSelf) out.push({ key: "board", title: this.actions.word?.("UI/Inflight/BoardShip") ?? "Board Ship", icon: icon("board"), run: async () => this.currentObjectMenu(e)?.get(ACTION.board)?.run?.() });
     if (this.overview.groupOf(e) === JUMP_BRIDGE_GROUP) {
       const jump = this.options.jumpBridge;
       if (jump && e.jumpBridge?.targetSystemID && e.jumpBridge.activationState === 2) {
@@ -3183,19 +3186,18 @@ export class SpaceView {
     out.push(...this.metenoxEntries(e));
     // SelectedItemWnd.ReconstructButtons: a button whose entry the object's menu has not now is drawn disabled
     // (MenuHints/NoReasonGiven where no reason is known)
-    const available = this.menuPaths(e);
-    const PATH: Record<string, string> = { approach: "UI/Inflight/ApproachObject", align: "UI/Inflight/AlignTo", warp: "UI/Inflight/Submenus/WarpToWithin",
-      dock: "UI/Inflight/DockInStation", board: "UI/Inflight/BoardShip", orbit: "UI/Inflight/OrbitObject", keep: "UI/Inflight/Submenus/KeepAtRange", lock: "UI/Inflight/LockTarget",
-      unlock: "UI/Inflight/UnlockTarget", look: "UI/Inflight/LookAtObject", track: "UI/Inflight/SetAsCameraInterest", info: "UI/Commands/ShowInfo", scoop: "UI/Drones/ScoopDroneToBay" };
-    if (e.kind === "stargate") PATH.jump = "UI/Inflight/Jump";
-    PATH.jumpThrough = THROUGH_PORTAL;
-    PATH.moonPoint = "UI/Inflight/WarpToMoonMiningPoint";
+    const PATH: Record<string, string> = {
+      approach: ACTION.approach, align: ACTION.align, warp: ACTION.warp, dock: ACTION.dock, board: ACTION.board,
+      orbit: ACTION.orbit, keep: ACTION.keep, lock: ACTION.lock, unlock: ACTION.unlock,
+      look: "UI/Inflight/LookAtObject", track: "UI/Inflight/SetAsCameraInterest", info: "UI/Commands/ShowInfo",
+      scoop: "UI/Drones/ScoopDroneToBay", jumpThrough: THROUGH_PORTAL, moonPoint: "UI/Inflight/WarpToMoonMiningPoint",
+    };
+    if (e.kind === "stargate") PATH.jump = ACTION.jump;
     // the menu's reasonsWhyNotAvailable the checkers give: IsValidForKeepAtRange (CannotKeepInRange with the group's name:
     // an asteroid, a cloud, a mining drone, a container, a station, a stargate, a wreck) and IsWithinTargettingRange
     // (NotInTargetRange: farther than the ship's maxTargetRange)
     const reasons: Record<string, string | undefined> = {};
-    const category = (e as Entity & { categoryID?: number | null }).categoryID ?? null;
-    if (category === 25 || e.kind === "asteroid" || [711, 101, 12, 340, 448, 15, 10, 649, 186].includes(e.groupID ?? -1)) {
+    if (keepRestricted(e)) {
       reasons.keep = this.actions.word?.("UI/Menusvc/MenuHints/CannotKeepInRange", { groupName: this.options.groupName?.(e.groupID ?? 0) || this.names?.groups[String(e.groupID)]?.[0] || "" }) ?? undefined;
     }
     // celestialCheckers.IsInteractive (ShipAlreadyPiloted): a ship with a pilot in it cannot be boarded
@@ -3206,7 +3208,7 @@ export class SpaceView {
       for (const k of ["approach", "align", "board", "orbit", "keep", "lock"]) reasons[k] = mine;
     }
     if ((this.lookAt ?? this.snapshot?.entities.find((x) => x.isSelf)?.itemID) === e.itemID) reasons.look = this.actions.word?.("UI/Menusvc/MenuHints/AlreadyLookingAtItem") ?? "Looking at this item";
-    if (e.categoryID === 6 && !e.isSelf && e.characterID) reasons.board = this.actions.word?.("UI/Menusvc/MenuHints/ShipAlreadyPiloted") ?? "There is already a pilot in this ship";
+    if (e.categoryID === 6 && !e.isSelf && (e.isInteractive ?? !!e.characterID)) reasons.board = this.actions.word?.("UI/Menusvc/MenuHints/ShipAlreadyPiloted") ?? "There is already a pilot in this ship";
     const lockRange = this.actions.shipAttribute?.(76) ?? null;
     if (lockRange !== null && this.distanceTo(e) >= lockRange) reasons.lock = this.actions.word?.("UI/Menusvc/MenuHints/NotInTargetRange") ?? undefined;
     // IsPlanetMoonAsteroidBelt (BadGroupForAction, 'You can't do that with <group>'): a planet, moon or belt can be neither
@@ -3236,11 +3238,11 @@ export class SpaceView {
       }
       const path = PATH[a.key];
       if (!path) return a;
-      const label = available.get(path);
+      const label = available.get(path)?.label;
       if (label) return { ...a, title: label };
       // _GetMenuEntryData's TOGGLE_ACTIONS: Look At not offered, the menu's Reset Camera (Look At My Ship) in its place - the
       // own ship's, and the thing the camera already looks at
-      const reset = a.key === "look" ? available.get("UI/Inflight/ResetCamera") : undefined;
+      const reset = a.key === "look" ? available.get("UI/Inflight/ResetCamera")?.label : undefined;
       if (reset) return { key: a.key, icon: a.icon, title: reset, run: async () => this.focusOn(null) };
       if (a.disabled) return a;
       return { ...a, title: (a.key === "moonPoint" ? this.actions.word?.(path, { distance: fmtDistance(0) }) : this.actions.word?.(path)) ?? a.title, disabled: true, disabledReason: a.disabledReason ?? reasons[a.key] ?? this.actions.word?.("UI/Menusvc/MenuHints/NoReasonGiven") ?? "No reason given" };
@@ -3248,20 +3250,14 @@ export class SpaceView {
   }
 
   /** The label paths of an object's menu now (its entries and their submenus'). */
-  /** The object's menu entries now, by label path, with their texts (the Selected Item's _GetValidActionsByName). */
-  private menuPaths(e: Entity): Map<string, string> {
-    const out = new Map<string, string>();
-    // SelectedItemWnd.GetAllActionsFromMenus: the menu's enabled entries, and one level into the SUB_MENU_ACTIONS
-    // submenus only ('UI/Inflight/MoonMiningPoint'), an entry of the top level winning - never another object's
-    // entries (a planet's Moons submenu holds each moon's Warp to Within)
-    const top = this.contextEntries(e);
-    const sub: ContextEntry[] = [];
-    for (const x of top) if (x && !x.disabled) {
-      if (x.path && !out.has(x.path)) out.set(x.path, x.label);
-      if (x.path === "UI/Inflight/MoonMiningPoint") for (const y of x.sub ?? []) if (y) sub.push(y);
-    }
-    for (const y of sub) if (y.path && !y.disabled && !out.has(y.path)) out.set(y.path, y.label);
-    return out;
+  private objectMenuFor(e: Entity): ObjectMenu {
+    return objectMenu(this.contextEntries(e));
+  }
+
+  private currentObjectMenu(e: Entity): ObjectMenu | undefined {
+    const current = this.snapshot?.entities.find(row => row.itemID === e.itemID);
+    if (!current || current.typeID !== e.typeID || current.isSelf !== e.isSelf) return;
+    return this.objectMenuFor(current);
   }
 
   private planetViewEntry(entity: Entity): ItemAction | null {
@@ -3315,7 +3311,8 @@ export class SpaceView {
     const wormholeLabel = e.groupID === WORMHOLE_GROUP ? this.actions.word?.(ENTER_WORMHOLE_LABEL) ?? "Enter Wormhole" : "";
     const metenoxRange = e.typeID === METENOX_TYPE_ID ? `${dist <= METENOX_BOARD_RANGE}:${dist < METENOX_DEPOSIT_RANGE}:${dist < METENOX_MATERIAL_RANGE}` : "";
     const gateSecurity = e.groupID === 10 ? this.options.systemSecurity?.((e as Entity & { jumpSystemID?: number | null }).jumpSystemID ?? 0) ?? null : null;
-    const availableNow = [...this.menuPaths(e)].join(",");
+    const available = this.objectMenuFor(e);
+    const availableNow = JSON.stringify([...available].map(([path, entry]) => [path, entry.label]));
     // (the group name too: the buttons' reasons name it - CannotKeepInRange - and the names load after the page)
     const sig = `${this.options.groupName?.(e.groupID ?? 0) ?? ""}:${e.itemID}:${gateSecurity}:${availableNow}:${this.locked.has(e.itemID)}:${dist >= 150_000}:${e.jumpBridge?.activationState ?? ""}:${this.snapshot?.ship?.mode === "WARP"}:${cargoLabel}:${wormholeLabel}:${metenoxRange}:${!!this.actions.controllingStructure?.()}`;
     if (body.getAttribute("data-sig") !== sig) {
@@ -3359,7 +3356,7 @@ export class SpaceView {
       const pilotSec = e.characterID ? (e as Entity & { securityStatus?: number | null }).securityStatus ?? 0 : 0;
       body.querySelector(".si-sec")!.textContent = pilotSec ? `${this.actions.word?.("UI/Inflight/ActiveItem/SelectedItemSecurity", { secStatus: pilotSec.toFixed(1) }) ?? `Security Status: ${pilotSec.toFixed(1)}`}` : "";
       const row = body.querySelector(".si-actions")!;
-      for (const a of this.actionsFor(e)) {
+      for (const a of this.actionsFor(e, available)) {
         const b = document.createElement("button");
         b.className = `si-act${a.key === "unlock" ? " on" : ""}`;
         // SelectedItemButton.LoadTooltipPanel: AddLabelShortcut (the action's descriptive text, its command's shortcut),
@@ -4848,16 +4845,20 @@ export class SpaceView {
     const setInterest: RadialOption = { label: say("UI/Inflight/SetAsCameraInterest", "Set as Camera Interest"), icon: icon(65), run: () => this.trackObject(id) };
     const bookmark: RadialOption = { label: say("UI/Inflight/BookmarkLocation", "Save Location..."), icon: RADIAL_ICON("res:/UI/Texture/Icons/bookmark.png"), disabled: !this.actions.saveLocation, run: () => this.actions.saveLocation?.(id, e.typeID ?? null) };
     let options: (RadialOption | null)[];
+    const menu = this.objectMenuFor(e);
+    const command = radialCommand(menu, () => this.currentObjectMenu(e));
     const { ship, maneuver } = this.navigationOrders();
     if (e.isSelf) {
       options = [
-        !ship ? null : { label: this.actions.word?.("UI/Inflight/StopMyShip") ?? "Stop Ship", icon: clientTexture("res:/UI/Texture/Icons/44_32_38.png"), run: run("Stop", () => this.actions.stop()) },
+        !ship ? (menu.has(ACTION.release)
+          ? command(ACTION.release, "Release Control", RADIAL_ICON("res:/UI/Texture/classes/RadialMenuActions/releaseStructureControl.png")) : null)
+          : e.groupID === 29 ? command(ACTION.stopPod, "Stop My Capsule", icon(38)) : command(ACTION.stop, "Stop Ship", icon(38)),
         !ship ? null : { label: this.actions.word?.("UI/Inflight/SetDefaultOrbitDistanceShort") ?? "Set Default Orbit Distance", icon: clientTexture("res:/UI/Texture/classes/RadialMenuActions/setOrbitDefault.png"), ranges: radialRanges(500, 100_000), defaultRange: this.actionDistance("Orbit"), run: (r) => this.keepDistance("Orbit", r ?? this.actionDistance("Orbit")) },
         // the own ship's second level: secondaryCategoryActions[categoryShip] (Look At, Set Interest) and
         // GetMyShipSpecialCaseSecondLevel - Save Location (menuSvc.Bookmark, alwaysAvailable) in space, not in a structure
         { label: "More", icon: "", more: [lookAt, setInterest, { ...bookmark, disabled: !this.actions.saveLocation }] },
         !ship ? null : { label: this.actions.word?.("UI/Inflight/SetDefaultKeepAtRangeDistanceShort") ?? "Set Default Keep at Range Distance", icon: clientTexture("res:/UI/Texture/classes/RadialMenuActions/setKeepRangeDefault.png"), ranges: radialRanges(50, 100_000), defaultRange: this.actionDistance("KeepAtRange"), run: (r) => this.keepDistance("KeepAtRange", r ?? this.actionDistance("KeepAtRange")) },
-        { label: this.actions.word?.("UI/Commands/OpenCargoHold") ?? "Open Cargo Hold", icon: icon(35), run: () => ship ? this.options.onNeocom?.("inventory") : this.actions.openShipHold?.("cargo") },
+        command(ACTION.hold, say(ACTION.hold, "Open Cargo Hold"), icon(35)),
         null,
         showInfo,
         !ship ? null : { label: this.actions.word?.("UI/Inflight/SetDefaultWarpWithinDistanceShort") ?? "Set Default Warp To Distance", icon: clientTexture("res:/UI/Texture/classes/RadialMenuActions/setWarpDefault.png"), ranges: WARP_RANGES, defaultRange: this.warpRange(), run: (r) => this.keepDistance("WarpTo", r ?? this.warpRange()) },
@@ -4891,9 +4892,9 @@ export class SpaceView {
       const portal = this.portalEntry(e);
       const primary: RadialOption | null = droneRadial ? droneRadial.primary
         : !ship && (e.kind === "station" || e.kind === "structure" || e.kind === "stargate" || wormhole || e.kind === "wreck" || e.kind === "container" || e.categoryID === 6) ? null
-        : e.kind === "station" || (e.kind === "structure" && e.typeID !== METENOX_TYPE_ID) ? { label: this.actions.word?.("UI/Inflight/DockInStation") ?? "Dock", icon: icon(9), run: run("Dock", () => this.actions.dock(id)) }
-        : e.kind === "stargate" ? { label: this.actions.word?.("UI/Inflight/Jump") ?? "Jump", icon: icon(39), run: run("Jump", () => this.actions.jump(id)) }
-        : portal ? { label: portal.title, icon: icon(39), run: run(portal.title, portal.run) }
+        : e.kind === "station" || (e.kind === "structure" && e.typeID !== METENOX_TYPE_ID) ? command(ACTION.dock, say(ACTION.dock, "Dock"), icon(9))
+        : e.kind === "stargate" ? command(ACTION.jump, say(ACTION.jump, "Jump"), icon(39))
+        : portal ? command(THROUGH_PORTAL, portal.title, icon(39))
         : wormhole ? { label: wormhole.title, icon: icon(39), disabled: wormhole.disabled, run: run(wormhole.title, wormhole.run) }
         : planet ? { label: planet.title, icon: planet.icon, run: run(planet.title, planet.run) }
         // spaceRadialMenuFunctions: a wreck's and a can's first action is Open Cargo (44_32_35)
@@ -4903,38 +4904,47 @@ export class SpaceView {
         // filterList), so an inactive option: a disabled slice with its label and setDestination.png (read live, g187)
         : (e as Entity & { categoryID?: number | null }).categoryID === 25 || e.kind === "asteroid" || e.groupID === 8 || e.groupID === 6 || e.kind === "moon" || e.kind === "sun"
           ? { label: this.actions.word?.("UI/Inflight/SetDestination") ?? "Set Destination", icon: RADIAL_ICON("res:/UI/Texture/classes/RadialMenuActions/setDestination.png"), disabled: true }
-        // the other inactive first options (the menu offers them not): a ship's Board Ship (44_32_40), a wreck's or a
-        // can's Open Cargo (44_32_35), a planet's View in Planet Mode (77_32_34)
         : e.categoryID === 6 || e.kind === "ship"
-          ? { label: this.actions.word?.("UI/Inflight/BoardShip") ?? "Board Ship", icon: icon(40), disabled: true }
+          ? command(ACTION.board, say(ACTION.board, "Board Ship"), icon(40))
         : e.kind === "wreck" || e.kind === "container"
           ? { label: this.actions.word?.("UI/Commands/OpenCargo") ?? "Open Cargo", icon: icon(35), disabled: true }
         : e.kind === "planet"
           ? { label: this.actions.word?.("UI/PI/Common/ViewInPlanetMode") ?? "View in Planet Mode", icon: RADIAL_ICON("res:/UI/Texture/Icons/77_32_34.png"), disabled: true }
         : null;
-      const lockable = ["ship", "drone", "fighter", "wreck", "container", "asteroid", "structure", "station", "stargate"].includes(e.kind);
-      const lock: RadialOption = this.locked.has(id)
-        ? { label: this.actions.word?.("UI/Inflight/UnlockTarget") ?? "Unlock Target", icon: clientTexture("res:/UI/Texture/classes/RadialMenuActions/untarget.png"), run: run("Unlock Target", () => this.actions.unlock(id)) }
-        // OfferLockTarget: also IsWithinTargettingRange - nearer than the ship's maxTargetRange (attribute 76)
-        : { label: this.actions.word?.("UI/Inflight/LockTarget") ?? "Lock Target", icon: icon(17), disabled: !lockable || dist >= (this.actions.shipAttribute?.(76) ?? Infinity), run: run("Lock Target", () => this.lockTracked(id)) };
+      const targetPath = lockAction(menu);
+      const lock = targetPath === ACTION.lock
+        ? command(targetPath, say(targetPath, "Lock Target"), icon(17))
+        : command(targetPath, targetPath === ACTION.cancel ? "Cancel Locking Attempt" : "Unlock Target",
+          RADIAL_ICON("res:/UI/Texture/classes/RadialMenuActions/untarget.png"));
       options = [
         primary,
-        !maneuver ? null : { label: this.actions.word?.("UI/Inflight/OrbitObject") ?? "Orbit", icon: icon(21), ranges: radialRanges(500, 30000), defaultRange: this.actionDistance("Orbit"), run: (r) => run("Orbit", () => this.actions.orbit(id, r))() },
+        !maneuver ? null : command(ACTION.orbit, say(ACTION.orbit, "Orbit"), icon(21), {
+          ranges: radialRanges(500, 30000), defaultRange: this.actionDistance("Orbit"),
+          run: r => run("Orbit", () => this.actions.orbit(id, r))(),
+        }),
         { label: "More", icon: "", more },
-        !maneuver ? null : { label: this.actions.word?.("UI/Inflight/Submenus/KeepAtRange") ?? "Keep at Range", icon: icon(22), ranges: radialRanges(500, 30000), defaultRange: this.actionDistance("KeepAtRange"), run: (r) => run("Keep at Range", () => this.actions.keepAtRange(id, r))() },
+        !maneuver ? null : command(ACTION.keep, say(ACTION.keep, "Keep at Range"), icon(22), {
+          ranges: radialRanges(500, 30000), defaultRange: this.actionDistance("KeepAtRange"),
+          run: r => run("Keep at Range", () => this.actions.keepAtRange(id, r))(),
+        }),
         lock,
-        // GetApproachOption: option1 Align To (44_32_59) where the menu offers it - in warp range - else Approach (44_32_23)
-        !maneuver || (!ship && dist >= 150_000) ? null : dist >= 150_000
-          ? { label: this.actions.word?.("UI/Inflight/AlignTo") ?? "Align to", icon: icon(59), run: run("Align", () => this.actions.alignTo(id)) }
-          : { label: this.actions.word?.("UI/Inflight/ApproachObject") ?? "Approach", icon: icon(23), run: run("Approach", () => this.actions.approach(id)) },
+        !maneuver ? null : menu.has(ACTION.align)
+          ? command(ACTION.align, say(ACTION.align, "Align to"), icon(59))
+          : command(ACTION.approach, say(ACTION.approach, "Approach"), icon(23)),
         showInfo,
-        // A warp needs the object 150 km away or more (the server refuses a nearer one).
-        !ship ? null : { label: this.actions.word?.("UI/Inflight/Submenus/WarpToWithin") ?? "Warp to Within", icon: icon(18), ranges: WARP_RANGES, defaultRange: this.warpRange(), disabled: dist < 150_000, run: (r) => run("Warp To", () => this.actions.warpTo(id, r))() },
+        !ship ? null : command(ACTION.warp, say(ACTION.warp, "Warp to Within"), icon(18), {
+          ranges: WARP_RANGES, defaultRange: this.warpRange(),
+          run: r => run("Warp To", () => this.actions.warpTo(id, r))(),
+        }),
       ];
     }
     this.markRadial(null);
     // RadialMenu._OnClose: the clicked object's HideRadialMenuIndicator
-    this.radial.open(x, y, this.nameOf(e), options, button, () => this.markRadial(null));
+    this.radial.open(x, y, this.nameOf(e), options, button, () => {
+      this.radialTarget = null;
+      this.markRadial(null);
+    });
+    this.radialTarget = id;
     if (from) this.markRadial({ id, from });
   }
 
@@ -6030,7 +6040,8 @@ export class SpaceView {
         tail.push(null, { path: "UI/Commands/ReconnectToLostDrones", label: word("UI/Commands/ReconnectToLostDrones", "Reconnect To Lost Drones"), run: () => this.actions.runCommand?.("CmdReconnectToDrones") });
       }
       return [
-        { label: word(e.groupID === 29 ? "UI/Inflight/StopMyCapsule" : "UI/Inflight/StopMyShip", e.groupID === 29 ? "Stop My Capsule" : "Stop My Ship"), run: run("Stop", () => this.actions.stop()) },
+        { path: e.groupID === 29 ? ACTION.stopPod : ACTION.stop,
+          label: word(e.groupID === 29 ? "UI/Inflight/StopMyCapsule" : "UI/Inflight/StopMyShip", e.groupID === 29 ? "Stop My Capsule" : "Stop My Ship"), run: run("Stop", () => this.actions.stop()) },
         ...(this.actions.autopilotOn?.() ? [] : [{ path: "UI/Inflight/ActivateAutopilot", label: word("UI/Inflight/ActivateAutopilot", "Activate Autopilot"), run: () => this.actions.runCommand?.("CmdToggleAutopilot") }]),
         // (one group with Track and Look At My Ship: the menu as menuDataFactory.CreateMenuDataWithEntries shows it, read
         // through gridcheck on the client's own ship - no line between Activate Autopilot and Track)
@@ -6065,10 +6076,7 @@ export class SpaceView {
     const category = (e as Entity & { categoryID?: number | null }).categoryID ?? null;
     const dist = this.distanceTo(e);
     const warping = this.snapshot?.ship?.mode === "WARP";
-    const planetMoonBelt = group === 7 || group === 8 || group === 9;
-    const approach = maneuver && !planetMoonBelt && !warping && dist < 10_000_000;
-    const warp = ship && !warping && dist > 150_000;
-    const noKeep = category === 25 || [711, 101, 12, 340, 448, 15, 10, 649, 186].includes(group ?? -1);
+    const { celestial: planetMoonBelt, approach, keep, warp, align } = movementOffers(e, dist, ship, maneuver, warping);
     const dockable = e.kind === "station" || group === 15 || e.kind === "structure";
     const stargate = e.kind === "stargate" || group === 10;
     const current = fmtDistance(dist);
@@ -6091,10 +6099,8 @@ export class SpaceView {
     const warpRanges = [0, 10000, 20000, 30000, 50000, 70000, 100000];
     const within = (r: number) => word("UI/Inflight/WarpToWithin", `Within ${fmtDistance(r)}`, { distance: fmtDistance(r) });
     const out: (ContextEntry | null)[] = [];
-    // OfferBoardShip (_CelestialMenu 1603, ahead of Approach): a ship no pilot flies, not the active one, within
-    // maxBoardingDistance (6,550 m), the pilot in a ship in space and not warping
-    if (ship && category === 6 && !e.characterID && !warping && dist <= 6550 && this.actions.boardShip) {
-      out.push({ path: "UI/Inflight/BoardShip", label: word("UI/Inflight/BoardShip", "Board Ship"), run: () => this.actions.boardShip?.(id, e.typeID ?? null) });
+    if (this.actions.boardShip && canBoardInSpace(e, dist, ship, warping)) {
+      out.push({ path: ACTION.board, label: word(ACTION.board, "Board Ship"), run: () => this.actions.boardShip?.(id, e.typeID) });
     }
     // The drone's own entries (menusvc._DroneMenu) fall in menuUtil's groups as the client sorts them: Engage / Mine /
     // Salvage (ACTIONSGROUP) first; Return and Orbit, Return to Drone Bay, Scoop to Drone Bay (CHANGESGROUP) with the
@@ -6164,9 +6170,9 @@ export class SpaceView {
       const orbitD = this.actionDistance("Orbit"), keepD = this.actionDistance("KeepAtRange");
       out.push({ path: "UI/Inflight/OrbitObject", label: withDist(word("UI/Inflight/OrbitObject", "Orbit"), orbitD), icon: I("orbit"), run: run("Orbit", () => this.actions.orbit(id, orbitD)),
         sub: ranges("Orbit", orbitRanges, "UI/Inflight/OrbitAtCurrentRange", (r) => void this.act("Orbit", () => this.actions.orbit(id, r))) });
-      if (!noKeep) out.push({ path: "UI/Inflight/Submenus/KeepAtRange", label: withDist(word("UI/Inflight/Submenus/KeepAtRange", "Keep at Range"), keepD), icon: I("keep_at_distance"), run: run("Keep at Range", () => this.actions.keepAtRange(id, keepD)),
+      if (keep) out.push({ path: "UI/Inflight/Submenus/KeepAtRange", label: withDist(word("UI/Inflight/Submenus/KeepAtRange", "Keep at Range"), keepD), icon: I("keep_at_distance"), run: run("Keep at Range", () => this.actions.keepAtRange(id, keepD)),
         sub: ranges("KeepAtRange", orbitRanges, "UI/Inflight/KeepAtCurrentRange", (r) => void this.act("Keep at Range", () => this.actions.keepAtRange(id, r))) });
-    } else if (warp) {
+    } else if (align) {
       out.push({ path: "UI/Inflight/AlignTo", label: word("UI/Inflight/AlignTo", "Align to"), icon: I("align_to"), run: run("Align", () => this.actions.alignTo(id)) });
     }
     if (ship && dockable && !warping) out.push({ path: "UI/Inflight/DockInStation", label: word("UI/Inflight/DockInStation", "Dock"), icon: I("dock"), run: run("Dock", () => this.actions.dock(id)) });
@@ -6182,9 +6188,9 @@ export class SpaceView {
     // (OfferCancelLockTarget: a lock being made offers no Lock Target here, its Cancel Locking Attempt at the menu's end)
     const lockingNow = !this.locked.has(id) && (this.lockingIDs.has(id) || this.acquiringTargets.has(id));
     if (this.locked.has(id)) out.push({ path: "UI/Inflight/UnlockTarget", label: word("UI/Inflight/UnlockTarget", "Unlock Target"), icon: I("target"), run: run("Unlock Target", () => this.actions.unlock(id)) });
-    else if (!lockingNow && !planetMoonBelt && this.snapshot?.ship?.typeID !== 670) {
+    else if (!lockingNow && !planetMoonBelt && this.snapshot?.ship?.groupID !== 29 && this.snapshot?.ship?.typeID !== 670) {
       const lockRange = this.actions.shipAttribute?.(76) ?? null;
-      if (lockRange === null || dist <= lockRange) out.push({ path: "UI/Inflight/LockTarget", label: word("UI/Inflight/LockTarget", "Lock Target"), icon: I("target"), run: run("Lock Target", () => this.lockTracked(id)) });
+      if (lockRange === null || dist < lockRange) out.push({ path: "UI/Inflight/LockTarget", label: word("UI/Inflight/LockTarget", "Lock Target"), icon: I("target"), run: run("Lock Target", () => this.lockTracked(id)) });
     }
     // OfferFleetTagItem (not the pilot's own ship, a planet, moon or belt; a fleet commander): Tag Item - Number ( 0 to
     // 9) and Letter ( A to J, X, Y, Z) - and Untag Item
@@ -6629,6 +6635,9 @@ export class SpaceView {
       snap = projectSpace(park, { solarSystemID: null, shipID: this.live.hello?.shipID ?? null, simTime: this.live.simNow() }) as unknown as Snapshot;
     }
     this.snapshot = snap;
+    if (this.radialTarget !== null && !snap?.entities.some(row => row.itemID === this.radialTarget)) {
+      this.radial.close();
+    }
     const self = snap?.entities.find((x) => x.isSelf) ?? null;
     routeNext = this.actions.routeNext?.() ?? routeNext;
     npcStandingOf = this.actions.npcStanding ?? null;
