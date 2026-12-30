@@ -159,6 +159,13 @@ export async function takeStoredShip(act: Ask, method: "BoardStoredShip" | "Laun
   await act("ship", method, [hostID, shipID]);
 }
 
+/** invItemFunctions.LaunchShipOrContainerFromWreckOrContainer goes to the
+ * named eject service. This releases cargo and leaves the pilot aboard. */
+export async function launchLootShip(act: Ask, containerID: number, shipID: number): Promise<void> {
+  if (!known(containerID) || !known(shipID) || containerID === shipID) throw new Error("Choose a ship in a wreck or cargo container.");
+  await act("eject", "LaunchShipOrContainerFromWreckOrContainer", [containerID, shipID]);
+}
+
 /** menuFunctions.SelfDestructShip (556 to 575): after its confirmation, the session change 'selfdestruct' with
  *  GetShipAccess().SelfDestruct(shipID) - the ship's countdown begun (its slim item's selfDestructTime). */
 export async function selfDestructShip(act: Ask, shipID: number): Promise<void> {

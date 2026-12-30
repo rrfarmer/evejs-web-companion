@@ -238,6 +238,8 @@ test("the page's writes that swap the pilot's ship are made under the BFF's watc
   assert.equal(swapTargetOf("ship", "BoardStoredShip", [1234]), null);
   assert.equal(swapTargetOf("ship", "StoreVessel", [1234]), null);
   assert.equal(isPageWritePair("ship", "LaunchFromContainer"), true);
+  assert.equal(isPageWritePair("eject", "LaunchShipOrContainerFromWreckOrContainer"), true);
+  assert.equal(swapsThePilotsShip("eject", "LaunchShipOrContainerFromWreckOrContainer"), false);
   assert.equal(isPageWritePair("ship", "ScoopToSMA"), true);
   assert.equal(swapTargetOf("structureControl", "BoardStructure", [1030000000001]), 1030000000001);
   assert.equal(swapTargetOf("structureControl", "EjectFromStructure", [9988400004455]), 9988400004455);

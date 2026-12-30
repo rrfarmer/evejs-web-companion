@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { decodeFlightStatus } from "../bridge/flight.ts";
 import { decodeSpaceSnapshot } from "../bridge/space.ts";
-import { canScoopVessel, readSharedBay, shipInWarp, storageCandidate, storageOffer, type StorageScene } from "./shipStorage.ts";
+import { canLaunchLootShip, canScoopVessel, readSharedBay, shipInWarp, storageCandidate, storageOffer, type StorageScene } from "./shipStorage.ts";
 
 const pilot = { characterID: 140000001, corporationID: 98000000, allianceID: 99000000,
   characterName: "Pilot", stationID: null, structureID: null, solarSystemID: 30000142 };
@@ -37,6 +37,41 @@ const scene = (target = host, fleet = false): StorageScene => ({
 });
 const attributes = async (typeID: number, attribute: number) =>
   typeID === host.typeID && attribute === 907 ? 1 : undefined;
+
+test("wrecks and the hangar container can launch packaged non-modular ships, ordinary cans require assembly", () => {
+  const wreck = { ...host, typeID: 33489, categoryID: 2, groupID: 186 };
+  const can = { ...wreck, typeID: 23, groupID: 12 };
+  const hangar = { ...can, typeID: 41567 };
+  const packed = { itemID: 9010, typeID: 601, categoryID: 6, groupID: 237, quantity: 2,
+    flagID: 4, locationID: 9002, singleton: false };
+  const assembled = { ...packed, quantity: 1, singleton: true };
+  const allowed = (parent: typeof wreck, row: typeof packed, world = scene(parent)) =>
+    canLaunchLootShip(world, { itemID: parent.itemID, typeID: parent.typeID, rows: [row], capacity: null, error: null }, row.itemID);
+  for (const row of [packed, assembled]) {
+    assert.equal(allowed(wreck, row), true);
+    assert.equal(allowed(hangar, row), true);
+    assert.equal(allowed(can, row), false);
+    for (const flagID of [0, 5]) {
+      assert.equal(allowed(wreck, { ...row, flagID }), false);
+      assert.equal(allowed(hangar, { ...row, flagID }), true);
+      assert.equal(allowed(can, { ...row, flagID }), row.singleton);
+    }
+    assert.equal(allowed(wreck, { ...row, groupID: 963 }), row.singleton);
+    assert.equal(allowed(hangar, { ...row, groupID: 963 }), row.singleton);
+    assert.equal(allowed({ ...can, groupID: 340 }, { ...row, flagID: 5 }), false);
+  }
+  for (const change of [{ locationID: 9004 }, { flagID: 90 }, { categoryID: 2 }, { itemID: 9002 },
+    { itemID: 9001 }, { groupID: 0 }, { quantity: 0 }, { quantity: 2 }, { blueprintCopy: true }]) {
+    assert.equal(allowed(wreck, { ...assembled, ...change }), false, JSON.stringify(change));
+  }
+  const world = scene(wreck);
+  for (const other of [{ ...world, pilot: null }, { ...world, flight: null }, scene(host), { ...world, snapshot: null },
+    { ...world, flight: { ...flight, structureID: flight.shipID } }, { ...world, flight: { ...flight, docked: true } },
+    { ...world, snapshot: { ...world.snapshot!, stateValid: false } }, { ...world, snapshot: { ...world.snapshot!, shipID: 123 } },
+    { ...world, snapshot: { ...world.snapshot!, solarSystemID: 30002187 } }]) {
+    assert.equal(allowed(wreck, packed, other), false);
+  }
+});
 
 test("scooping into a maintenance bay depends on the active service and a different live non-capsule ship", () => {
   const target = { ...host, isSelf: false };

@@ -123,6 +123,7 @@ const services = {
     "ShipGetInfo", "ShipOnlineModules", "StopModuleRepair", "StopOverload", "StopOverloadRack", "TakeModuleOffline",
     "UnlinkAllModules", "UnlinkModule", "UnloadAmmo", "UseBooster",
   ],
+  eject: ["LaunchShipOrContainerFromWreckOrContainer"],
   entity: [
     "CmdAbandonDrone", "CmdEngage", "CmdMineRepeatedly", "CmdReconnectToDrones", "CmdReturnBay", "CmdReturnHome",
     "CmdSalvage", "MachoBindObject",

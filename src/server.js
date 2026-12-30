@@ -1302,10 +1302,13 @@ app.post("/api/bridge/call", requireAuth, async (req, res, next) => {
       return;
     }
   }
-  if (write && body.service === "ship" && ["StoreVessel", "BoardStoredShip", "LaunchFromContainer", "ScoopToSMA"].includes(body.method)) {
+  const releaseLoot = body.service === "eject" && body.method === "LaunchShipOrContainerFromWreckOrContainer";
+  if (write && (releaseLoot || (body.service === "ship" &&
+      ["StoreVessel", "BoardStoredShip", "LaunchFromContainer", "ScoopToSMA"].includes(body.method)))) {
     const form = retailForm(body.service, body.method, body.args, body.kwargs);
     if (body.of != null || body.kwargs != null || form.status !== "same") {
-      return res.status(400).json({ ok: false, error: "INVALID_REQUEST", message: "Choose a maintenance bay and a valid ship." });
+      const message = releaseLoot ? "Choose a wreck or cargo container and a valid ship." : "Choose a maintenance bay and a valid ship.";
+      return res.status(400).json({ ok: false, error: "INVALID_REQUEST", message });
     }
   }
   if (write && body.service === "ship" && body.method === "Drop") {

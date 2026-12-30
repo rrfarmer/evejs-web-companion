@@ -9,7 +9,7 @@ export type { StorageOffer } from "../store/types.ts";
 export const STORE_VESSEL_LABEL = "UI/Inflight/POS/StoreVesselInSMA";
 export const SCOOP_VESSEL_LABEL = "UI/Inflight/POS/ScoopToShipMaintenanceBay";
 
-/** LaunchSMAContents checks the active ball at dispatch. A return warp can
+/** Launching a stored or recovered ship checks the active ball at dispatch. A return warp can
  * begin and finish between two flight reports. Never borrow a previous grid. */
 export function shipInWarp(flight: FlightStatus | null, grid: SpaceSnapshot | null | undefined): boolean {
   if (!flight?.inSpace || flight.docked || !flight.shipID) return false;
@@ -75,6 +75,28 @@ export function sameStorageOffer(a: StorageOffer, b: StorageOffer | null): boole
   return !!b && a.pilotID === b.pilotID && a.shipID === b.shipID && a.systemID === b.systemID &&
     a.destinationID === b.destinationID && a.destinationTypeID === b.destinationTypeID &&
     a.kind === b.kind && a.ownerID === b.ownerID;
+}
+
+/** ItemChecker.OfferLaunchShipFromSpaceContainer plus the inventory flags
+ * accepted by EveSharper's LootHullRules. Range and loot safety stay with eject. */
+export function canLaunchLootShip({ pilot, flight, snapshot }: StorageScene, container: OpenContainerState, itemID: number): boolean {
+  if (!pilot || !flight?.inSpace || flight.docked || !flight.shipID || flight.structureID === flight.shipID ||
+      !flight.solarSystemID || !snapshot?.inSpace || snapshot.stateValid === false ||
+      snapshot.shipID !== flight.shipID || snapshot.solarSystemID !== flight.solarSystemID ||
+      container.sharedBay || container.error || container.safety || !container.itemID ||
+      !itemID || itemID === container.itemID || itemID === flight.shipID) return false;
+  const active = snapshot.entities.find(e => e.isSelf && e.itemID === flight.shipID);
+  const parent = snapshot.entities.find(e => e.itemID === container.itemID);
+  if (!active || active.isMoribund || active.categoryID !== 6 || !parent?.typeID ||
+      parent.isSelf || parent.isMoribund || parent.typeID !== container.typeID) return false;
+  const row = container.rows.find(r => r.itemID === itemID);
+  if (!row || !row.typeID || !row.groupID || row.categoryID !== 6 || row.locationID !== parent.itemID ||
+      row.blueprintCopy || !Number.isSafeInteger(row.quantity) || row.quantity < 1) return false;
+  const wreck = parent.groupID === 186;
+  const hangar = parent.typeID === 41567;
+  if (wreck ? row.flagID !== 4 : parent.groupID !== 12 ||
+      !(row.flagID === 0 || row.flagID === 5 || (hangar && row.flagID === 4))) return false;
+  return row.singleton ? row.quantity === 1 : (wreck || hangar) && row.groupID !== 963;
 }
 
 /** CelestialChecker.OfferStoreVessel and OfferStoreVesselInSMA. Only read

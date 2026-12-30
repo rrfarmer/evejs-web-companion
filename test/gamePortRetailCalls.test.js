@@ -2897,6 +2897,18 @@ test("the maintenance bay and stored ship are distinct positional IDs on the shi
   }
 });
 
+test("release from wrecks calls eject by name with only the container ID and hull ID", () => {
+  const release = (args, kwargs) => retailForm("eject", "LaunchShipOrContainerFromWreckOrContainer", args, kwargs);
+  const valid = [1054657192170, 1054657192171];
+  const form = release(valid);
+  assert.deepEqual([form.status, form.args, form.kwargs, form.moniker], ["same", valid, null, false]);
+  assert.match(form.source, /invItemFunctions\.py:44$/);
+  for (const args of [[], [1], [0, 1], [2, -1], [1, "2"], [1, 1], [1.5, 2], [1, 2, 3]]) {
+    assert.equal(release(args).status, "differs");
+  }
+  assert.equal(release(valid, { itemID: valid[1] }).status, "differs");
+});
+
 test("a jettison is the client's with the items as one list, and nothing else", () => {
   // invItemFunctions.py 63: ship.Jettison(itemIDs), with itemIDs = itemsByID.keys(). Both recordings of it have one
   // list of one ID (beyond 32 bits, as an item's is) and no keywords, on the ship's Moniker.

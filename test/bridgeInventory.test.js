@@ -419,9 +419,10 @@ test("a corvette asked for with no pilot held is refused as its route refused it
 
 test("confirmed bay handoffs wait for the capsule or the stored hull, while launch keeps the active ship", async () => {
   const host = 1_000_000_001;
-  for (const [method, args, expected] of [
+  for (const [method, args, expected, service = "ship"] of [
     ["Eject", [], 9900], ["StoreVessel", [host], 9900],
     ["BoardStoredShip", [host, 2200], 2200], ["LaunchFromContainer", [host, 2200], ACTIVE_SHIP_ID],
+    ["LaunchShipOrContainerFromWreckOrContainer", [host, 2200], ACTIVE_SHIP_ID, "eject"],
   ]) {
     const gateway = fakeGateway();
     let clockMs = 0;
@@ -430,7 +431,7 @@ test("confirmed bay handoffs wait for the capsule or the stored hull, while laun
     });
     await selectOnServer(baseUrl);
     const call = more => apiRequest(baseUrl, "/api/bridge/call", { method: "POST",
-      body: { service: "ship", method, args, kwargs: null, pilot: true, confirm: true, ...more } });
+      body: { service, method, args, kwargs: null, pilot: true, confirm: true, ...more } });
     for (const missing of [{ pilot: false }, { confirm: false }]) {
       const refused = await call(missing);
       assert.deepEqual([refused.response.status, refused.payload.error], [403, "BRIDGE_WRITE_REFUSED"], method);
@@ -443,7 +444,7 @@ test("confirmed bay handoffs wait for the capsule or the stored hull, while laun
     }
     const made = await call({});
     assert.deepEqual([made.response.status, made.payload.ok], [200, true], method);
-    assert.deepEqual(gateway.calls.call.filter(each => each.method === method).map(each => [each.args, each.kwargs]), [[args, null]]);
+    assert.deepEqual(gateway.calls.call.filter(each => each.method === method).map(each => [each.service, each.args, each.kwargs]), [[service, args, null]]);
     assert.equal((await apiRequest(baseUrl, "/api/bridge/inventory")).payload.activeShipID, expected, method);
   }
 });

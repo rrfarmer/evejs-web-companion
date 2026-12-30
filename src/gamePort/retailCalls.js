@@ -1557,10 +1557,10 @@ function cargoLaunch(args, kwargs) {
 const oneIDAlone = (what) => (args, kwargs) => (args.length === 1 && Number.isSafeInteger(args[0]) && args[0] > 0 && Object.keys(kwargs).length === 0
   ? {}
   : { status: "differs", note: `The client asks with ${what} alone.` });
-const storedShipIDs = (args, kwargs) => (args.length === 2 && args.every(wholeAndPositive) &&
+const containerAndShip = (args, kwargs) => (args.length === 2 && args.every(wholeAndPositive) &&
   args[0] !== args[1] && Object.keys(kwargs).length === 0
   ? {}
-  : { status: "differs", note: "Choose the maintenance bay first and its stored ship second." });
+  : { status: "differs", note: "Choose the container or maintenance bay first and its ship second." });
 /** The pilot's own character alone, and nothing by keyword. */
 const ownCharacterAlone = (args, kwargs, context) => (args.length === 1 && context.characterID !== undefined && context.characterID !== null
   && Number(args[0]) === Number(context.characterID) && Object.keys(kwargs).length === 0
@@ -3855,10 +3855,12 @@ const RETAIL_CALLS = Object.freeze({
     "Recover a ship from space into the active ship's maintenance bay."),
   "ship.StoreVessel": judged("eve/client/script/ui/services/menusvc.py:2888", oneIDAlone("the destination ship or array"),
     "Store the active hull and leave in a capsule."),
-  "ship.BoardStoredShip": judged("eve/client/script/ui/services/menuSvcExtras/menuFunctions.py:218", storedShipIDs,
+  "ship.BoardStoredShip": judged("eve/client/script/ui/services/menuSvcExtras/menuFunctions.py:218", containerAndShip,
     "Board a vessel from the indicated maintenance bay."),
-  "ship.LaunchFromContainer": judged(`${INV_ITEM_FUNCTIONS}:38`, storedShipIDs,
+  "ship.LaunchFromContainer": judged(`${INV_ITEM_FUNCTIONS}:38`, containerAndShip,
     "Launch the selected ship into space without changing the pilot's ship."),
+  "eject.LaunchShipOrContainerFromWreckOrContainer": judged(`${INV_ITEM_FUNCTIONS}:44`, containerAndShip,
+    "Launch a ship from a wreck or cargo container without boarding it."),
   "ship.LeaveShip": judged(`${STATION_SVC}:248`, leavingTheShip, "station.TryLeaveShip: gameui.GetShipAccess().LeaveShip(shipid), for the ship the pilot is in and no other, docked; from the item's menu and before a clone jump. In a structure, structureDocking.LeaveShip makes the same call and then makes the capsule it answers active. In space the menu ejects. In no recording."),
   "dogmaIM.CreateNewbieShip": judged(`${STATION_SVC}:613`, boardingACorvette, "station.CreateNewbieShip: sm.RemoteSvc('dogmaIM').CreateNewbieShip(shipID, locationID), by the service's name, for the ship the pilot is in and where it is docked (session.stationid or session.structureid). The client asks the pilot first unless it is in a capsule, and refuses by itself aboard a corvette. From the lobby's corvette button and no other place. In no recording."),
   "ship.AssembleShip": reshaped(

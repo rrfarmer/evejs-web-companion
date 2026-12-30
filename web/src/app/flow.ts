@@ -490,7 +490,7 @@ import { EXORDIUM_REGION, academyFit, academyPlanRequirements, academyStandardTy
 import { readCloneGrade } from "../bridge/cloneGradeReads.ts";
 import { readShipConfig, type ShipConfig, type ShipConfigKey } from "../bridge/shipConfig.ts";
 import { createShipSharing, type ShipSharing } from "./shipSharing.ts";
-import { canScoopVessel, readSharedBay, shipInWarp, sameStorageOffer, storageCandidate, storageOffer, type StoragePurpose, type StorageMenu, type StorageOffer, type StorageScene } from "./shipStorage.ts";
+import { canLaunchLootShip, canScoopVessel, readSharedBay, shipInWarp, sameStorageOffer, storageCandidate, storageOffer, type StoragePurpose, type StorageMenu, type StorageOffer, type StorageScene } from "./shipStorage.ts";
 import { crimewatchCharacterIDs, decodeClientStates, decodeSecurityStatus } from "../bridge/boundCrimewatch.ts";
 import {
   classifyStandingKind,
@@ -1379,7 +1379,7 @@ import { warpToExpedition as warpToExpeditionCall, warpToMercenaryOperation as w
 import { dock as dockCall, dockAtStructure as dockAtStructureCall, enterWormhole as enterWormholeCall, isStation, jump as jumpCall, jumpThroughJumpGate as jumpThroughJumpGateCall, undock as undockCall, WORMHOLE_ENTRY_RANGE_M } from "../bridge/placeChanges.ts";
 import { jumpBridgeZone, liveBridgeLink, readJumpBridgeCharge } from "../bridge/jumpBridgePanel.ts";
 import { sessionPlace } from "../bridge/sessionPlace.ts";
-import { assembleShip as assembleShipCall, boardCorvette as boardCorvetteCall, boardShip as boardShipCall, CONFIRM_MOVE_TO_NEWBIE_SHIP, ejectFromShip as ejectFromShipCall, storeVessel as storeVesselCall, takeStoredShip as takeStoredShipCall, selfDestructShip as selfDestructShipCall, abortSelfDestructShip as abortSelfDestructShipCall, jettison as jettisonCall, leaveShip as leaveShipCall, type JettisonOutcome } from "../bridge/shipWrites.ts";
+import { assembleShip as assembleShipCall, boardCorvette as boardCorvetteCall, boardShip as boardShipCall, CONFIRM_MOVE_TO_NEWBIE_SHIP, ejectFromShip as ejectFromShipCall, storeVessel as storeVesselCall, launchLootShip as launchLootShipCall, takeStoredShip as takeStoredShipCall, selfDestructShip as selfDestructShipCall, abortSelfDestructShip as abortSelfDestructShipCall, jettison as jettisonCall, leaveShip as leaveShipCall, type JettisonOutcome } from "../bridge/shipWrites.ts";
 import { activityIDOf, averagePrices, createJobReckoner, type JobReckoner, type JobReckoning } from "../bridge/industryJobReckoning.ts";
 import { connectJob, decodeFacilityPlaces, disconnectJob, installJob, jobDump, jobPlaces, matchPlace, monitoredAs, type FacilityPlace, type Monitored } from "../bridge/industryMonitor.ts";
 import { NO_OPTIONAL_MATERIAL } from "../bridge/industryReckonings.mjs";
@@ -2552,6 +2552,7 @@ export interface AppFlow {
   storageMenu(destinationID: number): Promise<StorageMenu | null>;
   openSharedBay(offer: StorageOffer, window?: CargoShown["window"]): Promise<void>;
   takeStoredShip(method: "BoardStoredShip" | "LaunchFromContainer", hostID: number, itemID: number, activeShipID: number): Promise<void>;
+  lootShipAction(containerID: number, itemID: number): (() => Promise<void>) | null;
   storeVessel(offer: StorageOffer, onSend?: () => () => void): Promise<void>;
   /** menuFunctions.SelfDestructShip: ConfirmSelfDestruct (ConfirmSelfDestructCapsule in a capsule), then ship.SelfDestruct. */
   selfDestructShip(shipID: number, capsule: boolean): Promise<void>;
@@ -11389,6 +11390,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
   }
 
   let containerReadGeneration = 0;
+  const releasingShips = new Set<number>();
   const cargoShownSignal = createSignal<CargoShown | null>(null);
   async function openContainer(containerID: number | null, fromSpace = false, show: boolean | NonNullable<CargoShown["window"]> = fromSpace,
     expectedBay?: StorageOffer): Promise<void> {
@@ -44550,6 +44552,42 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     storageMenu,
 
     openSharedBay: (offer, window) => openContainer(offer.destinationID, true, window ?? (shiftHeld() ? "secondary" : true), offer),
+
+    lootShipAction(containerID, itemID) {
+      const container = store.inventory.get().container;
+      const scene = storageScene();
+      if (!container || container.itemID !== containerID || releasingShips.has(itemID) ||
+          !canLaunchLootShip(scene, container, itemID)) return null;
+      const pilot = scene.pilot!.characterID, shipID = scene.flight!.shipID!, systemID = scene.flight!.solarSystemID;
+      const generation = containerReadGeneration;
+      const current = () => flyingShip(shipID, pilot) && store.flight.get().status?.solarSystemID === systemID &&
+        generation === containerReadGeneration && store.inventory.get().container === container;
+      return async () => {
+        if (!current() || releasingShips.has(itemID) || !canLaunchLootShip(storageScene(), container, itemID)) return;
+        if (shipInWarp(store.flight.get().status, store.space.get().snapshot)) {
+          sayDialog("ShipInWarp", null, "Your ship is in warp.");
+          return;
+        }
+        releasingShips.add(itemID);
+        try {
+          let sent = false;
+          await runMutation(async () => {
+            await launchLootShipCall(bridgeDo, containerID, itemID);
+            sent = true;
+          });
+          if (!sent || !flyingShip(shipID, pilot)) return;
+          await loadSpaceSnapshot();
+          if (!current()) return;
+          // A wreck may remain empty. The last hull can retire a jetcan.
+          const grid = store.space.get().snapshot;
+          const gone = grid?.inSpace && grid.stateValid !== false && grid.solarSystemID === systemID &&
+            grid.shipID === shipID && !grid.entities.some(e => e.itemID === containerID && !e.isMoribund);
+          await openContainer(gone ? null : containerID);
+        } finally {
+          releasingShips.delete(itemID);
+        }
+      };
+    },
 
     async takeStoredShip(method, hostID, itemID, activeShipID) {
       const pilot = store.station.get().online?.characterID;

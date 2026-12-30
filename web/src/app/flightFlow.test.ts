@@ -510,6 +510,91 @@ test("launch uses the active ship's current grid mode, including either side of 
   }
 });
 
+async function recoveredShipFixture(change: "stack" | "retire" | "refuse" | "close" = "stack") {
+  const store = createClientStore();
+  const pilot = { characterID: 140000001, characterName: "Pilot", stationID: null, structureID: null,
+    solarSystemID: IN_SPACE.solarSystemID, corporationID: 98000000 };
+  const status = { ...IN_SPACE, shipMode: "STOP", shipTypeID: 601, shipGroupID: 237, shipIsCapsule: false };
+  const position = { x: 0, y: 0, z: 0 };
+  const active = { itemID: 9001, typeID: 601, groupID: 237, categoryID: 6, isSelf: true, position, radius: 10 };
+  const can = change === "retire";
+  const parent = { itemID: 9002, typeID: can ? 23 : 33489, groupID: can ? 12 : 186, categoryID: 2,
+    position, radius: 200, ownerID: 140000002 };
+  const item = { itemID: 9003, locationID: 9002, ownerID: 140000002, typeID: 601, groupID: 237, categoryID: 6, flagID: can ? 5 : 4 };
+  const released = { ...active, isSelf: false, itemID: can ? 9003 : 9004 };
+  const grid = { ...status, ship: { itemID: 9001, mode: "STOP" }, entities: [active, parent] };
+  store.apply({ type: "character/online", station: null, character: pilot });
+  store.apply({ type: "flight/status", status });
+  store.apply({ type: "space/snapshot", snapshot: decodeSpaceSnapshot(grid), gateLinks: [] });
+  let sent = false;
+  const { fetch, requests } = makeFakeFetch((path, _, body) => {
+    const ok = (data: object) => ({ status: 200, body: { ok: true, ...data, notifications: [] } });
+    if (path.startsWith("/api/bridge/inventory/container/9002?")) return ok({
+      containerID: 9002, hasCapacity: can, list: { type: "list", items: [{ ...item, quantity: can ? -1 : sent ? 1 : 2 }] },
+    });
+    if (path === "/api/bridge/inventory") return ok({ activeShipID: 9001, stationID: null,
+      hangar: { list: { type: "list", items: [] } }, cargo: { shipID: 9001, list: { type: "list", items: [] } } });
+    if (path === "/api/bridge/space/snapshot") return ok({ space: { ...grid, entities: [active, ...(can ? [] : [parent]), released] } });
+    if (body.service === "eject") {
+      if (change === "refuse") return { status: 409, body: { ok: false, error: "CALL_REFUSED",
+        message: "NotCloseEnoughToLoot", refusal: { key: "NotCloseEnoughToLoot", values: { type: "dict", entries: [["maxdist", 2500]] } } } };
+      if (change === "close") store.apply({ type: "inventory/container", container: null });
+      sent = true;
+    }
+    return ok({ result: null, service: body.service, method: body.method });
+  });
+  const flow = createAppFlow(store, { fetch });
+  await flow.openContainer(9002);
+  const launch = flow.lootShipAction(9002, 9003);
+  assert.ok(launch);
+  return { flow, store, requests, launch, grid, status };
+}
+
+test("a single named eject call releases one hull, keeps the current ship and retires an emptied jetcan", async () => {
+  for (const change of ["stack", "retire", "close"] as const) {
+    const { store, flow, requests, launch } = await recoveredShipFixture(change);
+    assert.equal(flow.lootShipAction(9001, 9003), null);
+    assert.equal(flow.lootShipAction(9002, 9004), null);
+    await Promise.all([launch(), launch()]);
+    await launch();
+    assert.deepEqual(calls(requests).filter(c => c.service === "eject"), [{
+      service: "eject", method: "LaunchShipOrContainerFromWreckOrContainer", args: [9002, 9003], kwargs: null, confirm: true, pilot: true,
+    }]);
+    assert.equal(store.flight.get().status?.shipID, 9001);
+    assert.deepEqual(store.space.get().snapshot?.entities.map(e => e.itemID), change === "retire" ? [9001, 9003] : [9001, 9002, 9004]);
+    const container = store.inventory.get().container;
+    if (change === "stack") assert.equal(container?.rows[0]?.quantity, 1);
+    else assert.equal(container, null);
+    assert.equal(requests.filter(r => r.path.includes("/inventory/container/")).length, change === "stack" ? 2 : 1);
+  }
+});
+
+test("a stale launch menu cannot release its ship after warp starts or the pilot, ship, grid or container changes", async () => {
+  for (const change of ["warp", "pilot", "ship", "missing", "closed", "refresh", "moribund"]) {
+    const { store, flow, launch, requests, grid, status } = await recoveredShipFixture();
+    if (change === "pilot") store.apply({ type: "character/offline" });
+    else if (change === "ship") store.apply({ type: "flight/status", status: { ...status, shipID: 9008 } });
+    else if (change === "closed") await flow.openContainer(null);
+    else if (change === "refresh") await flow.openContainer(9002);
+    else store.apply({ type: "space/snapshot", gateLinks: [], snapshot: decodeSpaceSnapshot({ ...grid,
+      ship: { ...grid.ship, mode: change === "warp" ? "WARP" : "STOP" },
+      entities: change === "missing" ? grid.entities.slice(0, 1) : grid.entities.map(e => ({ ...e, isMoribund: change === "moribund" && e.itemID === 9002 })),
+    }) });
+    await launch();
+    assert.equal(calls(requests).filter(c => c.service === "eject").length, 0, change);
+    assert.equal(flow.dialogsSaid.get().some(d => d.dialog === "ShipInWarp"), change === "warp", change);
+  }
+});
+
+test("a server refusal preserves the hull and shows the loot range supplied by eject", async () => {
+  const { store, flow, launch } = await recoveredShipFixture("refuse");
+  await launch();
+  assert.equal(store.inventory.get().container?.rows[0]?.quantity, 2);
+  const [notice] = flow.dialogsSaid.get();
+  assert.equal(notice?.dialog, "NotCloseEnoughToLoot");
+  assert.deepEqual(notice?.values, { type: "dict", entries: [["maxdist", 2500]] });
+});
+
 function recoveryFlight(change: "none" | "no-bay" | "session" | "gone" | "pod" | "failed-grid" | "station" | "system" | "fit" | "approach" | "switch") {
   const store = createClientStore();
   const pilot = { characterID: 140000001, characterName: "Pilot", stationID: null, structureID: null,

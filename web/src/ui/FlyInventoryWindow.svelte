@@ -1243,7 +1243,19 @@
     // A pilot can board a vessel only from another bay. Launch is available
     // from both the pilot's own bay and a maintenance inventory in space.
     const open = $inventoryState.container;
-    const shared = open && (fromBay === "container" || fromBay === tempKey(open.itemID, open.sharedBay)) ? open.sharedBay : undefined;
+    const source = open && (fromBay === "container" || fromBay === tempKey(open.itemID, open.sharedBay)) ? open : null;
+    const shared = source?.sharedBay;
+    if (!docked && !multi && source && !shared && first.categoryID === 6) {
+      const launch = flow.lootShipAction(source.itemID, first.itemID);
+      if (launch) entries.push({
+        path: MENU.launchArray, label: word(MENU.launchArray, "Launch Ship"),
+        run: () => {
+          moveError = "";
+          selected = [];
+          void launch().catch(cause => { moveError = cause instanceof Error ? cause.message : String(cause); });
+        },
+      }, 17);
+    }
     const external = shared?.kind === "fleet" ? undefined : shared;
     const active = $flightState.status?.shipID;
     const host = fromBay === "shipMaintenance" ? active : external?.destinationID;
