@@ -397,8 +397,16 @@ button { font: inherit; color: inherit; }
   --legacy-button-bg: url("/client-res/ui/texture/classes/shipui/utilbtnbaseandshadow.png") center / var(--legacy-button-size, contain) no-repeat,
     radial-gradient(circle closest-side, var(--button-face, #060a0ed1) 0 64%, transparent 88%) center / var(--legacy-button-size, contain) no-repeat;
 }
-.ship-hud-root ~ .ship-mode { color: #d1d6da; text-shadow: 0 1px 2px black, 0 0 4px black; }
-.ship-hud-root ~ .ship-mode .ship-mode-progress { box-shadow: 0 0 3px #000a; }
+/* ShipUI._update_indicator_cont_top reserves 44px for effects and an 8px gap. */
+.ship-hud-root > .ship-mode {
+  width: min(800px, 95vw); bottom: calc(100% + 52px); font-size: 14px;
+  color: #d1d6da; text-shadow: 0 1px 2px black, 0 0 4px black;
+}
+.ship-hud-root.hud-aligned-top > .ship-mode { bottom: auto; top: calc(100% + 52px); }
+.ship-hud-root .ship-mode-header:not(:empty) { font-size: 24px; font-weight: 400; color: white; }
+.ship-hud-root .ship-mode-progress {
+  position: absolute; top: -10px; left: 50%; transform: translateX(-50%); margin: 0; box-shadow: 0 0 3px #000a;
+}
 /* IndicationMessageStandard's caption row: the command's icon (32 x 32) and the caption, 4 px apart, centred */
 .ship-mode-caption { display: flex; justify-content: center; align-items: center; gap: 4px; }
 .ship-mode-icon { width: 32px; height: 32px; }
@@ -419,7 +427,6 @@ button { font: inherit; color: inherit; }
    every button made the 24 / 32 / 16 px ones 33 tall */
 .new-hud-root :is(button, input) { min-height: 0; }
 .new-hud-speed-edit::selection { background: rgba(255, 255, 255, 0.35); color: #fff; }
-.new-hud-top .ship-mode { bottom: auto; top: 252px; }
 .new-hud-on.new-hud-top .ship-mode { bottom: auto; top: 300px; }
 .tactical-modes:not([hidden]) {
   display: flex; gap: 2px; position: absolute; left: 695px; bottom: calc(100% + 3px);

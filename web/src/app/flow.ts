@@ -11,7 +11,7 @@ import { dailyRewardIDs } from "../bridge/dailyRewards.ts";
 import { ShipStances } from "../bridge/shipStance.ts";
 import { FighterControls } from "../bridge/fighterControls.ts";
 import { ShipClones } from "../bridge/shipClones.ts";
-import { APPROACH_RANGE_M } from "../bridge/movementWrites.ts";
+import { APPROACH_RANGE_M, type ManeuverListener } from "../bridge/movementWrites.ts";
 import { movementDefaults, distancePrompt, type DistanceAction } from "./movementDefaults.ts";
 import type { FleetFormation } from "../bridge/fleetFormations.ts";
 import { fleetFormationSettings } from "./fleetFormationSettings.ts";
@@ -4511,6 +4511,8 @@ export interface AppFlow {
   warpTo(destinationID: number, minRange?: number | null): Promise<void>;
   /** movementFunctions.WarpToMiningPointPoint: the moon's mining point, `range` short of it. */
   warpToMoonMiningPoint(moonID: number, range: number): Promise<void>;
+  /** The pilot's validated movement commands, before the live scene catches up. */
+  onShipManeuver(listener: ManeuverListener): () => void;
   /**
    * R11 — approach an object at full speed (the same atomic move the autopilot
    * uses to close the last gap to a gate). Offered on every overview row.
@@ -22747,6 +22749,20 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     const multiplier = attributes.zoneModifiers[zone - 1];
     return multiplier === undefined ? null : { zone, chargeGJ: base * multiplier };
   }
+
+  const maneuverListeners = new Set<ManeuverListener>();
+  const indicateManeuver: ManeuverListener = (order, now) => {
+    const withdrawals: (() => void)[] = [];
+    for (const listen of maneuverListeners) {
+      callPluginCode("A ship maneuver listener threw:", () => {
+        const cancel = listen(order, now);
+        if (cancel) withdrawals.push(cancel);
+      });
+    }
+    return () => {
+      for (const cancel of withdrawals) callPluginCode("Withdrawing a ship maneuver failed:", cancel);
+    };
+  };
 
   async function orderedStep(order: (flightNow: () => Promise<FlightNow>) => Promise<void>): Promise<FlightStepResult> {
     const current = callOptions.captureRequestGuard!();
@@ -46976,10 +46992,15 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       await runFlightStep("Warp", () => orderedStep((flightNow) => warpToMoonMiningPointCall(bridgeDo, flightNow, moonID, range)));
     },
 
+    onShipManeuver(listener) {
+      maneuverListeners.add(listener);
+      return () => { maneuverListeners.delete(listener); };
+    },
+
     async approach(destinationID, range = null) {
       await fighters.move(["FOLLOW", destinationID, range ?? APPROACH_RANGE_M], async () => {
         cancelSystemNavigation();
-        await runFlightStep("Approach", () => orderedStep((flightNow) => approachCall(bridgeDo, flightNow, destinationID, range)));
+        await runFlightStep("Approach", () => orderedStep((flightNow) => approachCall(bridgeDo, flightNow, destinationID, range, indicateManeuver)));
       });
     },
 
@@ -46987,7 +47008,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       const distance = range ?? defaultDistance("KeepAtRange");
       await fighters.move(["FOLLOW", targetID, Math.max(APPROACH_RANGE_M, distance)], async () => {
         cancelSystemNavigation();
-        await runFlightStep("Keep at range", () => orderedStep((flightNow) => keepAtRangeCall(bridgeDo, flightNow, targetID, distance)));
+        await runFlightStep("Keep at range", () => orderedStep((flightNow) => keepAtRangeCall(bridgeDo, flightNow, targetID, distance, indicateManeuver)));
       });
     },
 
@@ -46995,13 +47016,13 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       const distance = range ?? defaultDistance("Orbit");
       await fighters.move(["ORBIT", targetID, distance], async () => {
         cancelSystemNavigation();
-        await runFlightStep("Orbit", () => orderedStep((flightNow) => orbitCall(bridgeDo, flightNow, targetID, distance)));
+        await runFlightStep("Orbit", () => orderedStep((flightNow) => orbitCall(bridgeDo, flightNow, targetID, distance, indicateManeuver)));
       });
     },
 
     async alignTo(targetID) {
       cancelSystemNavigation();
-      await runFlightStep("Align", () => orderedStep((flightNow) => alignToCall(bridgeDo, flightNow, targetID)));
+      await runFlightStep("Align", () => orderedStep((flightNow) => alignToCall(bridgeDo, flightNow, targetID, indicateManeuver)));
     },
 
     async warpToBookmark(bookmarkID, range) {
@@ -47015,7 +47036,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
 
     async alignToBookmark(bookmarkID) {
       cancelSystemNavigation();
-      await runFlightStep("Align", () => orderedStep((flightNow) => alignToBookmarkCall(bridgeDo, flightNow, bookmarkID)));
+      await runFlightStep("Align", () => orderedStep((flightNow) => alignToBookmarkCall(bridgeDo, flightNow, bookmarkID, indicateManeuver)));
     },
 
     async warpToMissionBookmark(spot, range) {

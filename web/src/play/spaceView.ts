@@ -97,7 +97,9 @@ import { healthNotificationSettings, HEALTH_NOTIFICATIONS } from "../store/notif
 import { ShipHealthSounds } from "./shipHealthSounds.ts";
 import { ALERT_ANIMATION_MS, ALERT_DURATION_MS, CAPACITOR, CapsuleWarning, HULL, activeAlertLevel, capacitorAlerting, capacitorChanged, damageStateChanged, initialShipAlertState, isLevelActive } from "../ui/shipAlert.ts";
 import { LocationBanner, DEPLETION_COLORS, DEPLETION_FORMATTED_LABEL, DEPLETION_LABELS, PLANET_TYPE_LABELS, beltOriginalCounts, depletionStatus, dungeonOriginalCounts, locationNameParts, RESOURCE_HARVESTING_ARCHETYPES } from "./locationBanner.ts";
-import { alignText, indicationHeader, indicationText, pointText, shipIndication, shipStoppingText, warpProgress, warpText, SHIP_STOPPING_MS } from "../space/actionIndication.ts";
+import { shipIndication, shipStoppingText, warpProgress } from "../space/actionIndication.ts";
+import { flightCaption, maneuverIndication, TemporaryCaption, WarpArrival } from "./flightCaption.ts";
+import type { FlightNow, ShipManeuver } from "../bridge/movementWrites.ts";
 import { TargetBar, type TargetBarEntry } from "./targetBar.ts";
 import { ECM_TIME_LEFT, targetWeapons, type TargetWeapon } from "./targetWeapons.ts";
 import type { ActiveJamCycle } from "../bridge/buffBar.ts";
@@ -1350,9 +1352,7 @@ export class SpaceView {
   private miningHoldUsed: number | null = null;
   private readonly miningVolumes = new Map<number, number | null>();
   private lastMiningShip: number | null = null;
-  private miningInWarp = false;
-  /** The thing the current warp is to (warp_signals.on_warp_finished's warpToItemID), kept while the ship warps. */
-  private warpToItemID: number | null = null;
+  private readonly warpArrival = new WarpArrival();
   private readonly locationBanner = new LocationBanner();
   private readonly asteroidModels = new AsteroidModels();
   private miningSurveyUsesSimClock = false;
@@ -1758,7 +1758,8 @@ export class SpaceView {
   private readonly modeCaption = document.createElement("div");
   /** IndicationMessageStandard.icon: the command's icon (Command.GetIcon), 32 x 32 left of the caption. */
   private readonly modeIcon = document.createElement("img");
-  private temporaryIndication: { header: string; sub: string; until: number } | null = null;
+  private readonly temporaryIndication = new TemporaryCaption();
+  private captionBlink: Animation | null = null;
   private readonly modeHeader = document.createElement("div");
   private readonly modeSub = document.createElement("div");
   private readonly modeProgress = document.createElement("div");
@@ -1959,6 +1960,8 @@ export class SpaceView {
     this.selectedSize.observe(this.selectedWin.body);
     this.selectedEl = this.selectedWin.root;
     this.root.insertBefore(this.targetBar.root, this.modeEl);
+    // The legacy indication and arrival banner follow the gauges, including above fullscreen views.
+    this.legacyHud?.root.append(this.modeEl);
     this.targetBar.onSelect = (id) => this.select(id);
     // Weapon.ClickWeapon: the module clicked, as its slot would be (switched off)
     this.targetBar.onWeaponClick = (moduleID) => { const m = this.options.rack?.modules().find((each) => each.itemID === moduleID); if (m) void this.useRackModule(m); };
@@ -2434,6 +2437,7 @@ export class SpaceView {
       hideMetenoxBeam(mark);
     }
     this.stopped = true;
+    this.clearTemporaryIndication();
     this.renderer.setAnimationLoop(null);
     this.graphics.dispose();
     this.spaceShadows.dispose();
@@ -2537,14 +2541,58 @@ export class SpaceView {
     if (this.actions.controllingStructure?.()) return;
     await this.act("Stop", async () => {
       if (await this.speedOrders.stop(() => this.actions.stop())) {
+        this.options.logNotify?.(this.actions.word?.("UI/Commands/ShipStopping") ?? "Ship stopping.");
         this.showTemporaryIndication(shipStoppingText(this.options.indicationWords?.() ?? {}));
       }
     });
   }
 
-  private showTemporaryIndication(header: string, sub = ""): void {
-    this.temporaryIndication = { header, sub, until: performance.now() + SHIP_STOPPING_MS };
-    void playUiEvent("ui_radial_select_play");
+  private clearTemporaryIndication(): void {
+    this.temporaryIndication.clear();
+    this.locationBanner.clear();
+    this.captionBlink?.cancel();
+  }
+
+  private showTemporaryIndication(header: string, sub = "", sound = true): (() => void) | void {
+    const now = performance.now();
+    const withdraw = this.temporaryIndication.show({ header, sub }, now);
+    if (!withdraw) return;
+    this.locationBanner.clear();
+    this.captionBlink?.cancel();
+    // A command can land between rendered frames. Swap the text before the first pulse.
+    this.updateIndication(this.snapshot, now);
+    if (!this.shortcutIndication) {
+      // IndicationMessageBase.anim_blink_caption, two short pulses on the caption and icon.
+      const dim = "drop-shadow(0 0 0 transparent)";
+      const light = "drop-shadow(0 0 6px rgba(255, 255, 255, .7))";
+      this.captionBlink = this.modeCaption.animate(
+        { filter: [dim, light, dim, light, dim, dim], offset: [0, .1, .2, .3, .4, 1] },
+        { duration: 500 },
+      );
+    }
+    if (sound) void playUiEvent("ui_radial_select_play");
+    return () => {
+      if (!withdraw()) return;
+      this.captionBlink?.cancel();
+      this.updateIndication(this.snapshot, performance.now());
+    };
+  }
+
+  private captionFor(indication: NonNullable<ReturnType<typeof shipIndication>>, snapshot: Snapshot | null) {
+    return flightCaption(indication, id => {
+      const entity = snapshot?.entities.find(row => row.itemID === id);
+      return entity ? this.nameOf(entity) : null;
+    }, this.options.indicationWords?.() ?? {});
+  }
+
+  /** Show the order straight away. Keep the ship and its telemetry authoritative. */
+  indicateManeuver(order: ShipManeuver, now: FlightNow): (() => void) | void {
+    if (this.stopped || !now.shipID || this.snapshot?.ship?.itemID !== now.shipID ||
+        (now.solarSystemID !== null && now.solarSystemID !== this.live.hello?.solarSystemID)) return;
+    const indication = maneuverIndication(order);
+    if (!indication) return;
+    const { header, sub } = this.captionFor(indication, this.snapshot);
+    return this.showTemporaryIndication(header, sub, false);
   }
 
   private cancelWarpPreparation(): void {
@@ -2602,7 +2650,7 @@ export class SpaceView {
   }
 
   private updateIndication(snapshot: Snapshot | null, now: number): void {
-    if (this.temporaryIndication && now >= this.temporaryIndication.until) this.temporaryIndication = null;
+    const temporary = this.temporaryIndication.current(now);
     // The park gives the current mode. Only use the session's navigation details for that same manoeuvre.
     const live = snapshot as SpaceSnapshot | null;
     const reported = this.options.flightSnapshot?.() ?? null;
@@ -2611,25 +2659,12 @@ export class SpaceView {
     const flight = live && ship && details && ship.itemID === details.itemID && ship.mode === details.mode && (details.alignTarget || details.warp)
       ? { ...live, ship: { ...ship, alignTarget: ship.alignTarget ?? details.alignTarget, warp: ship.warp?.point ? ship.warp : details.warp ?? ship.warp } }
       : live;
-    let text = this.shortcutIndication ?? this.temporaryIndication;
-    if (!text) {
-      const words = this.options.indicationWords?.() ?? {};
-      const indication = shipIndication(flight);
-      const name = (id: number | null) => {
-        const entity = snapshot?.entities.find((row) => row.itemID === id);
-        return entity ? this.nameOf(entity) : null;
-      };
-      if (indication) {
-        const { kind } = indication;
-        const header = indicationHeader(kind, words);
-        if ("followID" in indication) text = indicationText(indication, name(indication.followID) ?? "", words);
-        else if ("destinationID" in indication) text = { header, sub: warpText(indication, indication.destinationName ?? name(indication.destinationID), words, undefined, "\n") };
-        else if ("targetID" in indication) text = { header, sub: alignText(indication, name(indication.targetID), words) };
-        else text = { header, sub: pointText(indication.kind, words) };
-      }
-    }
-    // the location banner, a temporary indication, holds the indication while it is up
     const bannerUp = this.locationBanner.active && !this.shortcutIndication;
+    let text = this.shortcutIndication ?? temporary;
+    if (!text && !bannerUp) {
+      const indication = shipIndication(flight);
+      if (indication) text = this.captionFor(indication, snapshot);
+    }
     const header = bannerUp ? "" : text?.header ?? "", sub = bannerUp ? "" : text?.sub ?? "";
     if (this.modeHeader.textContent !== header) this.modeHeader.textContent = header;
     const icon = !bannerUp && text === this.shortcutIndication ? this.shortcutIndication?.icon ?? null : null;
@@ -2637,7 +2672,7 @@ export class SpaceView {
     if (this.modeIcon.getAttribute("src") !== iconSrc) { if (iconSrc) this.modeIcon.src = iconSrc; else this.modeIcon.removeAttribute("src"); }
     this.modeIcon.hidden = !iconSrc;
     if (this.modeSub.textContent !== sub) this.modeSub.textContent = sub;
-    const progress = !this.shortcutIndication && !this.temporaryIndication ? warpProgress(flight) : null;
+    const progress = !bannerUp && !this.shortcutIndication && !temporary ? warpProgress(flight) : null;
     this.modeProgress.hidden = !progress;
     if (progress) this.modeProgressFill.style.transform = `scaleX(${progress})`;
   }
@@ -3261,7 +3296,7 @@ export class SpaceView {
     if (!kind) return null;
     const ship = this.snapshot?.ship;
     const warping = ship?.mode === "WARP";
-    const warpingToTarget = (ship?.warp?.destinationID ?? this.warpToItemID) === e.itemID;
+    const warpingToTarget = (ship?.warp?.destinationID ?? this.warpArrival.destinationID) === e.itemID;
     const offer = travelOffer(kind, e, {
       flying: !!ship && this.navigationOrders().ship &&
         (kind !== "bridge" || !!this.options.jumpBridge) && (kind !== "gate" || !!this.actions.activateGate),
@@ -4688,7 +4723,7 @@ export class SpaceView {
     // LoadCombatCommand: sm.ScatterEvent('OnFreezeOverviewWindows') - every overview's order held while the key is down
     // (LoadLightCombatCommand, CmdGetLocationMenuForNavigation's: not)
     if (!isLightCombat(cmd)) for (const o of [this.overview, ...this.extraOverviews]) o.setFrozen(true);
-    this.temporaryIndication = null;
+    this.clearTemporaryIndication();
     this.shortcutIndication = this.combatIndication(cmd);
   }
 
@@ -4713,10 +4748,10 @@ export class SpaceView {
     // LoadCombatCommand: in space, and not over a command already held
     if (cmd === null || this.combat) return;
     if (!isLightCombat(cmd)) for (const o of [this.overview, ...this.extraOverviews]) o.setFrozen(true);
+    this.clearTemporaryIndication();
     const hold: NonNullable<SpaceView["modHold"]> = { cmd, timer: null, shown: false };
     hold.timer = setTimeout(() => {
       if (this.modHold !== hold) return;
-      this.temporaryIndication = null;
       this.shortcutIndication = this.combatIndication(cmd);
       hold.shown = true;
     }, 300);
@@ -6672,7 +6707,8 @@ export class SpaceView {
    * system shows its banner (locationBanner.ts).
    */
   private async indicateArrival(snap: Snapshot, itemID: number | null): Promise<void> {
-    if (await this.indicateArrivalDungeon(snap)) return;
+    const current = this.temporaryIndication.beginArrival();
+    if (await this.indicateArrivalDungeon(snap, current) || !current()) return;
     let e = itemID === null ? null : snap.entities.find((x) => x.itemID === itemID) ?? null;
     if (!e) e = snap.entities.find((x) => x.groupID === 9 && this.distanceTo(x) <= 100_000) ?? null;
     if (!e || ![9, 7, 15, 5].includes(e.groupID ?? -1)) return;
@@ -6698,6 +6734,8 @@ export class SpaceView {
       text = t ? { text: t } : null;
     }
     const [title, caption] = locationNameParts(this.nameOf(e));
+    if (!current()) return;
+    this.clearTemporaryIndication();
     this.locationBanner.show(title, caption, text);
   }
 
@@ -6706,9 +6744,9 @@ export class SpaceView {
    * (the title the system's name, the caption the site's), an ore site's (a resource-harvesting archetype's) text its
    * depletion status against the dungeon room's original asteroids (get_depletion_status_for_dungeon), shown 8 s.
    */
-  private async indicateArrivalDungeon(snap: Snapshot): Promise<boolean> {
+  private async indicateArrivalDungeon(snap: Snapshot, current: () => boolean): Promise<boolean> {
     const site = await this.actions.arrivalDungeonSite?.().catch(() => null);
-    if (!site) return false;
+    if (!site || !current()) return false;
     const word = (label: string, args?: Readonly<Record<string, string | number>>) => this.actions.word?.(label, args) ?? null;
     let text: { text: string; colored?: { from: number; to: number; color: string } } | null = null;
     if (site.archetypeID !== null && RESOURCE_HARVESTING_ARCHETYPES.has(site.archetypeID)) {
@@ -6726,6 +6764,8 @@ export class SpaceView {
         text = { text: full, colored: at < 0 ? undefined : { from: at, to: at + statusText.length, color: DEPLETION_COLORS[status] } };
       }
     }
+    if (!current()) return false;
+    this.clearTemporaryIndication();
     this.locationBanner.show(site.systemName, site.name, text, 8000);
     return true;
   }
@@ -6769,19 +6809,14 @@ export class SpaceView {
   showLegacyOverlay(layer: HTMLElement): (() => void) | undefined {
     const hud = this.legacyHud;
     if (!hud || this.stopped) return;
-    const entries = [hud.root, this.modeEl].map(node => {
-      const slot = document.createComment("flight HUD");
-      node.replaceWith(slot);
-      layer.append(node);
-      return { node, slot };
-    });
+    const slot = document.createComment("flight HUD");
+    hud.root.replaceWith(slot);
+    layer.append(hud.root);
     return () => {
-      for (const { node, slot } of entries) {
-        if (!this.stopped && node.parentNode === layer) slot.replaceWith(node);
-        else {
-          if (node.parentNode === layer) node.remove();
-          slot.remove();
-        }
+      if (!this.stopped && hud.root.parentNode === layer) slot.replaceWith(hud.root);
+      else {
+        if (hud.root.parentNode === layer) hud.root.remove();
+        slot.remove();
       }
     };
   }
@@ -7025,22 +7060,15 @@ export class SpaceView {
     const miningShipChanged = this.lastMiningShip !== null && ego != null && this.lastMiningShip !== ego.itemID;
     if (ego) this.lastMiningShip = ego.itemID;
     const gridReset = this.live.resets !== this.seenResets;
-    if (gridReset || miningShipChanged || (inMiningWarp && !this.miningInWarp)) {
+    if (gridReset || miningShipChanged || (inMiningWarp && !this.warpArrival.inWarp)) {
       this.clearMiningSurvey();
       this.options.onMiningGridExit?.();
+      this.clearTemporaryIndication();
     }
-    // the park's ball has no warp target of its own; the session's flight read says what the warp is to (as the
-    // action indication's warp line takes it)
-    if (inMiningWarp) {
-      this.warpToItemID = ego?.warp?.destinationID
-        ?? this.options.flightSnapshot?.()?.ship?.warp?.destinationID ?? this.warpToItemID;
-    }
-    else if (this.miningInWarp && snap) { const id = this.warpToItemID; this.warpToItemID = null; void this.indicateArrival(snap, id); }
-    if (gridReset) {
-      this.locationBanner.clear();
-      this.closeOverlapTooltip();
-    }
-    this.miningInWarp = inMiningWarp;
+    if (gridReset) this.closeOverlapTooltip();
+    // keepWarpDestination has matched the session's destination to this ship and warp point.
+    const arrival = this.warpArrival.observe(ego, gridReset);
+    if (arrival && snap) void this.indicateArrival(snap, arrival.destinationID);
     // A new park in another system marks the arrival. Observe it before using
     // a new ego position to rebase the old camera.
     if (this.live.resets !== this.seenResets) {

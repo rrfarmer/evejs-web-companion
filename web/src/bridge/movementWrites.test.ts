@@ -5,7 +5,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { alignTo, approach, autopilotWarp, goToPoint, keepAtRange, orbit, stopShip, warpToBookmark, warpToFleetMember, warpToItem, warpToLaunch, warpToMissionLocation, warpToMoonMiningPoint, warpToScanResult, warpFleetToMember, WARP_RANGES_M, APPROACH_RANGE_M, KEEP_AT_RANGE_DEFAULT_M, ORBIT_DEFAULT_M, type FlightNow, type SitesKnown, type SitesReadIn } from "./movementWrites.ts";
+import { type ManeuverListener, type ShipManeuver, alignToBookmark, alignTo, approach, autopilotWarp, goToPoint, keepAtRange, orbit, stopShip, warpToBookmark, warpToFleetMember, warpToItem, warpToLaunch, warpToMissionLocation, warpToMoonMiningPoint, warpToScanResult, warpFleetToMember, WARP_RANGES_M, APPROACH_RANGE_M, KEEP_AT_RANGE_DEFAULT_M, ORBIT_DEFAULT_M, type FlightNow, type SitesKnown, type SitesReadIn } from "./movementWrites.ts";
 
 const [SHIP, SYSTEM] = [9988400023309, 30000144];
 const POINT = { x: 1000, y: -2500.5, z: 300000000000 };
@@ -29,6 +29,46 @@ function harness(now: FlightNow | Error = HERE, refusal: Error | null = null) {
   };
   return { did, asked, act, flightNow };
 }
+
+test("a manual ship order announces the exact maneuver before its call, after validation", async () => {
+  const { did, asked, act, flightNow } = harness();
+  const seen: ShipManeuver[] = [];
+  const show: ManeuverListener = (order, now) => {
+    assert.equal(now, HERE);
+    did.push("shown");
+    seen.push(order);
+  };
+  await approach(act, flightNow, 49, null, show);
+  await keepAtRange(act, flightNow, 50, 1, show);
+  await orbit(act, flightNow, 51, 1072.5, show);
+  await alignTo(act, flightNow, 52, show);
+  await alignToBookmark(act, flightNow, 53, show);
+  assert.deepEqual(seen, [
+    { mode: "FOLLOW", targetID: 49, range: 50 },
+    { mode: "FOLLOW", targetID: 50, range: 50 },
+    { mode: "ORBIT", targetID: 51, range: 1072 },
+    { mode: "GOTO", targetID: 52, bookmarkID: null },
+    { mode: "GOTO", targetID: null, bookmarkID: 53 },
+  ]);
+  assert.deepEqual(did, seen.flatMap(() => ["read", "shown", "sent"]));
+  assert.deepEqual(asked.map(call => call[1]), ["CmdFollowBall", "CmdFollowBall", "CmdOrbit", "CmdAlignTo", "CmdAlignTo"]);
+  await assert.rejects(orbit(act, flightNow, SHIP, 10, show), /itself/);
+  await assert.rejects(alignTo(act, flightNow, 0, show));
+  await assert.rejects(approach(act, flightNow, 49, -1, show));
+  assert.equal(seen.length, 5);
+});
+
+test("a refused move withdraws its caption without announcing a follow when the throttle failed", async () => {
+  const refusal = new Error("ship busy");
+  const { did, act, flightNow } = harness(HERE, refusal);
+  const show = () => {
+    did.push("shown");
+    return () => { did.push("withdrawn"); };
+  };
+  await assert.rejects(orbit(act, flightNow, 49, 100, show), refusal);
+  await assert.rejects(approach(act, flightNow, 49, 0, show), refusal);
+  assert.deepEqual(did, ["read", "shown", "sent", "withdrawn", "read", "sent"]);
+});
 
 test("control seats cannot send piloting orders from either a docked or a FLEX grid", async () => {
   for (const inSpace of [true, false]) {

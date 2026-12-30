@@ -13,8 +13,7 @@
 //   2.0 -> 0 on a wave over 2 s, the title 0 -> 0.5 over 1 s after 1 s; after 2 s the text (TextHeader, SECONDARY)
 //   typed a character every 0.05 s, location_banner_data_clicks_play with each, its container fading in over 0.6 s.
 //   disappear: a 0.3 s fade.
-// (A resource-harvesting site's own banner - the system's name over the site's, from the sensor suite's anomaly - is
-// not here: the page does not track the dungeon it is in.)
+// Resource-harvesting sites use the same banner with the system name above the site.
 import { playUiEvent } from "./uiAudio.ts";
 
 /** mining_util.DepletionStatus. */
@@ -130,8 +129,7 @@ export class LocationBanner {
   get active(): boolean { return performance.now() < this.shownUntil; }
 
   show(title: string | null, caption: string, text: BannerText | null, duration = 6000): void {
-    for (const t of this.timers) clearTimeout(t);
-    this.timers = [];
+    this.clear();
     this.shownUntil = performance.now() + duration;
     this.title.textContent = title ?? "";
     this.caption.textContent = caption;
@@ -169,6 +167,9 @@ export class LocationBanner {
   clear(): void {
     for (const t of this.timers) clearTimeout(t);
     this.timers = [];
+    for (const element of [this.el, this.caption, this.title, this.textCont]) {
+      for (const animation of element.getAnimations()) animation.cancel();
+    }
     this.shownUntil = 0;
     this.el.hidden = true;
   }

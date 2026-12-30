@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import {
   ALIGNED_ANGLE, APPROACH_RANGE, CLOSE_DISTANCE, INDICATION_LABELS, INDICATION_WORD_LABELS, MAX_APPROACH_DISTANCE,
   ALIGN_LABELS, SHIP_STOPPING_LABEL, SHIP_STOPPING_MS, WARP_LABELS,
-  actionIndication, alignIndication, alignText, indicationHeader, indicationText, pointIndication, pointText, shipIndication, shipStoppingText, warpIndication, warpText,
+  actionIndication, alignIndication, alignDetail, alignText, indicationHeader, indicationText, pointIndication, pointText, shipIndication, shipStoppingText, warpIndication, warpText,
 } from "./actionIndication.ts";
 import type { SpaceSnapshot } from "../store/types.ts";
 
@@ -55,7 +55,7 @@ test("the HUD requests each movement label once alongside ship commands, holds a
   ]);
   assert.equal(movement.size, 19);
   assert.equal(new Set(INDICATION_WORD_LABELS).size, INDICATION_WORD_LABELS.length);
-  for (const label of [...movement, "UI/Inflight/SafeLogoff", "UI/Inflight/BoardShip", "UI/Inflight/SetDefaultOrbitDistanceShort",
+  for (const label of [...movement, "UI/Commands/ShipStopping", "UI/Inflight/SafeLogoff", "UI/Inflight/BoardShip", "UI/Inflight/SetDefaultOrbitDistanceShort",
     "UI/Commands/OpenAmmoHold", "UI/Commands/OpenFuelBay", "UI/Mining/DepletionStatusFormatted", "UI/PI/PlanetType/Lava",
     "UI/Inflight/ActiveItem/NoObjectSelected"]) assert.ok(INDICATION_WORD_LABELS.includes(label), label);
 });
@@ -303,6 +303,9 @@ test("the line after an align: the name after the header, or the client's whole 
     [ALIGN_LABELS.bookmark]: "Coming about to a saved place",
     [ALIGN_LABELS.unknown]: "Coming about to who knows where\n",
   };
+  assert.equal(alignDetail({ kind: "alignTo", targetID: 40009089, bookmark: false }, "A moon", templates), "towards A moon");
+  assert.equal(alignDetail({ kind: "alignTo", targetID: null, bookmark: true }, "A moon", templates), "Coming about to a saved place");
+  assert.equal(alignDetail({ kind: "alignTo", targetID: 40009089, bookmark: false }, null, templates), "Coming about to who knows where");
   assert.equal(alignText({ kind: "alignTo", targetID: 40009089, bookmark: false }, "A moon", templates), "Coming about towards A moon");
   assert.equal(alignText({ kind: "alignTo", targetID: null, bookmark: true }, null, templates), "Coming about to a saved place");
   assert.equal(alignText({ kind: "alignTo", targetID: null, bookmark: true }, "A moon", templates), "Coming about to a saved place", "a bookmark is not named after a thing");

@@ -119,11 +119,33 @@ const MAX_FOLLOW_RANGE_M = 1_000_000;
 /** Whether this is a distance a follow can be told: a number of metres, not below nought and not beyond the farthest. */
 const isARange = (range: number): boolean => range >= 0 && range <= MAX_FOLLOW_RANGE_M;
 
+/** A validated pilot order. The live ship's mode still comes from the ballpark. */
+export type ShipManeuver =
+  | { readonly mode: "FOLLOW" | "ORBIT"; readonly targetID: number; readonly range: number }
+  | { readonly mode: "GOTO"; readonly targetID: number | null; readonly bookmarkID: number | null };
+
+/** SetIndicationTextInstantly precedes the write. Withdraw only that indication on refusal. */
+export type ManeuverListener = (order: ShipManeuver, now: FlightNow) => (() => void) | void;
+
+async function sendManeuver(act: Ask, now: FlightNow, order: ShipManeuver, starting?: ManeuverListener): Promise<void> {
+  const cancel = starting?.(order, now);
+  try {
+    if (order.mode === "GOTO") {
+      await act("beyonce", "CmdAlignTo", [], { dstID: order.targetID, bookmarkID: order.bookmarkID });
+    } else {
+      await act("beyonce", order.mode === "ORBIT" ? "CmdOrbit" : "CmdFollowBall", [order.targetID, order.range]);
+    }
+  } catch (error) {
+    cancel?.();
+    throw error;
+  }
+}
+
 /**
  * What the client's menu looks to before it orders the ship about a thing: that there is a thing, that the pilot
  * is in space, and that the thing is not the pilot's own ship. Fails where the client sends nothing.
  */
-async function aThingToOrderAbout(flightNow: () => Promise<FlightNow>, targetID: number, itself: string): Promise<void> {
+async function aThingToOrderAbout(flightNow: () => Promise<FlightNow>, targetID: number, itself: string): Promise<FlightNow> {
   if (!isAnID(targetID)) {
     throw new Error("That target could not be identified.");
   }
@@ -132,6 +154,7 @@ async function aThingToOrderAbout(flightNow: () => Promise<FlightNow>, targetID:
   if (now.shipID === targetID) {
     throw new Error(itself);
   }
+  return now;
 }
 
 /**
@@ -182,9 +205,9 @@ export async function alignToPosition(
  * ⚠ THE CALL COMING BACK IS AN ORDER TAKEN, NEVER A SHIP ALIGNED. The server answers nothing whether it turned the
  * ship or not: it does not for a ship in warp or docking, nor for a thing that is not in the pilot's system.
  */
-export async function alignTo(act: Ask, flightNow: () => Promise<FlightNow>, targetID: number): Promise<void> {
-  await aThingToOrderAbout(flightNow, targetID, "A ship cannot align to itself.");
-  await act("beyonce", "CmdAlignTo", [], { dstID: targetID, bookmarkID: null });
+export async function alignTo(act: Ask, flightNow: () => Promise<FlightNow>, targetID: number, starting?: ManeuverListener): Promise<void> {
+  const now = await aThingToOrderAbout(flightNow, targetID, "A ship cannot align to itself.");
+  await sendManeuver(act, now, { mode: "GOTO", targetID, bookmarkID: null }, starting);
 }
 
 /**
@@ -195,16 +218,16 @@ export async function alignTo(act: Ask, flightNow: () => Promise<FlightNow>, tar
  * ⚠ THE CALL COMING BACK IS AN ORDER TAKEN OR HELD BACK, NEVER AN ARRIVAL. The BFF answers the same for a follow
  * the ship was already flying, which it does not send again.
  */
-export async function approach(act: Ask, flightNow: () => Promise<FlightNow>, targetID: number, range: number | null = null): Promise<void> {
+export async function approach(act: Ask, flightNow: () => Promise<FlightNow>, targetID: number, range: number | null = null, starting?: ManeuverListener): Promise<void> {
   const stopAt = range ?? APPROACH_RANGE_M;
   if (!isARange(stopAt)) {
     throw new Error("The approach range must be a distance in metres.");
   }
-  await aThingToOrderAbout(flightNow, targetID, "A ship cannot approach itself.");
+  const now = await aThingToOrderAbout(flightNow, targetID, "A ship cannot approach itself.");
   if (stopAt === 0) {
     await act("beyonce", "CmdSetSpeedFraction", [1]);
   }
-  await act("beyonce", "CmdFollowBall", [targetID, stopAt]);
+  await sendManeuver(act, now, { mode: "FOLLOW", targetID, range: stopAt }, starting);
 }
 
 /**
@@ -212,13 +235,13 @@ export async function approach(act: Ask, flightNow: () => Promise<FlightNow>, ta
  * the client's approach stops. Fails as the call fails, and before it where the range is no distance or the
  * client sends nothing.
  */
-export async function keepAtRange(act: Ask, flightNow: () => Promise<FlightNow>, targetID: number, range: number | null = null): Promise<void> {
+export async function keepAtRange(act: Ask, flightNow: () => Promise<FlightNow>, targetID: number, range: number | null = null, starting?: ManeuverListener): Promise<void> {
   const held = range ?? KEEP_AT_RANGE_DEFAULT_M;
   if (!isARange(held)) {
     throw new Error("The range to hold must be a distance in metres.");
   }
-  await aThingToOrderAbout(flightNow, targetID, "A ship cannot keep at range of itself.");
-  await act("beyonce", "CmdFollowBall", [targetID, Math.max(APPROACH_RANGE_M, held)]);
+  const now = await aThingToOrderAbout(flightNow, targetID, "A ship cannot keep at range of itself.");
+  await sendManeuver(act, now, { mode: "FOLLOW", targetID, range: Math.max(APPROACH_RANGE_M, held) }, starting);
 }
 
 /**
@@ -226,13 +249,13 @@ export async function keepAtRange(act: Ask, flightNow: () => Promise<FlightNow>,
  * goes as a whole number, cut as the client cuts it; under that it goes as it is. Fails as the call fails, and
  * before it where the range is no distance or the client sends nothing.
  */
-export async function orbit(act: Ask, flightNow: () => Promise<FlightNow>, targetID: number, range: number | null = null): Promise<void> {
+export async function orbit(act: Ask, flightNow: () => Promise<FlightNow>, targetID: number, range: number | null = null, starting?: ManeuverListener): Promise<void> {
   const around = range ?? ORBIT_DEFAULT_M;
   if (!isARange(around)) {
     throw new Error("The orbit range must be a distance in metres.");
   }
-  await aThingToOrderAbout(flightNow, targetID, "A ship cannot orbit itself.");
-  await act("beyonce", "CmdOrbit", [targetID, around < 10 ? around : Math.trunc(around)]);
+  const now = await aThingToOrderAbout(flightNow, targetID, "A ship cannot orbit itself.");
+  await sendManeuver(act, now, { mode: "ORBIT", targetID, range: around < 10 ? around : Math.trunc(around) }, starting);
 }
 
 /**
@@ -271,12 +294,13 @@ export async function warpToScanResult(act: Ask, flightNow: () => Promise<Flight
 }
 
 /** What a warp to a place of the pilot's own looks to before it is asked: that the place has a number, and that the pilot is in space. */
-async function aPlaceToWarpTo(flightNow: () => Promise<FlightNow>, id: number, none: string): Promise<void> {
+async function aPlaceToWarpTo(flightNow: () => Promise<FlightNow>, id: number, none: string): Promise<FlightNow> {
   if (!isAnID(id)) {
     throw new Error(none);
   }
   const now = await flightNow();
   requirePilotedShip(now);
+  return now;
 }
 
 /**
@@ -312,9 +336,9 @@ export async function approachBookmark(act: Ask, flightNow: () => Promise<Flight
  *
  * ⚠ THE CALL COMING BACK IS AN ORDER TAKEN, NEVER A SHIP ALIGNED.
  */
-export async function alignToBookmark(act: Ask, flightNow: () => Promise<FlightNow>, bookmarkID: number): Promise<void> {
-  await aPlaceToWarpTo(flightNow, bookmarkID, "A bookmark is required.");
-  await act("beyonce", "CmdAlignTo", [], { dstID: null, bookmarkID });
+export async function alignToBookmark(act: Ask, flightNow: () => Promise<FlightNow>, bookmarkID: number, starting?: ManeuverListener): Promise<void> {
+  const now = await aPlaceToWarpTo(flightNow, bookmarkID, "A bookmark is required.");
+  await sendManeuver(act, now, { mode: "GOTO", targetID: null, bookmarkID }, starting);
 }
 
 /**

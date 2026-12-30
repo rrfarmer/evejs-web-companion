@@ -131,7 +131,7 @@ export const INDICATION_WORD_LABELS: readonly string[] = [
     ...Object.values(INDICATION_LABELS).flatMap(({ header, sub }) => [header, sub]),
     ...Object.values(WARP_LABELS),
     ...Object.values(ALIGN_LABELS),
-    SHIP_STOPPING_LABEL,
+    SHIP_STOPPING_LABEL, "UI/Commands/ShipStopping",
     "UI/Inflight/CapsuleEjected", "UI/Inflight/SafeLogoff", "UI/Inflight/EjectFromShip", "UI/Inflight/BoardShip", "UI/Inflight/SelfDestructShipOrPod", "UI/Inflight/AbortSelfDestruct", "UI/Inflight/ActivateAutopilot", "UI/Inflight/ResetCamera", "UI/Commands/ReconnectToLostDrones", "UI/Inflight/SetAsCameraInterest",
     // the moon radial's second level (spaceView openRadial, secondaryGroupActions[groupMoon])
     "UI/Inflight/WarpToMoonMiningPoint", "UI/Inflight/MoonMiningPoint",
@@ -164,13 +164,8 @@ export function alignIndication(snapshot: SpaceSnapshot | null | undefined): Ali
   return { kind: "alignTo", targetID: target.bookmark ? null : target.itemID, bookmark: target.bookmark };
 }
 
-/**
- * The line beneath "aligning" after an align. To a thing the caller can name,
- * the client's line is the name alone, so it is given with the header before
- * it; to a bookmark, or to something the caller cannot name, the client's line
- * says the whole of it.
- */
-export function alignText(indication: AlignIndication, targetName: string | null, templates: Readonly<Record<string, string | null | undefined>>): string {
+/** The lower line of the two-line HUD caption. */
+export function alignDetail(indication: AlignIndication, targetName: string | null, templates: Readonly<Record<string, string | null | undefined>>): string {
   const worded = (label: string, args: Record<string, string>, own: string): string => {
     const template = templates[label];
     return typeof template === "string" ? plainText(formatTemplate(template, args, { nameOf: () => "" })).trim() : own;
@@ -181,7 +176,13 @@ export function alignText(indication: AlignIndication, targetName: string | null
   if (targetName === null) {
     return worded(ALIGN_LABELS.unknown, {}, "Turning towards somewhere out of sight");
   }
-  return `${indicationHeader("alignTo", templates)} ${worded(ALIGN_LABELS.location, { targetName }, targetName)}`;
+  return worded(ALIGN_LABELS.location, { targetName }, targetName);
+}
+
+/** The compact, single-line readout needs the heading before a named location. */
+export function alignText(indication: AlignIndication, targetName: string | null, templates: Readonly<Record<string, string | null | undefined>>): string {
+  const detail = alignDetail(indication, targetName, templates);
+  return indication.bookmark || targetName === null ? detail : `${indicationHeader("alignTo", templates)} ${detail}`;
 }
 
 /**

@@ -60,6 +60,25 @@ function harness(flights: readonly Answer[], refusal: string | null = null) {
   return { flow, store, asked, steps, panel };
 }
 
+test("the HUD sees the validated order before its call and gets a withdrawal on refusal", async () => {
+  const { flow, steps } = harness([flying("STOP")], "Too far");
+  const seen: unknown[] = [];
+  const off = flow.onShipManeuver((order, now) => {
+    seen.push([steps().length, now.shipID, now.solarSystemID, order]);
+    return () => { seen.push("withdrawn"); };
+  });
+  await flow.keepAtRange(THING, 10);
+  assert.deepEqual(seen, [
+    [1, SHIP_ID, SOLAR_SYSTEM_ID, { mode: "FOLLOW", targetID: THING, range: 50 }],
+    "withdrawn",
+  ]);
+  await flow.approach(SHIP_ID);
+  off();
+  await flow.orbit(THING, 600);
+  assert.equal(seen.length, 2);
+  assert.equal(steps().filter(step => step.path === "/api/bridge/call").length, 2);
+});
+
 test("the panel's Approach is the page's own follow at the client's fifty metres, between two readings of the pilot's flight", async () => {
   const { flow, steps, panel } = harness([flying("STOP"), flying("FOLLOW")]);
 

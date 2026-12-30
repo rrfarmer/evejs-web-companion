@@ -7552,6 +7552,7 @@
     host.appendChild(v.root);
     view = v;
     v.setProjectDiscoveryAvailable(discoveryAvailable);
+    const stopManeuvers = s.flow.onShipManeuver((order, now) => v.indicateManeuver(order, now));
     v.setHyperNetAvailable(hyperNetAvailable);
     v.setBountyOfficeAvailable(bountiesAvailable);
     const comingTimer = setInterval(() => { spaceComing = !v.entryReady(); if (!spaceComing) clearInterval(comingTimer); }, 250);
@@ -7617,7 +7618,7 @@
       for (const d of t.damageLog) if (d.id > lastDamageID) { v.showDamage(d); logCombatLine(d); }
       lastDamageID = t.damageLog.at(-1)?.id ?? lastDamageID;
     });
-    return () => { clearInterval(comingTimer); spaceComing = false; disposed = true; stopTargeting(); stopRouteNext(); stopRouteNextSystem(); stopNeocomPortrait(); v.dispose(); if (view === v) view = null; };
+    return () => { clearInterval(comingTimer); spaceComing = false; disposed = true; stopManeuvers(); stopTargeting(); stopRouteNext(); stopRouteNextSystem(); stopNeocomPortrait(); v.dispose(); if (view === v) view = null; };
     });
   });
 
