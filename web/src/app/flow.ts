@@ -2546,7 +2546,7 @@ export interface AppFlow {
   /** menuFunctions.Board of a ship in space (an unpiloted one within boarding range): the skills checked, then ship.Board. */
   boardSpaceShip(shipID: number, typeID: number | null): Promise<void>;
   /** menuFunctions.Eject: ConfirmEject (yes / no), then ship.Eject - the pilot in a capsule beside the ship. */
-  ejectFromShip(): Promise<void>;
+  ejectFromShip(shipID: number, onSend?: () => () => void): Promise<void>;
   /** menuFunctions.SelfDestructShip: ConfirmSelfDestruct (ConfirmSelfDestructCapsule in a capsule), then ship.SelfDestruct. */
   selfDestructShip(shipID: number, capsule: boolean): Promise<void>;
   /** menuFunctions.AbortSelfDestructShip: ConfirmAbortSelfDestruct, then ship.AbortSelfDestruct. */
@@ -44325,9 +44325,24 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       if (flyingShip(shipID, pilot)) await runMutation(() => abortSelfDestructShipCall(bridgeDo, shipID));
     },
 
-    async ejectFromShip() {
-      if (!(await askDialog("ConfirmEject", null, "Are you sure you want to eject from your ship?"))) return;
-      await runMutation(() => ejectFromShipCall(bridgeDo));
+    async ejectFromShip(shipID, onSend) {
+      const pilot = store.station.get().online?.characterID;
+      const canEject = () => {
+        const ship = store.flight.get().status;
+        return flyingShip(shipID, pilot) && !ship?.shipIsCapsule && ship?.shipGroupID !== 29;
+      };
+      if (!canEject() || !await askDialog("ConfirmEject", null, "Are you sure you want to eject from your ship?")) return;
+      // ship.Eject takes no ID. Never apply a stale confirmation to a new hull.
+      if (!canEject()) return;
+      await runMutation(async () => {
+        const undo = onSend?.();
+        try {
+          await ejectFromShipCall(bridgeDo);
+        } catch (error) {
+          undo?.();
+          throw error;
+        }
+      });
       await refreshActiveShipViews();
     },
 

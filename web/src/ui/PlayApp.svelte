@@ -6829,7 +6829,7 @@
       cynoMenu: id => shipCynoMenu(s, id, cause => notify({ kind: "danger", title: "Capital navigation", detail: cause instanceof Error ? cause.message : String(cause) })),
       renameShip: (id) => { void s.flow.renameShip(id).catch(() => {}); },
       enterShipPassword: () => { shipPasswordAsk = true; },
-      ejectFromShip: () => { view?.noteEject(); void s.flow.ejectFromShip().catch(() => {}); },
+      ejectFromShip: (shipID, onSend) => { void s.flow.ejectFromShip(shipID, onSend).catch(() => {}); },
       moduleMenu: (moduleID, typeID, x, y) => void openModuleMenu(s, moduleID, typeID, x, y, id => attributeLook.get(id)?.icon ?? null),
       safeLogoff: () => startSafeLogoff(s),
       loggingOffSafely: () => !!s.flow.safeLogoff.get(),

@@ -95,7 +95,7 @@ import { WarpPlanetCrossings } from "./warpPlanetCrossings.ts";
 import { SELECTED_ITEM_POINTER_BY_ACTION } from "./uiPointerCatalog.ts";
 import { healthNotificationSettings, HEALTH_NOTIFICATIONS } from "../store/notifySettings.ts";
 import { ShipHealthSounds } from "./shipHealthSounds.ts";
-import { ALERT_ANIMATION_MS, ALERT_DURATION_MS, CAPACITOR, HULL, activeAlertLevel, capacitorAlerting, capacitorChanged, damageStateChanged, initialShipAlertState, isLevelActive } from "../ui/shipAlert.ts";
+import { ALERT_ANIMATION_MS, ALERT_DURATION_MS, CAPACITOR, CapsuleWarning, HULL, activeAlertLevel, capacitorAlerting, capacitorChanged, damageStateChanged, initialShipAlertState, isLevelActive } from "../ui/shipAlert.ts";
 import { LocationBanner, DEPLETION_COLORS, DEPLETION_FORMATTED_LABEL, DEPLETION_LABELS, PLANET_TYPE_LABELS, beltOriginalCounts, depletionStatus, dungeonOriginalCounts, locationNameParts, RESOURCE_HARVESTING_ARCHETYPES } from "./locationBanner.ts";
 import { alignText, indicationHeader, indicationText, pointText, shipIndication, shipStoppingText, warpProgress, warpText, SHIP_STOPPING_MS } from "../space/actionIndication.ts";
 import { TargetBar, type TargetBarEntry } from "./targetBar.ts";
@@ -449,7 +449,7 @@ export interface SpaceActions {
   selfDestructShip?(shipID: number, capsule: boolean): void;
   abortSelfDestructShip?(shipID: number): void;
   /** menuFunctions.Eject: out of the active ship into a capsule beside it (ConfirmEject first). */
-  ejectFromShip?(): void;
+  ejectFromShip?(shipID: number, onSend: () => () => void): void;
   /** menusvc.EnterPOSPassword (playerOwned.EnterShipPassword): the shield harmonic password asked for and set. */
   enterShipPassword?(): void;
   /** menuFunctions.Board of an unpiloted ship in space. */
@@ -1764,10 +1764,9 @@ export class SpaceView {
   private readonly modeProgress = document.createElement("div");
   private readonly modeProgressFill = document.createElement("div");
   private readonly alertVignette = document.createElement("div");
-  /** ShipAlertContainer.warningLabel (TextHeadline 24, bold, uppercase), 100 px above the HUD's edge. */
   private readonly alertLabel = document.createElement("div");
-  /** When the page itself ejected (menuFunctions.Eject: the session change 'eject', which brings no warning). */
-  private ejectNotedAt = -Infinity;
+  private readonly capsuleWarning = new CapsuleWarning();
+  private capsuleFlash: Animation | null = null;
   private alertShipID: number | null = null;
   private alertState = initialShipAlertState();
   private readonly healthSounds = new ShipHealthSounds(name => void playUiEvent(name));
@@ -1892,7 +1891,10 @@ export class SpaceView {
       else this.sayDisabled();
     };
     this.shipHud.tooltipRows = (m) => this.options.rack?.tooltip?.(m) ?? null;
-    this.offHudTop = hudSetting("shipuialigntop").subscribe((top) => this.root.classList.toggle("new-hud-top", top));
+    this.offHudTop = hudSetting("shipuialigntop").subscribe((top) => {
+      this.root.classList.toggle("new-hud-top", top);
+      this.shipHud.root.classList.toggle("hud-aligned-top", top);
+    });
     const hudWords = this.options.indicationWords;
     this.shipHud.word = (label) => { const t = hudWords?.()[label]; return typeof t === "string" && t !== "" ? plainText(t) : null; };
     this.shipHud.wordWith = (label, args) => { const t = hudWords?.()[label]; return typeof t === "string" && t !== "" ? plainText(formatTemplate(t, args as never, { nameOf: () => null } as never)) : null; };
@@ -1925,9 +1927,8 @@ export class SpaceView {
     this.root.append(this.alertVignette);
     this.alertLabel.className = "ship-alert-label";
     this.alertLabel.setAttribute("aria-hidden", "true");
-    Object.assign(this.alertLabel.style, { position: "absolute", left: "50%", transform: "translateX(-50%)", width: "400px", height: "40px", lineHeight: "40px",
-      textAlign: "center", font: "bold 24px 'EVE Sans Neue','Segoe UI',sans-serif", textTransform: "uppercase", color: "rgb(255,0,0)", opacity: "0", pointerEvents: "none", zIndex: "5" });
-    this.root.append(this.alertLabel);
+    // ShipAlertContainer follows the HUD through side drags, top alignment and map overlays.
+    this.shipHud.root.append(this.alertLabel);
     // (as the eve-cs mirror has it: always on screen, 464 x 135 at the top right, its icon the client's show-info one,
     // "No object selected" while nothing is)
     // SelectedItemWnd: actionPanelDefaults' place and size (566 wide, 174 high, 16 from the right and the top), no icon
@@ -2443,6 +2444,7 @@ export class SpaceView {
     this.renderer.dispose();
     this.shipHud.dispose();
     this.alertVignetteFlash?.cancel();
+    this.capsuleFlash?.cancel();
     this.targetBar.dispose();
     this.cancelWarpPreparation();
     this.releaseWarpWind(0);
@@ -6389,7 +6391,10 @@ export class SpaceView {
         // OfferSafeLogoff (the active ship, not warping, not already logging off), group 17 ahead of Eject: Log Off Safely
         ...(this.actions.safeLogoff && this.snapshot?.ship?.mode !== "WARP" && !this.actions.loggingOffSafely?.()
           ? [null, { path: "UI/Inflight/SafeLogoff", label: word("UI/Inflight/SafeLogoff", "Log Off Safely"), run: () => this.actions.safeLogoff?.() }] : []),
-        ...(e.groupID !== 29 && this.actions.ejectFromShip ? [null, { path: "UI/Inflight/EjectFromShip", label: word("UI/Inflight/EjectFromShip", "Eject"), run: () => this.actions.ejectFromShip?.() }] : []),
+        ...(e.groupID !== 29 && this.actions.ejectFromShip ? [null, {
+          path: "UI/Inflight/EjectFromShip", label: word("UI/Inflight/EjectFromShip", "Eject"),
+          run: () => this.actions.ejectFromShip?.(id, () => this.capsuleWarning.eject(id)),
+        }] : []),
         // OfferSelfDestructShip (not warping, not counting down: the slim item's selfDestructTime) or, counting down,
         // OfferAbortSelfDestructShip - DESTRUCTIVE, after Eject (_CelestialMenu 1652)
         ...((): ContextEntry[] => {
@@ -6747,17 +6752,10 @@ export class SpaceView {
     return { hint: head.includes(MARK) ? head.replace(MARK, lines) : `Drones\n${lines}` };
   }
 
-  /** The page's own eject (no CapsuleEjected warning follows it). */
-  noteEject(): void { this.ejectNotedAt = performance.now(); }
-
   private flashCapsuleEjected(): void {
-    const text = this.actions.word?.("UI/Inflight/CapsuleEjected") ?? "Capsule Ejected";
-    this.alertLabel.textContent = text;
-    // CENTERBOTTOM over the HUD (TOBOTTOM, top 100): the label's box 100 px above the HUD's top edge
-    const hud = this.shipHud.root.getBoundingClientRect(), view = this.root.getBoundingClientRect();
-    const hudTop = hud.height > 0 ? hud.top - view.top : view.height - 200;
-    this.alertLabel.style.top = `${Math.round(hudTop - 100 - 40)}px`;
-    this.alertLabel.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 2000, fill: "forwards" });
+    this.alertLabel.textContent = this.actions.word?.("UI/Inflight/CapsuleEjected") ?? "Capsule Ejected";
+    this.capsuleFlash?.cancel();
+    this.capsuleFlash = this.alertLabel.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 2000 });
   }
 
   /** The optional fighter tray is mounted by the in-flight desktop. Keep its gauge controls
@@ -7008,12 +7006,12 @@ export class SpaceView {
     const shipNow = snap?.ship?.itemID ?? null;
     if (shipNow !== this.attackersShipID) {
       if (this.attackersShipID !== null) this.radial.close();
-      // ShipAlertController.OnSessionChanged: a new ship that is a capsule (not by an eject or a stored vessel, not in
-      // a structure) - on_entering_capsule: ShipAlertContainer.OnEnteringCapsule, UI/Inflight/CapsuleEjected in red,
-      // its opacity 1 to 0 over 2 s
-      if (this.attackersShipID !== null && shipNow !== null && snap?.ship?.groupID === 29 && performance.now() - this.ejectNotedAt > 15_000) this.flashCapsuleEjected();
+      if (shipNow !== null && snap?.ship?.groupID !== 29) this.capsuleFlash?.cancel();
       this.attackers.clear();
       this.attackersShipID = shipNow;
+    }
+    if (this.capsuleWarning.observe(shipNow, snap?.ship?.groupID ?? null, snap?.ship?.groupID === 29 && !!this.actions.controllingStructure?.())) {
+      this.flashCapsuleEjected();
     }
     if (snap) this.primeEntityLocations(snap.entities);
     this.checkModuleTargetSession();

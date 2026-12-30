@@ -539,7 +539,7 @@ test("the snapshot of a real grid: every ball that has a slim item, with movemen
     targetEntityID: null, capacitorRatio: null, isNpc: false, npcEntityType: null, hostileResponseThreshold: null, compressionFacility: null,
   });
   assert.deepEqual(space.ship, {
-    itemID: undock.shipID, typeID: 588, name: "Reaper", characterID: undock.characterID, ownerID: undock.characterID,
+    itemID: undock.shipID, typeID: 588, groupID: 237, name: "Reaper", characterID: undock.characterID, ownerID: undock.characterID,
     mode: "GOTO", speedFraction: 1, followRange: null, gotoPoint: { ...ball.goto }, alignTarget: null, warp: null, maxVelocity: 341, radius: ball.radius,
     position: { ...ball.newPos }, velocity: { ...ball.newVel }, shieldRatio: 1, armorRatio: 1, hullRatio: 1,
     capacitorRatio: null, shieldCapacity: null, armorCapacity: null, hullCapacity: null,

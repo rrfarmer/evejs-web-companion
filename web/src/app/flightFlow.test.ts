@@ -121,7 +121,7 @@ test("taking and releasing docked control retires ship state, refreshes the new 
 /** What the page asked by the generic call, in order. */
 const calls = (requests: Recorded[]) => requests.filter((request) => request.path === "/api/bridge/call").map((request) => request.body);
 
-function countdownFixture(types: readonly number[], capsule = true, pricesAvailable = true) {
+function countdownFixture(types: readonly number[], capsule = true, refuse?: "GetAverageMarketPrices" | "Eject") {
   const store = createClientStore();
   store.apply({ type: "character/online", station: null, character: {
     characterID: 140000001, characterName: "Pilot", stationID: null, structureID: null,
@@ -139,7 +139,7 @@ function countdownFixture(types: readonly number[], capsule = true, pricesAvaila
       "UI/Util/FmtIsk": "{[numeric]amount, useGrouping, decimalPlaces=2} ISK",
     } } };
     if (path === "/api/bridge/call") {
-      if (!pricesAvailable && body.method === "GetAverageMarketPrices") return { status: 502, body: { ok: false, error: "NO_DATA" } };
+      if (refuse && body.method === refuse) return { status: 502, body: { ok: false, error: "NO_DATA" } };
       const result = body.method === "GetImplants" ?
         { type: "dict", entries: types.map((id, index) => [index + 1, kv("typeID", id)]) } :
         body.method === "GetAverageMarketPrices" ? { type: "dict", entries: [
@@ -183,7 +183,7 @@ test("an empty or indestructible implant set still asks about the capsule and sk
 });
 
 test("a missing price service never bypasses confirmation", async () => {
-  const { flow, answer, steps } = countdownFixture([101], true, false);
+  const { flow, answer, steps } = countdownFixture([101], true, "GetAverageMarketPrices");
   const action = flow.selfDestructShip(9001, true);
   const prompt = await answer(false);
   await action;
@@ -203,6 +203,48 @@ test("a ship countdown and abort each require approval and send just the current
   assert.deepEqual(calls(requests).map(c => [c.service, c.method, c.args]), [
     ["ship", "SelfDestruct", [9001]], ["ship", "AbortSelfDestruct", [9001]],
   ]);
+});
+
+test("Eject marks the manual session change only for a confirmed, still active ship", { timeout: 5000 }, async () => {
+  const { flow, answer, requests, steps, store, status } = countdownFixture([], false);
+  const events: string[] = [];
+  const begin = () => {
+    events.push("sent");
+    return () => { events.push("refused"); };
+  };
+  await flow.ejectFromShip(9002, begin);
+  assert.equal(flow.dialogsSaid.get().length, 0);
+  const cancel = flow.ejectFromShip(9001, begin);
+  assert.equal((await answer(false)).dialog, "ConfirmEject");
+  await cancel;
+  const stale = flow.ejectFromShip(9001, begin);
+  store.apply({ type: "flight/status", status: { ...status, shipID: 9002 } });
+  await answer(true);
+  await stale;
+  store.apply({ type: "flight/status", status: { ...status, shipGroupID: 29 } });
+  await flow.ejectFromShip(9001, begin);
+  assert.equal(flow.dialogsSaid.get().length, 0);
+  assert.deepEqual(steps(), []);
+  store.apply({ type: "flight/status", status });
+  const confirmed = flow.ejectFromShip(9001, begin);
+  assert.deepEqual(events, []);
+  await answer(true);
+  await confirmed;
+  assert.deepEqual(events, ["sent"]);
+  assert.deepEqual(calls(requests).filter(c => c.method === "Eject").map(c => [c.service, c.args]), [["ship", []]]);
+});
+
+test("a refused ship.Eject immediately restores the capsule warning", { timeout: 5000 }, async () => {
+  const { flow, answer, steps } = countdownFixture([], false, "Eject");
+  const events: string[] = [];
+  const action = flow.ejectFromShip(9001, () => {
+    events.push("sent");
+    return () => { events.push("refused"); };
+  });
+  await answer(true);
+  await action;
+  assert.deepEqual(steps().filter(step => step === "Eject"), ["Eject"]);
+  assert.deepEqual(events, ["sent", "refused"]);
 });
 
 test("docking, switching ships or losing the session invalidates a pending countdown action", async () => {

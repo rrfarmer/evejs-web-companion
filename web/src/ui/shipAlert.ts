@@ -11,6 +11,29 @@ export const ARMOR = 1;
 export const HULL = 2;
 export const CAPACITOR = 3;
 
+/** ShipAlertController.OnSessionChanged. A scene reload can separate the
+ * last ship and the first capsule by several updates with no usable hull. */
+export class CapsuleWarning {
+  private hull: number | null = null;
+  private manual: { from: number } | null = null;
+
+  /** Begin only when sending ship.Eject. Undo on refusal, even if an old
+   * request answers after the pilot has tried again. */
+  eject(from: number): () => void {
+    const request = this.manual = { from };
+    return () => { if (this.manual === request) this.manual = null; };
+  }
+
+  observe(shipID: number | null, groupID: number | null, structure: boolean): boolean {
+    if (shipID == null || groupID == null || shipID === this.hull) return false;
+    const previous = this.hull;
+    this.hull = shipID;
+    const manual = this.manual?.from === previous;
+    this.manual = null;
+    return previous !== null && groupID === 29 && !manual && !structure;
+  }
+}
+
 /** animDuration: an alert lasts this long after the last damage that raised it. */
 export const ALERT_DURATION_MS = 2000;
 /** Each level's animation's length (DoShieldAnimation 2.0, DoArmorAnimation 1.0, DoHullAnimation 0.6). */

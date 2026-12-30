@@ -456,6 +456,7 @@ function projectSpace(park, { solarSystemID, shipID, readings = null, warpDestin
     ship: own ? {
       itemID: own.itemID,
       typeID: own.typeID,
+      groupID: own.groupID,
       name: own.name,
       // Whose it is: the character flying it and its owner, the ship's own slim item's charID and ownerID. What
       // looks at a pilot's scene before acting for that pilot holds the ship to be that pilot's by these (a hosted

@@ -465,6 +465,12 @@ button { font: inherit; color: inherit; }
 .ship-hud-root .tactical-modes button:enabled:is(:hover,:focus-visible) { filter: brightness(1.5); }
 .ship-hud-root:has(.tactical-modes:not([hidden]), .flight-mining-control, .legacy-moon-drill) [data-name="slotsContainer"] { margin-left: 32px; }
 .tactical-modes button:enabled:is(:hover, :focus-visible) { background: #304a58; border-color: #accedd; }
+.ship-alert-label {
+  position: absolute; bottom: calc(100% + 100px); left: 50%; transform: translateX(-50%);
+  width: 400px; height: 40px; font: bold 24px/40px "EVE Sans Neue", "Segoe UI", sans-serif;
+  text-transform: uppercase; text-align: center; color: red; opacity: 0; pointer-events: none; z-index: 5;
+}
+.hud-aligned-top > .ship-alert-label { bottom: auto; top: calc(100% + 100px); }
 .ship-hud-vignette { position: absolute; inset: 0; z-index: 6; pointer-events: none; opacity: 0; }
 .ship-hud-vignette::before, .ship-hud-vignette::after { content: ""; position: absolute; left: 50%; width: min(1024px, 100%); height: 256px;
   transform: translateX(-50%); background-color: red;
