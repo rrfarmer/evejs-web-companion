@@ -16220,20 +16220,19 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     }
   });
   // tactical.RemoveBallFromJammers (DoBallRemove): a ball that leaves space takes what it was doing to the ship with it.
-  // Removed, not absent: a ball the page has not seen yet (one that came into space with its first cycle) keeps its
-  // jammers, as tactical keeps them until the ball goes.
+  // Keep a newly reported jammer until both its arrival and departure have been observed.
   let ballsLastSeen: ReadonlySet<number> | null = null;
   store.space.subscribe(() => {
-    moonSurvey.observe(store.space.get().snapshot);
-    const entities = store.space.get().snapshot?.entities ?? null;
-    const seen = entities === null ? null : new Set(entities.map((entity) => entity.itemID));
+    const { snapshot, gridIDs: seen } = store.space.get();
+    moonSurvey.observe(snapshot);
     const before = ballsLastSeen;
     ballsLastSeen = seen;
-    const state = buffBarSignal.get();
-    if (before === null || seen === null) return;
+    if (!before || !seen || before === seen) return;
     const present = (ballID: number) => !before.has(ballID) || seen.has(ballID);
     fighters.retainEffects(present);
-    if (!state.jammers.size) return;
+    const state = buffBarSignal.get();
+    // An outgoing ECM cycle or an incoming timer can exist without a HUD icon.
+    if (!state.jammers.size && !state.activeJams.length && !state.jamTimers.size) return;
     const next = jammersWithout(state, present);
     if (next !== state) buffBarSignal.set(next);
   });

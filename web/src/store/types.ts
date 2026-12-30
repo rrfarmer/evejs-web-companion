@@ -2491,6 +2491,8 @@ export interface SpaceSnapshot {
  */
 export interface SpaceState {
   readonly snapshot: SpaceSnapshot | null;
+  /** Ball IDs on the latest complete grid. Retained during a partial update. */
+  readonly gridIDs: ReadonlySet<number> | null;
   /** True once a snapshot read has populated the slice. */
   readonly loaded: boolean;
   /** Non-null when the last snapshot read failed (non-fatally). */

@@ -341,6 +341,84 @@ test("the ship HUD combines GetAllInfo, local effect details and live changes wi
   assert.equal(loadedIcons, 1);
 });
 
+async function jamGrid() {
+  const { flow, store, source } = await onlineFlow();
+  await flow.loadFlightStatus();
+  const grid = (ships: readonly number[], stateValid = true) => store.apply({
+    type: "space/snapshot",
+    snapshot: decodeSpaceSnapshot({
+      inSpace: true, solarSystemID: IN_SPACE.solarSystemID, shipID: SHIP_ID, stateValid,
+      ship: { itemID: SHIP_ID, typeID: 629 },
+      entities: [SHIP_ID, ...ships].map(itemID => ({ itemID, typeID: 629, categoryID: 6, kind: "ship" })),
+    }),
+  });
+  let count = 0;
+  const start = (from: number, to: number, mod: number) => {
+    source.emit(notificationFrame("OnJamStart", [from, mod, to, "electronic", 0, 20_000], ++count));
+  };
+  const cycles = () => flow.buffBar.get().activeJams.map(j => j.moduleID);
+  const timers = () => (flow.buffBar.get().jamTimers.get("electronic") ?? []).map(t => t.sourceID);
+  const incoming = () => store.space.get().jams.map(j => j.sourceBallID);
+  const icon = (from: number, mod: number) => source.emit(notificationFrame("OnEwarStart", [from, mod, SHIP_ID, "electronic"], ++count));
+  return { flow, grid, start, icon, cycles, timers, incoming };
+}
+
+test("the attacker's target timer clears when its target leaves even without incoming EWAR icons", async () => {
+  const h = await jamGrid();
+  h.grid([21, 22]);
+  h.start(SHIP_ID, 21, 123);
+  h.start(SHIP_ID, 22, 124);
+  assert.deepEqual(h.cycles(), [123, 124]);
+  assert.equal(h.flow.buffBar.get().jammers.size, 0);
+  assert.deepEqual(h.incoming(), []);
+  h.grid([22]);
+  assert.deepEqual(h.cycles(), [124]);
+  h.grid([21, 22]);
+  assert.deepEqual(h.cycles(), [124]);
+});
+
+test("jam start may precede both its attacker and EWAR icon, and an incomplete scene cannot end a jam", async () => {
+  const h = await jamGrid();
+  h.grid([]);
+  h.start(21, SHIP_ID, 123);
+  h.grid([]);
+  assert.deepEqual(h.incoming(), [21]);
+  assert.deepEqual(h.timers(), [21]);
+  h.grid([21, 22]);
+  h.start(22, SHIP_ID, 124);
+  h.grid([], false);
+  assert.deepEqual(h.cycles(), [123, 124]);
+  assert.deepEqual(h.incoming(), [21, 22]);
+  h.grid([22]);
+  assert.deepEqual(h.cycles(), [124]);
+  assert.deepEqual(h.timers(), [22]);
+  assert.deepEqual(h.incoming(), [22]);
+  h.grid([21, 22]);
+  assert.deepEqual(h.incoming(), [22]);
+  h.grid([]);
+  assert.deepEqual(h.cycles(), []);
+  assert.deepEqual(h.incoming(), []);
+  assert.deepEqual(h.timers(), []);
+});
+
+test("a partial update preserves the incoming HUD icon until a complete grid confirms departure", async () => {
+  const h = await jamGrid();
+  h.grid([21]);
+  h.icon(21, 123);
+  h.start(21, SHIP_ID, 123);
+  const bar = h.flow.buffBar.get();
+  assert.equal(bar.jammers.get("electronic")?.length, 1);
+  h.grid([], false);
+  assert.equal(h.flow.buffBar.get(), bar);
+  h.grid([21]);
+  assert.equal(h.flow.buffBar.get(), bar);
+  h.grid([]);
+  assert.equal(h.flow.buffBar.get().jammers.size, 0);
+  assert.deepEqual(h.timers(), []);
+  assert.deepEqual(h.cycles(), []);
+  assert.deepEqual(h.incoming(), []);
+});
+
 // --- Slice C: cycle times ----------------------------------------------------
 
 test("C: the BASE cycle length is attribute 73, and it is labelled as base", () => {

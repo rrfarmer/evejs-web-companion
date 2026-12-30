@@ -609,6 +609,7 @@ const INITIAL_FLIGHT: FlightState = Object.freeze({
 
 const INITIAL_SPACE: SpaceState = Object.freeze({
   snapshot: null,
+  gridIDs: null,
   loaded: false,
   error: null,
   gateLinks: Object.freeze([]) as readonly GateLink[],
@@ -2352,6 +2353,23 @@ export function createClientStore(): ClientStore {
         const previous = space.get();
         const before = previous.snapshot;
         const next = event.snapshot;
+        // A missing ball is a departure only if we saw it on a previous
+        // complete grid. Jam notifications can precede a ship's first update.
+        const prior = previous.gridIDs;
+        let gridIDs = prior;
+        let jams = previous.jams;
+        if (!next.inSpace) {
+          gridIDs = null;
+          if (jams.length) jams = [];
+        } else if (!isSceneBlind(true, next)) {
+          const seen = new Set(next.entities.map(entity => entity.itemID));
+          if (next.shipID !== null) seen.add(next.shipID);
+          gridIDs = seen;
+          if (jams.length && prior) {
+            const kept = jams.filter(jam => !prior.has(jam.sourceBallID) || seen.has(jam.sourceBallID));
+            if (kept.length !== jams.length) jams = kept;
+          }
+        }
         // A module can finish while the notification feed is reconnecting.
         // A missing read says nothing, an explicit active-effect list does.
         const held = targeting.get().moduleStops;
@@ -2370,17 +2388,12 @@ export function createClientStore(): ClientStore {
           if (before.shipID !== next.shipID || before.solarSystemID !== next.solarSystemID ||
               !next.inSpace || next.ship?.mode === "WARP" || (warp && !warp.preparing)) {
             mining.set({ ...scan, survey: INITIAL_MINING.survey, surveyProgress: INITIAL_MINING.surveyProgress, surveyAtMs: null, surveyError: null });
-          } else if (scan.survey.length && before.entities !== next.entities && !isSceneBlind(next.inSpace, next)) {
-            // Drop scanned balls that left the grid. A new scan can arrive before its balls.
-            const visible = new Set(next.entities.map(entity => entity.itemID));
-            const departed = new Set(before.entities.filter(entity => !visible.has(entity.itemID)).map(entity => entity.itemID));
-            if (departed.size) {
-              const survey = scan.survey.filter(row => !departed.has(row.itemID));
-              if (survey.length !== scan.survey.length) {
-                const surveyProgress = new Map(scan.surveyProgress);
-                for (const id of departed) surveyProgress.delete(id);
-                mining.set({ ...scan, survey, surveyProgress });
-              }
+          } else if (scan.survey.length && prior && gridIDs && gridIDs !== prior) {
+            const survey = scan.survey.filter(row => !prior.has(row.itemID) || gridIDs.has(row.itemID));
+            if (survey.length !== scan.survey.length) {
+              const surveyProgress = new Map(scan.surveyProgress);
+              for (const id of surveyProgress.keys()) if (prior.has(id) && !gridIDs.has(id)) surveyProgress.delete(id);
+              mining.set({ ...scan, survey, surveyProgress });
             }
           }
         }
@@ -2390,13 +2403,8 @@ export function createClientStore(): ClientStore {
           error: null,
           gateLinks: event.gateLinks ?? previous.gateLinks,
           gateLinksError: event.gateLinks !== undefined ? null : previous.gateLinksError,
-          // ⚠ CARRIED FORWARD, for a different reason than the gate links
-          // above. The jams are not part of a snapshot read at all — they are
-          // folded from pushes that arrive on their own schedule, and the
-          // snapshot poll runs ~1s. Rebuilding them from `event` would wipe a
-          // live scram once a second and leave the tackle rung looking at an
-          // empty set on most ticks.
-          jams: previous.jams,
+          gridIDs,
+          jams,
         });
         break;
       }
