@@ -1,8 +1,27 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { fullSpeedHint, speedDial, speedReading, speedValue, SPEED_HINT } from "./legacySpeed.ts";
+import { fullSpeedHint, speedChangeText, speedDial, speedReading, speedValue, SPEED_HINT } from "./legacySpeed.ts";
 import { SPEED_LABELS } from "../space/shipSpeed.ts";
+import { formatTemplate } from "../bridge/clientWords.ts";
 import { AU } from "../bridge/probeFormations.ts";
+
+test("speed notifications distinguish the command's number from the HUD's speed string", () => {
+  const word = (key: string, args: Readonly<Record<string, unknown>>) => {
+    if (key === SPEED_HINT.changed) return "Dial " + args.speed;
+    if (key === "UI/Commands/SpeedChangedTo") {
+      assert.ok(typeof args.speed === "number");
+      return formatTemplate("Command {[numeric]speed, decimalPlaces=2} m/s", { speed: args.speed }, { nameOf: () => "" });
+    }
+    return null;
+  };
+  assert.equal(speedChangeText(171.875, false, word), "Dial 171 m/s");
+  assert.equal(speedChangeText(343.75, true, word), "Command 343.00 m/s");
+  assert.equal(speedChangeText(87.126, true, word), "Command 87.13 m/s");
+  assert.equal(speedChangeText(87.125, false, word), "Dial 87.1 m/s");
+  assert.equal(speedChangeText(343.75, true), "Speed changed to 343 m/s");
+  assert.equal(speedChangeText(null, false, word), "");
+  assert.equal(speedChangeText(NaN, true, word), "");
+});
 
 test("the legacy dial and cursor use the same speed precision", () => {
   assert.equal(speedValue(0), "0.0 m/s");

@@ -23,6 +23,16 @@ export function speedValue(speed: number, word?: Word): string {
     (speed >= 100 ? Math.trunc(speed).toLocaleString("en-US") : raw) + " m/s";
 }
 
+/** The command service formats a number. The gauge and full-speed button
+ * supply a string that already includes the unit. */
+export function speedChangeText(speed: number | null, shortcut: boolean, word?: Word): string {
+  if (speed === null || !Number.isFinite(speed) || speed < 0) return "";
+  const text = shortcut
+    ? word?.("UI/Commands/SpeedChangedTo", { speed: speed >= 100 ? Math.trunc(speed) : speed })
+    : word?.(SPEED_HINT.changed, { speed: speedValue(speed, word) });
+  return text || "Speed changed to " + speedValue(speed, word);
+}
+
 export function speedDial(speed: number, warping: boolean, word?: Word): string {
   if (!warping) return speedValue(speed, word);
   const warpingMessage = word?.(SPEED_LABELS.warping, {}) || "Warping";

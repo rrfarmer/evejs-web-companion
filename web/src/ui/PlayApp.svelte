@@ -7354,6 +7354,9 @@
       overviewAsk: (dialog, fallback) => s.flow.askClientDialog(dialog, fallback),
       overviewSay: (dialog, fallback) => s.flow.sayDialog(dialog, null, fallback),
       customNotify: (text) => s.flow.sayDialog("CustomNotify", { type: "dict", entries: [["notify", text]] }, text),
+      logNotify: text => {
+        if (!disposed && session === s && stage === "game") addGameLogLine(text, "notify");
+      },
       systemSecurity: (solarSystemID) => s.flow.systemSecurity(solarSystemID),
       systemOrbits: async (solarSystemID) => {
         const result = await s.flow.mapSystemObjects(solarSystemID);

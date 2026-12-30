@@ -31,7 +31,7 @@ import { celestialModel, systemCelestials, setPlanetEnvironment, type CelestialI
 import { planetDestinations, type OrbitRow } from "./planetMenu.ts";
 import { ShipHud, type HudModule } from "./shipHud.ts";
 import { singleLength } from "../space/shipSpeed.ts";
-import { SPEED_HINT, speedValue } from "./legacySpeed.ts";
+import { speedChangeText } from "./legacySpeed.ts";
 import { needsHeading, SpeedOrders } from "./speedOrders.ts";
 import { distanceAction, distanceMenu, type DistanceAction as DefaultDistanceKind } from "../app/movementDefaults.ts";
 import { formatTemplate, plainText } from "../bridge/clientWords.ts";
@@ -322,6 +322,8 @@ export interface SpaceViewOptions {
   overviewSay?: (dialog: string, fallback: string) => void;
   /** prompt_player_fsd_dialog('CustomNotify', {notify: text}). */
   customNotify?: (text: string) => void;
+  /** AddText for a notification already shown in the HUD. */
+  logNotify?: (text: string) => void;
   /** cfg.corptickernames / allianceshortnames for a ship label (asked for where not known yet). */
   ownerTickers?: (corporationID: number | null, allianceID: number | null) => { corporation: string | null; alliance: string | null };
   /** A solar system's security status (the star map's), null where not known. */
@@ -2512,17 +2514,16 @@ export class SpaceView {
       const sent = await this.speedOrders.select(fraction, ego.speedFraction, this.throttleHeading(ego),
         speed => this.actions.setSpeedFraction(speed), full);
       if (!sent) return;
-      let text = "";
-      if (ego.maxVelocity !== null) {
-        const speed = ego.maxVelocity * fraction;
-        const formatted = speedValue(speed, this.shipHud.wordWith);
-        // The command service takes a number. The dial and plus button take a speed with its units.
-        text = source === "shortcut"
-          ? this.actions.word?.("UI/Commands/SpeedChangedTo", { speed: speed >= 100 ? Math.trunc(speed) : speed }) || formatted
-          : this.actions.word?.(SPEED_HINT.changed, { speed: formatted }) || "Speed changed to " + formatted;
+      const text = speedChangeText(ego.maxVelocity === null ? null : ego.maxVelocity * fraction,
+        source === "shortcut", this.shipHud.wordWith);
+      if (full) {
+        if (text) this.options.logNotify?.(text);
+        this.showTemporaryIndication(this.actions.word?.("UI/Inflight/Messages/ShipFullSpeedHeader") ?? "Full speed", text);
+      } else if (text) {
+        // The quick message already writes its own notification to the Log.
+        if (this.options.customNotify) this.options.customNotify(text);
+        else this.toast(text);
       }
-      if (full) this.showTemporaryIndication(this.actions.word?.("UI/Inflight/Messages/ShipFullSpeedHeader") ?? "Full speed", text);
-      else if (text) this.showTemporaryIndication(text);
     });
   }
 
