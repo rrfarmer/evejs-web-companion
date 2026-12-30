@@ -124,6 +124,23 @@ function sessionWindows(app = source("ui/App.svelte"), flight = source("ui/PlayA
   return { shared: [...shared].sort(), missingInFlight: except(shared, fly), flightOnly: except(fly, shared) };
 }
 
+// A missing command name says little about keyboard parity. Text fields,
+// focused inventories and tab navigation can handle the key directly.
+function shortcutReview(shortcuts, found) {
+  const focusCommands = new Set(["OnReturn", "OnCtrlA", "OnCtrlC", "OnCtrlX", "OnCtrlV", "OnTab", "OnShiftTab"]);
+  const byCategory = {}, focusedControls = [], outsideOfflineScope = [], needsReview = [];
+  for (const row of shortcuts) {
+    const cat = byCategory[row.category] ??= { total: 0, unreferenced: [] };
+    cat.total++;
+    if (found.has(row.cmd)) continue;
+    cat.unreferenced.push(row.cmd);
+    if (row.locked && focusCommands.has(row.cmd)) focusedControls.push(row.cmd);
+    else if (row.cmd === "OpenContextualOffersWindow") outsideOfflineScope.push(row.cmd);
+    else needsReview.push(row.cmd);
+  }
+  return { byCategory, shortcutReview: { focusedControls, outsideOfflineScope, needsReview } };
+}
+
 function commandIndex(python) {
   const commands = read(path.join(python, "eve/client/script/ui/eveCommands.py"));
   const native = new Set(matches(commands, /^    def ((?:Cmd)?(?:Toggle|Open|Show)\w+)\(/gm));
@@ -147,35 +164,54 @@ function commandIndex(python) {
     const pattern = new RegExp(re[1]);
     for (const name of wanted) if (pattern.test(name)) found.add(name);
   }
-  const byCategory = {};
-  for (const row of shortcuts) {
-    const cat = byCategory[row.category] ??= { total: 0, unreferenced: [] };
-    cat.total++;
-    if (!found.has(row.cmd)) cat.unreferenced.push(row.cmd);
-  }
-  return { menuDefinitions: native.size, noLiteral: except(native, found), shortcutCount: shortcuts.length, byCategory,
+  return { menuDefinitions: native.size, noLiteral: except(native, found), shortcutCount: shortcuts.length, ...shortcutReview(shortcuts, found),
     nativeDirectMappings: nativeShortcuts.size, noShortcutDeclaration: except(nativeShortcuts, declared) };
 }
 
-// Bound RPC targets can implement Invoke and delegate to explicit dispatch
-// instead of declaring a method attribute. Matching a quoted method name in
-// the owning class (including partial files) is a lead for manual review.
+// Bound targets can dispatch without a method attribute. Keep these as leads,
+// including static string checks that a service delegates to a helper class.
 function dispatchEvidence(types, folder) {
   const owners = new Map(types.map(t => [t.owner, t.name]));
   const evidence = new Map();
   if (!folder) return evidence;
-  for (const file of fs.readdirSync(folder, { recursive: true })) {
+  const checks = new Map(), callers = [];
+  for (const file of fs.readdirSync(folder, { recursive: true }).sort()) {
     if (!file.endsWith(".cs") || file.split(path.sep).some(p => p === "obj" || p === "bin")) continue;
     const code = read(path.join(folder, file)).replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, s => s.replace(/[^\n]/g, " "));
-    const services = new Set(matches(code, /\bclass\s+(\w+)/g).map(owner => owners.get(owner)).filter(Boolean));
+    const classes = new Set(matches(code, /\bclass\s+(\w+)/g));
+    const location = line => file.split(path.sep).join("/") + ":" + line;
+    // A helper can also parse other services' commands. Only collect the
+    // alternatives inside the actual predicate, never every string in its file.
+    if (classes.size === 1) {
+      const [owner] = classes;
+      for (const group of code.matchAll(/\bstatic\s+bool\s+(\w+)\s*\(\s*string\s+(\w+)\s*\)\s*=>\s*\2\s+is\s+("\w+"(?:\s+or\s+"\w+")*)\s*;/g)) {
+        const check = owner + "." + group[1];
+        const terms = new Map();
+        for (const term of group[3].matchAll(/"(\w+)"/g)) {
+          const index = group.index + group[0].indexOf(group[3]) + term.index;
+          terms.set(term[1], location(code.slice(0, index).split("\n").length));
+        }
+        checks.set(check, checks.has(check) ? null : terms);
+      }
+    }
+    const services = new Set([...classes].map(owner => owners.get(owner)).filter(Boolean));
     if (services.size !== 1) continue;
     const [name] = services;
     const lines = code.split("\n");
     for (let i = 0; i < lines.length; i++) {
       for (const token of matches(lines[i], /"(\w+)"/g)) {
         const key = name + "." + token;
-        if (!evidence.has(key)) evidence.set(key, file.split(path.sep).join("/") + ":" + (i + 1));
+        if (!evidence.has(key)) evidence.set(key, { location: location(i + 1) });
       }
+      for (const check of matches(lines[i], /\bif\s*\(\s*(\w+\.\w+)\s*\(\s*(?:method|call\.Method)\s*\)\s*\)/g)) {
+        callers.push({ name, check, calledAt: location(i + 1) });
+      }
+    }
+  }
+  for (const { name, check, calledAt } of callers) {
+    for (const [token, location] of checks.get(check) ?? []) {
+      const key = name + "." + token;
+      if (!evidence.has(key)) evidence.set(key, { location, check, calledAt });
     }
   }
   return evidence;
@@ -237,7 +273,7 @@ function rpcIndex(types, folder) {
     // achievement service in the local profile. Preserve the exact-name count.
     const wire = pair.replace(/^skillHandler\./, "skillMgr2.");
     if (exported.has(wire)) attributedViaOtherService[pair] = wire;
-    else if (evidence.has(wire)) sourceOnly[pair] = { wire, location: evidence.get(wire) };
+    else if (evidence.has(wire)) sourceOnly[pair] = { wire, ...evidence.get(wire) };
     else needsReview.push(pair);
   }
   return {
@@ -274,6 +310,7 @@ async function main() {
   console.log("Native direct mappings missing a shortcut declaration", report.commands.noShortcutDeclaration);
   console.log("Shortcut declarations", shortcutCount, "without a reference or rack handler",
     Object.values(byCategory).reduce((n, group) => n + group.unreferenced.length, 0));
+  console.log("Unreferenced shortcuts by handling", report.commands.shortcutReview);
   const rpc = report.rpc;
   console.log("Permitted pilot calls without a recorded argument form", rpc.withoutCallForm.length);
   const refs = rpc.reviewSites;
@@ -287,4 +324,4 @@ async function main() {
   console.log("Local report", reportFile);
 }
 if (require.main === module) main().catch(error => { console.error(error); process.exitCode = 1; });
-module.exports = { commandIndex, compareMenus, rpcIndex, browserEvidence, sessionWindows, textureIndex };
+module.exports = { commandIndex, shortcutReview, compareMenus, rpcIndex, browserEvidence, sessionWindows, textureIndex };

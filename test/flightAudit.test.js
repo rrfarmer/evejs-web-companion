@@ -5,7 +5,7 @@ const test = require("node:test");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const { rpcIndex, browserEvidence, sessionWindows, textureIndex } = require("../scripts/audit-flight");
+const { rpcIndex, shortcutReview, browserEvidence, sessionWindows, textureIndex } = require("../scripts/audit-flight");
 const { BASE_PILOT_CALLS, pilotCallSet } = require("../src/gamePort/callPolicy");
 const { GAME_PORT_ONLY_CALLS } = require("../src/gamePort/retailCalls");
 
@@ -72,6 +72,48 @@ test("the game port excludes local client helpers and old transport aliases", ()
     "structureDirectory.GetStructureMapData", "repairSvc.RepairItemsInStation", "repairSvc.RepairItemsInStructure",
     "skillHandler.GetSkillQueueAndFreePoints", "skillHandler.SaveNewQueue", "dogmaIM.InjectSkillIntoBrain",
   ]) assert.equal(calls.has(name), true, name);
+});
+
+test("bound service evidence follows only a referenced method predicate", t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "flight-bound-"));
+  const write = (name, source) => {
+    const file = path.join(dir, name);
+    fs.writeFileSync(file, source);
+    return file;
+  };
+  const park = write("Park.cs", [
+    "class Park {",
+    "  if (Movement.Handles(method)) Move();",
+    "  // if (Movement.Unused(method)) Other();",
+    "}",
+  ].join("\n"));
+  const commands = write("Movement.cs", [
+    "partial class Movement {",
+    "  internal static bool Handles(string verb) => verb is",
+    '    "CmdJumpToFleetModuleBeacon" or',
+    '    "CmdJumpThroughFleet";',
+    '  internal static bool Unused(string verb) => verb is "CmdDock";',
+    '  string Other() => "CmdStargateJump";',
+    "}",
+  ].join("\n"));
+  t.after(() => { fs.unlinkSync(park); fs.unlinkSync(commands); fs.rmdirSync(dir); });
+  const report = rpcIndex([{ name: "beyonce", owner: "Park", calls: ["GetFleetLocationAndInfo"] }], dir);
+  const entry = report.sourceOnly["beyonce.CmdJumpThroughFleet"];
+  assert.deepEqual(entry, { wire: "beyonce.CmdJumpThroughFleet", location: "Movement.cs:4", check: "Movement.Handles", calledAt: "Park.cs:2" });
+  assert.equal(report.sourceOnly["beyonce.CmdJumpToFleetModuleBeacon"].location, "Movement.cs:3");
+  assert.ok(report.needsReview.includes("beyonce.CmdDock"));
+  assert.ok(report.needsReview.includes("beyonce.CmdStargateJump"));
+});
+
+test("shortcut triage preserves the raw count and leaves unknown commands for review", () => {
+  const rows = ["OnCtrlA", "OnShiftTab", "OpenContextualOffersWindow", "CmdStopShip", "CmdNew"].map(cmd => ({
+    cmd, locked: cmd.startsWith("On"), category: "general",
+  }));
+  const report = shortcutReview(rows, new Set(["CmdStopShip"]));
+  assert.deepEqual(report.byCategory.general, { total: 5, unreferenced: ["OnCtrlA", "OnShiftTab", "OpenContextualOffersWindow", "CmdNew"] });
+  assert.deepEqual(report.shortcutReview, {
+    focusedControls: ["OnCtrlA", "OnShiftTab"], outsideOfflineScope: ["OpenContextualOffersWindow"], needsReview: ["CmdNew"],
+  });
 });
 
 test("the audit keeps exact matches, alternate bindings, manual leads and unresolved calls separate", t => {

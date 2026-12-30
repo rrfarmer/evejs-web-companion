@@ -1,5 +1,5 @@
 # Three.js and EveSharper functionality audit
-
+ After replacing the incomplete fixtures, all 212 checks for mounting panels, window titles, UI controls and moon surveys passed. A repeat of the 40 first-mount checks also passed after speeding up the Svelte scan.
 **Scope** covers the offline `/fly` client on `FarmerThreeJSFun`, build 3724492 of the supplied Python source, the local 3720952 export and EveSharper at `4916f4aa7`. [Start the local world](local-flight.md). The installed client and decompiled code stay outside Git. All interaction checks used the local web client and the disposable world. Some checks ran before a subsequent upstream database replacement. See the regression section for what was rechecked on the current build.
 
 Local Pilot and Local Wing can enter space together, accept a duel, lock one another, exchange combat notifications, join a fleet, trade an item for ISK, use a Clone Vat Bay and hand over a docked structure. Local Scout joined them for a covert bridge crossing, a conduit jump and overlapping limited engagements. Scout also consumed boosters in the station and in flight. A single pilot can locate a gas site by probing and warp to it, fly drones and fighters, change tactical modes, and deliver a manufacturing job after reconnecting. The pilots also completed a private exchange, delivered a courier package and settled an auction. Corporate production, hostile fighters and longer routes still need coverage. Menu and service counts cannot measure gameplay completion.
@@ -20,13 +20,15 @@ From the web repository in Windows PowerShell 7, with the matching service assem
 | Neocom IDs across feature variants | 48 native, 48 web, no missing routes | Some are hidden by flags, account roles or location. A route does not prove the transaction behind it works. |
 | Shared session windows | 11 hosts, all mounted in flight | Includes the duel invitation and Abyssal trace prompt. There is no verified Abyssal entry service in this server build. |
 | Native Open, Show and Toggle definitions | 154, with 24 lacking a matching literal | Alternate entry points, external links and internal tools all count here. |
-| Browser shortcut declarations | 299, with 8 lacking a reference or rack handler | There were 41 at the first checkpoint. Referenced commands can still have missing behavior. |
+| Browser shortcut declarations | 299, with 8 lacking a reference or rack handler | The eight include seven locked control commands and the external offers window. A handler name alone cannot establish keyboard behavior. |
 | Direct native game mappings | 225, with 13 lacking a declaration | Four SpaceMouse controls plus conditional, regional and developer controls. This scan excludes dynamically created mappings. |
 | Game port | 1,127 names inventoried, 18 local or web-only helpers excluded, 1,109 RPC candidates | The separate [pilot policy](../src/gamePort/callPolicy.js) combines 705 base and 437 additional entries into 1,111 distinct names. Of these, 329 have no recorded argument form. |
-| Server evidence | 900 exact names, 0 alternate bindings, 171 manual-dispatch leads, 38 unresolved | Names and code strings say nothing about arguments, reply format, authorization or notifications. |
+| Server evidence | 900 exact names, 0 alternate bindings, 175 manual-dispatch leads, 34 unresolved | Names and code strings say nothing about arguments, reply format, authorization or notifications. |
 | Local textures | 941 distinct literal paths under `web/src` and 30 generated ship-trait icons, all present in the supplied resource index and cache | The station hangar now resolves Explorer from the career icon folder. Other generated paths, decoding and rendering need separate checks. No resource data goes into the repository. |
 
 The menu comparison uses `neocom2/btnIDs.py` and the Neocom constants, feature flags and raw data in `eve/client/script/ui/shared/neocom/neocom/`. Commands come from `eve/client/script/ui/eveCommands.py`, including `SetDefaultShortcutMappingGAME`. The web dispatchers are [PlayApp](../web/src/ui/PlayApp.svelte), [Neocom](../web/src/play/neocom.ts) and [spaceView](../web/src/play/spaceView.ts).
+
+Seven locked commands belong to the focused control. Return, Tab, Shift+Tab, Ctrl+A, Ctrl+C, Ctrl+X and Ctrl+V need testing on individual controls, including inventory selection, editable fields and dialogs. See `carbonui/services/command.py` and `eveCommands.py`. The eighth, `OpenContextualOffersWindow`, has no default key and would require outside services. The local client keeps it offline.
 
 ## UI and gameplay by workflow
 
@@ -80,19 +82,19 @@ The menu comparison uses `neocom2/btnIDs.py` and the Neocom constants, feature f
 
 The browser connects only to its loopback companion. The companion handles game-port binding, public gateway reads, notifications, local image requests and chat. No server flag or RPC was added to identify a web client. Interoperability is checked per interaction. A successful login does not prove that every wire message is identical.
 
-The 38 unresolved names in the static inventory split into these groups.
+The 34 unresolved names in the static inventory split into these groups.
 
 | Evidence in the browser | Count | What to check |
 | --- | --- | --- |
 | Adjacent literal service and method arguments | 8 | Two Abyssal entry actions, two Academy ship operations, one AIR checkpoint, two agent movement calls and the pilot's bounties. Confirm actual flags, bindings, and service ownership before enabling them. |
-| Method words without a literal pair | 15 | Project Discovery (3), Abyssal gates (2), fleet module beacons (3), bounty rankings (3), and hacking actions (4). Some dispatch through variables. Several have real implementations outside the reflected service class. |
-| Neither | 15 | Triage policy and decoder names separately from browser actions. The name may belong to a helper, an alias or an older path. |
+| Method words without a literal pair | 12 | Project Discovery (3), Abyssal gates (2), bounty rankings (3), and hacking actions (4). Some dispatch through variables. Several have real implementations outside the reflected service class. |
+| Neither | 14 | Triage policy and decoder names separately from browser actions. The name may belong to a helper, an alias or an older path. |
 
 ### Examples of false leads and real fixes
 
 * The [agent manager](../src/gamePort/callPolicy.js) permits `agentMgr.GetAgents()` with no arguments. The client service indexes that table locally in `agents.py`. The local helper `GetAgentByID` was removed from the remote allowlist.
 * [Repair quotes](../web/src/bridge/repairQuotes.ts) decode a headed rowset for each ship. The [shop](../web/src/ui/RepairShop.svelte) uses the damaged part’s ID. Double-click a hangar item for a quote or a quoted module for the payment prompt. The legacy `RepairItems` alias is absent from the game-port policy.
-* Skill injection uses `dogmaIM.InjectSkillIntoBrain`, and queue commits use the bound skill handler. EveSharper's capital jump code dispatches several fleet beacon verbs in `Services/Ships/CapitalJumpService.Jump.cs`. The manual service-name lookup misses that delegation. `CmdJumpToFleetModuleBeacon` completed a real system change using the member, field and destination IDs. `CmdJumpThroughFleet` uses the bound park with the bridging pilot, bridging ship, beacon and destination IDs in that order.
+* Skill injection uses `dogmaIM.InjectSkillIntoBrain`, and queue commits use the bound skill handler. EveSharper's capital jump code dispatches several fleet beacon verbs in `Services/Ships/CapitalJumpService.Jump.cs`. The audit follows the call from `Ships/SpaceBallparkService.cs` into `IsCapitalJumpCommand` and records both file locations. These four entries remain source leads in the index. `CmdJumpToFleetModuleBeacon` completed a real system change using the member, field and destination IDs. `CmdJumpThroughFleet` uses the bound park with the bridging pilot, bridging ship, beacon and destination IDs in that order.
 * The achievement binding targets `monolithTaskTrackerMgr`. Character creation uses the native ten-field account call. Drone damage requests send a nonempty item set. The game port reads grid substreams once and understands indexed and packed responses.
 * CONCORD exchange rates come from the local NPC corporation table. Personal EverMarks recipients depend on `charMgr.GetPrivateInfoOnCorpChange`, current membership and eligible alliance executors. The former invented loyalty reads have been removed from the game-port policy.
 * Direct trade and fitting checks read the local static export’s type lists. This build has 93 non-tradeable entries and 954 soulbound entries. The list for modules that cannot be unfitted is empty. Do not infer that every item is tradable from an absent list.
