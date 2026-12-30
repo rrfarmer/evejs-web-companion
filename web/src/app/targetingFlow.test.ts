@@ -528,6 +528,27 @@ test("repeat: 0 (a single cycle) is sent as 0, and a module with no target goes 
   assert.deepEqual(calls(requests), [moduleCall("Activate", [MODULE_ID, "moduleBonusAfterburner", null, 0])]);
 });
 
+test("Ctrl-click overrides one afterburner activation without changing Auto-Repeat Off", async () => {
+  const store = createClientStore();
+  store.apply({ type: "character/online", station: null, character: {
+    characterID: 90000001, characterName: "Test pilot", corporationID: 98000001,
+    stationID: null, structureID: null, solarSystemID: 30000142,
+  } });
+  const { resources, stats } = store.fitting.get();
+  store.apply({ type: "fitting/loaded", activeShipID: SHIP_ID, resources, stats, slotsError: null, resourcesError: null,
+    slots: [{ family: "mid", index: 0, module: { itemID: MODULE_ID, typeID: 439, groupID: 46, online: true, charge: null } }] });
+  const kept = new Map<string, string>();
+  const storage = { getItem: (key: string) => kept.get(key) ?? null, setItem: (key: string, value: string) => { kept.set(key, value); } };
+  const { fetch, requests } = moduleBff({ state: () => ({ stopped: false, activeModuleIDs: [MODULE_ID] }) });
+  const flow = createAppFlow(store, { fetch, storage });
+  flow.setAutoRepeat(MODULE_ID, false);
+  const effect = "moduleBonusAfterburner";
+  await flow.activateModule(MODULE_ID, { effect });
+  await flow.activateModule(MODULE_ID, { effect, repeat: -1 });
+  await flow.activateModule(MODULE_ID, { effect });
+  assert.deepEqual(calls(requests), [0, -1, 0].map(repeat => moduleCall("Activate", [MODULE_ID, effect, null, repeat])));
+});
+
 test("a module accepted and then NOT run is a silent decline", async () => {
   const store = createClientStore();
   // The module's own state read after the call: not among the ship's running modules.

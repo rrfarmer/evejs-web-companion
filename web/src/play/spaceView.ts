@@ -245,7 +245,7 @@ export interface SpaceViewOptions {
     /** Return true when the fighter tray consumed this key without a ship activation. */
     fighterKey?(family: HudModule["family"], slot: number, active: boolean | null): boolean;
     jams?(): readonly ActiveJamCycle[];
-    use(m: HudModule, targetID: number | null, passiveLock?: boolean): Promise<void>;
+    use(m: HudModule, targetID: number | null, override?: "repeat" | "targetPassively"): Promise<void>;
     targeting(itemID: number): Promise<"lock" | "passive" | null>;
     capacitor?(): { max: number | null; ratio: number | null };
     /** Each rack's heat over its capacity, 0..1 (the app's space snapshot: ship.rackHeat), or null. */
@@ -3799,7 +3799,7 @@ export class SpaceView {
     return this.activeTarget !== null && this.locked.has(this.activeTarget) ? this.activeTarget : null;
   }
 
-  private useRackModule(module: HudModule): void {
+  private useRackModule(module: HudModule, ctrlRepeat = false): void {
     const rack = this.options.rack;
     if (!rack) return;
     this.checkModuleTargetSession();
@@ -3809,9 +3809,13 @@ export class SpaceView {
       this.updateTargetingCursor();
       return;
     }
+    // ShipModuleButton.OnClick overrides the saved repeat setting for this
+    // activation only. A later OnStateChange for a newly ordered lock does
+    // not carry the modifier, so it stays out of moduleTargetOrders.
+    const override = ctrlRepeat ? "repeat" : undefined;
     const targetID = this.activeLock();
     if (targetID !== null || current.active || current.passive || !current.online) {
-      void this.act(current.name ?? "Module", () => rack.use(current, targetID));
+      void this.act(current.name ?? "Module", () => rack.use(current, targetID, override));
       return;
     }
 
@@ -3829,7 +3833,7 @@ export class SpaceView {
       }
       this.moduleTargetOrders.delete(current.itemID);
       this.updateTargetingCursor();
-      if (fitted) await rack.use(fitted, this.activeLock());
+      if (fitted) await rack.use(fitted, this.activeLock(), override);
     };
     void this.act(current.name ?? "Module", prepare);
   }
@@ -3950,7 +3954,7 @@ export class SpaceView {
       this.moduleTargetOrders.delete(first[0]);
       this.updateTargetingCursor();
       if (module?.online && !module.active) {
-        void this.act(module.name ?? "Module", () => this.lockTracked(itemID, () => rack.use(module, itemID, true)));
+        void this.act(module.name ?? "Module", () => this.lockTracked(itemID, () => rack.use(module, itemID, "targetPassively")));
       }
     } else if (!this.acquiringTargets.has(itemID) && !this.lockingIDs.has(itemID)) {
       void this.act("Lock Target", () => this.lockTracked(itemID));
@@ -7329,7 +7333,7 @@ export class SpaceView {
       }
       if (this.moduleTargetOrders.size) this.finishModuleTargetOrders(modules);
       for (const m of modules) m.waitingForTarget = !!this.moduleTargetOrders.get(m.itemID)?.mode;
-      this.shipHud.setModules(modules, (m) => this.useRackModule(m), overload ? {
+      this.shipHud.setModules(modules, (m, ctrlRepeat?: boolean) => this.useRackModule(m, ctrlRepeat), overload ? {
         module: (m, on) => void this.act(m.name ?? "Module", () => overload.module(m.itemID, on)),
         rack: (id, on) => void this.act(on ? "Overload rack" : "Stop overloading rack", () => overload.rack(id, on)),
       } : undefined);

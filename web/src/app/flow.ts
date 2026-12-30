@@ -5071,7 +5071,7 @@ export interface AppFlow {
   lockTarget(targetID: number): Promise<void>;
   /** R23 — release ONE lock (or abandon one still being acquired). */
   unlockTarget(targetID: number): Promise<void>;
-  /** R23 — switch a module on. `repeat` is -1 continuous (default) or 0 single-cycle. */
+  /** An omitted repeat uses the pilot's setting. -1 repeats if the effect allows it, 0 requests one cycle. */
   activateModule(
     itemID: number,
     opts?: { effect?: string; typeID?: number; targetID?: number | null; repeat?: -1 | 0 },

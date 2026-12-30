@@ -817,7 +817,7 @@ export class ShipHud extends LegacyHudControls {
     this.overload.module(m, on);
   }
 
-  setModules(modules: readonly HudModule[], onModule: (m: HudModule) => void, overload?: HudOverload): void {
+  setModules(modules: readonly HudModule[], onModule: (m: HudModule, ctrlRepeat?: boolean) => void, overload?: HudOverload): void {
     const { high, mid, low } = this.slotCounts;
     const layout = [high, mid, low, ...this.slotOrder, hudSettingNow("showPassiveModules"), hudSettingNow("showEmptySlots"), hudSettingNow("lockModules")];
     const sig = layout.join(",") + "|" + modules.map((m) => `${m.family}${m.index}:${m.itemID}:${m.online}:${!!m.passive}:${m.groupSize ?? 1}`).join("|");
@@ -1022,7 +1022,7 @@ export class ShipHud extends LegacyHudControls {
     });
   }
 
-  private buildSlots(counts: RackCounts, modules: readonly HudModule[] = [], onModule?: (m: HudModule) => void): void {
+  private buildSlots(counts: RackCounts, modules: readonly HudModule[] = [], onModule?: (m: HudModule, ctrlRepeat?: boolean) => void): void {
     const box = div(this.root, SLOTS_CONTAINER_LEFT - 8, mid(SHIP_UI_HEIGHT, SLOTS_CONTAINER_HEIGHT) + SLOTS_CONTAINER_TOP,
       LEGACY_RACK_WIDTH, SLOTS_CONTAINER_HEIGHT, "slotsContainer");
     this.slotsBox = box;
@@ -1107,7 +1107,7 @@ export class ShipHud extends LegacyHudControls {
             e.stopPropagation();
             const m = entry.module;
             if (e.shiftKey) { this.toggleModuleOverload(m.itemID); return; }
-            if (!this.refuseIfUnavailable(m.itemID)) onModule?.(m);
+            if (!this.refuseIfUnavailable(m.itemID)) onModule?.(m, e.ctrlKey);
           });
           slot.addEventListener("mouseenter", () => this.onModuleHover?.(entry.module));
           slot.addEventListener("mouseleave", () => this.onModuleHover?.(null));

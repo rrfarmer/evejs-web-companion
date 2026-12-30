@@ -7226,7 +7226,7 @@
         }),
         targeting: (itemID) => s.flow.rackModuleTargeting(itemID),
         // shipmodulebutton.ActivateEffect uses the active lock for targeted effects.
-        use: async (m, targetID, passiveLock) => {
+        use: async (m, targetID, override) => {
           const running = (s.store.space.get().snapshot?.ship?.activeModuleIDs ?? []).includes(m.itemID);
           // ModuleSlot.PrimaryActivate: a reloading module takes no click
           if (m.reload && Date.now() < m.reload.startedAtMs + m.reload.durationMs) return;
@@ -7250,7 +7250,8 @@
           if (running && m.windingDown) return; // moduleController: a module winding down takes no click
           if (running) { stopAskedAt.set(m.itemID, Date.now()); await s.flow.deactivateModule(m.itemID, { typeID: m.typeID }); }
           else await s.flow.activateModule(m.itemID, {
-            typeID: m.typeID, targetID, effect: passiveLock ? "targetPassively" : undefined,
+            typeID: m.typeID, targetID, effect: override === "targetPassively" ? override : undefined,
+            repeat: override === "repeat" ? -1 : undefined,
           });
         },
         heat: () => s.store.space.get().snapshot?.ship?.rackHeat ?? null,
