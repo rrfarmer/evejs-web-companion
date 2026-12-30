@@ -16,6 +16,12 @@ export function hudHorizontalOffset(desired: number, width: number, sides: Sides
   return drag && Math.abs(result) <= 8 && min <= 0 && max >= 0 ? 0 : result;
 }
 
+/** Leave a small inset on both sides when a dragged gauge approaches the Neocom. */
+export function legacyCaptionWidth(width: number, center: number, sides: Sides): number {
+  const room = Math.min(center - sides.left, width - sides.right - center);
+  return Math.min(800, Math.max(0, 2 * (room - 12)));
+}
+
 type Grab = { id: number; startX: number; offset: number; moved: boolean };
 
 /** A character's saved offset is independent of temporary clamps from resizing or switching hulls. */

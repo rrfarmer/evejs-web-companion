@@ -397,15 +397,18 @@ button { font: inherit; color: inherit; }
   --legacy-button-bg: url("/client-res/ui/texture/classes/shipui/utilbtnbaseandshadow.png") center / var(--legacy-button-size, contain) no-repeat,
     radial-gradient(circle closest-side, var(--button-face, #060a0ed1) 0 64%, transparent 88%) center / var(--legacy-button-size, contain) no-repeat;
 }
-/* ShipUI._update_indicator_cont_top reserves 44px for effects and an 8px gap. */
-.ship-hud-root > .ship-mode {
-  width: min(800px, 95vw); bottom: calc(100% + 52px); font-size: 14px;
-  color: #d1d6da; text-shadow: 0 1px 2px black, 0 0 4px black;
+/* ShipUI reserves 200px for the gauges, 44px for effects and an 8px gap. */
+.ship-mode.legacy-caption {
+  left: var(--caption-center, 50%); width: var(--caption-width, min(800px, 95vw)); font-size: 14px;
+  container: flight-caption / inline-size;
+  color: #d1d6da; text-shadow: 0 1px 2px black, 0 0 4px black; overflow-wrap: anywhere; text-wrap: balance;
 }
-.ship-hud-root.hud-aligned-top > .ship-mode { bottom: auto; top: calc(100% + 52px); }
-.ship-hud-root .ship-mode-header:not(:empty) { font-size: 24px; font-weight: 400; color: white; }
-.ship-hud-root .ship-mode-progress {
-  position: absolute; top: -10px; left: 50%; transform: translateX(-50%); margin: 0; box-shadow: 0 0 3px #000a;
+.legacy-caption.legacy-caption-top { bottom: auto; top: 252px; }
+.ship-hud-root > .legacy-caption { left: 50%; bottom: calc(100% + 52px); }
+.ship-hud-root > .legacy-caption.legacy-caption-top { bottom: auto; top: calc(100% + 52px); }
+.legacy-caption .ship-mode-header:not(:empty) { font-size: 24px; font-weight: 400; color: white; }
+.legacy-caption .ship-mode-progress {
+  position: absolute; top: -10px; left: 50%; transform: translateX(-50%); margin: 0; max-width: 100%; box-shadow: 0 0 3px #000a;
 }
 /* IndicationMessageStandard's caption row: the command's icon (32 x 32) and the caption, 4 px apart, centred */
 .ship-mode-caption { display: flex; justify-content: center; align-items: center; gap: 4px; }
@@ -417,6 +420,19 @@ button { font: inherit; color: inherit; }
 .location-banner .lb-title { font-size: 14px; color: rgba(255, 255, 255, 1); opacity: 0; }
 .location-banner .lb-caption { font-size: 40px; line-height: 1.1; text-transform: uppercase; letter-spacing: 3px; color: #fff; opacity: 0; }
 .location-banner .lb-text { font-size: 18px; color: rgba(255, 255, 255, 0.5); min-height: 22px; }
+.legacy-caption .location-banner {
+  position: relative; isolation: isolate; white-space: normal; text-wrap: balance;
+}
+.legacy-caption .location-banner > * { filter: drop-shadow(0 1px 2px black) drop-shadow(0 0 2px #000a); }
+.legacy-caption .lb-caption { font-size: clamp(22px, calc(var(--caption-width, 800px) * .055), 40px); letter-spacing: .075em; }
+/* On a narrow desktop the location often has to share its space with chat or the route. */
+@container flight-caption (max-width: 720px) {
+  .legacy-caption .location-banner::before {
+    content: ""; position: absolute; inset: -6px 0; z-index: -1;
+    background: linear-gradient(90deg, transparent, #060a0ea6 8% 92%, transparent); filter: blur(9px);
+  }
+  .legacy-caption .lb-text { color: rgb(255 255 255 / 80%); }
+}
 .ship-mode-progress { margin: 5px auto 0; width: 200px; height: 3px; background: rgb(255 255 255 / 20%); }
 .ship-mode-progress > div { height: 100%; background: rgb(255 255 255 / 50%); transform-origin: left; transition: transform 250ms; }
 /* hudLayer: the new HUD's action indication centred on the medallion (116 left of the screen's centre), its foot

@@ -128,6 +128,7 @@ import { aggressorFlagHolds, gridBracketWanted, iconAndBackgroundFlags, type Bra
 import { panelErrorWords } from "../bridge/refusals.ts";
 import { PlayWindow, clientTexture } from "./window.ts";
 import { actionPanelDefaults, selectedItemLayout } from "./actionPanelDefaults.ts";
+import { legacyCaptionWidth } from "./legacyHudPosition.ts";
 import { StanceButtons } from "./stanceButtons.ts";
 import { alternateCamerasAllowed, cameraChoices, FlightCamera, type CameraMode } from "./flightCamera.ts";
 import { PovInstrument } from "./povInstrument.ts";
@@ -1895,6 +1896,7 @@ export class SpaceView {
     this.offHudTop = hudSetting("shipuialigntop").subscribe((top) => {
       this.root.classList.toggle("new-hud-top", top);
       this.shipHud.root.classList.toggle("hud-aligned-top", top);
+      this.modeEl.classList.toggle("legacy-caption-top", top);
     });
     const hudWords = this.options.indicationWords;
     this.shipHud.word = (label) => { const t = hudWords?.()[label]; return typeof t === "string" && t !== "" ? plainText(t) : null; };
@@ -1960,8 +1962,12 @@ export class SpaceView {
     this.selectedSize.observe(this.selectedWin.body);
     this.selectedEl = this.selectedWin.root;
     this.root.insertBefore(this.targetBar.root, this.modeEl);
-    // The legacy indication and arrival banner follow the gauges, including above fullscreen views.
-    this.legacyHud?.root.append(this.modeEl);
+    // The non-interactive text shares the combat message layer above the side windows.
+    // Only the text moves there. Gauges and slots keep their existing hit order.
+    if (this.legacyHud) {
+      this.modeEl.classList.add("legacy-caption");
+      (options.combatLayer ?? this.legacyHud.root).append(this.modeEl);
+    }
     this.targetBar.onSelect = (id) => this.select(id);
     // Weapon.ClickWeapon: the module clicked, as its slot would be (switched off)
     this.targetBar.onWeaponClick = (moduleID) => { const m = this.options.rack?.modules().find((each) => each.itemID === moduleID); if (m) void this.useRackModule(m); };
@@ -2438,6 +2444,7 @@ export class SpaceView {
     }
     this.stopped = true;
     this.clearTemporaryIndication();
+    this.modeEl.remove();
     this.renderer.setAnimationLoop(null);
     this.graphics.dispose();
     this.spaceShadows.dispose();
@@ -2732,8 +2739,10 @@ export class SpaceView {
     this.panelsHaveTubes = carrier;
     this.effectEdge = effectEdge;
     const sides = neocomSideOffset();
-    const room = innerWidth / 2 + this.legacyHud.placement.offset.get() - sides.left;
-    this.legacyHud.root.style.setProperty("--hud-left-room", room + "px");
+    const center = innerWidth / 2 + this.legacyHud.placement.offset.get();
+    this.legacyHud.root.style.setProperty("--hud-left-room", (center - sides.left) + "px");
+    this.modeEl.style.setProperty("--caption-center", center + "px");
+    this.modeEl.style.setProperty("--caption-width", legacyCaptionWidth(innerWidth, center, sides) + "px");
     const bounds = actionPanelDefaults({ width: innerWidth, height: innerHeight, ...sides }, top, carrier, effectEdge);
     this.selectedWin.placeDefault(bounds.selected);
     this.overview.window.placeDefault(bounds.overview);
@@ -6811,8 +6820,10 @@ export class SpaceView {
     if (!hud || this.stopped) return;
     const slot = document.createComment("flight HUD");
     hud.root.replaceWith(slot);
+    hud.root.append(this.modeEl);
     layer.append(hud.root);
     return () => {
+      if (!this.stopped && this.options.combatLayer) this.options.combatLayer.append(this.modeEl);
       if (!this.stopped && hud.root.parentNode === layer) slot.replaceWith(hud.root);
       else {
         if (hud.root.parentNode === layer) hud.root.remove();

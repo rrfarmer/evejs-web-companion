@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { hudHorizontalOffset } from "./legacyHudPosition.ts";
+import { hudHorizontalOffset, legacyCaptionWidth } from "./legacyHudPosition.ts";
 
 const left = { left: 48, right: 0 };
 const right = { left: 0, right: 64 };
@@ -27,4 +27,20 @@ test("a compact desktop still has a reachable capacitor when the whole rack cann
   assert.equal(hudHorizontalOffset(500, 692, left, true), 228 - 346);
   assert.equal(hudHorizontalOffset(-500, 692, left, true), 228 - 346);
   assert.equal(hudHorizontalOffset(0, 352, left, true), 24);
+});
+
+test("the flight caption stays centered and clear of either Neocom at all drag stops", () => {
+  for (const sides of [left, right]) {
+    for (const width of [352, 692, 900, 1440, 2560]) {
+      for (const desired of [-2000, 0, 2000]) {
+        const x = width / 2 + hudHorizontalOffset(desired, width, sides, false);
+        const size = legacyCaptionWidth(width, x, sides);
+        assert.ok(size <= 800 && size >= 250);
+        assert.ok(x - size / 2 >= sides.left + 12);
+        assert.ok(x + size / 2 <= width - sides.right - 12);
+      }
+    }
+  }
+  assert.equal(legacyCaptionWidth(1440, 720, left), 800);
+  assert.equal(legacyCaptionWidth(1440, 228, left), 336);
 });
