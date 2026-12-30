@@ -59,7 +59,6 @@
   import { additionalSpaceBays, treeRank } from "../play/activeHolds.ts";
   // TreeViewEntry.OnMouseEnter: PlaySound(uiconst.SOUND_ENTRY_HOVER), ui_button_soft2_play
   import { playUiEvent } from "../play/uiAudio.ts";
-  import type { ShipConfig } from "../bridge/shipConfig.ts";
   import { DEFAULT_INVENTORY_FILTERS, FILTER_FIELD, INVENTORY_FILTERS_SETTING, matchInventoryFilter, readInventoryFilters, roundInventoryFilterPrice, writeInventoryFilters, type InventoryFilter, type InventoryFilterFacts } from "../bridge/inventoryFilters.ts";
   import { loadInventoryFilterFacts, TYPE_FILTER_FIELDS } from "../app/inventoryFilterFacts.ts";
   import { getTypeMeta } from "../app/api.ts";
@@ -273,27 +272,36 @@
   async function activeShipOpened(...keys: readonly string[]): Promise<void> {
     if (docked && ship && keys.some((key) => placeOf(key).kind === "shipBay")) await flow.openShipBays(ship.itemID);
   }
-  // TreeViewEntryAccessConfig (the fleet hangar's and the ship maintenance bay's tree entries): fleet and corp access toggles
-  // after the label (3 right of it, 16 high): fleetAccess 14 in 14, corpAccess 12 in 14 padded 1 left; idle white 0.75,
-  // hovered 0.9, on COLOR_SELECTED (0.1, 1.0, 0.1); shipConfigSvc's flags, ConfigureShip on a click with msg_DiodeClick_play /
-  // msg_DiodeDeselect_play
-  let shipCfg = $state<ShipConfig | null>(null);
-  let shipCfgFor = 0;
+  // Both inventories observe the active ship's confirmed settings.
+  // svelte-ignore state_referenced_locally
+  const sharing = flow.shipSharing.state;
+  const sharingHull = $derived.by(() => {
+    const id = ship?.itemID, status = $flightState.status;
+    if (!tree || !id || (status && status.shipID !== id) || !bays.some(b => b.key === "fleet" || b.key === "shipMaintenance")) return null;
+    return id;
+  });
+  const sharingLocation = $derived(docked ? deliveryLocation : $flightState.status?.solarSystemID);
+  const shipCfg = $derived(sharingHull && $sharing?.shipID === sharingHull ? $sharing.config : null);
   $effect(() => {
-    const id = ship?.itemID ?? 0;
-    const wants = bays.some((b) => b.key === "fleet" || b.key === "shipMaintenance");
-    if (!id || !wants || shipCfgFor === id) return;
-    shipCfgFor = id;
-    void flow.shipConfig(id).then((c) => { if (shipCfgFor === id) shipCfg = c; }).catch(() => { shipCfgFor = 0; });
+    const id = sharingHull;
+    if (!id || !sharingLocation) return;
+    void flow.shipSharing.load(id).catch(cause => {
+      if (id === sharingHull) moveError = cause instanceof Error ? cause.message : String(cause);
+    });
   });
   const ACCESS_KEYS = { fleet: ["FleetHangar_AllowFleetAccess", "FleetHangar_AllowCorpAccess"], shipMaintenance: ["SMB_AllowFleetAccess", "SMB_AllowCorpAccess"] } as const;
   async function toggleAccess(bay: "fleet" | "shipMaintenance", which: 0 | 1): Promise<void> {
     const key = ACCESS_KEYS[bay][which];
-    const next = !(shipCfg?.[key] ?? false);
-    await flow.configureShip(key, next);
-    void playUiEvent(next ? "msg_DiodeClick_play" : "msg_DiodeDeselect_play");
-    const id = ship?.itemID ?? 0;
-    if (id) shipCfg = await flow.shipConfig(id);
+    const id = sharingHull, enabled = shipCfg?.[key];
+    if (!id || enabled == null || $sharing?.busy) return;
+    moveError = "";
+    try {
+      if (await flow.shipSharing.set(id, key, !enabled)) {
+        void playUiEvent(enabled ? "msg_DiodeDeselect_play" : "msg_DiodeClick_play");
+      }
+    } catch (cause) {
+      if (id === sharingHull) moveError = cause instanceof Error ? cause.message : String(cause);
+    }
   }
   const typeName = (typeID: number | null) => resolvedName($names.resolved, "type", typeID, "");
   /** The ship's bays the hull has: its cargo (the ship node itself), then the others, the drone bay where it has one. */
@@ -1636,7 +1644,8 @@
         </div>
         {#if treeOpen}
           {#each shipBays as b, i (b.key)}
-            <div title={b.key === "drone" ? shortcutHint("OpenDroneBayOfActiveShip").trim() || undefined : undefined} onmouseenter={() => void playUiEvent("ui_button_soft2_play")} class="node sub" data-tree-node={b.key} class:endgroup={docked && i === shipBays.length - 1} class:sel={current === b.key} class:drop={dropKey === b.key} role="treeitem" aria-selected={current === b.key} tabindex="-1"
+            <div title={b.key === "drone" ? shortcutHint("OpenDroneBayOfActiveShip").trim() || undefined : undefined} onmouseenter={() => void playUiEvent("ui_button_soft2_play")} class="node sub"
+              class:sharing={treeWidth < 216 && !!shipCfg && (b.key === "fleet" || b.key === "shipMaintenance")} data-tree-node={b.key} class:endgroup={docked && i === shipBays.length - 1} class:sel={current === b.key} class:drop={dropKey === b.key} role="treeitem" aria-selected={current === b.key} tabindex="-1"
               onclick={(e) => { void playUiEvent("msg_ListEntryClick_play"); if (e.shiftKey) openBayInNewWindow(b.key, b.label); else current = b.key; }}
               ondblclick={() => { if (invAlwaysSeparate.get()) openBayInNewWindow(b.key, b.label); }} onkeydown={() => {}} oncontextmenu={(e) => (b.key === "fleet" || b.key === "shipMaintenance" ? cargoNodeMenu(e) : bayNodeMenu(e, b.key, b.label))}
               ondragover={dragOver(b.key)} ondragleave={() => (dropKey = null)} ondrop={(e) => void dropOn(b.key, e)}>
@@ -1645,10 +1654,12 @@
               {#if (b.key === "fleet" || b.key === "shipMaintenance") && shipCfg}
                 {@const keys = ACCESS_KEYS[b.key]}
                 <span class="access">
-                  <button type="button" class="acc fleet" class:on={shipCfg[keys[0]]} title={shipCfg[keys[0]] ? word("UI/Inventory/DisableAccessToFleetMembers", "Disable access to fleet members") : word("UI/Inventory/EnableAccessToFleetMembers", "Enable access to fleet members")}
-                    onclick={(e) => { e.stopPropagation(); void toggleAccess(b.key as "fleet" | "shipMaintenance", 0); }}></button>
-                  <button type="button" class="acc corp" class:on={shipCfg[keys[1]]} title={shipCfg[keys[1]] ? word("UI/Inventory/DisableAccessToCorpMembers", "Disable access to corporation members") : word("UI/Inventory/EnableAccessToCorpMembers", "Enable access to corporation members")}
-                    onclick={(e) => { e.stopPropagation(); void toggleAccess(b.key as "fleet" | "shipMaintenance", 1); }}></button>
+                  <button type="button" class="acc fleet" class:on={shipCfg[keys[0]]} aria-pressed={!!shipCfg[keys[0]]}
+                    disabled={$sharing?.busy || shipCfg[keys[0]] == null} title={shipCfg[keys[0]] ? word("UI/Inventory/DisableAccessToFleetMembers", "Disable access to fleet members") : word("UI/Inventory/EnableAccessToFleetMembers", "Enable access to fleet members")}
+                    ondblclick={(e) => e.stopPropagation()} onclick={(e) => { e.stopPropagation(); void toggleAccess(b.key as "fleet" | "shipMaintenance", 0); }}></button>
+                  <button type="button" class="acc corp" class:on={shipCfg[keys[1]]} aria-pressed={!!shipCfg[keys[1]]}
+                    disabled={$sharing?.busy || shipCfg[keys[1]] == null} title={shipCfg[keys[1]] ? word("UI/Inventory/DisableAccessToCorpMembers", "Disable access to corporation members") : word("UI/Inventory/EnableAccessToCorpMembers", "Enable access to corporation members")}
+                    ondblclick={(e) => e.stopPropagation()} onclick={(e) => { e.stopPropagation(); void toggleAccess(b.key as "fleet" | "shipMaintenance", 1); }}></button>
                 </span>
               {/if}
             </div>
@@ -2015,12 +2026,19 @@
   .ticon :global(.type-icon) { width: 22px; height: 22px; }
   .ticon :global(.type-icon img) { width: 22px; height: 22px; }
   .ticon img { width: 22px; height: 22px; }
+  .node.sub.sharing { padding-left: 20px; min-height: 24px; height: auto; }
+  .node.sharing::before { height: calc(100% - 1px); }
+  .node.sharing.sel::after { height: calc(100% - 8px); }
+  .node.sharing .ticon, .node.sharing .ticon img { width: 16px; height: 16px; }
+  .node.sharing .tlabel { white-space: normal; text-wrap: balance; line-height: 14px; font-size: 12px; padding: 2px 0; }
   .tlabel { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .access { display: flex; flex: none; height: 16px; margin-left: 3px; }
   .acc { all: unset; position: relative; width: 14px; height: 16px; cursor: pointer; background: rgba(255, 255, 255, 0.75); }
   .acc + .acc { margin-left: 1px; }
   .acc:hover { background: rgba(255, 255, 255, 0.9); }
-  .acc.on { background: rgb(26, 255, 26); }
+  .node .access .acc.on { background: rgb(26, 255, 26); }
+  .node .access .acc:disabled { cursor: default; opacity: 0.6; }
+  .node .access .acc:focus-visible { background-color: rgb(159, 211, 255); }
   .acc.fleet { mask: url(/client-res/ui/texture/classes/inventory/fleetaccess.png) center / 14px 14px no-repeat; -webkit-mask: url(/client-res/ui/texture/classes/inventory/fleetaccess.png) center / 14px 14px no-repeat; }
   .acc.corp { mask: url(/client-res/ui/texture/classes/inventory/corpaccess.png) center / 12px 12px no-repeat; -webkit-mask: url(/client-res/ui/texture/classes/inventory/corpaccess.png) center / 12px 12px no-repeat; }
   .ntag { flex: none; width: 2px; height: 16px; margin: 0 4px 0 auto; background: rgb(243, 144, 88); box-shadow: 0 0 4px rgba(243, 144, 88, 0.5); }

@@ -13,10 +13,120 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createClientStore } from "../store/clientStore.ts";
 import { createAppFlow } from "./flow.ts";
+import { createShipSharing } from "./shipSharing.ts";
 
 const PROCURER_ID = 9988400023309;
 const RUPTURE_ID = 9988400091901;
 const VELDSPAR_TYPE = 1230;
+
+function sharingGate() {
+  let resolve!: () => void;
+  const promise = new Promise<void>(done => { resolve = done; });
+  return { promise, resolve };
+}
+
+const fleetKey = "FleetHangar_AllowFleetAccess", corpKey = "SMB_AllowCorpAccess";
+const permissions = (fleet: boolean) => ({ type: "dict", entries: [
+  [fleetKey, fleet], ["FleetHangar_AllowCorpAccess", false], ["SMB_AllowFleetAccess", false], [corpKey, false],
+] });
+
+test("the HUD and Inventory share a single settings request and a pending edit locks all four switches", async () => {
+  let calls = 0;
+  const writes: unknown[] = [];
+  const answered = sharingGate();
+  const service = createShipSharing(async (service, method, args) => {
+    calls++;
+    assert.deepEqual([service, method, args], ["ship", "GetShipConfiguration", [9001]]);
+    return permissions(false);
+  }, async (service, method, args) => {
+    writes.push([service, method, args]);
+    await answered.promise;
+    return null;
+  }, () => "pilot in Amarr", () => 9001);
+  await Promise.all([service.load(9001), service.load(9001)]);
+  assert.equal(calls, 1);
+  const first = service.set(9001, fleetKey, true);
+  assert.equal(service.state.get()?.busy, true);
+  assert.equal(service.state.get()?.config?.[fleetKey], false);
+  assert.equal(await service.set(9001, corpKey, true), false);
+  await service.load(9001);
+  answered.resolve();
+  assert.ok(await first);
+  assert.equal(service.state.get()?.config?.[fleetKey], true);
+  assert.equal(service.state.get()?.config?.[corpKey], false);
+  assert.equal(service.state.get()?.busy, false);
+  assert.equal(await service.set(9001, fleetKey, true), false);
+  assert.equal(await service.set(9002, fleetKey, false), false);
+  assert.equal(calls, 1);
+  assert.deepEqual(writes, [["ship", "ConfigureShip", [{ type: "dict", entries: [[fleetKey, true]] }]]]);
+});
+
+test("boarding, moving to a new system or changing pilot retires old ship sharing replies", async () => {
+  for (const change of ["board", "system", "pilot", "reset"]) {
+    let session = "pilot/Amarr", ship = 9001;
+    const gate = sharingGate();
+    const service = createShipSharing(async () => permissions(false), async () => {
+      await gate.promise;
+      return null;
+    }, () => session, () => ship);
+    await service.load(ship);
+    const old = service.set(ship, fleetKey, true);
+    if (change === "board") ship = 9002;
+    if (change === "system") session = "pilot/Jita";
+    if (change === "pilot") session = "other/Amarr";
+    if (change === "reset") service.reset();
+    service.observe();
+    assert.equal(service.state.get(), null);
+    await service.load(ship);
+    assert.equal(await service.set(9001, fleetKey, false), false);
+    gate.resolve();
+    assert.equal(await old, false);
+    assert.equal(service.state.get()?.shipID, ship);
+    assert.equal(service.state.get()?.config?.[fleetKey], false);
+    assert.equal(service.state.get()?.busy, false);
+  }
+});
+
+test("a late ship configuration cannot replace another hull's flags or write its settings", async () => {
+  const gate = sharingGate();
+  let ship = 9001;
+  const service = createShipSharing(async (_, __, args) => {
+    if (args[0] === 9001) await gate.promise;
+    return permissions(args[0] === 9001);
+  }, async () => assert.fail("stale access edit"), () => "pilot", () => ship);
+  const pending = service.load(ship);
+  assert.equal(await service.set(9001, fleetKey, true), false);
+  ship = 9002;
+  await service.load(ship);
+  gate.resolve();
+  await pending;
+  assert.equal(service.state.get()?.shipID, ship);
+  assert.equal(service.state.get()?.config?.[fleetKey], false);
+  assert.equal(await service.set(9001, fleetKey, true), false);
+});
+
+test("a failed ConfigureShip re-reads the actual permission once and never repeats the edit", async () => {
+  let reads = 0, writes = 0;
+  const service = createShipSharing(async () => permissions(++reads > 1), async () => {
+    writes++;
+    throw new Error("reply lost");
+  }, () => "pilot", () => 9001);
+  await service.load(9001);
+  await assert.rejects(service.set(9001, fleetKey, true), /reply lost/);
+  assert.deepEqual([reads, writes], [2, 1]);
+  assert.equal(service.state.get()?.busy, false);
+  assert.equal(service.state.get()?.config?.[fleetKey], true);
+});
+
+test("a missing or malformed access flag cannot be toggled as if disabled", async () => {
+  const service = createShipSharing(async () => ({
+    type: "dict", entries: [[fleetKey, "off"], [corpKey, 1], ["unknown", true]],
+  }), async () => assert.fail("missing grant written"), () => "pilot", () => 9001);
+  await service.load(9001);
+  assert.deepEqual(service.state.get()?.config, { [corpKey]: true });
+  assert.equal(await service.set(9001, fleetKey, true), false);
+  assert.equal(await service.set(9001, "SMB_AllowFleetAccess", true), false);
+});
 
 function baysBody(shipID: number) {
   return {

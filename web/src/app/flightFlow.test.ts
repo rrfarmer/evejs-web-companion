@@ -323,6 +323,26 @@ function bayFixture(aboard = false) {
   return { store, flow, status, access, sent, requests };
 }
 
+test("an explicit grant read on a different hull leaves the active ship's four switches alone", async () => {
+  const { flow, store, status, access, requests } = bayFixture(true);
+  const key = "FleetHangar_AllowCorpAccess";
+  await Promise.all([flow.shipSharing.load(9001), flow.shipSharing.load(9001)]);
+  assert.equal(flow.shipSharing.state.get()?.config?.[key], false);
+  access.fleet = true;
+  assert.ok((await flow.storageMenu(9002))?.fleetHangar);
+  assert.equal(flow.shipSharing.state.get()?.config?.[key], false);
+  assert.ok(await flow.shipSharing.set(9001, key, true));
+  assert.equal(flow.shipSharing.state.get()?.config?.[key], true);
+  store.apply({ type: "flight/status", status: { ...status, solarSystemID: 30002187, shipID: 9010 } });
+  assert.equal(await flow.shipSharing.set(9001, key, false), false);
+  assert.equal(flow.shipSharing.state.get(), null);
+  assert.deepEqual(calls(requests).filter(c => c.service === "ship").map(c => [c.method, c.args]), [
+    ["GetShipConfiguration", [9001]], ["GetShipConfiguration", [9002]],
+    ["ConfigureShip", [{ type: "dict", entries: [[key, true]] }]],
+  ]);
+  assert.ok(calls(requests).find(c => c.method === "ConfigureShip")?.confirm);
+});
+
 test("maintenance and fleet sharing on one ship are independent, with one configuration read per menu", async () => {
   const { flow, access, store, requests, sent } = bayFixture(true);
   access.allowed = false;

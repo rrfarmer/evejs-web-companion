@@ -488,7 +488,8 @@ import type { DungeonData } from "./api.ts";
 import { ACADEMY_TRAVEL_DECLINED, ACADEMY_UNDOCK_DIALOG, academyShipDeclineDialog, isAcademyTravelDecline } from "../bridge/academyShipNotices.ts";
 import { EXORDIUM_REGION, academyFit, academyPlanRequirements, academyStandardType, academyStandardTypes, academyStateOf, academyTutorialLocked, type AcademyCatalogue, type AcademyOffer, type AcademyShipState } from "../bridge/academyShips.ts";
 import { readCloneGrade } from "../bridge/cloneGradeReads.ts";
-import { configureShip as configureShipCall, readShipConfig, type ShipConfig, type ShipConfigKey } from "../bridge/shipConfig.ts";
+import { readShipConfig, type ShipConfig, type ShipConfigKey } from "../bridge/shipConfig.ts";
+import { createShipSharing, type ShipSharing } from "./shipSharing.ts";
 import { canScoopVessel, readSharedBay, sameStorageOffer, storageCandidate, storageOffer, type StoragePurpose, type StorageMenu, type StorageOffer, type StorageScene } from "./shipStorage.ts";
 import { crimewatchCharacterIDs, decodeClientStates, decodeSecurityStatus } from "../bridge/boundCrimewatch.ts";
 import {
@@ -5662,6 +5663,7 @@ export interface AppFlow {
   cleanShip(shipID: number): Promise<void>;
   /** shipConfigSvc.GetShipConfig: the ship's fleet hangar and maintenance bay sharing flags; null where unread. */
   shipConfig(shipID: number): Promise<ShipConfig | null>;
+  readonly shipSharing: ShipSharing;
   /** shipConfigSvc.SetShipConfig (the access toggles on a fleet hangar's or maintenance bay's tree entry). */
   configureShip(key: ShipConfigKey, value: boolean): Promise<void>;
   /** A solar system's celestials and NPC stations, as the client's own map lists them (mapSvc.GetSolarsystemItems). */
@@ -7026,6 +7028,22 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
   });
   /** The pilot's own character, as the page has it. Null with none chosen. */
   const onlineCharacterID = (): number | null => store.station.get().online?.characterID ?? null;
+  const sharingHull = () => {
+    const flight = store.flight.get().status;
+    if (flight?.structureID && flight.structureID === flight.shipID) return null;
+    const inv = store.inventory.get();
+    // Boarding in a station can publish the new inventory before flight status.
+    // Wait for both to name the same hull before sending a session-bound edit.
+    if (dockedNow() !== null && inv.loaded) {
+      return flight && inv.activeShipID !== flight.shipID ? null : inv.activeShipID;
+    }
+    return flight?.shipID ?? null;
+  };
+  const shipSharing = createShipSharing(bridgeAsk, bridgeDo, () => {
+    const pilot = onlineCharacterID();
+    const location = dockedNow() ?? store.flight.get().status?.solarSystemID;
+    return pilot && location && !sessionClosing ? `${requestGeneration}:${pilot}:${location}` : null;
+  }, sharingHull);
   const academyChangedSignal = createSignal(0);
   const hyperNetHistoryChanged = createSignal(0);
   const hyperNetCreationListeners = new Set<(notice: HyperNetCreationNotice) => void>();
@@ -8336,6 +8354,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
   function pilotSelected(characterID: number, result: Pick<api.SelectResult, "character" | "station"> & { readonly droneRecoveryCheckID: string | null }): void {
     locationRead = null;
     systemEffects.observe(null);
+    shipSharing.reset();
     cameraTaskReporter.reset();
     resetExpeditionNotifications();
     expeditionJobsSnapshot = null;
@@ -33037,6 +33056,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     }
     const newEffectLocation = systemEffects.observe(status);
     store.apply({ type: "flight/status", status });
+    shipSharing.observe();
     if (newEffectLocation && buffBarWanted && !refresh?.dogma) void loadDogma().catch(() => {});
     if (refresh) {
       if (refresh.inventory) void loadInventory().catch(() => {});
@@ -39593,6 +39613,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     if (sessionClosing) throw new Error("This pilot session is already being released.");
     sessionClosing = true;
     shipClones.attach(null, null, null);
+    shipSharing.reset();
     retireInventoryPasswords();
     closeMedalDesigner();
     sessionCloseGeneration += 1;
@@ -44152,7 +44173,13 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       return (await agentsKnown()).find((agent) => agent.agentID === agentID) ?? null;
     },
     shipConfig(shipID) { return readShipConfig(bridgeAsk, shipID); },
-    async configureShip(key, value) { await configureShipCall(bridgeDo, key, value); },
+    shipSharing,
+    async configureShip(key, value) {
+      const id = sharingHull();
+      if (!id) return;
+      await shipSharing.load(id);
+      await shipSharing.set(id, key, value);
+    },
     async shipDirtTime(shipID) {
       // (a FILETIME crosses as {type: "long", value: "<decimal>"}: past 2^53, kept exact as a bigint)
       const answer = await bridgeAsk("ship", "GetDirtTimestamp", [shipID]);
