@@ -467,9 +467,9 @@ export const RADIAL_CSS = `
  */
 /** The button a right-button radial is opened with (2 is the context menu's). */
 export const RADIAL_BY_RIGHT = -2;
-export function holdToOpen(target: HTMLElement, idOf: (x: number, y: number, e: Event) => number | null, open: (id: number, x: number, y: number, button: number, broadcast?: boolean) => void, rightClick = true,
+export function holdToOpen<T>(target: HTMLElement, idOf: (x: number, y: number, e: Event) => T | null, open: (id: T, x: number, y: number, button: number, broadcast?: boolean) => void, rightClick = true,
   noDelay: () => boolean = () => false): () => void {
-  let held: { id: number; x: number; y: number; timer: ReturnType<typeof setTimeout> } | null = null;
+  let held: { id: T; x: number; y: number; timer: ReturnType<typeof setTimeout> } | null = null;
   /** A right-button radial opened by the hold: the context menu its release brings is not opened. */
   let radialByRight = false;
   const cancel = () => { if (held) clearTimeout(held.timer); held = null; };
@@ -486,7 +486,7 @@ export function holdToOpen(target: HTMLElement, idOf: (x: number, y: number, e: 
     const id = idOf(e.clientX, e.clientY, e);
     if (id === null) return;
     const x = e.clientX, y = e.clientY;
-    const fire = (i: number) => { if (broadcast) { open(i, x, y, e.button, true); return; } radialByRight = button === 2; open(i, x, y, button === 2 ? RADIAL_BY_RIGHT : button); };
+    const fire = (i: T) => { if (broadcast) { open(i, x, y, e.button, true); return; } radialByRight = button === 2; open(i, x, y, button === 2 ? RADIAL_BY_RIGHT : button); };
     // CmdOpenRadialMenu loaded (radialMenuSvc: noDelay): opened at the press
     const delay = radialDelay();
     if (noDelay() || delay === 0) { e.preventDefault(); fire(id); return; }
@@ -505,12 +505,16 @@ export function holdToOpen(target: HTMLElement, idOf: (x: number, y: number, e: 
   target.addEventListener("pointerdown", down);
   addEventListener("pointermove", move);
   addEventListener("pointerup", cancel);
+  addEventListener("pointercancel", cancel);
+  addEventListener("blur", cancel);
   if (rightClick) target.addEventListener("contextmenu", menu);
   return () => {
     cancel();
     target.removeEventListener("pointerdown", down);
     removeEventListener("pointermove", move);
     removeEventListener("pointerup", cancel);
+    removeEventListener("pointercancel", cancel);
+    removeEventListener("blur", cancel);
     target.removeEventListener("contextmenu", menu);
   };
 }

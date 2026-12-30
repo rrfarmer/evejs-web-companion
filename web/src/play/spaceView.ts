@@ -108,7 +108,9 @@ import { fmtDist as fmtDistance } from "../space/overview.ts";
 import { DScanWindow } from "./dscan.ts";
 import { SolarSystemMapWindow, MARKER_GROUPS, type MapScanResult } from "./solarSystemMap.ts";
 import { Neocom, NEOCOM_POSITION_CHANGED, neocomSideOffset, type ChatRailEntry, type NeocomSkillState } from "./neocom.ts";
-import { bracketIcon, hasBracketData, loadBrackets } from "./brackets.ts";
+import { bracketIcon, bracketLabelsLeft, hasBracketData, loadBrackets } from "./brackets.ts";
+import { sensorOrders, siteCorners, siteDisplay, visibleSensorLocations, waitsForSweep, type SensorLocation, type SensorMark } from "./sensorSites.ts";
+import { sensorPreferences, type SensorPreferences } from "./sensorPreferences.ts";
 import { PROXIMITY_TRAP_RANGES } from "./proximityTraps.ts";
 import { probeNumber } from "../bridge/scannerWrites.ts";
 import { directionalScannerSuppressed, ZARZAKH } from "../bridge/systemRestrictions.ts";
@@ -187,8 +189,6 @@ interface ItemAction {
 
 /** An anomaly as the space menu lists it: its scan id, strength attribute (its group) and dungeon name. */
 export interface AnomalySite { readonly targetID: string; readonly strength: number; readonly dungeonName: string; readonly position?: readonly [number, number, number] | null }
-/** settings.char.ui sensorSuiteEnabled: the sensor overlay shown (true by default). */
-const SENSOR_OVERLAY_KEY = "companion-play-sensorSuiteEnabled";
 
 export interface JumpBridgePanelState {
   readonly bridge: JumpBridgeSlim;
@@ -480,7 +480,7 @@ export interface SpaceActions {
   /** The menu's Set Destination and Add Waypoint (starmap.SetWaypoint), and Save Location... (the bookmark window). */
   setDestination?(itemID: number): void;
   addWaypoint?(itemID: number): void;
-  saveLocation?(itemID: number, typeID: number | null): void;
+  saveLocation?(itemID: number, typeID: number | null, fallbackName?: string): void;
   /** menusvc._DroneMenu's orders for the drones: PerformPrimaryAction (Engage Target / Mine with Drone / Salvage), Return and Orbit, Return to Drone Bay, Scoop to Drone Bay. */
   droneOrder?(kind: "primary" | "orbit" | "bay" | "scoop" | "abandon", droneIDs: readonly number[]): void;
   /** The ship's holds read (fill and capacity), for the new HUD's cargo indicator. */
@@ -517,6 +517,8 @@ export interface SpaceActions {
   alignToBookmark?(bookmarkID: number): Promise<void>;
   /** sensorSuite.GetAnomalies for the system the pilot is in (empty where not read yet: the read is started). */
   anomalies?(): readonly AnomalySite[];
+  sensorLocations?(): readonly SensorLocation[];
+  ignoreSite?(targetID: string, others: boolean): void;
   /** A site warped to by its scan id (menusvc.WarpToScanResult), at the range. */
   warpToSite?(targetID: string, range: number): Promise<void>;
   /** scanSvc.AlignToPosition: the ship aligned to the site's position. */
@@ -718,9 +720,11 @@ export class SpaceView {
   private readonly cameraButton: HTMLButtonElement;
   private autoTracking = false;
   private readonly brackets = document.createElement("div");
+  private readonly sensors: SensorPreferences;
   /** The sensor overlay's layer (uicore.layer.sensorSuite) and its site brackets by scan id. */
   private readonly sensorLayer = document.createElement("div");
   private readonly sensorEls = new Map<string, HTMLDivElement>();
+  private readonly sensorData = new WeakMap<HTMLElement, SensorMark>();
   /** The tactical overlay's compass (its geometry by base radius and active range, its labels' places). */
   private tactical: { key: string; group: THREE.Group; labels: HTMLElement; places: { el: HTMLElement; at: THREE.Vector3 }[]; connectors: THREE.Mesh; velocity: THREE.Mesh; action: THREE.LineSegments; navBracket: HTMLDivElement; anchors: THREE.Mesh } | null = null;
   /**
@@ -1006,6 +1010,7 @@ export class SpaceView {
   private closeOverlapTooltip(): void {
     if (this.overlapCloseTimer) { clearTimeout(this.overlapCloseTimer); this.overlapCloseTimer = null; }
     for (const id of this.overlapIDs) this.bracketEls.get(id)?.classList.remove("overlap-lit");
+    if (this.overlapTip) for (const site of this.sensorEls.values()) site.classList.remove("overlap-lit");
     this.overlapIDs.clear();
     this.overlapTip?.remove();
     this.overlapTip = null;
@@ -1025,7 +1030,7 @@ export class SpaceView {
   private openOverlapTooltip(id: number | null, siteAnchor: HTMLElement | null = null): void {
     this.closeOverlapTooltip();
     const el = id !== null ? this.bracketEls.get(id) ?? null : siteAnchor;
-    if (!el || el.style.display === "none") return;
+    if (!el?.isConnected || el.style.display === "none") return;
     const box = el.getBoundingClientRect();
     const entities = new Map((this.snapshot?.entities ?? []).map((e) => [e.itemID, e]));
     const self = id !== null ? entities.get(id) : undefined;
@@ -1107,6 +1112,7 @@ export class SpaceView {
     // SensorOverlaySiteTooltipRow: the site's inner icon (16 px) on its bracket's outer colour at 0.25, its label text
     // (GetBracketLabelText) with its distance (FmtDist, compact); its menu, click and press are the bracket's
     for (const s of sites) {
+      s.classList.add("overlap-lit");
       const icon = document.createElement("div");
       icon.className = "bo-row bo-site";
       const colour = getComputedStyle(s.querySelector(".ss-outer")!).backgroundColor;
@@ -1129,10 +1135,7 @@ export class SpaceView {
       for (const part of parts) {
         part.addEventListener("mouseenter", () => { for (const p of parts) p.classList.add("bo-hilite"); void playUiEvent("ui_button_soft2_play"); });
         part.addEventListener("mouseleave", () => { for (const p of parts) p.classList.remove("bo-hilite"); });
-        part.addEventListener("contextmenu", (ev) => {
-          ev.preventDefault(); ev.stopPropagation();
-          s.dispatchEvent(new MouseEvent("contextmenu", { bubbles: false, cancelable: true, clientX: ev.clientX, clientY: ev.clientY }));
-        });
+        part.dataset.site = s.dataset.site!;
         part.addEventListener("dblclick", (ev) => { ev.stopPropagation(); s.dispatchEvent(new MouseEvent("dblclick", { bubbles: false })); });
       }
       if (compact) { icons.append(icon); side.append(label); } else icons.append(icon, label, distEl);
@@ -1158,7 +1161,10 @@ export class SpaceView {
     pointer.src = `/client-res/ui/texture/classes/framewithpointer/${below ? "pointer_up_02" : "pointer_down_02"}.png`;
     pointer.classList.toggle("up", below);
     const left = cx - iw / 2;
-    const sideLeft = left + iw + sw > host.width;
+    const sideLeft = compact && bracketLabelsLeft(
+      { left: host.left + left, right: host.left + left + iw, top: host.top + top, bottom: host.top + top + ih },
+      sw, host, [...this.layer.querySelectorAll(".pw, .win")].map(panel => panel.getBoundingClientRect()),
+    );
     tip.classList.toggle("side-left", sideLeft);
     tip.style.left = `${Math.round(sideLeft ? left - sw : left)}px`;
     tip.style.top = `${Math.round(top)}px`;
@@ -1743,6 +1749,7 @@ export class SpaceView {
 
   /** `onNeocom`: what a Neocom button opens; the app's play mode opens its own windows (PlayApp.svelte). */
   constructor(private readonly live: LivePark, private actions: SpaceActions, private readonly where: { system: string; security: number | null }, private readonly options: SpaceViewOptions = {}) {
+    this.sensors = sensorPreferences(options.overviewPilotID);
     useHullTextureRenderer(this.renderer);
     this.root.className = "space";
     // Toggled3DViewWarning's words, asked for up front (they show the moment the key is pressed)
@@ -1808,7 +1815,7 @@ export class SpaceView {
       const accept = options.rack?.dropInventory;
       if (accept) this.shipHud.onDropInventory = (flag, moduleID, drop, shift) =>
         void this.act(moduleID ? "Load ammunition" : "Fit module", () => accept(flag, moduleID, drop, shift));
-      this.shipHud.sensorVisible = () => this.sensorOverlayOn();
+      this.shipHud.bindSensorFilters(this.sensors);
       const legacy = this.shipHud;
       legacy.rangeParts = options.rack?.rangeParts;
       this.radial.onRangePreview = metres => legacy.previewRange(metres);
@@ -2210,6 +2217,19 @@ export class SpaceView {
     addEventListener("pointerdown", this.onPointer, true);
     this.unhold.push(
       holdToOpen(this.brackets, rowID, openFromBracket, true, radialNow),
+      // SensorSuiteBracket.TryExpandActionMenu, including rows inside a stack of brackets.
+      holdToOpen(this.root, (_x, _y, ev) => {
+        const id = (ev.target as HTMLElement).closest<HTMLElement>(".sensor-site, .bo-site")?.dataset.site;
+        return id ? this.sensorEls.get(id) ?? null : null;
+      }, (site, x, y, button, broadcast) => {
+        if (broadcast || !this.currentSite(site)) return;
+        if (button !== 2) return this.openSiteRadial(site, x, y, button);
+        const menu = this.siteMenuOf(site);
+        if (menu.length) {
+          this.radial.close();
+          this.contextMenu.open(x, y, menu);
+        }
+      }, true, radialNow),
       holdToOpen(this.overview.window.body, rowID, openFromRow(this.overview.window.body), true, radialNow),
       holdToOpen(this.renderer.domElement, (x, y) => this.pickAt(x, y), openFromBracket, true, radialNow),
       // TargetInBar.OnTargetMouseDown: a locked target's own radial (TryExpandActionMenu) - not off a weapon icon under it;
@@ -4264,7 +4284,7 @@ export class SpaceView {
   }
 
   private toggleSensorOverlay(): void {
-    try { localStorage.setItem(SENSOR_OVERLAY_KEY, String(!this.sensorOverlayOn())); } catch { /* Storage unavailable. */ }
+    this.sensors.toggleOverlay();
     void playUiEvent("ui_scanner_stop");
   }
 
@@ -5273,19 +5293,19 @@ export class SpaceView {
     // label its memo with its note under it, its menu BookmarkMenu, a double click AlignToBookmark
     // and the journal's mission bookmarks (MissionBracket: SensorSuite/missions, bracket_mission_N in SITE_COLOR_MISSION
     // (0, 255, 255), the label the mission's name, its menu the bookmark's)
-    type Kind = "anomaly" | "signature" | "bookmark" | "sharedBookmark" | "mission";
     const compass = this.shipHud instanceof ShipHud ? this.shipHud.compass : null;
-    const sites: (AnomalySite & { kind: Kind; accurate?: boolean; code?: string; bookmarkID?: number })[] = on || (compass?.visible && this.snapshot?.ship)
+    const sites: SensorMark[] = on || (compass?.visible && this.snapshot?.ship)
       ? [...(this.actions.anomalies?.() ?? []).map((a) => ({ ...a, kind: "anomaly" as const })), ...(this.actions.signatures?.() ?? []).map((g) => ({ ...g, kind: "signature" as const })),
-        ...(this.actions.bookmarkSites?.() ?? []).map((b) => ({ targetID: `bm:${b.bookmarkID}`, strength: 0, dungeonName: b.note, position: b.position, code: b.memo, bookmarkID: b.bookmarkID, kind: (b.shared ? "sharedBookmark" : "bookmark") as Kind })),
+        ...visibleSensorLocations(this.actions.sensorLocations?.() ?? [], this.snapshot?.entities ?? []).map(location => ({ ...location, location })),
+        ...(this.actions.bookmarkSites?.() ?? []).map((b) => ({ targetID: `bm:${b.bookmarkID}`, strength: 0, dungeonName: b.note, position: b.position, code: b.memo, bookmarkID: b.bookmarkID, kind: (b.shared ? "sharedBookmark" : "bookmark") as "bookmark" | "sharedBookmark" })),
         ...(this.frameCount % 60 === 0 ? (this.actions.missionsMenu?.(), []) : []),
-        ...(this.actions.missionSites?.() ?? []).map((m) => ({ targetID: m.key, strength: 0, dungeonName: m.name, position: m.position, code: m.name, kind: "mission" as Kind }))]
+        ...(this.actions.missionSites?.() ?? []).map((m) => ({ targetID: m.key, strength: 0, dungeonName: m.name, position: m.position, code: m.name, kind: "mission" as const }))]
       : [];
     // the sweep (SWEEP_START_GRACE_TIME_SEC 5, SWEEP_CYCLE_TIME_SEC 8): begun as the entered system's first scannable sites
     // are had (within two minutes of entering: the scanner's read comes after the space's), ui_scanner_start
     const now = performance.now();
-    const scannable = (k: Kind) => k === "anomaly" || k === "signature";
-    if (this.sweepDue && on && sites.some((s) => scannable(s.kind))) {
+    const visibleSites = sites.filter(s => this.sensors.includes(s.kind));
+    if (this.sweepDue && on && visibleSites.some(s => waitsForSweep(s.kind))) {
       const d = new THREE.Vector3();
       this.camera.getWorldDirection(d);
       this.sweep = { start: now, viewAngle: Math.atan2(d.x, -d.z), delays: new Map(), played: new Set(), ended: false };
@@ -5295,7 +5315,6 @@ export class SpaceView {
     const sweep = this.sweep;
     const ego = this.snapshot?.ship?.position ?? null;
     const seen = new Set<string>();
-    const visibleSites = compass ? sites.filter(s => compass.includes(s.kind)) : sites;
     for (const s of visibleSites) {
       if (!on) break;
       if (!s.position) continue;
@@ -5310,10 +5329,11 @@ export class SpaceView {
         const spinners = s.kind === "signature"
           ? `<img class="ss-spin ss-spin-in" src="${tex("res:/UI/Texture/classes/SensorSuite/CircleDots_Inner.png")}" alt=""><img class="ss-spin ss-spin-out" src="${tex("res:/UI/Texture/classes/SensorSuite/CircleDots_Outer.png")}" alt="">`
           : "";
-        const inner = s.kind === "bookmark" ? "res:/UI/Texture/Icons/38_16_150.png" : s.kind === "sharedBookmark" ? "res:/UI/Texture/classes/Bookmarks/sharedBookmarkSensorOverlay.png"
-          : s.kind === "mission" ? "res:/UI/Texture/classes/SensorSuite/missions.png" : "res:/UI/Texture/classes/SensorSuite/diamond2.png";
-        el.innerHTML = `${spinners}<img class="ss-inner" src="${tex(inner)}" alt="">${corners}<div class="ss-label"><div class="ss-code"><b></b><span></span></div><div class="ss-name"></div></div>`;
+        const inner = s.location?.kind === "structure" ? bracketIcon(s.location) : null;
+        el.innerHTML = `${spinners}<img class="ss-inner" src="${inner ?? tex(siteDisplay[s.kind].icon)}" alt="">${corners}<div class="ss-label"><div class="ss-code"><b></b><span></span></div><div class="ss-name"></div></div>`;
         el.classList.add(s.kind);
+        el.style.setProperty("--site-color", siteDisplay[s.kind].color);
+        el.dataset.site = s.targetID;
         const id = s.targetID;
         const hoverSound = s.kind === "signature" ? "ui_scanner_state_signature" : s.kind === "anomaly" ? "ui_scanner_state_anomaly" : null;
         el.dataset.sound = hoverSound ?? "";
@@ -5326,48 +5346,16 @@ export class SpaceView {
         });
         el.addEventListener("mouseleave", () => this.overlapLeft());
         el.addEventListener("mouseleave", () => el!.classList.remove("hover"));
-        const bookmarkID = s.bookmarkID ?? null;
-        el.addEventListener("dblclick", (ev) => {
+        el.addEventListener("dblclick", ev => {
           ev.stopPropagation();
-        if (this.actions.controllingStructure?.()) return;
-          // SensorSuiteBracket.OnDblClick: AlignTo - scanSvc.AlignToPosition on the site's place (a bookmark's AlignToBookmark)
-          if (s.kind === "mission" && s.position) { const at = s.position; void this.act("Align", () => this.actions.alignToPoint?.(at) ?? Promise.resolve()); return; }
-          void this.act("Align", () => (bookmarkID !== null ? this.actions.alignToBookmark?.(bookmarkID) : this.actions.alignToSite?.(id)) ?? Promise.resolve());
-        });
-        // SensorSuiteBracket.OnMouseDown: TryExpandActionMenu with the site - the radial after the left button is held
-        // (150 ms without moving 12 px)
-        el.addEventListener("pointerdown", (ev) => {
-          if (ev.button !== 0) return;
-          ev.stopPropagation();
-          const x0 = ev.clientX, y0 = ev.clientY;
-          const timer = setTimeout(() => { cleanup(); this.openSiteRadial(el!, x0, y0); }, 150);
-          const move = (m: PointerEvent) => { if (Math.hypot(m.clientX - x0, m.clientY - y0) > 12) cleanup(); };
-          const cleanup = () => { clearTimeout(timer); removeEventListener("pointermove", move); removeEventListener("pointerup", cleanup); };
-          addEventListener("pointermove", move);
-          addEventListener("pointerup", cleanup);
-        });
-        el.addEventListener("contextmenu", (ev) => {
-          ev.preventDefault(); ev.stopPropagation();
-          if (s.kind === "mission") {
-            const menu = this.actions.missionMenu?.(id) ?? [];
-            if (menu.length) { this.radial.close(); this.contextMenu.open(ev.clientX, ev.clientY, menu); }
-            return;
-          }
-          if (bookmarkID !== null) {
-            this.actions.locationsMenu?.();
-            const menu = this.actions.bookmarkMenu?.(bookmarkID) ?? [];
-            if (menu.length) { this.radial.close(); this.contextMenu.open(ev.clientX, ev.clientY, menu); }
-            return;
-          }
-          const site = (this.actions.anomalies?.() ?? []).find((x) => x.targetID === id);
-          const entry = site ? this.anomaliesMenu([site]).find((x): x is ContextEntry => x !== null && !x.caption) : null;
-          if (entry?.sub) { this.radial.close(); this.contextMenu.open(ev.clientX, ev.clientY, entry.sub); }
+          const current = this.currentSite(el!);
+          if (current) this.alignSite(current);
         });
         this.sensorLayer.append(el);
         this.sensorEls.set(id, el);
       }
-      // the outer pieces' textures (the anomaly's four, a signature's accurate or inaccurate four)
-      const set = s.kind === "anomaly" ? "bracket_anomaly" : s.kind === "bookmark" ? "bracket_bookmark" : s.kind === "sharedBookmark" ? "bracket_bookmark_corp" : s.kind === "mission" ? "bracket_mission" : s.accurate ? "bracket_sig_accurate" : "bracket_sig_inaccurate";
+      this.sensorData.set(el, s);
+      const set = siteCorners(s.kind, s.accurate);
       if (el.dataset.set !== set) {
         el.dataset.set = set;
         el.querySelectorAll<HTMLElement>(".ss-outer").forEach((o, n) => o.style.setProperty("--tex", `url(${clientTexture(`res:/UI/Texture/classes/SensorSuite/${set}_${n + 1}.png`)})`));
@@ -5375,7 +5363,7 @@ export class SpaceView {
       // during the sweep a scannable site shows at its delay (GetLocationFlashCurve: 0 until then, 1 over
       // locatorFadeInTimeSec 0.25), its result sound then (ui_scanner_result_anomaly / _signature), not pickable till the
       // sweep is done; a personal one (IsSiteInstantlyAccessible) at once
-      if (sweep && scannable(s.kind) && ego) {
+      if (sweep && waitsForSweep(s.kind) && ego) {
         let delay = sweep.delays.get(s.targetID);
         if (delay === undefined) {
           const angle = (((Math.atan2(-(s.position[2] - ego.z), s.position[0] - ego.x) - sweep.viewAngle) % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI);
@@ -5387,7 +5375,9 @@ export class SpaceView {
         el.style.pointerEvents = "none";
         if (t >= delay && !sweep.played.has(s.targetID)) {
           sweep.played.add(s.targetID);
-          void playUiEvent(s.kind === "anomaly" ? "ui_scanner_result_anomaly" : "ui_scanner_result_signature");
+          if (s.kind === "anomaly" || s.kind === "signature") {
+            void playUiEvent(s.kind === "anomaly" ? "ui_scanner_result_anomaly" : "ui_scanner_result_signature");
+          }
         }
       } else if (el.style.opacity !== "") { el.style.opacity = ""; el.style.pointerEvents = ""; }
       const rel = new THREE.Vector3(s.position[0] - origin.x, s.position[1] - origin.y, -(s.position[2] - origin.z));
@@ -5402,7 +5392,11 @@ export class SpaceView {
         (el.querySelector(".ss-name") as HTMLElement).textContent = s.dungeonName;
       }
     }
-    for (const [id, el] of this.sensorEls) if (!seen.has(id)) { el.remove(); this.sensorEls.delete(id); }
+    for (const [id, el] of this.sensorEls) if (!seen.has(id)) {
+      if (el.classList.contains("overlap-lit")) this.closeOverlapTooltip();
+      el.remove();
+      this.sensorEls.delete(id);
+    }
     if (compass?.visible) {
       compass.update(now, on, ego, this.camera.getWorldDirection(new THREE.Vector3()), visibleSites, sweep);
     }
@@ -5441,14 +5435,78 @@ export class SpaceView {
     }
   }
 
-  /** A site bracket's menu (the entries its right click shows). */
+  /** Resolve again on activation. A sweep, a gate or a grid change can retire a visible bracket. */
+  private currentSite(el: HTMLElement): SensorMark | null {
+    const site = this.sensorData.get(el);
+    return site && this.sensorEls.get(site.targetID) === el ? site : null;
+  }
+
+  private alignSite(site: SensorMark): void {
+    if (!this.navigationOrders().ship || !site.position) return;
+    const at = site.position;
+    void this.act("Align", () => (site.bookmarkID !== undefined
+      ? this.actions.alignToBookmark?.(site.bookmarkID) : this.actions.alignToPoint?.(at)) ?? Promise.resolve());
+  }
+
+  /** Right-click, overlap tooltips and the action wheel share these orders. */
   private siteMenuOf(el: HTMLElement): readonly (ContextEntry | null)[] {
-    const id = [...this.sensorEls].find(([, x]) => x === el)?.[0] ?? null;
-    if (id === null) return [];
-    if (el.classList.contains("mission")) return this.actions.missionMenu?.(id) ?? [];
-    if (id.startsWith("bm:")) { this.actions.locationsMenu?.(); return this.actions.bookmarkMenu?.(Number(id.slice(3))) ?? []; }
-    const site = (this.actions.anomalies?.() ?? []).find((x) => x.targetID === id);
-    return (site ? this.anomaliesMenu([site]).find((x): x is ContextEntry => x !== null && !x.caption)?.sub : null) ?? [];
+    const site = this.currentSite(el);
+    if (!site) return [];
+    const id = site.targetID;
+    if (site.kind === "mission") return this.actions.missionMenu?.(id) ?? [];
+    if (site.bookmarkID !== undefined) {
+      this.actions.locationsMenu?.();
+      return this.actions.bookmarkMenu?.(site.bookmarkID) ?? [];
+    }
+
+    const entries: (ContextEntry | null)[] = [];
+    const word = (path: string, own: string, args?: Record<string, string | number>) => this.actions.word?.(path, args) ?? own;
+    const ignore: ContextEntry[] = [
+      { path: "UI/Inflight/Scanner/IngoreResult", label: word("UI/Inflight/Scanner/IngoreResult", "Ignore Result"),
+        run: () => { if (this.currentSite(el)) this.actions.ignoreSite?.(id, false); } },
+      { path: "UI/Inflight/Scanner/IgnoreOtherResults", label: word("UI/Inflight/Scanner/IgnoreOtherResults", "Ignore Other Results"),
+        run: () => { if (this.currentSite(el)) this.actions.ignoreSite?.(id, true); } },
+    ];
+    const location = site.location;
+    if (site.kind !== "landmark") {
+      entries.push({ label: word("UI/Commands/ToggleProbeScanner", "Probe Scanner"), run: () => this.actions.runCommand?.("ToggleProbeScanner") });
+      if (site.kind === "structure" && this.actions.ignoreSite) entries.push(null, ...ignore);
+      entries.push(null);
+    }
+    const here = this.snapshot?.ship?.position ?? null;
+    const actions = sensorOrders(site, here, this.navigationOrders().ship);
+    if (actions.warp) {
+      const within = (r: number) => word("UI/Inflight/WarpToWithin", "Within " + fmtDistance(r), { distance: fmtDistance(r) });
+      const warp = (range: number) => () => {
+        const current = this.currentSite(el);
+        if (!current || !sensorOrders(current, this.snapshot?.ship?.position ?? null, this.navigationOrders().ship).warp) return;
+        void this.act("Warp", () => current.location ? this.actions.warpTo(current.location.itemID, range)
+          : this.actions.warpToSite?.(id, range) ?? Promise.resolve());
+      };
+      const d = this.warpRange();
+      const path = "UI/Inflight/Submenus/WarpToWithin";
+      entries.push({ label: word("UI/Inflight/WarpToWithinDistance", "Warp to Within " + fmtDistance(d),
+        { distance: fmtDistance(d) }), icon: "res:/UI/Texture/eveicon/control_icons/warp_to_16px.png", run: warp(d) },
+        { path, label: word(path, "Warp to Within"), sub: WARP_RANGES.map(r => ({ label: within(r), run: warp(r) })) },
+        ...(this.actions.fleetWarpEntries?.(location ? { kind: "item", id: location.itemID } : { kind: "scan", id }) ?? []));
+    }
+    if (actions.align) entries.push({ path: "UI/Inflight/AlignTo", label: word("UI/Inflight/AlignTo", "Align To"),
+      icon: "res:/UI/Texture/eveicon/control_icons/align_to_16px.png",
+      run: () => { const current = this.currentSite(el); if (current) this.alignSite(current); } });
+    if (actions.bookmark && (location ? this.actions.saveLocation : this.actions.bookmarkSite)) {
+      entries.push({ path: "UI/Inflight/BookmarkLocation", label: word("UI/Inflight/BookmarkLocation", "Save Location..."),
+        run: () => {
+          const current = this.currentSite(el);
+          if (!current) return;
+          if (current.location) this.actions.saveLocation?.(current.location.itemID, current.location.typeID, current.location.code);
+          else this.actions.bookmarkSite?.(id, (id + " " + current.dungeonName).trim());
+        } });
+    }
+    if (location && this.options.showInfo) entries.push({ path: "UI/Commands/ShowInfo",
+      label: word("UI/Commands/ShowInfo", "Show Info"), info: true,
+      run: () => this.options.showInfo?.(location.itemID, location.typeID) });
+    if (!location && this.actions.ignoreSite) entries.push(null, ...ignore);
+    return entries;
   }
 
   /**
@@ -5457,32 +5515,40 @@ export class SpaceView {
    * Target, Align to / Approach Location, Show Info, Warp to Within with its ranges - each available only where the
    * site's menu (siteData.GetMenu) has it; its name the site's (fallBackDisplayName)
    */
-  private openSiteRadial(el: HTMLElement, x: number, y: number): void {
+  private openSiteRadial(el: HTMLElement, x: number, y: number, button: number): void {
     const menu = this.siteMenuOf(el).filter((e): e is ContextEntry => e !== null);
+    if (!menu.length) return;
     const byPath = (p: string) => menu.find((e) => e.path === p) ?? null;
     const icon = (n: number) => RADIAL_ICON(`res:/UI/Texture/Icons/44_32_${n}.png`);
     const dock = byPath("UI/Inflight/DockInStation");
     const align = byPath("UI/Inflight/AlignTo") ?? byPath("UI/Inflight/ApproachLocationActionGroup");
     const info = byPath("UI/Commands/ShowInfo");
     const warp = byPath("UI/Inflight/Submenus/WarpToWithin");
-    const warpRanges = [0, 10_000, 20_000, 30_000, 50_000, 70_000, 100_000];
+    const more = [
+      ["UI/Inflight/BookmarkLocation", "res:/UI/Texture/Icons/bookmark.png"],
+      ["UI/Inflight/Scanner/IngoreResult", "res:/UI/Texture/classes/RadialMenuActions/ignore_results.png"],
+      ["UI/Inflight/Scanner/IgnoreOtherResults", "res:/UI/Texture/classes/RadialMenuActions/ignore_others_results.png"],
+    ].flatMap(([path, image]) => {
+      const entry = byPath(path!);
+      return entry?.run ? [{ label: entry.label, icon: RADIAL_ICON(image!), run: () => entry.run?.() }] : [];
+    });
     const options: (RadialOption | null)[] = [
       dock ? { label: dock.label, icon: icon(9), run: () => dock.run?.() } : null,
       { label: "Orbit", icon: icon(21), disabled: true },
-      null,
+      more.length ? { label: "More", icon: "", more } : null,
       { label: "Keep at Range", icon: icon(22), disabled: true },
       { label: "Lock Target", icon: icon(17), disabled: true },
       align ? { label: align.label, icon: icon(23), run: () => align.run?.() } : { label: "Align to", icon: icon(23), disabled: true },
       info ? { label: info.label, icon: icon(24), run: () => info.run?.() } : { label: "Show Info", icon: icon(24), disabled: true },
       warp ? { label: warp.label, icon: icon(18), ranges: WARP_RANGES, defaultRange: this.warpRange(), run: (r) => {
-        const at = warpRanges.indexOf(r ?? this.warpRange());
+        const at = WARP_RANGES.findIndex(range => range === (r ?? this.warpRange()));
         const pick = at >= 0 ? warp.sub?.filter((x): x is ContextEntry => x !== null)[at] : null;
         (pick ?? warp).run?.();
       } } : { label: "Warp To Within", icon: icon(18), disabled: true },
     ];
     const name = el.querySelector(".ss-code b")?.textContent || el.querySelector(".ss-name")?.textContent || "";
     this.contextMenu.close();
-    this.radial.open(x, y, name, options, 0);
+    this.radial.open(x, y, name, options, button);
   }
 
   /**
@@ -6011,7 +6077,7 @@ export class SpaceView {
   }
 
   private sensorOverlayOn(): boolean {
-    try { return localStorage.getItem(SENSOR_OVERLAY_KEY) !== "false"; } catch { return true; }
+    return this.sensors.enabled;
   }
 
   /** What the open context menu says (for checks). */

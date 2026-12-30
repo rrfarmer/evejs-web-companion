@@ -3,6 +3,21 @@
 // tools/client-extract from res:/staticdata/brackets*.static). The icons are white; the client tints them by what
 // the thing is to the pilot, and so does this, through a CSS mask.
 
+type Bounds = Pick<DOMRect, "left" | "right" | "top" | "bottom">;
+
+/** The compact list keeps the icons on the bracket. Prefer names to the right
+ * unless the viewport or a raised window cuts off more of that column. */
+export function bracketLabelsLeft(icons: Bounds, width: number, host: Bounds, windows: readonly Bounds[]): boolean {
+  let left = host.left, right = host.right;
+  for (const box of windows) {
+    if (box.top >= icons.bottom || box.bottom <= icons.top || box.left >= box.right) continue;
+    if (box.left < icons.left) left = Math.max(left, box.right);
+    if (box.right > icons.right) right = Math.min(right, box.left);
+  }
+  const room = right - icons.right;
+  return room < width && icons.left - left > room;
+}
+
 interface BracketTables {
   byType: Record<string, number>;
   byGroup: Record<string, number>;

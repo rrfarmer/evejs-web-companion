@@ -19,7 +19,9 @@ import type { ModuleTooltipRow } from "./moduleTooltip.ts";
 import { playUiEvent } from "./uiAudio.ts";
 import { HEAT_LABELS } from "./legacyHeat.ts";
 import { holdChanged, holdGlow, holdKey, holdMenu, holdRows, trackedHold, TRACK_HOLD, TRACKED_HOLD } from "./legacyHold.ts";
-import { COMPASS_STYLE, LegacyCompass, siteKinds, siteLabels } from "./legacyCompass.ts";
+import { COMPASS_STYLE, LegacyCompass } from "./legacyCompass.ts";
+import { bindSensorFilters, SENSOR_FILTER_STYLE, SENSOR_FILTER_WORDS } from "./sensorFilters.ts";
+import type { SensorPreferences } from "./sensorPreferences.ts";
 import { HudScannerMenu, scannerActions, SCANNER_STYLE } from "./hudScannerMenu.ts";
 
 const ship = "/client-res/ui/texture/classes/shipui/";
@@ -29,6 +31,7 @@ const H = "UI/Inflight/HUDOptions/";
 const ABOVE_FULLSCREEN = "/Carbon/UI/Controls/Window/AlwaysAboveFullScreenViews";
 export const LEGACY_HUD_WORDS = [
   ...GAUGE_LABELS,
+  ...SENSOR_FILTER_WORDS,
   ...Object.values(HEAT_LABELS),
   ABOVE_FULLSCREEN, "UI/Accessories/Log/EnterMessageMovingMode", "UI/Accessories/Log/ExitMessageMovingMode",
   H + "ClickToToggle", "UI/Inflight/ResetFighterPosition",
@@ -39,7 +42,7 @@ export const LEGACY_HUD_WORDS = [
   TRACK_HOLD, TRACKED_HOLD, "Tooltips/Hud/CargoHoldStructure_description",
 ];
 
-export const LEGACY_CONTROL_STYLE = COMPASS_STYLE + SCANNER_STYLE + `
+export const LEGACY_CONTROL_STYLE = COMPASS_STYLE + SENSOR_FILTER_STYLE + SCANNER_STYLE + `
 .ship-hud-root [hidden] { display: none !important; }
 .ship-hud-root [data-name="CapacitorContainer"] { touch-action: none; cursor: ew-resize; }
 .ship-hud-root .legacy-button {
@@ -224,11 +227,6 @@ export class LegacyHudControls {
   }
 
   protected buildControls(pick: HTMLElement, hp: HTMLElement, cap: HTMLElement, heatPick: HTMLElement, outline: HTMLElement): void {
-    this.tip(this.compass.filters, "Sensor Overlay", "CmdToggleSensorOverlay", () =>
-      siteKinds.map(kind => ({ label: siteLabels[kind], value: this.compass.includes(kind) ? "Visible" : "Hidden" })));
-    for (const type of ["contextmenu", "click"] as const) {
-      this.compass.filters.addEventListener(type, e => this.openFilters(e));
-    }
     pick.classList.add("legacy-speed");
     pick.setAttribute("aria-label", "Set speed");
     const portion = (e: MouseEvent) => {
@@ -370,18 +368,9 @@ export class LegacyHudControls {
     );
   }
 
-  private openFilters(event: MouseEvent): void {
-    event.stopPropagation();
-    event.preventDefault();
-    this.menu.open(event.clientX, event.clientY, [
-      { label: "Sensor Overlay", checked: this.sensorVisible(), checkbox: true, run: () => this.onCommand("CmdToggleSensorOverlay") },
-      null,
-      ...siteKinds.map(kind => ({ label: siteLabels[kind], checked: this.compass.includes(kind),
-        checkbox: true, run: () => this.compass.toggle(kind) })),
-    ]);
+  bindSensorFilters(settings: SensorPreferences) {
+    this.off.push(bindSensorFilters(this.compass.filters, settings, path => this.word(path), () => this.onCommand("CmdToggleSensorOverlay")));
   }
-
-  sensorVisible: () => boolean = () => true;
 
   /** Reads the same state as the Log window and the message frame's close button. */
   private moveMessages(): ContextEntry {

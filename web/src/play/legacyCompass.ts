@@ -1,6 +1,6 @@
 import { hudSettingNow } from "../store/hudSettings.ts";
 
-export type SiteKind = "anomaly" | "signature" | "bookmark" | "sharedBookmark" | "mission";
+import { siteDisplay, type SiteKind } from "./sensorSites.ts";
 type Point = { x: number; y: number; z: number };
 interface CompassSite {
   readonly targetID: string;
@@ -29,15 +29,6 @@ export function compassBearing(position: readonly [number, number, number], ego:
   };
 }
 
-export const siteKinds = ["anomaly", "signature", "bookmark", "sharedBookmark", "mission"] as const;
-export const siteLabels: Readonly<Record<SiteKind, string>> = {
-  anomaly: "Cosmic anomalies", signature: "Cosmic signatures", bookmark: "Personal locations",
-  sharedBookmark: "Shared locations", mission: "Mission locations",
-};
-const color: Readonly<Record<SiteKind, string>> = {
-  anomaly: "#8dda26", signature: "#ff3300", bookmark: "#29b5bf", sharedBookmark: "#29b5bf", mission: "#00ffff",
-};
-const key = "companion.ui.sensorSite.";
 const base = "/client-res/ui/texture/classes/sensorsuite/";
 
 export const COMPASS_STYLE = `
@@ -80,7 +71,6 @@ export class LegacyCompass {
   private readonly dial = document.createElement("div");
   readonly filters = document.createElement("div");
   private readonly marks = new Map<string, HTMLElement>();
-  private readonly hiddenKinds = new Set<SiteKind>();
   private last = -Infinity;
   get visible(): boolean { return !this.root.hidden; }
 
@@ -102,9 +92,6 @@ export class LegacyCompass {
     this.root.append(this.dial, this.filters);
     parent.prepend(this.root);
     this.enabled(hudSettingNow("showSensorOverlay"));
-    try {
-      for (const kind of siteKinds) if (localStorage.getItem(key + kind) === "0") this.hiddenKinds.add(kind);
-    } catch { /* Default to all sites. */ }
   }
 
   enabled(on: boolean): void {
@@ -112,13 +99,6 @@ export class LegacyCompass {
     this.root.hidden = !on;
     if (!on) this.prune(new Set());
     this.last = -Infinity;
-  }
-
-  includes(kind: SiteKind): boolean { return !this.hiddenKinds.has(kind); }
-  toggle(kind: SiteKind): void {
-    if (this.hiddenKinds.has(kind)) this.hiddenKinds.delete(kind);
-    else this.hiddenKinds.add(kind);
-    try { localStorage.setItem(key + kind, this.includes(kind) ? "1" : "0"); } catch { /* Session only. */ }
   }
 
   private prune(seen: Set<string>): void {
@@ -150,7 +130,7 @@ export class LegacyCompass {
         mark = document.createElement("div");
         mark.className = "mark";
         mark.dataset.site = site.targetID;
-        mark.style.color = color[site.kind];
+        mark.style.color = siteDisplay[site.kind].color;
         this.marks.set(site.targetID, mark);
         this.dial.append(mark);
       }

@@ -1314,11 +1314,10 @@ body.companion-ui-hidden .fly-space .space > *:not(canvas):not(.jump-flash) { vi
 .sensor-site { position: absolute; left: -8px; top: -8px; width: 16px; height: 16px; pointer-events: auto; cursor: pointer; }
 .sensor-site img { position: absolute; pointer-events: none; }
 .sensor-site .ss-inner { left: -2px; top: -2px; width: 20px; height: 20px; opacity: 0.5; }
-.sensor-site .ss-outer { position: absolute; left: -3px; top: -3px; width: 22px; height: 22px; pointer-events: none; background: rgb(82, 131, 17); -webkit-mask: var(--tex) center / 22px 22px no-repeat; mask: var(--tex) center / 22px 22px no-repeat; }
+.sensor-site .ss-outer { position: absolute; left: -3px; top: -3px; width: 22px; height: 22px; pointer-events: none; background: var(--site-color); -webkit-mask: var(--tex) center / 22px 22px no-repeat; mask: var(--tex) center / 22px 22px no-repeat; }
 .sensor-site .ss-label { display: none; position: absolute; left: 32px; top: 50%; transform: translateY(-50%); min-width: 200px; white-space: nowrap; font: 10px/1.25 var(--eve-font, "Segoe UI", sans-serif); color: rgba(255, 255, 255, 0.75); text-shadow: 0 0 2px #000; }
-.sensor-site.hover .ss-label { display: block; }
+.sensor-site.hover:not(.overlap-lit) .ss-label { display: block; }
 .sensor-site .ss-code b { font-weight: 700; margin-right: 4px; }
-.sensor-site.signature .ss-outer { background: rgb(255, 51, 0); }
 .sensor-site .ss-spin { left: -79.5px; top: -79.5px; width: 175px; height: 175px; opacity: 0.15; }
 /* SignatureSiteBracket: Tr2DRotateTo(inner sprite, 2 pi -> 0, 60 s) and (outer, 0 -> 2 pi, 40 s), ANIM_LINEAR; a sprite's rotation is its
    texture's (Tr2Sprite2dTexture UV transform, RotationZ), so a falling angle turns the image clockwise - the inner clockwise,
@@ -1327,8 +1326,6 @@ body.companion-ui-hidden .fly-space .space > *:not(canvas):not(.jump-flash) { vi
 .sensor-site .ss-spin-out { animation: ss-spin-rev 40s linear infinite; }
 @keyframes ss-spin { to { transform: rotate(360deg); } }
 @keyframes ss-spin-rev { to { transform: rotate(-360deg); } }
-.sensor-site.bookmark .ss-outer, .sensor-site.sharedBookmark .ss-outer { background: rgb(41, 181, 191); }
-.sensor-site.mission .ss-outer { background: rgb(0, 255, 255); }
 /* SensorOverlaySiteTooltipRow: its bracket's outer colour at 0.25 behind it, its inner icon at 16 px */
 .bracket-overlap .bo-row.bo-site, .bracket-overlap .bo-label.bo-site, .bracket-overlap .bo-dist.bo-site { position: relative; }
 /* the list not compact: icon | name (150 at most, faded at its end) | distance */

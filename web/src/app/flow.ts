@@ -15613,8 +15613,11 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
         }
       }
     }
+    // StructureHandler._PrimeSites asks cfg.evelocations for the name even without docking access.
     for (const { siteID } of sitesRead.structures) {
-      if (typeof siteID === "number" && siteID > 0) refs.push({ kind: "structure", id: siteID });
+      if (typeof siteID === "number" && siteID > 0) {
+        refs.push({ kind: "evelocation", id: siteID }, { kind: "structure", id: siteID });
+      }
     }
     requestNames(refs);
   }

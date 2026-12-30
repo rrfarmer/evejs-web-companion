@@ -245,6 +245,7 @@
   import { DSCAN_WORDS } from "../play/dscan.ts";
   import { LivePark } from "../three/livePark.ts";
   import { SpaceView, type Entity } from "../play/spaceView.ts";
+  import { sensorLocations } from "../play/sensorSites.ts";
   import type { FlightMiningSurvey } from "../play/miningSurveyWave.ts";
   import MiningOverlayControl from "./MiningOverlayControl.svelte";
   import LegacyMoonDrill from "./LegacyMoonDrill.svelte";
@@ -6768,13 +6769,14 @@
       setDestination: (itemID) => s.flow.setDestination(itemID),
       droneOrder: (kind, ids) => droneOrder(kind, ids),
       addWaypoint: (itemID) => s.flow.addWaypoint(itemID),
-      saveLocation: (itemID) => {
+      saveLocation: (itemID, typeID, fallbackName) => {
         const e = s.store.space.get().snapshot?.entities.find((x) => x.itemID === itemID);
         // addressbookService.GetDefaultLocationName: the thing's cfg.evelocations name; one in the ballpark with no name
         // (one letter or none) its group's name, else NewBookmarkLocationLabel "<name> ( <group> )"
         const located = s.store.names.get().resolved[nameKey("evelocation", itemID)];
-        const locName = typeof located === "string" ? located : "";
-        const groupID = e?.groupID ?? (e?.typeID ? typeNames[String(e.typeID)]?.[1] ?? null : null);
+        const locName = (typeof located === "string" && located) || fallbackName || "";
+        const type = e?.typeID ?? typeID;
+        const groupID = e?.groupID ?? (type ? typeNames[String(type)]?.[1] ?? null : null);
         const group = groupID === null ? "" : groupNames[String(groupID)]?.[0] ?? "";
         const template = s.store.words.get().templates["UI/PeopleAndPlaces/NewBookmarkLocationLabel"];
         // the pilot's own ship in space: SpotInSolarSystem ("Spot in <system> solar system")
@@ -6784,7 +6786,7 @@
           : !e ? locName : locName.length <= 1 ? group || (e.name ?? "")
           : typeof template === "string" ? plainText(formatTemplate(template, { loc: itemID, group } as never, { nameOf: (_kind: string, id: number) => (id === itemID ? locName : null) } as never)).trim()
           : `${locName} ( ${group} )`;
-        spaceBookmark = { itemID, askIfKnown: false, typeName: () => (e?.typeID ? typeNames[String(e.typeID)]?.[0] ?? "" : ""), name: () => name };
+        spaceBookmark = { itemID, askIfKnown: false, typeName: () => (type ? typeNames[String(type)]?.[0] ?? "" : ""), name: () => name };
       },
       safetySelector: (at) => { safetyAnchor = at; },
       // sensorSuite's anomalies: the system scan manager's read (GetFullState), started where the system's is not had
@@ -6805,11 +6807,29 @@
           const pos = a.position && a.position.length >= 3 ? [a.position[0]!, a.position[1]!, a.position[2]!] as const : null;
           return a.targetID ? [{ targetID: a.targetID, strength: typeof a.fields.scanStrengthAttribute === "number" ? a.fields.scanStrengthAttribute : 0, dungeonName: name ?? "", position: pos }] : [];
         });
+        for (const site of sc.scan.value.staticSites) {
+          const id = site.fields.dungeonNameID;
+          if (typeof id === "number" && !anomalyNames.has(id) && !anomalyNamesAsked.has(id)) {
+            anomalyNamesAsked.add(id);
+            missing.push(id);
+          }
+        }
         // (one not answered let go 10 s on and asked again: a read made as the session starts can fail)
         const release = (ids: readonly number[]) => { if (ids.length) setTimeout(() => { for (const id of ids) anomalyNamesAsked.delete(id); }, 10_000); };
         if (missing.length) void s.flow.scannerSiteNames(missing).then((read) => { for (const [id, n] of read) if (n !== null) anomalyNames.set(id, n); release(missing.filter((id) => !anomalyNames.has(id))); }).catch(() => release(missing));
         return rows;
       },
+      sensorLocations: () => {
+        const sc = s.store.scanner.get();
+        const system = s.store.flight.get().status?.solarSystemID;
+        if (!system || sc.solarSystemID !== system || sc.scan.status !== "ready") return [];
+        const resolved = s.store.names.get().resolved;
+        return sensorLocations(sc.scan.value, s.flow.flightSensors.dockable(system),
+          (id, type) => resolvedName(resolved, "evelocation", id, "")
+            || resolvedName(resolved, "structure", id, "") || typeNames[String(type)]?.[0] || null,
+          id => anomalyNames.get(id) ?? null);
+      },
+      ignoreSite: (id, others) => others ? s.flow.ignoreOtherProbeResults([id]) : s.flow.ignoreProbeResults([id]),
       bookmarkSites: () => {
         const read = menuBookmarks;
         const status = s.store.flight.get().status;
@@ -6846,8 +6866,10 @@
         const results = sc.probeResults?.results ?? [];
         return sc.scan.value.signatures.flatMap((g) => {
           if (!g.targetID || !g.position || g.position.length < 3) return [];
-          const accurate = results.some((r) => r.id === g.targetID && r.certainty >= 1);
-          return [{ targetID: g.targetID, strength: 0, dungeonName: "", position: [g.position[0]!, g.position[1]!, g.position[2]!] as const, accurate }];
+          const result = results.find(r => r.id === g.targetID);
+          const accurate = !!result && isAccurate(result);
+          const position = accurate && result.pos ? result.pos : [g.position[0]!, g.position[1]!, g.position[2]!] as const;
+          return [{ targetID: g.targetID, strength: 0, dungeonName: "", position, accurate }];
         });
       },
       warpToSite: (targetID, range) => s.flow.warpToProbeResult(targetID, range),
