@@ -522,6 +522,7 @@ export interface SpaceActions {
   healthFacts?(index: number): { readonly hp: number; readonly max: number; readonly resists: readonly { readonly icon: string | null; readonly percent: number }[] } | null;
   /** HudLayer.IsOverloadAllowed: the character has Thermodynamics at any level (null: not known yet). */
   overloadAllowed?(): boolean | null;
+  sayOverloadLocked?(): void;
   /**
    * HoldTracker.GetMyHolds (inventoryConst.GetHoldsInType): every hold the flown ship's type has, by its bay key,
    * with its capacity (the ship's bays read), for the cargo indicator's tooltip; null before it is read.
@@ -1835,6 +1836,10 @@ export class SpaceView {
     this.shipHud.healthFacts = (index) => this.actions.healthFacts?.(index) ?? null;
     this.shipHud.overloadAllowed = () => this.actions.overloadAllowed?.() ?? null;
     this.shipHud.onRackDisabled = () => this.sayDisabled();
+    if (this.shipHud instanceof ShipHud) this.shipHud.onOverloadLocked = () => {
+      if (this.actions.sayOverloadLocked) this.actions.sayOverloadLocked();
+      else this.sayDisabled();
+    };
     this.shipHud.tooltipRows = (m) => this.options.rack?.tooltip?.(m) ?? null;
     this.offHudTop = hudSetting("shipuialigntop").subscribe((top) => this.root.classList.toggle("new-hud-top", top));
     const hudWords = this.options.indicationWords;
@@ -4414,9 +4419,12 @@ export class SpaceView {
       this.useRackModule(m);
       return;
     }
-    // ToggleOverloadAtPosition: Disabled for an empty place or a module with no overload effect
+    if (this.shipHud instanceof ShipHud) {
+      this.shipHud.toggleModuleOverload(m.itemID);
+      return;
+    }
     const overload = this.options.rack?.overload;
-    if (!overload || m.overloadable === false || (this.shipHud instanceof ShipHud && (hudSettingNow("lockOverload") || this.shipHud.overloadAllowed() === false))) { this.sayDisabled(); return; }
+    if (!overload || m.overloadable === false) { this.sayDisabled(); return; }
     // ModuleController.ToggleOverload -> SetOverload: SOUND_MODULE_OVERLOAD on, SOUND_MODULE_OVERLOAD_STOP off
     void playUiEvent(m.overloaded ? "hud_module_overload_stop" : "hud_module_overload_play");
     void this.act(m.name ?? "Module", () => overload.module(m.itemID, !m.overloaded));

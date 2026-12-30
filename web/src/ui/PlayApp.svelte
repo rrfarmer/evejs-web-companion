@@ -6885,6 +6885,7 @@
       // activeShipController: GetShieldHP / GetShieldHPMax and GetShieldResistances (EM, thermal, kinetic, explosive), and
       // the armor's and structure's - the ship's attributes as the fitting reads them, the HP now by the space read's ratio
       // HudLayer.IsOverloadAllowed: skills.GetMyLevel(typeThermodynamics 28164); the skills asked for once if not read
+      sayOverloadLocked: () => s.flow.sayOverloadLocked(),
       overloadAllowed: () => {
         const sk = s.store.skills.get();
         if (sk.skills === null) { if (!overloadSkillsAsked) { overloadSkillsAsked = true; void s.flow.loadSkills().catch(() => {}); } return null; }

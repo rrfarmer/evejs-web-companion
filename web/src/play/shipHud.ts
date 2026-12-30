@@ -32,6 +32,8 @@ import { rackInventoryDrop, type RackInventoryDrop } from "../bridge/rackCharges
 import { INV_FROM_DRAG_TYPE, INV_ITEMS_DRAG_TYPE } from "../ui/droneGroups.ts";
 import { LEGACY_RACK_WIDTH } from "./legacyHudPosition.ts";
 import { legacySlots, withinModuleRange, type RackCounts } from "./legacyHudLayout.ts";
+import { HEAT_LABELS, heatOrder, heatTextureIndex, rackHeatControl, slotHeatState } from "./legacyHeat.ts";
+import { playUiEvent } from "./uiAudio.ts";
 import { DEFAULT_SLOT_ORDER, hudSettingNow } from "../store/hudSettings.ts";
 import { hideLabelShortcutTooltip } from "./labelShortcutTooltip.ts";
 
@@ -153,9 +155,6 @@ const HEAT_RACKS = [
   { rack: "med" as const, start: -62, underlay: [57, 36, 45, 18] },
   { rack: "hi" as const, start: -122, underlay: [95, 42, 27, 38] },
 ];
-function heatTextureIndex(v: number): number {
-  return v <= 1 / 8 ? 0 : v <= 3 / 8 ? 1 : v <= 5 / 8 ? 2 : v <= 7 / 8 ? 3 : 4;
-}
 
 export interface HudHold {
   readonly key: string;
@@ -780,15 +779,30 @@ export class ShipHud extends LegacyHudControls {
     return busy;
   }
 
-  /**
-   * slotsContainer.ToggleRackOverload (CmdOverloadHigh/Medium/LowPowerRack: Ctrl+3 / 2 / 1): the rack's overload
-   * button clicked, where it has an activation; false where it has none (the client's "Disabled" notice).
-   */
+  onOverloadLocked: () => void = () => this.onRackDisabled();
+
+  /** Return true when the command was handled, including the lock warning. */
   toggleRackOverload(rack: "Hi" | "Med" | "Lo"): boolean {
     const b = this.rackButtons.get(rack);
-    if (!b || b.activationID === null || !this.overload || hudSettingNow("lockOverload") || this.overloadAllowed() === false) return false;
-    this.overload.rack(b.activationID, !b.active);
+    if (!b || b.activationID === null || !this.overload) return false;
+    const order = heatOrder(b.active ? "On" : "Off", hudSettingNow("lockOverload"), this.overloadAllowed());
+    if (order === "disabled") return false;
+    if (order === "locked") this.onOverloadLocked();
+    else this.overload.rack(b.activationID, order === "start");
     return true;
+  }
+
+  toggleModuleOverload(itemID: number): void {
+    const entry = this.overloadButtons.get(itemID);
+    if (!entry || !this.overload) return this.onRackDisabled();
+    const m = entry.module;
+    const order = heatOrder(slotHeatState(m), hudSettingNow("lockOverload"), this.overloadAllowed(), !!entry.pending);
+    if (order === "locked") return this.onOverloadLocked();
+    if (order === "disabled") return this.onRackDisabled();
+    const on = order === "start";
+    entry.pending = { on, until: performance.now() + 10_000 };
+    void playUiEvent(on ? "hud_module_overload_play" : "hud_module_overload_stop");
+    this.overload.module(m, on);
   }
 
   setModules(modules: readonly HudModule[], onModule: (m: HudModule) => void, overload?: HudOverload): void {
@@ -869,26 +883,27 @@ export class ShipHud extends LegacyHudControls {
       if (b.pending && (!!m.overloaded === b.pending.on || now > b.pending.until)) b.pending = null;
       b.img.classList.toggle("ol-pending-on", b.pending?.on === true);
       b.img.classList.toggle("ol-pending-off", b.pending?.on === false);
-      const state = m.overloadable && !hudSettingNow("lockOverload") && this.overloadAllowed() !== false ? (m.online ? (m.overloaded ? "On" : "Off") : "Disabled") : "Disabled";
+      const state = slotHeatState(m);
+      const hint = state === "Disabled" ? "" : this.word(HEAT_LABELS[state]) ?? (state === "On" ? "Turn off overload" : "Turn on overload");
       const key = `${state}:${m.overloadable ? 5 : 6}`;
+      if (b.img.title !== hint) b.img.title = hint;
       if (key === b.state) continue;
       b.state = key;
-      b.img.src = TEX.slotOverload(state as "On" | "Off" | "Disabled");
+      b.img.src = TEX.slotOverload(state);
       b.img.style.top = `${m.overloadable ? 5 : 6}px`;
+      // A locked strip must still catch the click. Passing it through activates the module.
       b.img.style.pointerEvents = state === "Disabled" ? "none" : "auto";
-      b.img.title = state === "On" ? "Turn off overload" : state === "Off" ? "Turn on overload" : "";
     }
     for (const [key, family] of [["Hi", "high"], ["Med", "mid"], ["Lo", "low"]] as const) {
       const b = this.rackButtons.get(key);
       if (!b) continue;
-      const rack = modules.filter((m) => m.family === family).sort((x, y) => x.index - y.index);
-      const withOverload = rack.filter((m) => m.overloadable && m.online);
-      b.activationID = withOverload[0]?.itemID ?? null;
-      const active = withOverload.length > 0 && withOverload.every((m) => m.overloaded);
+      const { activationID, active } = rackHeatControl(modules.filter(m => m.family === family));
+      b.activationID = activationID;
+      const hint = active ? this.word(HEAT_LABELS.stopRack) ?? "Stop Overloading Rack" : this.word(HEAT_LABELS.startRack) ?? "Overload Rack";
+      if (b.img.title !== hint) b.img.title = hint;
       if (active === b.active) continue;
       b.active = active;
       b.img.src = TEX.overloadBtn(key, active);
-      b.img.title = active ? "Stop Overloading Rack" : "Overload rack";
     }
   }
 
@@ -908,7 +923,7 @@ export class ShipHud extends LegacyHudControls {
     d.img.src = TEX.slotDamage(Math.max(1, Math.trunc(damage * 8)));
     for (const t of d.turns) t.tex.src = d.img.src;
     d.img.style.display = "";
-    d.img.title = `${(damage * 100).toFixed(1)}% damaged`;
+    d.img.title = this.wordWith?.(HEAT_LABELS.damaged, { preText: "", amount: damage * 100 }) ?? `${(damage * 100).toFixed(1)}% damaged`;
     d.img.classList.remove("slot-damage-blink");
     void d.img.offsetWidth;
     d.img.style.setProperty("--t", `${Math.max(1, 2000 - 1000 * damage)}ms`);
@@ -1088,13 +1103,7 @@ export class ShipHud extends LegacyHudControls {
           ol.style.zIndex = "2";
           ol.addEventListener("click", (e) => {
             e.stopPropagation();
-            const m = entry.module;
-            if (!m.overloadable || !m.online || hudSettingNow("lockOverload") || this.overloadAllowed() === false) {
-              this.onRackDisabled();
-              return;
-            }
-            entry.pending = { on: !m.overloaded, until: performance.now() + 10_000 };
-            this.overload?.module(m, !m.overloaded);
+            this.toggleModuleOverload(entry.module.itemID);
           });
           // its damage state (SetDamage: made at the first damage, under the overload button)
           const damage = sprite(slot, TEX.slotDamage(1), 0, 0, 64, 64, "damageState");

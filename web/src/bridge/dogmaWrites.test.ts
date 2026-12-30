@@ -140,6 +140,30 @@ test("a repair ended before its time is not ended again when the time comes", as
   assert.deepEqual(ended, [61001]);
 });
 
+test("a timer, a manual cancellation and a session change share a single pending StopModuleRepair", async () => {
+  const methods: string[] = [], ended: number[] = [];
+  let trigger = (): void => {};
+  let release = (): void => {};
+  const pending = new Promise<void>(resolve => { release = resolve; });
+  const repairs = createModuleRepairs(async (_service, method) => {
+    methods.push(method);
+    if (method === "StopModuleRepair") await pending;
+    return true;
+  }, { later: (_ms, run) => { trigger = run; }, ended: id => { ended.push(id); } });
+  await repairs.begin(61001, 61_000);
+  const stop = repairs.end(61001);
+  trigger();
+  const leaving = repairs.endAll();
+  await turn();
+  assert.equal(repairs.beingRepaired(61001), true);
+  assert.deepEqual(ended, []);
+  release();
+  await Promise.all([stop, leaving]);
+  assert.deepEqual(methods, ["InitiateModuleRepair", "StopModuleRepair"]);
+  assert.deepEqual(ended, [61001]);
+  assert.equal(repairs.beingRepaired(61001), false);
+});
+
 test("the time of an earlier beginning does not end a later one of the same module", async () => {
   // 2253: the time stamp kept with the module must be the thread's own.
   const { asked, waits, repairs } = repairing(true);

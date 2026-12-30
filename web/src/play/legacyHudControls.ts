@@ -17,6 +17,7 @@ import { LegacyHudPosition } from "./legacyHudPosition.ts";
 import type { HudHold, HudModule, ShipHudState } from "./shipHud.ts";
 import type { ModuleTooltipRow } from "./moduleTooltip.ts";
 import { playUiEvent } from "./uiAudio.ts";
+import { HEAT_LABELS } from "./legacyHeat.ts";
 import { COMPASS_STYLE, LegacyCompass, siteKinds, siteLabels } from "./legacyCompass.ts";
 import { HudScannerMenu, scannerActions, SCANNER_STYLE } from "./hudScannerMenu.ts";
 
@@ -27,6 +28,7 @@ const H = "UI/Inflight/HUDOptions/";
 const ABOVE_FULLSCREEN = "/Carbon/UI/Controls/Window/AlwaysAboveFullScreenViews";
 export const LEGACY_HUD_WORDS = [
   ...GAUGE_LABELS,
+  ...Object.values(HEAT_LABELS),
   ABOVE_FULLSCREEN, "UI/Accessories/Log/EnterMessageMovingMode", "UI/Accessories/Log/ExitMessageMovingMode",
   H + "ClickToToggle", "UI/Inflight/ResetFighterPosition",
   "UI/Crimewatch/SafetyLevel/ModuleRestrictionTooltip",

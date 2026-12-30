@@ -131,16 +131,28 @@ export function createModuleRepairs(
 ): ModuleRepairs {
   const later = options.later ?? ((ms, run) => { setTimeout(run, ms); });
   /** Each module being repaired, with the mark of the beginning that is its own (godma keeps a time stamp). */
-  const begun = new Map<number, { readonly startedAtMs: number; readonly durationMs: number }>();
-  async function end(moduleID: number): Promise<void> {
-    if (!begun.has(moduleID)) return;
-    try {
-      await act("dogmaIM", "StopModuleRepair", [moduleID]);
-    } finally {
-      // 2262 to 2264: said and forgotten whatever became of the call.
-      begun.delete(moduleID);
-      options.ended?.(moduleID);
-    }
+  type Repair = { readonly startedAtMs: number; readonly durationMs: number };
+  const begun = new Map<number, Repair>();
+  const stopping = new WeakMap<Repair, Promise<void>>();
+  function end(moduleID: number): Promise<void> {
+    const mark = begun.get(moduleID);
+    if (!mark) return Promise.resolve();
+    // The timer, Cancel Repair and a session change can coincide. Join the
+    // stop for this specific repair while its server reply is outstanding.
+    const pending = stopping.get(mark);
+    if (pending) return pending;
+    const stop = Promise.resolve().then(async () => {
+      try {
+        await act("dogmaIM", "StopModuleRepair", [moduleID]);
+      } finally {
+        if (begun.get(moduleID) === mark) {
+          begun.delete(moduleID);
+          options.ended?.(moduleID);
+        }
+      }
+    });
+    stopping.set(mark, stop);
+    return stop;
   }
   function keep(moduleID: number, waitMs: number): void {
     const mark = { startedAtMs: Date.now(), durationMs: Math.max(0, waitMs - 1000) };
