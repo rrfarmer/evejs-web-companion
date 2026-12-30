@@ -7513,7 +7513,16 @@
   <!-- the notification feed: its widget and history drawer (NotificationFeed.svelte, notificationCenter.py), on the
        abovemain layer docked and in space alike (the live client g264 showed it in space; the layer is not the space view's) -->
   <!-- the crimewatch timers on the side panels (CrimewatchTimers.svelte, crimewatchTimers.py), in space -->
-  {#if session && spaceViewActive}<CrimewatchTimers store={session.store} flow={session.flow} />{/if}
+  {#if session && spaceViewActive}
+    <CrimewatchTimers store={session.store} flow={session.flow}
+      showPilot={(characterID) => showInfo({ kind: "character", characterID })}
+      pilotMenu={(event, id) => {
+        if (!session) return;
+        const ship = session.store.space.get().snapshot?.entities.find(entity => entity.characterID === id);
+        const entries = pilotMenu(session, id, ship).sub;
+        if (entries?.length) moduleContextMenu.open(event.clientX, event.clientY, entries);
+      }} />
+  {/if}
   {#if session}<NotificationFeed store={session.store} flow={session.flow} onOpen={(id) => open(id)} />{/if}
   {#if session && reagentBay}<SovReagentBay store={session.store} flow={session.flow} hubID={reagentBay.hubID} solarSystemID={reagentBay.solarSystemID} isStationMgr={reagentBay.isStationMgr} onClose={() => { reagentBay = null; }} />{/if}
   {#if session && sovHubConfig}

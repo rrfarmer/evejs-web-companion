@@ -11,6 +11,8 @@
   // icon blinks (FlipFlop, 1 s, 5 loops) with its endingAudioEvent; a new or renewed timer plays its resetAudioEvent.
   import { crimewatchTimers, filetimeToMs } from "../space/crimewatch.ts";
   import { jumpInterval, jumpTimerViews, nextActivation } from "../play/jumpTimers.ts";
+  import { engagementTimer, timerCounter, ENGAGEMENT_DURATION_MS } from "../play/engagementTimers.ts";
+  import EngagementDetails from "./EngagementDetails.svelte";
   import { formatTemplate, plainText } from "../bridge/clientWords.ts";
   import type { AppFlow } from "../app/flow.ts";
   import type { ClientStore } from "../store/clientStore.ts";
@@ -19,13 +21,18 @@
   import { unwrapLong } from "../bridge/wire.ts";
   import { onMount, untrack } from "svelte";
 
-  let { store, flow }: { store: ClientStore; flow: AppFlow } = $props();
+  let { store, flow, showPilot, pilotMenu }: {
+    store: ClientStore;
+    flow: AppFlow;
+    showPilot: (id: number) => void;
+    pilotMenu: (event: MouseEvent, id: number) => void;
+  } = $props();
   const { flight, fitting, words } = $derived(store);
   const jumpTimers = $derived(flow.jumpTimers);
   const LABEL = "UI/Crimewatch/Timers/";
-  const jumpLabels = ["JumpActivationTooltip", "JumpFatigueTooltip", "JumpFatigueNextActivation", "JumpFatigueNextActivationRange"];
+  const timerLabels = ["EngagementTooltipHintHeader", "JumpActivationTooltip", "JumpFatigueTooltip", "JumpFatigueNextActivation", "JumpFatigueNextActivationRange"];
   onMount(() => {
-    flow.requestWords(jumpLabels.map(k => LABEL + k));
+    flow.requestWords(timerLabels.map(k => LABEL + k));
     void flow.loadJumpTimers().catch(() => {});
     return () => {
       if (hintTimer) clearTimeout(hintTimer);
@@ -34,9 +41,9 @@
     };
   });
 
-  interface DisplayTimer { kind: string; remainingMs: number | null; maxMs?: number; word?: string }
+  interface DisplayTimer { kind: string; remainingMs: number | null; maxMs?: number; word?: string; count?: number }
 
-  function label(key: string, fallback: string, args: Record<string, string> = {}) {
+  function label(key: string, fallback: string, args: Record<string, string | number> = {}) {
     const text = $words.templates[LABEL + key];
     return text ? plainText(formatTemplate(text, args, { nameOf: () => "" })).trim() : fallback;
   }
@@ -53,6 +60,7 @@
     // duration the notice gives (SetExpiryTime maxDuration)
     jumpcloak: { icon: "jump_cloak", rgb: "0, 255, 255", maxMs: 30000, start: "", end: "", tip: "<b>Jump Cloak Timer</b>\n<b>Cause:</b> Residual effects from your most recent gate jump.\n<b>Consequence:</b> Ship is cloaked and invulnerable. Effect dissipates immediately if ship moves." },
     invulnerable: { icon: "invulnerable", rgb: "0, 255, 255", maxMs: 30000, start: "", end: "", tip: "<b>Location Change Timer</b> \n<b>Cause:</b> A recent change in location.\n<b>Consequence:</b> Ship is invulnerable. Invulnerability period will end early if a target is locked, an offensive module is activated, or ship is moved." },
+    engagement: { icon: "Crimewatch_LimitedEngagement", rgb: "0, 161, 145", maxMs: ENGAGEMENT_DURATION_MS, start: "crimewatch_engagement_timer_play", end: "crimewatch_engagement_timer_end_play" },
     jumpActivation: { icon: "Crimewatch_JumpActivation", rgb: "241, 90, 36", maxMs: 1, start: "", end: "jump_activation_timer_end_play" },
     jumpFatigue: { icon: "Crimewatch_JumpFatigue", rgb: "0, 255, 255", maxMs: 1, start: "", end: "jump_fatigue_timer_end_play" },
     disapproval: { icon: "Crimewatch_Disapproval", rgb: YELLOW, maxMs: 300000, start: "crimewatch_weapons_timer_play", end: "crimewatch_weapons_timer_end_play", tip: "<b>Retribution Timer</b>\n<b>Cause:</b> Committed a retribution-level offense.\n<b>Consequence:</b> Capsuleers may freely engage in Zarzakh. Pirate groups will engage in Zarzakh." },
@@ -92,8 +100,10 @@
     }));
   });
   const wallNow = $derived(now + (reading?.clockOffsetMs ?? 0));
+  const engagement = $derived(engagementTimer(reading?.states.engagements ?? [], wallNow));
   const views = $derived<DisplayTimer[]>([
     ...(reading ? crimewatchTimers(reading.states, wallNow) : []),
+    ...(engagement ? [engagement] : []),
     ...jumpTimerViews($jumpTimers, wallNow),
     ...Object.entries(extra).flatMap(([kind, t]) => {
       const remainingMs = t.endMs - wallNow;
@@ -176,7 +186,7 @@
     overDial = k;
     if (hintTimer) clearTimeout(hintTimer);
     hintTimer = setTimeout(() => {
-      if (overDial !== k || (hint?.k === k && !hint.fading)) return;
+      if (!el.isConnected || overDial !== k || (hint?.k === k && !hint.fading)) return;
       if (dismissHint) clearTimeout(dismissHint);
       const r = el.getBoundingClientRect();
       hint = { k, x: Math.max(0, Math.min(r.left + 16, window.innerWidth - 300)), y: r.top + 16, fading: false };
@@ -195,6 +205,16 @@
   function dialLeave(k: string): void { if (overDial === k) overDial = null; }
   const mmss = (ms: number) => { const t = Math.max(0, Math.floor(ms / 1000)); return `${String(Math.floor(t / 60)).padStart(2, "0")}:${String(t % 60).padStart(2, "0")}`; };
   const hintView = $derived(hint ? views.find((v) => keyOf(v) === hint!.k) ?? null : null);
+  // A dial can expire under a stationary pointer. Its element is removed
+  // without a mouseleave, so close the hint and release its timers here.
+  $effect(() => {
+    if (!hint || hintView) return;
+    if (hintWatch) clearInterval(hintWatch);
+    if (dismissHint) clearTimeout(dismissHint);
+    overHint = false;
+    if (overDial === hint.k) overDial = null;
+    hint = null;
+  });
   const nextJump = $derived.by(() => {
     if (hintView?.kind !== "jumpFatigue" || hintView.remainingMs === null ||
         $fitting.activeShipID == null || $fitting.activeShipID !== $flight.status?.shipID) return "";
@@ -227,6 +247,7 @@
           <span class="cw-clip"><span class="cw-ptr" style={`-webkit-mask-image: url("${clientTexture("res:/UI/Texture/Crimewatch/Crimewatch_TimerPoint_WithShadow.png")}"); mask-image: url("${clientTexture("res:/UI/Texture/Crimewatch/Crimewatch_TimerPoint_WithShadow.png")}")`}></span></span>
         </div>
         <span class="cw-icon" style={`-webkit-mask-image: url("${clientTexture(`res:/UI/Texture/Crimewatch/${look.icon}.png`)}"); mask-image: url("${clientTexture(`res:/UI/Texture/Crimewatch/${look.icon}.png`)}")`}></span>
+        {#if v.count && v.count > 1}<span class="cw-counter">{timerCounter(v.count)}</span>{/if}
       </div>
     </div>
     {/key}
@@ -234,9 +255,12 @@
 </div>
 {#if hint}
   {@const look = LOOKS[hint.k]!}
-  <div class="cw-hint" class:fading={hint.fading} role="tooltip" style={`left: ${hint.x}px; top: ${hint.y}px`}
+  <div class="cw-hint" class:fading={hint.fading} class:details={hint.k === "engagement"} role="tooltip" style={`--cw: rgb(${look.rgb}); left: ${hint.x}px; top: ${hint.y}px`}
     onmouseenter={() => { overHint = true; }} onmouseleave={() => { overHint = false; }}>
-    {#if hint.k === "jumpActivation" || hint.k === "jumpFatigue"}
+    {#if hint.k === "engagement" && engagement}
+      <EngagementDetails rows={engagement.rows} {store} {flow} {showPilot} {pilotMenu} time={mmss}
+        title={label("EngagementTooltipHintHeader", engagement.count === 1 ? "1 limited engagement" : engagement.count + " limited engagements", { count: engagement.count })} />
+    {:else if hint.k === "jumpActivation" || hint.k === "jumpFatigue"}
       <div class="cw-jump" style={`--cw: rgb(${look.rgb})`}>
         <div class="cw-jump-time">{jumpInterval((hintView?.remainingMs ?? 0) / 1000)}</div>
         {hint.k === "jumpActivation"
@@ -256,6 +280,8 @@
   .cw-timers { position: fixed; left: 104px; top: 12px; height: 32px; display: flex; z-index: 6; pointer-events: none; }
   .cw-hint { position: fixed; width: 300px; z-index: 26; display: flex; align-items: center; background: rgba(0, 0, 0, 0.85);
     box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.25); animation: cw-hint-in 0.5s; transition: opacity 0.25s; }
+  .cw-counter { position: absolute; left: 34px; top: -2px; font: bold 15px/18px 'EVE Sans Neue', 'Segoe UI', sans-serif; color: var(--cw); pointer-events: none; }
+  .cw-hint.details { width: 240px; }
   .cw-jump { width: 100%; padding: 10px 12px; color: rgba(255,255,255,0.92); font: 12px/16px 'EVE Sans Neue', 'Segoe UI', sans-serif; white-space: pre-line; }
   .cw-jump-time { margin-bottom: 4px; color: var(--cw); font-size: 20px; line-height: 24px; font-variant-numeric: tabular-nums; }
   .cw-next { color: var(--cw); margin-top: 8px; font-variant-numeric: tabular-nums; }
