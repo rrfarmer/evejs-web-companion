@@ -208,6 +208,7 @@
   import { agencyRequests, openAgencyGroup, SEASONS_GROUP_ID } from "./agencyRequests.ts";
   import { deliveryAccess, dockedInventoryCommand, type DockedInventoryTarget } from "../play/dockedInventory.ts";
   import { activeHoldCommand, holdAccess, type HoldTarget } from "../play/activeHolds.ts";
+  import { dropOnShipCargo } from "../play/cargoDrop.ts";
   import { isModularShip } from "../bridge/fittingLoad.ts";
   import { stanceCommands } from "../bridge/shipStance.ts";
   import { UNDOCK_STEPS, waitForDeparture } from "../play/undock.ts";
@@ -1329,14 +1330,14 @@
 
   function focusBay(bay: BayWindow) {
     bay.win.minimized = false;
-    if (bayWindows.at(-1) !== bay) bayWindows = [...bayWindows.filter(w => w !== bay), bay];
+    bay.win.z = topZ() + 1;
     activeWinKey = bay.win.id;
   }
 
   function toggleBay(key: string, title: string, icon = "cargo") {
     const existing = bayWindows.find(w => w.key === key);
     if (existing) {
-      if (existing.win.minimized || activeWinKey !== existing.win.id) focusBay(existing);
+      if (existing.win.minimized || obscuredByWindow(existing.win)) focusBay(existing);
       else closeBay(key);
       return;
     }
@@ -1347,7 +1348,7 @@
       x: Math.max(0, Math.min(260 + 24 * n, w - 600)), y: Math.max(0, Math.min(180 + 24 * n, h - 450)),
       w: Math.min(w, 600), h: Math.min(h, 450),
     };
-    bayWindows = [...bayWindows, { key, title, icon, win: { id, ...rect, z: 25, minimized: false } }];
+    bayWindows = [...bayWindows, { key, title, icon, win: { id, ...rect, z: topZ() + 1, minimized: false } }];
     activeWinKey = id;
   }
 
@@ -4118,6 +4119,23 @@
     return { x: 16, y: Math.max(0, H - h - 16), w: Math.min(w, W), h };
   }
   /** force: a window a service opens directly (journal.ShowIncursionTab: JournalWindow.Open), past the Neocom's own rules. */
+  // A HUD press takes focus before the click command runs. Check the
+  // actual overlap of higher windows when deciding whether to raise a bay.
+  function obscuredByWindow(win: { id: string; z: number }): boolean {
+    const own = windowsEl?.querySelector(`[data-win="${win.id}"]`);
+    if (!own || !windowsEl) return false;
+    const bounds = own.getBoundingClientRect();
+    return [...windowsEl.querySelectorAll(":scope > .win, :scope > .pw")].some(other => {
+      if (other === own) return false;
+      const style = getComputedStyle(other);
+      const z = Number(style.zIndex) || 0;
+      if (style.visibility === "hidden" || z < win.z ||
+          (z === win.z && !(own.compareDocumentPosition(other) & Node.DOCUMENT_POSITION_FOLLOWING))) return false;
+      const rect = other.getBoundingClientRect();
+      return rect.width > 0 && rect.height > 0 && rect.left < bounds.right && rect.right > bounds.left &&
+        rect.top < bounds.bottom && rect.bottom > bounds.top;
+    });
+  }
   /** Window.ToggleOpenClose restores a minimized window or raises an obscured one before it can close. */
   function toggleAppWindow(tab: TabID): void {
     const existing = wins.find(w => w.id === tab);
@@ -4125,15 +4143,7 @@
       open(tab);
       return;
     }
-    const window = windowsEl?.querySelector(`[data-win="${tab}"]`);
-    const bounds = window?.getBoundingClientRect();
-    const obscured = bounds && [...(windowsEl?.querySelectorAll(".win, .pw") ?? [])].some(other => {
-      if (other === window || Number(getComputedStyle(other).zIndex) <= existing.z) return false;
-      const rect = other.getBoundingClientRect();
-      return rect.width > 0 && rect.height > 0 && rect.left < bounds.right && rect.right > bounds.left &&
-        rect.top < bounds.bottom && rect.bottom > bounds.top;
-    });
-    if (existing.minimized || stackHidden(tab) || obscured) {
+    if (existing.minimized || stackHidden(tab) || obscuredByWindow(existing)) {
       open(tab);
       activeWinKey = tab;
     } else {
@@ -6924,20 +6934,20 @@
         const level = s.store.flight.get().crimewatch?.states?.safetyLevel;
         return level === 0 || level === 1 || level === 2 ? level : null;
       },
-      dropOnCargo: (data) => {
-        let items: InvItemsDragPayload = [];
-        let from: import("../store/types.ts").InventoryPlace | null = null;
-        try { items = JSON.parse(data.getData(INV_ITEMS_DRAG_TYPE) || "[]") as InvItemsDragPayload; } catch { items = []; }
-        try { from = JSON.parse(data.getData(INV_FROM_DRAG_TYPE) || "null"); } catch { from = null; }
-        if (!items.length || !from || from.kind === "cargo") return;
-        const place = from;
-        void (async () => {
-          await s.flow.loadInventory().catch(() => {});
-          const shipID = s.store.space.get().snapshot?.ship?.itemID ?? null;
-          if (shipID !== null) await s.flow.openShipBays(shipID).catch(() => {});
-          await s.flow.transferItems(items.map((i) => i.itemID), place, { kind: "cargo" }).catch(() => {});
-          await s.flow.loadMiningHolds().catch(() => {});
-        })();
+      dropOnCargo: (data, shift) => {
+        const flight = s.store.flight.get().status;
+        if (!flight?.inSpace || !flight.shipID || fixed()) return;
+        const current = () => {
+          const now = s.store.flight.get().status;
+          return disposed || session !== s || !now?.inSpace || fixed() || now.shipID !== flight.shipID ||
+            now.solarSystemID !== flight.solarSystemID ? null : s.store.inventory.get();
+        };
+        void dropOnShipCargo(s.flow, flight.shipID, current, data.getData(INV_ITEMS_DRAG_TYPE), data.getData(INV_FROM_DRAG_TYPE), shift)
+          .then(detail => {
+            if (detail && current()) notify({ kind: "info", title: "Cargo hold", detail });
+          }).catch(error => {
+            if (current()) notify({ kind: "info", title: "Cargo hold", detail: error instanceof Error ? error.message : String(error) });
+          });
       },
       loadShipHolds: async () => {
         await s.flow.loadMiningHolds().catch(() => {});
@@ -8046,6 +8056,21 @@
         <FlyInventoryWindow store={session.store} flow={session.flow} containerMode={true} />
       </DesktopWindow>
     {/if}
+    {#each bayWindows as b (b.key)}
+      <DesktopWindow win={b.win} title={b.title} icon={clientTexture(`res:/UI/Texture/WindowIcons/${b.icon}.png`)} focused={activeWinKey === b.win.id} onFocus={() => focusBay(b)}
+        onClose={() => closeBay(b.key)} onMove={(x, y) => { b.win.x = x; b.win.y = y; keepPlace(b.win); }}
+        minWidth={300} minHeight={200} onResizeRect={(rect) => Object.assign(b.win, rect)}
+        onGeometryCommit={() => keepPlace(b.win)}>
+        {#if b.key === "structure" || b.key === "structureFighters"}
+          {#if controllingStructure && dockedStructureID !== null}
+            <StructureCargoWindow store={session.store} flow={session.flow} structureID={dockedStructureID}
+              fightersOnly={b.key === "structureFighters"} onClose={() => closeBay(b.key)} />
+          {/if}
+        {:else}
+          <FlyInventoryWindow store={session.store} flow={session.flow} bayMode={b.key} {docked} />
+        {/if}
+      </DesktopWindow>
+    {/each}
   </div>
 
   {#if customsTarget && session}
@@ -8120,23 +8145,6 @@
         {/key}
       </div>
     {/if}
-    {#each bayWindows as b (b.key)}
-      <div class="space-container-layer" class:behind={activeWinKey !== b.win.id}>
-        <DesktopWindow win={b.win} title={b.title} icon={clientTexture(`res:/UI/Texture/WindowIcons/${b.icon}.png`)} focused={activeWinKey === b.win.id} onFocus={() => focusBay(b)}
-          onClose={() => closeBay(b.key)} onMove={(x, y) => { b.win.x = x; b.win.y = y; keepPlace(b.win); }}
-          minWidth={300} minHeight={200} onResizeRect={(rect) => Object.assign(b.win, rect)}
-          onGeometryCommit={() => keepPlace(b.win)}>
-          {#if b.key === "structure" || b.key === "structureFighters"}
-            {#if controllingStructure && dockedStructureID !== null}
-              <StructureCargoWindow store={session.store} flow={session.flow} structureID={dockedStructureID}
-                fightersOnly={b.key === "structureFighters"} onClose={() => closeBay(b.key)} />
-            {/if}
-          {:else}
-            <FlyInventoryWindow store={session.store} flow={session.flow} bayMode={b.key} {docked} />
-          {/if}
-        </DesktopWindow>
-      </div>
-    {/each}
   {#if shipPasswordAsk}
     {@const t = session.store.words.get().templates}
     {@const w = (label: string, own: string) => (typeof t[label] === "string" && t[label] ? plainText(String(t[label])) : own)}
@@ -9516,6 +9524,5 @@
   .creation-form { width: min(70rem, calc(100% - 40px)); margin: clamp(16px, 5vh, 48px) 0; }
   /* stacked with the app's windows: over them when opened or clicked, under them when one of theirs was clicked since */
   .space-container-layer { position: fixed; inset: 0; pointer-events: none; z-index: 21; }
-  .space-container-layer.behind { z-index: 19; }
   .space-container-layer :global(> *) { pointer-events: auto; }
 </style>

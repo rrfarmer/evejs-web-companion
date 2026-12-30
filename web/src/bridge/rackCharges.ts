@@ -1,7 +1,7 @@
 import type { InventoryItemRow } from "../store/types.ts";
 import { BAY_FLAGS } from "./inventoryWrites.ts";
+import { inventoryDrag, type DragItem as Identity } from "./inventoryDrag.ts";
 
-type Identity = Pick<InventoryItemRow, "itemID" | "typeID">;
 export interface RackInventoryDrop {
   readonly source: { kind: "cargo" } | { kind: "shipBay"; bay: string } |
     { kind: "structureBay"; structureID: number; flag: 5 } | { kind: "hangar" };
@@ -11,17 +11,8 @@ const itemNumber = (id: unknown): id is number => typeof id === "number" && Numb
 
 /** The drag names inventory rows. Only the hold read supplies category, quantity and custody. */
 export function rackInventoryDrop(rawItems: string, rawSource: string): RackInventoryDrop | null {
-  try {
-    const source = JSON.parse(rawSource), items = JSON.parse(rawItems);
-    if (!Array.isArray(items) || !items.length || !items.every(i => itemNumber(i?.itemID) && itemNumber(i?.typeID)) ||
-        new Set(items.map(i => i.itemID)).size !== items.length) return null;
-    if (source?.kind === "cargo" || source?.kind === "hangar" ||
-        source?.kind === "shipBay" && typeof source.bay === "string" && Object.hasOwn(BAY_FLAGS, source.bay) ||
-        source?.kind === "structureBay" && source.flag === 5 && itemNumber(source.structureID)) {
-      return { source, items };
-    }
-  } catch { /* ignore unrelated or incomplete browser drops */ }
-  return null;
+  const drag = inventoryDrag(rawItems, rawSource);
+  return drag && drag.source.kind !== "container" ? { items: drag.items, source: drag.source } : null;
 }
 
 /** Resolve only the active ship's inventory, or the current gunner's structure and personal hangar. */

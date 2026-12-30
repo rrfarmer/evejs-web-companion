@@ -117,6 +117,7 @@ function drawPointer(panel: HTMLElement, [fx, fy]: PointFlag): void {
 export interface TooltipValue {
   readonly label: string;
   readonly value: string;
+  readonly color?: string;
 }
 
 export function showLabelShortcutTooltip(anchor: HTMLElement, label: string, shortcut: string, lines: readonly (string | { text: string; color: string } | TooltipValue)[] = [], pointer: "top" | "left" | "bottom" = "top", plain: boolean | "wrap" = false): void {
@@ -157,10 +158,10 @@ export function showLabelShortcutTooltip(anchor: HTMLElement, label: string, sho
       name.textContent = entry.label;
       // TooltipPanel.AddLabelValue: the label bold with 16 px after it, the value right-aligned in COLOR_NUMBERVALUE - both white
       // 1.0 natively (the wallet's ISK Balance row: native-neocom-tooltips-14577b)
-      Object.assign(name.style, { fontWeight: "bold", paddingRight: "16px", color: "rgb(255,255,255)" });
+      Object.assign(name.style, { fontWeight: "bold", paddingRight: "16px", color: entry.color ?? "rgb(255,255,255)" });
       const value = document.createElement("div");
       value.textContent = entry.value;
-      Object.assign(value.style, { textAlign: "right", color: "rgb(255,255,255)" });
+      Object.assign(value.style, { textAlign: "right", fontWeight: entry.color ? "bold" : "normal", color: entry.color ?? "rgb(255,255,255)" });
       grid.append(name, value);
       continue;
     }

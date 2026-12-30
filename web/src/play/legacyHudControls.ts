@@ -18,6 +18,7 @@ import type { HudHold, HudModule, ShipHudState } from "./shipHud.ts";
 import type { ModuleTooltipRow } from "./moduleTooltip.ts";
 import { playUiEvent } from "./uiAudio.ts";
 import { HEAT_LABELS } from "./legacyHeat.ts";
+import { holdChanged, holdGlow, holdKey, holdMenu, holdRows, trackedHold, TRACK_HOLD, TRACKED_HOLD } from "./legacyHold.ts";
 import { COMPASS_STYLE, LegacyCompass, siteKinds, siteLabels } from "./legacyCompass.ts";
 import { HudScannerMenu, scannerActions, SCANNER_STYLE } from "./hudScannerMenu.ts";
 
@@ -35,6 +36,7 @@ export const LEGACY_HUD_WORDS = [
   H + "DisplaySensorOverlay", H + "DisplayZoomButtons", H + "BlinkCargo", H + "LockOverloadState", H + "ReleaseControl",
   "Tooltips/Hud/Scanners", "Tooltips/Hud/Scanners_description", ...scannerActions.map(a => a.path),
   "UI/Inflight/Options", "Tooltips/Hud/CargoHold", "UI/Inflight/ShowTacticalOverlay",
+  TRACK_HOLD, TRACKED_HOLD, "Tooltips/Hud/CargoHoldStructure_description",
 ];
 
 export const LEGACY_CONTROL_STYLE = COMPASS_STYLE + SCANNER_STYLE + `
@@ -66,9 +68,12 @@ export const LEGACY_CONTROL_STYLE = COMPASS_STYLE + SCANNER_STYLE + `
   background: url("${ship}buttonbody.png") center / contain no-repeat;
 }
 .ship-hud-root .legacy-button.release img { width: 104px; height: 44px; }
-.ship-hud-root .legacy-button .load { position: absolute; inset: 1px; border-radius: 50%;
-  background: conic-gradient(from 180deg, #9bcede var(--fill), transparent 0);
-  mask: radial-gradient(transparent 58%,#000 62%,#000 68%,transparent 71%); }
+.ship-hud-root .legacy-button :is(.load,.cargo-blink) {
+  position: absolute; inset: 0; opacity: 0; pointer-events: none;
+  mask: url("${ship}utilbtnglow.png") center / contain no-repeat;
+  background: var(--theme-focus, #58a7bf);
+}
+.ship-hud-root .legacy-button .cargo-blink { background: #fff; mix-blend-mode: screen; }
 .ship-hud-root .health-readout { position: absolute; top: 22px; right: 755px; font-size: 12px; line-height: 15px;
   text-align: right; color: #efefef; text-shadow: 0 1px 2px #000; white-space: nowrap; }
 .ship-hud-root .health-readout > div::after { content: ""; display: inline-block; vertical-align: middle;
@@ -105,8 +110,7 @@ export class LegacyHudControls {
   readonly placement = new LegacyHudPosition();
   readonly compass = new LegacyCompass(this.root);
   onSetSpeed: (ratio: number) => void = () => {};
-  onOpenHold: (key: string) => void = () => {};
-  onDropOnCargo: (data: DataTransfer) => void = () => {};
+  onDropOnCargo: (data: DataTransfer, shift: boolean) => void = () => {};
   onSafetySelector: (at: DOMRect | null) => void = () => {};
   onCommand: (cmd: string) => void = () => {};
   onRackDisabled: () => void = () => {};
@@ -124,6 +128,7 @@ export class LegacyHudControls {
   private readonly readout = document.createElement("div");
   private readonly gaugeTip = new GaugeTooltip();
   private readonly load = document.createElement("div");
+  private readonly cargoBlink = document.createElement("div");
   private safety!: HTMLButtonElement;
   private release!: HTMLButtonElement;
   private autopilot!: HTMLButtonElement;
@@ -134,9 +139,9 @@ export class LegacyHudControls {
   private lastReadout = "";
   private lastShip: number | null = null;
   private holds: readonly HudHold[] = [];
-  private holdType: number | null = null;
+  private trackingKey: string | null = null;
   private tracked = "cargo";
-  private used: number | null = null;
+  private reading: HudHold | undefined;
   private state: ShipHudState | null = null;
 
   private fighters: { toggle: () => void; selectShip: (ctrl: boolean) => void; reset: () => void } | null = null;
@@ -233,29 +238,30 @@ export class LegacyHudControls {
       this.tip(b, name, command);
     });
     this.cargo = this.button(this.buttons, 28, 0, "Holds & Bays", icons + "44_32_10.png", () =>
-      this.onOpenHold(this.state?.controllingStructure ? "cargo" : this.tracked));
+      this.onCommand("OpenCargoHoldOfActiveShip"));
     this.load.className = "load";
-    this.cargo.append(this.load);
-    this.tip(this.cargo, () => this.word("Tooltips/Hud/CargoHold") ?? "Holds & Bays", "OpenCargoHoldOfActiveShip", () =>
-      this.holds.map(h => ({ label: h.label, value: h.capacity && h.used !== null ? (100 * h.used / h.capacity).toFixed(2) + "%" : "—" })));
+    this.cargoBlink.className = "cargo-blink";
+    this.cargo.append(this.load, this.cargoBlink);
+    this.tip(this.cargo, () => this.word("Tooltips/Hud/CargoHold") ?? "Holds & Bays", "OpenCargoHoldOfActiveShip",
+      () => this.state?.controllingStructure
+        ? [this.word("Tooltips/Hud/CargoHoldStructure_description") ?? "Open structure cargo"]
+        : holdRows(this.holds, this.tracked));
     this.cargo.addEventListener("contextmenu", e => {
       e.preventDefault(); e.stopPropagation();
-      if (!this.holds.length) return;
-      this.menu.open(e.clientX, e.clientY, this.holds.map(hold => ({
-        label: hold.label, checked: this.tracked === hold.key, run: () => {
-          this.tracked = hold.key;
-          this.used = null;
-          try { if (this.holdType !== null) localStorage.setItem("companion.ui.trackedHold." + this.holdType, hold.key); }
-          catch { /* The selection lasts for this hull. */ }
-          this.updateCargo();
-        },
-      })));
+      hideLabelShortcutTooltip();
+      if (!this.holds.length || this.state?.controllingStructure) return;
+      const key = this.trackingKey;
+      const sub = holdMenu(this.holds, this.tracked,
+        name => this.wordWith?.(TRACKED_HOLD, { holdName: name }) ?? `${name} (tracked)`,
+        hold => { if (key === this.trackingKey) this.chooseHold(hold); });
+      this.menu.open(e.clientX, e.clientY, [{ path: TRACK_HOLD, label: this.word(TRACK_HOLD) ?? "Track Hold / Bay", sub }]);
     });
     this.cargo.addEventListener("dragover", e => { if (e.dataTransfer) e.preventDefault(); });
     this.cargo.addEventListener("drop", e => {
       if (!e.dataTransfer) return;
       e.preventDefault(); e.stopPropagation();
-      this.onDropOnCargo(e.dataTransfer);
+      hideLabelShortcutTooltip();
+      if (!this.state?.controllingStructure) this.onDropOnCargo(e.dataTransfer, e.shiftKey);
     });
     const tactical = this.button(this.buttons, 28, 32, "Tactical overlay", icons + "44_32_42.png",
       () => setHudSetting("viewTactical", !hudSettingNow("viewTactical")));
@@ -425,31 +431,40 @@ export class LegacyHudControls {
     this.safety.animate([{ filter: "brightness(3)" }, { filter: "brightness(1)" }], { duration: 320, iterations: 3 });
   }
 
-  setHolds(holds: readonly HudHold[], shipTypeID: number | null): void {
+  setHolds(holds: readonly HudHold[], shipTypeID: number | null, pilotID?: number): void {
     this.holds = holds;
-    if (this.holdType !== shipTypeID) {
-      this.holdType = shipTypeID;
+    const key = holdKey(pilotID, shipTypeID);
+    if (this.trackingKey !== key) {
+      this.trackingKey = key;
       this.tracked = "cargo";
-      this.used = null;
-      try { this.tracked = localStorage.getItem("companion.ui.trackedHold." + shipTypeID) || "cargo"; }
-      catch { /* Keep the default hold. */ }
-    }
-    if (holds.length && !holds.some(h => h.key === this.tracked)) {
-      this.tracked = holds.find(h => h.key === "cargo")?.key ?? holds[0]!.key;
-      this.used = null;
+      this.reading = undefined;
+      try {
+        if (key) this.tracked = localStorage.getItem(key) || localStorage.getItem("companion.ui.trackedHold." + shipTypeID) || "cargo";
+      } catch { /* Keep the default hold. */ }
     }
     this.updateCargo();
   }
 
+  private chooseHold(key: string): void {
+    if (!this.holds.some(h => h.key === key)) return;
+    this.tracked = key;
+    try { if (this.trackingKey) localStorage.setItem(this.trackingKey, key); }
+    catch { /* The selection lasts for this hull. */ }
+    this.updateCargo();
+  }
+
   private updateCargo(): void {
-    const tracked = this.holds.find(h => h.key === this.tracked);
-    const used = tracked?.used ?? null;
-    const fill = used === null || !tracked?.capacity ? 0 : Math.min(1, Math.max(0, used / tracked.capacity));
-    this.load.style.setProperty("--fill", fill * 100 + "%");
-    if (used !== null && this.used !== null && used > this.used && hudSettingNow("BlinkCargoHudIcon")) {
-      this.cargo.animate([{ filter: "brightness(2.8)" }, { filter: "brightness(1)" }], { duration: 300, iterations: 2 });
+    const current = trackedHold(this.holds, this.tracked);
+    const last = this.reading;
+    if (last?.key === current?.key && last?.used === current?.used && last?.capacity === current?.capacity) return;
+    this.reading = current;
+    const { top, opacity } = holdGlow(current);
+    this.load.style.clipPath = `inset(${top}px 0 0)`;
+    this.load.style.opacity = String(opacity);
+    if (holdChanged(last, current) && hudSettingNow("BlinkCargoHudIcon")) {
+      this.cargoBlink.getAnimations().forEach(animation => animation.cancel());
+      this.cargoBlink.animate([{ opacity: 0 }, { opacity: 1, offset: 0.8 }, { opacity: 0 }], { duration: 1250 });
     }
-    this.used = used;
   }
 
   setAutopilot(on: boolean): void {
@@ -461,6 +476,8 @@ export class LegacyHudControls {
     const fixed = !!state.controllingStructure;
     if (this.release.hidden === fixed || this.lastShip !== (state.shipID ?? null)) {
       this.gaugeTip.clear();
+      this.reading = undefined;
+      this.load.hidden = this.cargoBlink.hidden = fixed;
       this.lastShip = state.shipID ?? null;
       this.autopilot.disabled = fixed;
       this.release.hidden = !fixed;

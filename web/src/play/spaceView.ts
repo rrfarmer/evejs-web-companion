@@ -479,7 +479,7 @@ export interface SpaceActions {
   /** The ship's holds read (fill and capacity), for the new HUD's cargo indicator. */
   loadShipHolds?(): Promise<void>;
   /** ShipCargo().OnDropData: an inventory drag dropped on the HUD's cargo button, moved into the cargo hold. */
-  dropOnCargo?(data: DataTransfer): void;
+  dropOnCargo?(data: DataTransfer, shift: boolean): void;
   /** The new HUD safety badge's selector opened at the badge's box, or shut (null). */
   safetySelector?(at: DOMRect | null): void;
   /** crimewatchSvc.GetSafetyLevel: 0 none, 1 partial, 2 full; null where not known. */
@@ -1830,8 +1830,8 @@ export class SpaceView {
       if (m) this.showHairlines(m.itemID, false); else this.stopHairlines();
     };
     this.shipHud.onSetSpeed = (ratio) => void this.setSpeedRatio(ratio);
-    this.shipHud.onOpenHold = (key) => this.actions.openShipHold?.(key);
-    this.shipHud.onDropOnCargo = (data) => this.actions.dropOnCargo?.(data);
+    if (this.shipHud instanceof NewShipHud) this.shipHud.onOpenHold = (key) => this.actions.openShipHold?.(key);
+    this.shipHud.onDropOnCargo = (data: DataTransfer, shift = false) => this.actions.dropOnCargo?.(data, shift);
     this.shipHud.onSafetySelector = (at) => this.actions.safetySelector?.(at);
     this.shipHud.healthFacts = (index) => this.actions.healthFacts?.(index) ?? null;
     this.shipHud.overloadAllowed = () => this.actions.overloadAllowed?.() ?? null;
@@ -7040,7 +7040,7 @@ export class SpaceView {
         const t = hold ? holdWords[hold.label] : null;
         return typeof t === "string" && t !== "" ? plainText(t) : own;
       };
-      this.shipHud.setHolds(holds.map((h) => ({ key: h.key, label: holdName(h.key, h.label), used: h.capacity?.used ?? null, capacity: h.capacity?.capacity ?? null })), ego.typeID);
+      this.shipHud.setHolds(holds.map((h) => ({ key: h.key, label: holdName(h.key, h.label), used: h.capacity?.used ?? null, capacity: h.capacity?.capacity ?? null })), ego.typeID, this.options.overviewPilotID);
       this.shipHud.setAutopilot(this.actions.autopilotOn?.() ?? false);
     }
     // The warp tunnel, along the ship's way (mirrored into three's handedness as positions are), as strong as the

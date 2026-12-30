@@ -1146,6 +1146,11 @@
 
 <svelte:window onkeydown={event => {
   if (event.key !== "Escape" || !inFront) return;
+  if ($asked !== null && !event.defaultPrevented) {
+    event.preventDefault();
+    answerQuantity(false);
+    return;
+  }
   if ($corporationWalletChoice !== null) { event.preventDefault(); flow.answerCorporationWallet($corporationWalletChoice.n, false); }
   else if ($corporationAwardAsk !== null) { event.preventDefault(); flow.answerCorporationAward($corporationAwardAsk.n, false); }
   else if ($corporationCEOChoice !== null) { event.preventDefault(); flow.answerCorporationCEO($corporationCEOChoice.n, false); }
@@ -1244,7 +1249,7 @@
 
 {#if $asked !== null}
   <div class="client-dialog-shade" class:modal={inFront}>
-    <div class="client-dialog" role="dialog" aria-label={captionText} data-dialog="setQuantityPopup" data-in-front={inFront}>
+    <div class="client-dialog" role="dialog" aria-modal={inFront} aria-label={captionText} data-dialog="setQuantityPopup" data-in-front={inFront}>
       <form
         class="quantity"
         onsubmit={(event) => {
