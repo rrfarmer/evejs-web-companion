@@ -5835,6 +5835,7 @@
 
   // Space: the SpaceView, made when the pilot is in space and let go when docked.
   let spaceHost = $state<HTMLDivElement | null>(null);
+  let combatHost = $state<HTMLDivElement | null>(null);
   // Repaint the current window groups when the space rail replaces the station rail.
   let view = $state.raw<SpaceView | null>(null);
   const hudAboveFullscreen = hudSetting("shipHudAboveFullscreen");
@@ -6297,10 +6298,10 @@
     }
   });
   $effect(() => {
-    if (stage !== "game" || !spaceViewActive || !spaceHost || !session || !live) return;
+    if (stage !== "game" || !spaceViewActive || !spaceHost || !combatHost || !session || !live) return;
     // the view depends on these alone: what its setup reads (the opened container, the windows, the HUD settings)
     // must not rebuild it - opening a loot window did, and the new view had no snapshot for a while
-    const host = spaceHost, sess = session, liveFeed = live;
+    const host = spaceHost, combatLayer = combatHost, sess = session, liveFeed = live;
     return untrack(() => {
     const s = sess;
     /** The pilot's home station: the character sheet's, else asked once (the menu's Set Destination and the overview's flag). */
@@ -7295,6 +7296,7 @@
       onSystem: musicSystem,
       hasInfoPanels: true,
       windowLayer: windowsEl ? windowLayer : undefined,
+      combatLayer,
       undocking: () => performance.now() - undockedAt < 20000,
       entryWarpHistory: enteringSpace ?? undefined,
       recordCameraTask: s.flow.recordCameraTask,
@@ -7833,6 +7835,7 @@
       <MiningOverlayControl store={session.store} survey={flightMiningSurvey} legacyRoot={view?.legacyHud?.root}
         openResults={() => open("miningScan")} openLedger={() => open("miningLedger")} disable={disableMiningOverlay} requestWords={(labels) => session?.flow.requestWords(labels)} />
     {/if}
+    <div class="fly-combat" class:covered={fullscreenView} bind:this={combatHost}></div>
     {#if !newHudOn}
       <div class="fly-legacy" class:new-hud-top={$hudTop} class:covered={fullscreenView && !overlayHud}
         class:over-view={overlayHud} class:foreground={overlayHud && mapInFront} bind:this={hudLayer}>
@@ -8513,7 +8516,8 @@
   .fly-hangar.planet-covered, .fly-space.planet-covered :global(.space > :not(.neocom)),
   .fly-windows.planet-covered :global(.space-only-window) { visibility: hidden; }
   .fly-legacy { position: fixed; inset: 0; pointer-events: none; z-index: 20; }
-  .fly-legacy.covered { visibility: hidden; }
+  .fly-combat { position: fixed; inset: 0; pointer-events: none; z-index: 21; }
+  .fly-legacy.covered, .fly-combat.covered { visibility: hidden; }
   /* Planet mode is at 12, the transition fade at 15 and an explicitly raised map at 21. */
   .fly-legacy.over-view, .fly-buffs.over-view { z-index: 13; }
   .fly-legacy.foreground, .fly-buffs.foreground { z-index: 22; }

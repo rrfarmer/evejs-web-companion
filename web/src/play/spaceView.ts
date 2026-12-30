@@ -292,6 +292,8 @@ export interface SpaceViewOptions {
   onMiningGridExit?: () => void;
   indicationWords?: () => Readonly<Record<string, string | null | undefined>>;
   windowLayer?: { element: HTMLElement; raise(el: HTMLElement): void };
+  /** Non-interactive flight messages stay legible over the side panels. */
+  combatLayer?: HTMLElement;
   showInfo?: (itemID: number, typeID: number | null) => void;
   /** The map browser opened on a solar system (MenuService.ShowInMapBrowser). */
   showSystemOnMap?: (solarSystemID: number) => void;
@@ -1778,7 +1780,7 @@ export class SpaceView {
 
   /** `onNeocom`: what a Neocom button opens; the app's play mode opens its own windows (PlayApp.svelte). */
   constructor(private readonly live: LivePark, private actions: SpaceActions, private readonly where: { system: string; security: number | null }, private readonly options: SpaceViewOptions = {}) {
-    this.combatMessage = new CombatMessage(this.root, options.overviewPilotID ?? null);
+    this.combatMessage = new CombatMessage(options.combatLayer ?? this.root, options.overviewPilotID ?? null);
     this.sensors = sensorPreferences(options.overviewPilotID);
     useHullTextureRenderer(this.renderer);
     this.root.className = "space";

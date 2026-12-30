@@ -1,7 +1,7 @@
 // The client's in-space combat notification (eve/client/script/ui/control/message.py CombatMessage, on
 // carbonui/control/message.py's MessageParentClass; fed by uilog.Logger.Say from AddCombatMessage).
 //  - Six line containers, bottom-aligned in the box (CENTERBOTTOM, or BOTTOMLEFT / BOTTOMRIGHT by the text alignment):
-//    the new line at the bottom (top 0), the others raised to (i + 1) x 20 px (MorphScalar top, 0.4 s, or 0.166 s while
+//    the new line at the bottom (top 0), the others raised by at least 20 px per message (MorphScalar top, 0.4 s, or 0.166 s while
 //    more than eight were shown in the last 8 s), the fifth of them fading out (FadeOut over a step); each line's
 //    opacity [0,0] [0.2|0.05,1] [1,0] over 5 s (fadeOutTime).
 //  - One message put up each 1/6 s (numMessagePerSec), one older than 5 s dropped (expiryTime); an attacker's miss
@@ -11,13 +11,12 @@
 import { labelColorCss, labelLines } from "../bridge/labelMarkup.ts";
 import { combatAlignment, combatFlags, combatFontSize, combatMovingMode, messageBoxes, type CombatAlignment } from "../ui/combatSettings.ts";
 import { hudSetting } from "../store/hudSettings.ts";
-import { defaultMessagePosition, dragMessage, messageAnchor, messageRect, type MessagePosition } from "./messagePosition.ts";
+import { combatMessageRows, defaultMessagePosition, dragMessage, messageAnchor, messageRect, type MessagePosition } from "./messagePosition.ts";
 
 const PER_SECOND = 6;
 const EXPIRY_MS = 5000;
 const FADE_S = 5;
 const LINES = 6;
-const STEP_PX = 20;
 const NO_DAMAGE_MS = 10_000;
 
 /** An icon drawn before the text (apply_message_to_container: Sprites in the icon container, the label's height
@@ -166,7 +165,6 @@ export class CombatMessage {
     const move = busy ? 0.166 : 0.4;
     this.lines.forEach((l, i) => {
       l.style.transition = `bottom ${move}s linear, opacity ${1 / PER_SECOND}s linear`;
-      l.style.bottom = `${5 + (i + 1) * STEP_PX}px`;
       if (i === 4) l.style.opacity = "0";
     });
     this.lines.unshift(line);
@@ -198,10 +196,15 @@ export class CombatMessage {
       this.root.style.width = width + "px";
       height = this.fake.offsetHeight + 20;
     } else {
-      const widths = this.lines.map((l) => (l.firstElementChild as HTMLElement | null)?.offsetWidth ?? 0);
-      // Keep the X clear even when the newest line is aligned to the right.
-      width = Math.max(100, ...widths) + (this.moving ? 52 : 30);
-      height = this.lines.reduce((sum, l) => sum + l.offsetHeight, 0) + 10;
+      // The text can wrap at the edge of the screen. Measure at the available width
+      // independently of the previous message. Keep the handles clear while editing.
+      const margin = this.moving ? 52 : 30;
+      this.root.style.setProperty("--combat-line-width", Math.max(1, area.width - margin) + "px");
+      const widths = this.lines.map(l => (l.firstElementChild as HTMLElement | null)?.offsetWidth ?? 0);
+      const rows = combatMessageRows(this.lines.map(l => l.offsetHeight));
+      this.lines.forEach((line, i) => { line.style.bottom = rows.offsets[i] + "px"; });
+      width = Math.max(100, ...widths) + margin;
+      height = rows.height;
     }
     const config = this.current(this.moving ? height : 0);
     const rect = messageRect(config, area, { width, height });

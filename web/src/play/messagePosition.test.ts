@@ -1,11 +1,20 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { get } from "svelte/store";
-import { defaultMessagePosition, messageAnchor, messageRect, readMessagePosition } from "./messagePosition.ts";
+import { combatMessageRows, defaultMessagePosition, messageAnchor, messageRect, readMessagePosition } from "./messagePosition.ts";
 import { combatAlignment, messageBoxes, resetCombatAlignment, setCombatAlignment } from "../ui/combatSettings.ts";
 
 const area = { width: 1440, height: 900 };
 const general = { width: 300, height: 32 };
+
+test("wrapped combat messages move earlier lines above them and keep their lower edge anchored", () => {
+  const rows = combatMessageRows([40, 16, 22.3, 60]);
+  assert.deepEqual(rows, { offsets: [5, 45, 65, 88], height: 153 });
+  const config = defaultMessagePosition("combat", 560, false);
+  const rect = messageRect(config, { width: 900, height: 560 }, { width: 940, height: rows.height });
+  assert.deepEqual(rect, { left: 0, top: 72, width: 900 });
+  assert.deepEqual(combatMessageRows([20, 20]), { offsets: [5, 25], height: 50 });
+});
 
 test("legacy notifications use the bottom of the message, with separate defaults for each HUD edge", () => {
   for (const [height, top, generalY, combatY] of [

@@ -1318,13 +1318,15 @@ body:not(.no-target-crosshair) .bracket.locked .t-line, body:not(.no-target-cros
 /* the client's combat notification (combatMessage.ts, message.py CombatMessage): the box placed by the script (its
    bottom at topOffset), the lines bottom-aligned in it 20 px apart, the text aligned by the place or the setting; each
    line 0 -> 1 -> 0 over its 5 s (fadeOutTime [0,0] [0.2|0.05,1] [1,0]) */
-:is(.space, .message-moving-layer) .combat-msg { position: absolute; pointer-events: none; z-index: 3; font-size: 12px; }
-:is(.space, .message-moving-layer) .combat-msg-line { position: absolute; left: 0; right: 0; padding: 0 6px; text-align: center; white-space: nowrap; color: #fff;
+:is(.space, .fly-combat, .message-moving-layer) .combat-msg { position: absolute; pointer-events: none; z-index: 3; font-size: 12px; }
+:is(.space, .fly-combat, .message-moving-layer) .combat-msg-line { position: absolute; left: 0; right: 0; padding: 0 6px; text-align: center; white-space: nowrap; color: #fff;
   font-family: var(--font); line-height: 20px; text-shadow: 0 1px 2px #000, 0 0 3px #000; }
-:is(.space, .message-moving-layer) .combat-msg[data-text-align="left"] .combat-msg-line { text-align: left; }
-:is(.space, .message-moving-layer) .combat-msg[data-text-align="right"] .combat-msg-line { text-align: right; }
-:is(.space, .message-moving-layer) .combat-msg-text { display: inline-block; opacity: 0; animation-timing-function: linear; animation-fill-mode: forwards; }
-:is(.space, .message-moving-layer) .combat-msg-icon { display: inline-block; width: 1.3em; height: 1.3em; vertical-align: -0.3em; background-color: #fff;
+:is(.space, .fly-combat, .message-moving-layer) .combat-msg[data-text-align="left"] .combat-msg-line { text-align: left; }
+:is(.space, .fly-combat, .message-moving-layer) .combat-msg[data-text-align="right"] .combat-msg-line { text-align: right; }
+:is(.space, .fly-combat, .message-moving-layer) .combat-msg-text { display: inline-block; width: max-content;
+  max-width: var(--combat-line-width, 100vw); white-space: normal; overflow-wrap: anywhere;
+  opacity: 0; animation-timing-function: linear; animation-fill-mode: forwards; }
+:is(.space, .fly-combat, .message-moving-layer) .combat-msg-icon { display: inline-block; width: 1.3em; height: 1.3em; vertical-align: -0.3em; background-color: #fff;
   -webkit-mask: var(--icon) center / contain no-repeat; mask: var(--icon) center / contain no-repeat; }
 @keyframes combat-msg-fade { 0% { opacity: 0; } 20% { opacity: 1; } 100% { opacity: 0; } }
 @keyframes combat-msg-fade-busy { 0% { opacity: 0; } 5% { opacity: 1; } 100% { opacity: 0; } }

@@ -34,6 +34,19 @@ export function defaultMessagePosition(kind: "general" | "combat", height: numbe
 }
 
 interface Size { readonly width: number; readonly height: number }
+
+/** Newest at the bottom. Preserve the 20 px step for ordinary messages and reserve
+ * the actual height of longer lines or larger text before moving the next one up. */
+export function combatMessageRows(heights: readonly number[]) {
+  let bottom = 5;
+  const offsets = heights.map(height => {
+    const start = bottom;
+    bottom += Math.max(20, Math.ceil(height));
+    return start;
+  });
+  return { offsets, height: bottom + 5 };
+}
+
 const fit = (value: number, available: number) => Math.max(0, Math.min(value, available));
 
 /** Keep the entire drag target accessible after a resize, without rewriting its saved anchor. */
