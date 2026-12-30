@@ -1537,7 +1537,7 @@ const scooping = (args, kwargs) => (args.length === 1 && Array.isArray(args[0]) 
 
 /** invItemFunctions.Jettison (63): ship.Jettison(itemIDs), with itemIDs = itemsByID.keys(): the items as one list of their IDs and nothing else. */
 const jettisoning = (args, kwargs) => (args.length === 1 && Array.isArray(args[0]) && args[0].length > 0 && args[0].every((each) => Number.isSafeInteger(each) && each > 0)
-  && Object.keys(kwargs).length === 0 ? {} : { status: "differs", note: "The client sends the items as one list of their IDs, and nothing else." });
+  && Object.keys(kwargs).length === 0 ? { args: [list(args[0])] } : { status: "differs", note: "The client sends the items as one list of their IDs, and nothing else." });
 
 /** eveMisc.LaunchFromShip builds a list whose individual stacks are tuples. */
 function cargoLaunch(args, kwargs) {

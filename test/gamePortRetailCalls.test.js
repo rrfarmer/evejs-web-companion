@@ -2913,9 +2913,13 @@ test("a jettison is the client's with the items as one list, and nothing else", 
   // invItemFunctions.py 63: ship.Jettison(itemIDs), with itemIDs = itemsByID.keys(). Both recordings of it have one
   // list of one ID (beyond 32 bits, as an item's is) and no keywords, on the ship's Moniker.
   const jettison = (args, kwargs = null) => retailForm("ship", "Jettison", args, kwargs, {});
+  const { encodeClient } = require("../src/gamePort/clientMarshal");
+  const { marshalDecodeExact } = require("../src/gameProtocol/marshal");
   for (const args of [[[11]], [[11, 12, 13]], [[1054657192170]]]) {
     const made = jettison(args);
-    assert.deepEqual([made.status, made.args, made.kwargs, made.moniker], ["same", args, null, true], JSON.stringify(args));
+    assert.deepEqual([made.status, made.kwargs, made.moniker], ["same", null, true], JSON.stringify(args));
+    // A bare nested array becomes a tuple. EveSharper requires the list tag even for one item.
+    assert.deepEqual(marshalDecodeExact(encodeClient(made.args)), [{ type: "list", items: args[0] }]);
     assert.match(made.source, /invItemFunctions\.py:63$/);
   }
   for (const [args, kwargs, why] of [
