@@ -2477,6 +2477,12 @@ export interface SeparateMissionDetails {
   close(): void;
 }
 
+interface CargoShown {
+  readonly n: number;
+  readonly itemID: number;
+  readonly window?: "primary" | "secondary";
+}
+
 export interface AppFlow {
   infoUsedWith(typeID: number): Promise<readonly TypeUsedWithGroup[]>;
   /** What a plugin's loop flies this pilot with. */
@@ -2592,7 +2598,7 @@ export interface AppFlow {
   clearSelection(): void;
   /** Open a container and read its contents; null closes it. */
   openContainer(containerID: number | null): Promise<void>;
-  showInventoryContainer(containerID: number): Promise<void>;
+  showInventoryContainer(containerID: number, window?: CargoShown["window"]): Promise<void>;
   selectSafetyDivision(divisionID: number): void;
   /** Goal R40 — expand a ship in the Ships card and read its bays; null closes it. */
   openShipBays(shipID: number | null): Promise<void>;
@@ -4584,10 +4590,10 @@ export interface AppFlow {
   readObjectiveChain(chainID: number): Promise<ObjectiveChainData | null>;
   /** A thing in space activated as the client's menu.Activate does (bridge/spaceActivate.ts): an objective target's double click. */
   activateSpaceThing(itemID: number): Promise<void>;
-  /** Open Cargo on a can or a wreck in space (menusvc.OpenCargo): flown to within 2,500 m, then opened. */
+  /** Open Cargo on a cargo bay, can or wreck in space (menusvc.OpenCargo): flown to within 2,500 m, then opened. */
   openCargo(itemID: number): Promise<void>;
-  /** Each can or wreck opened by Open Cargo, counted, for the inventory window to open on it (Inventory.OpenOrShow). */
-  readonly cargoShown: ReadableSignal<{ readonly n: number; readonly itemID: number } | null>;
+  /** Each inventory opened by Open Cargo, counted, for the inventory window to open on it (Inventory.OpenOrShow). */
+  readonly cargoShown: ReadableSignal<CargoShown | null>;
   /** The wallet's Shares tab (bridge/walletShares.ts): the shares the pilot holds, read as the tab is chosen. */
   readonly walletShares: ReadableSignal<WalletSharesRead>;
   /** Counts OnVoteCaseChanged / OnVoteCast for the session's corporation (corpUISignals.on_vote_case_changed,
@@ -11275,8 +11281,8 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
   }
 
   let containerReadGeneration = 0;
-  const cargoShownSignal = createSignal<{ readonly n: number; readonly itemID: number } | null>(null);
-  async function openContainer(containerID: number | null, fromSpace = false, show = fromSpace): Promise<void> {
+  const cargoShownSignal = createSignal<CargoShown | null>(null);
+  async function openContainer(containerID: number | null, fromSpace = false, show: boolean | NonNullable<CargoShown["window"]> = fromSpace): Promise<void> {
     const generation = ++containerReadGeneration;
     if (containerID === null) {
       store.apply({ type: "inventory/container", container: null });
@@ -11367,6 +11373,8 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       return;
     }
     if (generation !== containerReadGeneration) return;
+    if (inSpace && !store.space.get().snapshot?.entities.some(e =>
+      e.itemID === containerID && !e.isMoribund && e.typeID === inSpace.typeID)) return;
     const rows = decodeInventoryRows(reads.list, reads.volumes);
     rememberSafetyParents(rows);
     store.apply({
@@ -11382,7 +11390,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
         error: null,
       },
     });
-    if (show) cargoShownSignal.set({ n: (cargoShownSignal.get()?.n ?? 0) + 1, itemID: containerID });
+    if (show) cargoShownSignal.set({ n: (cargoShownSignal.get()?.n ?? 0) + 1, itemID: containerID, ...(typeof show === "string" ? { window: show } : {}) });
   }
 
   /**
@@ -22210,7 +22218,8 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
    */
   const CARGO_INTERACTION_RANGE_M = 2_500;
   async function openCargo(itemID: number): Promise<void> {
-    const navigation = navigateSystemTo(itemID, CARGO_INTERACTION_RANGE_M, () => openContainer(itemID, true));
+    const show = shiftHeld() ? "secondary" : true;
+    const navigation = navigateSystemTo(itemID, CARGO_INTERACTION_RANGE_M, () => openContainer(itemID, true, show));
     if (!systemNavigationComplete(itemID, CARGO_INTERACTION_RANGE_M)) {
       sayDialog("OpenCargoTooFar", null, "That cargo is out of reach. Your ship is flying to it.");
     }
@@ -44238,7 +44247,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     },
 
     openContainer,
-    showInventoryContainer: (containerID) => openContainer(containerID, false, true),
+    showInventoryContainer: (containerID, window) => openContainer(containerID, window !== undefined, window ?? true),
     selectSafetyDivision(divisionID) {
       const container = store.inventory.get().container;
       const division = container?.safety?.divisions.find(division => division.divisionID === divisionID);

@@ -33,6 +33,7 @@
   // on black, the name under it in two lines at most; "Nothing Found" where none), and the foot's "<n> Items" and
   // "<isk> ISK Est. price" (UpdateNumberOfItems, UpdateIskPriceLabel).
   import { invAlwaysSeparate, invCompact, invFilter, invKeepFilter, invSidebar, invViewMode } from "./inventoryWindowSettings.ts";
+  import { dragWindowEdge } from "./windowResize.ts";
   import { onMount, untrack } from "svelte";
   import { unseenCargo, markCargoSeen, markItemSeen, inventoryWindowsOpen } from "../play/inventoryBadging.ts";
   import { techLevelIcon } from "../play/techLevelIcon.ts";
@@ -54,7 +55,8 @@
   import { CORP_PROJECTS_DIVISION, divisionLabel } from "../bridge/inventoryShip.ts";
   import { SHIP_HOLDS, CARGO_HOLD } from "../bridge/shipHolds.ts";
   import { deploymentSource, deployableSelection } from "../bridge/deployItems.ts";
-  import { spaceComponentsNow } from "../space/deployables.ts";
+  import { spaceComponents, spaceComponentsNow, type SpaceComponents } from "../space/deployables.ts";
+  import { gridInventory } from "../play/containerInteraction.ts";
   import { additionalSpaceBays } from "../play/activeHolds.ts";
   // TreeViewEntry.OnMouseEnter: PlaySound(uiconst.SOUND_ENTRY_HOVER), ui_button_soft2_play
   import { playUiEvent } from "../play/uiAudio.ts";
@@ -538,7 +540,7 @@
     if (ship?.typeID) refs.push({ kind: "type", id: ship.typeID });
     // docked, the ships' own names (TreeDataShip.GetLabel: cfg.evelocations) - the active one and the hangar's
     if (docked) { if (ship?.itemID) refs.push({ kind: "evelocation", id: ship.itemID }); for (const b of bays) if (b.key === "shipHangar") for (const i of b.items ?? []) if (i.singleton) refs.push({ kind: "evelocation", id: i.itemID }); }
-    for (const t of temps) if (t.typeID) refs.push({ kind: "type", id: t.typeID });
+    for (const t of locations) if (t.typeID) refs.push({ kind: "type", id: t.typeID });
     for (const b of bays) for (const i of b.items ?? []) { refs.push({ kind: "type", id: i.typeID }); refs.push({ kind: "typeGroup", id: i.typeID }); refs.push({ kind: "typeCategory", id: i.typeID }); }
     if (refs.length) flow.requestNames(refs);
   });
@@ -568,11 +570,14 @@
   $effect(() => {
     const step = (by: number) => () => {
       if (!invRoot?.closest(".win.focused")) return;
-      const to = historyAt + by;
+      let to = historyAt + by;
+      while (history[to]?.startsWith("temp:") && !locations.some(t => t.inRange && `temp:${t.id}` === history[to])) to += by;
       if (to < 0 || to >= history.length) return;
       historyAt = to;
       stepping = history[to] !== current;
-      current = history[to]!;
+      const key = history[to]!;
+      if (key.startsWith("temp:")) showLocation(Number(key.slice(5)), false);
+      else current = key;
     };
     const back = step(-1), forward = step(1);
     addEventListener("companion:cmd-back", back);
@@ -594,33 +599,35 @@
   const bay = $derived(bays.find((b) => b.key === current) ??
     (current.startsWith("temp:") ? { key: current, label: "", items: null, capacity: null, used: null } : null) ??
     (bayMode ? null : bays.find((b) => b.key === "cargo") ?? null));
-  /** The temporary locations still on the grid, as the tree shows them: TreeDataInv.GetLabelWithDistance (the name and,
-   *  in 0.4 white, FmtDist of its surface distance to 1 decimal) and the controller's icon - ItemFloatingCargo's
-   *  containerCargo_20x20, a wreck's bracket. */
-  const temps = $derived(containerMode ? [] : $tempInvLocations.flatMap((id) => {
-    const e = $space.snapshot?.entities.find((x) => x.itemID === id);
-    if (!e) return [];
-    const own = $space.snapshot?.entities.find((x) => x.isSelf);
-    const icon = e.kind === "container" ? clientTexture("res:/UI/Texture/Shared/Brackets/containerCargo_20x20.png")
-      : bracketIcon({ typeID: e.typeID ?? null, groupID: e.groupID ?? null, categoryID: e.categoryID ?? null }) ?? clientTexture("res:/UI/Texture/WindowIcons/cargo.png");
-    const surface = own ? surfaceDistanceMeters(own.position, own.radius, e.position, e.radius) : null;
-    // BaseCelestialContainer.IsInRange: within maxCargoContainerTransferDistance (2,500 m) of its surface
-    return [{ id, typeID: e.typeID ?? 0, name: e.name || typeName(e.typeID ?? 0) || "", dist: surface === null ? "" : fmtDist(surface, 1), icon, inRange: surface === null || surface <= 2500 }];
-  }));
-  function openTemp(id: number): void {
-    current = `temp:${id}`;
-    treeShownContainer.set(id);
-    void flow.showInventoryContainer(id).catch(() => {});
+  // TreeDataInv.GetLabelWithDistance. A bay belongs to the grid tree for as
+  // long as the pilot can see it, even before its inventory has been listed.
+  let components = $state.raw<SpaceComponents | null>(null);
+  onMount(() => {
+    if (!docked && !containerMode && !bayMode) void spaceComponents().then(data => { components = data; });
+  });
+  const locations = $derived(containerMode || bayMode || docked ? [] :
+    gridInventory($space.snapshot?.entities ?? [], components ?? spaceComponentsNow(), $stationState.online?.characterID ?? null, $tempInvLocations)
+      .map(({ entity: e, surface, inRange, removable }) => {
+        const icon = !removable ? clientTexture("res:/UI/Texture/WindowIcons/itemHangar.png")
+          : e.kind === "container" ? clientTexture("res:/UI/Texture/Shared/Brackets/containerCargo_20x20.png")
+          : bracketIcon({ typeID: e.typeID, groupID: e.groupID, categoryID: e.categoryID }) ?? clientTexture("res:/UI/Texture/WindowIcons/cargo.png");
+        return { id: e.itemID, typeID: e.typeID ?? 0, name: e.name || typeName(e.typeID ?? 0) || "",
+          dist: surface === null ? "" : fmtDist(surface, 1), icon, inRange, removable };
+      }));
+  function showLocation(id: number, separate: boolean): void {
+    if (!locations.some(t => t.id === id && t.inRange)) return;
+    moveError = "";
+    void flow.showInventoryContainer(id, separate ? "secondary" : "primary").catch(cause => {
+      moveError = cause instanceof Error ? cause.message : String(cause);
+    });
   }
-  /** TreeViewEntry.GetMenu on a temporary location: the container's own menu (CelestialMenu, as the scene builds it), then
-   *  TreeDataInv's Open in new window while in range, then a line and Close (read through gridcheck on a can in
-   *  ActiveShipCargo). */
-  function tempMenu(t: { id: number; inRange: boolean }, e: MouseEvent): void {
+  /** TreeViewEntry.GetMenu adds Open in new window in range. Only temporary locations offer Close. */
+  function locationMenu(t: { id: number; inRange: boolean; removable: boolean }, e: MouseEvent): void {
     e.preventDefault();
     e.stopPropagation();
     const tail: ({ label: string; run: () => void } | null)[] = [];
-    if (t.inRange) tail.push({ label: word("UI/Inventory/OpenInNewWindow", "Open in new window (SHIFT+Click)"), run: () => openTempInNewWindow(t.id) });
-    tail.push(null, { label: word("UI/Common/Buttons/Close", "Close"), run: () => removeTemp(t.id) });
+    if (t.inRange) tail.push({ label: word("UI/Inventory/OpenInNewWindow", "Open in new window (SHIFT+Click)"), run: () => showLocation(t.id, true) });
+    if (t.removable) tail.push(null, { label: word("UI/Common/Buttons/Close", "Close"), run: () => removeTemp(t.id) });
     dispatchEvent(new CustomEvent("companion:open-space-menu", { detail: { itemID: t.id, x: e.clientX, y: e.clientY, tail } }));
   }
   /**
@@ -672,32 +679,28 @@
     if (current === key) current = "cargo";
     dispatchEvent(new CustomEvent("companion:open-bay-window", { detail: { key, title: label } }));
   }
-  /** TreeDataInv.OpenNewWindow: the container in an inventory window of its own (the cargo shown here again). */
-  function openTempInNewWindow(id: number): void {
-    if (current === `temp:${id}`) current = "cargo";
-    treeShownContainer.set(null);
-    void flow.showInventoryContainer(id).catch(() => {});
-  }
-  // RemoveTreeEntry: the shown temporary location gone (its ball left the park), the tree back to the default
-  $effect(() => {
-    if (current.startsWith("temp:") && !$tempInvLocations.includes(Number(current.slice(5)))) untrack(() => { current = "cargo"; });
-  });
   function removeTemp(id: number): void {
     removeTempInvLocation(id);
     if (current === `temp:${id}`) current = "cargo";
   }
-  // leaving a temporary location lets its read go (the tree no longer shows it)
+  // Only the main tree owns a primary read. Opening a ship bay beside it must
+  // leave the read alone. Switching that same location to a separate window
+  // hands the read to the other window without closing it.
+  function releaseTree(): void {
+    const shown = getStore(treeShownContainer);
+    if (shown === null) return;
+    treeShownContainer.set(null);
+    if (getStore(inventoryState).container?.itemID === shown) void flow.openContainer(null).catch(() => {});
+  }
   $effect(() => {
-    if (current.startsWith("temp:")) return;
-    untrack(() => {
-      const shown = getStore(treeShownContainer);
-      if (shown === null) return;
-      treeShownContainer.set(null);
-      if (getStore(inventoryState).container?.itemID === shown) void flow.openContainer(null).catch(() => {});
-    });
+    if (containerMode || bayMode || docked) return;
+    if (!current.startsWith("temp:")) { untrack(releaseTree); return; }
+    if (`temp:${$treeShownContainer}` !== current || !locations.some(t => `temp:${t.id}` === current))
+      untrack(() => { current = "cargo"; });
   });
-  // a temporary location gone from the tree (removed, or off the grid) while shown: back to the cargo
-  $effect(() => { if (current.startsWith("temp:") && !temps.some((t) => `temp:${t.id}` === current)) untrack(() => { current = "cargo"; }); });
+  onMount(() => () => {
+    if (!containerMode && !bayMode && !docked && current.startsWith("temp:")) releaseTree();
+  });
   let treeOpen = $state(true);
 
   // the quick filter, the sidebar and compact mode shared with the window's header (InventoryWindowActions)
@@ -803,6 +806,43 @@
   // svelte-ignore state_referenced_locally
   const FILTERS_HEIGHT_KEY = FILTERS_OPEN_KEY.replace("invFiltersExpanded", "invFiltersHeight");
   let filtersHeight = $state((() => { try { const v = Number(localStorage.getItem(FILTERS_HEIGHT_KEY)); return v > 0 ? v : 150; } catch { return 150; } })());
+  // DragResizeCont stores the width including its eight-pixel handle. A
+  // temporarily narrower window must not replace the width the pilot picked.
+  const treeKey = untrack(() => "companion.ui.invTreeViewWidth." + (docked ? "InventoryStation" : "ActiveShipCargo"));
+  const searchKey = "companion.ui.searchDividerCont";
+  const loadWidth = (key: string, initial: number) => {
+    try {
+      const v = Number(localStorage.getItem(key));
+      if (Number.isFinite(v) && v > 0) return v;
+    } catch { /* this visit */ }
+    return initial;
+  };
+  let treeSize = $state(loadWidth(treeKey, 160));
+  let searchSize = $state(loadWidth(searchKey, 150));
+  let inventoryWidth = $state(0), filterPaneWidth = $state(0);
+  // Reserve the actions and minimum quick filter width when the whole window shrinks.
+  const treeMax = $derived(Math.max(45, (inventoryWidth || 560) - ($compactSig ? 110 : 218)));
+  const searchMax = $derived(Math.max(128, Math.floor((filterPaneWidth || 320) * 0.9)));
+  const treeWidth = $derived(Math.max(45, Math.min(treeMax, treeSize)));
+  const searchWidth = $derived(Math.max(128, Math.min(searchMax, searchSize)));
+  function changeDivider(tree: boolean, next: number, save: boolean) {
+    const size = Math.round(tree ? Math.max(45, Math.min(treeMax, next)) : Math.max(128, Math.min(searchMax, next)));
+    if (tree) treeSize = size; else searchSize = size;
+    if (save) try { localStorage.setItem(tree ? treeKey : searchKey, String(size)); } catch { /* this visit */ }
+  }
+  function dragDivider(e: PointerEvent, tree: boolean) {
+    if (e.button !== 0 || !e.isPrimary) return;
+    const initial = tree ? treeWidth : searchWidth;
+    dragWindowEdge(e, dx => changeDivider(tree, initial + (tree ? dx : -dx), false),
+      () => changeDivider(tree, tree ? treeWidth : searchWidth, true));
+  }
+  function stepDivider(e: KeyboardEvent, tree: boolean) {
+    if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+    e.stopPropagation();
+    e.preventDefault();
+    const delta = e.key === "ArrowRight" ? 8 : -8;
+    changeDivider(tree, tree ? treeWidth + delta : searchWidth - delta, true);
+  }
   let treeEl: HTMLElement | undefined = $state();
   const clampFilters = (h: number) => Math.max(100, Math.min(Math.max(100, (treeEl?.clientHeight ?? 400) * 0.5), h));
   function startFiltersDrag(e: PointerEvent): void {
@@ -965,7 +1005,7 @@
     });
   }
   const lootable = $derived.by(() => { const id = $inventoryState.container?.itemID; const e = id ? $space.snapshot?.entities.find((x) => x.itemID === id) : null; return e?.kind === "wreck" || e?.kind === "container"; });
-  const placeOf = (key: string) => (key.startsWith("hship:") ? { kind: "hangarShip" as const, shipID: Number(key.split(":")[1]), ...(key.split(":")[2] ? { bay: key.split(":")[2] } : {}) } : key.startsWith("wrap:") ? { kind: "container" as const, itemID: Number(key.split(":")[1]) } : key === "deliveries" ? { kind: "deliveries" as const } : key.startsWith("corp:") ? { kind: "corp" as const, division: Number(key.slice(5)) } : key === "itemHangar" || key === "shipHangar" ? { kind: "hangar" as const } : key === "cargo" ? { kind: "cargo" as const } : key === "container" || key.startsWith("temp:") ? { kind: "container" as const, itemID: store.inventory.get().container?.itemID ?? 0 } : { kind: "shipBay" as const, bay: key });
+  const placeOf = (key: string) => (key.startsWith("hship:") ? { kind: "hangarShip" as const, shipID: Number(key.split(":")[1]), ...(key.split(":")[2] ? { bay: key.split(":")[2] } : {}) } : key.startsWith("wrap:") ? { kind: "container" as const, itemID: Number(key.split(":")[1]) } : key === "deliveries" ? { kind: "deliveries" as const } : key.startsWith("corp:") ? { kind: "corp" as const, division: Number(key.slice(5)) } : key === "itemHangar" || key === "shipHangar" ? { kind: "hangar" as const } : key === "cargo" ? { kind: "cargo" as const } : key === "container" || key.startsWith("temp:") ? { kind: "container" as const, itemID: key.startsWith("temp:") ? Number(key.slice(5)) : store.inventory.get().container?.itemID ?? 0 } : { kind: "shipBay" as const, bay: key });
   /**
    * The drag (InvItem.GetDragData: the selected items where the dragged one is among them) and its drop on a bay in the
    * tree (TreeViewEntryInventory.OnDropData: the items moved into that bay's inventory, invCtrl.AddItems).
@@ -1380,7 +1420,7 @@
   }
   /** _stack_all: invCont.StackAll of the bay shown. */
   function stackAll(): void {
-    if (!bay) return;
+    if (!bay || bay.key === "container" || bay.key.startsWith("temp:")) return;
     void act(async () => { await activeShipOpened(bay.key); await flow.stackContainer(bay.key.startsWith("corp:") ? { kind: "corp", division: Number(bay.key.slice(5)) } : bay.key === "itemHangar" || bay.key === "shipHangar" ? "hangar" : bay.key === "cargo" ? "cargo" : { kind: "shipBay", bay: bay.key }); });
   }
   /** CompressInSpaceController.CompressItems (ui/compressInSpace.ts). */
@@ -1408,9 +1448,15 @@
     // (the corporation's deliveries take no drops: acceptsDrops False, oneWay)
     if (key === "safety" || d.from === "safety" || key.startsWith("wrap:") || key === "corpDeliveries" || key === "capsuleerDeliveries") return;
     const source = d.source, destination = placeOf(key);
+    if (source.kind === "container" && destination.kind === "container" && source.itemID === destination.itemID) return;
     const shipID = store.flight.get().status?.shipID;
+    // A drop on a tree node addresses that node even if another inventory
+    // is displayed. Check access again after any quantity dialog.
     const stillHere = () => shipID === store.flight.get().status?.shipID &&
-      [source, destination].every(p => p.kind !== "container" || p.itemID === store.inventory.get().container?.itemID);
+      (source.kind !== "container" || source.itemID === store.inventory.get().container?.itemID) &&
+      (destination.kind !== "container" || (key.startsWith("temp:")
+        ? locations.some(t => t.inRange && t.id === destination.itemID)
+        : destination.itemID === store.inventory.get().container?.itemID));
     moveError = "";
     try {
       // the moves judge by the inventory's own rows (the cargo's and the open ship's bays), read first
@@ -1452,9 +1498,13 @@
   {@const tl = techLevelIcon(metaGroups[typeID])}
   {#if tl}<img class="techlvl" alt="" title={tl.hint} src={clientTexture(tl.path)} />{/if}
 {/snippet}
-<div class="inv" class:container={containerMode} class:compact={$compactSig} class:nosidebar={containerMode || !!bayMode || !$sidebarSig} bind:this={invRoot}>
+<div class="inv" class:container={containerMode} class:compact={$compactSig} class:nosidebar={containerMode || !!bayMode || !$sidebarSig} bind:this={invRoot} bind:clientWidth={inventoryWidth}>
   {#if !containerMode && !bayMode && $sidebarSig}
-  <div class="tree" bind:this={treeEl}>
+    <div class="tree" bind:this={treeEl} style:width={`${treeWidth - 8}px`}>
+      <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions (An adjustable separator is focusable and takes arrow keys.) -->
+      <div class="divider tree-divider" role="separator" aria-orientation="vertical" aria-label="Inventory sidebar width" tabindex="0"
+        aria-valuemin={45} aria-valuenow={treeWidth} aria-valuemax={treeMax}
+        onpointerdown={e => dragDivider(e, true)} onkeydown={e => stepDivider(e, true)}></div>
     <div class="nodes">
       <!-- InventoryPrimary._RefreshTree builds the whole tree at once: nothing drawn while the station inventory is read, the
            tree pane's LoadingWheel (64, its looped video) centred after 500 ms (_ShowTreeLoadingWheel) -->
@@ -1465,7 +1515,7 @@
         <!-- invWindow.OnTreeViewDblClick: an entry with a container opens in a window of its own with Always open in separate
              window on (always_open_secondary_inventory_setting), else its children are shown or hidden -->
         <!-- TreeDataShip.GetHint: the type name, with TreeDataInv's "[<shortcut>]" (ShortcutBrackets) of OpenCargoHoldOfActiveShip where it has one -->
-        <div title={typeName(ship.typeID) + shortcutHint("OpenCargoHoldOfActiveShip")} onmouseenter={() => { void playUiEvent("ui_button_soft2_play"); spaceHover(ship.itemID, true); }} onmouseleave={() => spaceHover(ship.itemID, false)} class="node" class:sel={current === "cargo"} class:drop={dropKey === "cargo"} role="treeitem" aria-selected={current === "cargo"} tabindex="-1"
+        <div title={typeName(ship.typeID) + shortcutHint("OpenCargoHoldOfActiveShip")} onmouseenter={() => { void playUiEvent("ui_button_soft2_play"); spaceHover(ship.itemID, true); }} onmouseleave={() => spaceHover(ship.itemID, false)} class="node" data-tree-node="cargo" class:sel={current === "cargo"} class:drop={dropKey === "cargo"} role="treeitem" aria-selected={current === "cargo"} tabindex="-1"
           onclick={(e) => { void playUiEvent("msg_ListEntryClick_play"); spaceSelect(ship.itemID); if (e.shiftKey) openBayInNewWindow("cargo", word("UI/Neocom/ActiveShipCargoBtn", "Active ship")); else current = "cargo"; }} onkeydown={() => {}} oncontextmenu={(e) => cargoNodeMenu(e)}
           ondblclick={() => { if (invAlwaysSeparate.get()) current = "cargo"; else toggleTree(); }}
           ondragover={dragOver("cargo")} ondragleave={() => (dropKey = null)} ondrop={(e) => void dropOn("cargo", e)}>
@@ -1478,7 +1528,7 @@
         </div>
         {#if treeOpen}
           {#each shipBays as b, i (b.key)}
-            <div title={b.key === "drone" ? shortcutHint("OpenDroneBayOfActiveShip").trim() || undefined : undefined} onmouseenter={() => void playUiEvent("ui_button_soft2_play")} class="node sub" class:endgroup={docked && i === shipBays.length - 1} class:sel={current === b.key} class:drop={dropKey === b.key} role="treeitem" aria-selected={current === b.key} tabindex="-1"
+            <div title={b.key === "drone" ? shortcutHint("OpenDroneBayOfActiveShip").trim() || undefined : undefined} onmouseenter={() => void playUiEvent("ui_button_soft2_play")} class="node sub" data-tree-node={b.key} class:endgroup={docked && i === shipBays.length - 1} class:sel={current === b.key} class:drop={dropKey === b.key} role="treeitem" aria-selected={current === b.key} tabindex="-1"
               onclick={(e) => { void playUiEvent("msg_ListEntryClick_play"); if (e.shiftKey && !docked) openBayInNewWindow(b.key, b.label); else current = b.key; }}
               ondblclick={() => { if (invAlwaysSeparate.get() && !docked) openBayInNewWindow(b.key, b.label); }} onkeydown={() => {}} oncontextmenu={(e) => (b.key === "fleet" || b.key === "shipMaintenance" ? cargoNodeMenu(e) : bayNodeMenu(e, b.key, b.label))}
               ondragover={dragOver(b.key)} ondragleave={() => (dropKey = null)} ondrop={(e) => void dropOn(b.key, e)}>
@@ -1614,17 +1664,18 @@
           <span class="tlabel">{word("UI/PlexVault/PlexVault", "PLEX Vault")}</span>
         </div>
       {/if}
-      {#each temps as t (t.id)}
-        <!-- TreeViewEntry of a removable TreeDataInv: the 73_16_210 remove sprite at the spacer's end (hint Close), the
-             icon 4 after it, the label with its distance -->
-        <div onmouseenter={() => { void playUiEvent("ui_button_soft2_play"); spaceHover(t.id, true); }} onmouseleave={() => spaceHover(t.id, false)} class="node temp" class:far={!t.inRange} class:sel={current === `temp:${t.id}`} role="treeitem" aria-selected={current === `temp:${t.id}`} tabindex="-1"
-          class:drop={dropKey === `temp:${t.id}`} onclick={(e) => { void playUiEvent("msg_ListEntryClick_play"); spaceSelect(t.id); if (e.shiftKey && t.inRange) openTempInNewWindow(t.id); else openTemp(t.id); }}
-          ondblclick={() => { if (invAlwaysSeparate.get() && t.inRange) openTempInNewWindow(t.id); }} onkeydown={() => {}} oncontextmenu={(e) => tempMenu(t, e)}
-          ondragover={$inventoryState.container?.itemID === t.id ? dragOver(`temp:${t.id}`) : undefined} ondragleave={() => (dropKey = null)}
-          ondrop={$inventoryState.container?.itemID === t.id ? (e) => void dropOn(`temp:${t.id}`, e) : undefined}>
-          <!-- (a plain Sprite in the client, its OnClick Remove: no button sounds) -->
-          <button type="button" class="tremove" data-own-sound title={word("UI/Common/Buttons/Close", "Close")} aria-label={word("UI/Common/Buttons/Close", "Close")}
-            style:background-image={`url(${clientTexture("res:/UI/Texture/icons/73_16_210.png")})`} onclick={(e) => { e.stopPropagation(); removeTemp(t.id); }}></button>
+      {#each locations as t (t.id)}
+        <!-- SpaceComponentInventory is a root entry. A can or wreck also has a remove sprite. -->
+        <div onmouseenter={() => { void playUiEvent("ui_button_soft2_play"); spaceHover(t.id, true); }} onmouseleave={() => spaceHover(t.id, false)} class="node temp" title={t.dist ? `${t.name} ${t.dist}` : t.name} data-tree-node={`temp:${t.id}`} class:far={!t.inRange} class:sel={current === `temp:${t.id}`} role="treeitem" aria-selected={current === `temp:${t.id}`} tabindex="-1"
+          class:drop={dropKey === `temp:${t.id}`} onclick={(e) => { void playUiEvent("msg_ListEntryClick_play"); spaceSelect(t.id); showLocation(t.id, e.shiftKey); }}
+          ondblclick={() => { if (invAlwaysSeparate.get() && t.inRange) showLocation(t.id, true); }} onkeydown={() => {}} oncontextmenu={(e) => locationMenu(t, e)}
+          ondragover={t.inRange ? dragOver(`temp:${t.id}`) : undefined} ondragleave={() => (dropKey = null)}
+          ondrop={t.inRange ? (e) => void dropOn(`temp:${t.id}`, e) : undefined}>
+          {#if t.removable}
+            <!-- (a plain Sprite in the client, its OnClick Remove: no button sounds) -->
+            <button type="button" class="tremove" data-own-sound title={word("UI/Common/Buttons/Close", "Close")} aria-label={word("UI/Common/Buttons/Close", "Close")}
+              style:background-image={`url(${clientTexture("res:/UI/Texture/icons/73_16_210.png")})`} onclick={(e) => { e.stopPropagation(); removeTemp(t.id); }}></button>
+          {/if}
           <span class="ticon"><img src={t.icon} alt=""></span>
           <span class="tlabel">{t.name}{#if t.dist}{" "}<span class="tdist">{t.dist}</span>{/if}</span>
         </div>
@@ -1660,28 +1711,34 @@
     <!-- _top_action_container: gone in compact mode (_get_top_action_container_display), the search in the header -->
     {#if !$compactSig}
     <div class="top">
-      <button type="button" class="tool" title={word("UI/Inventory/StackAll", "Stack All")} onclick={stackAll} style:background-image={`url(${clientTexture("res:/ui/texture/eveicon/system_icons/stack_16px.png")})`}></button>
+      <button type="button" class="tool" title={word("UI/Inventory/StackAll", "Stack All")} disabled={!bay || current === "container" || current.startsWith("temp:")} onclick={stackAll} style:background-image={`url(${clientTexture("res:/ui/texture/eveicon/system_icons/stack_16px.png")})`}></button>
       <button type="button" class="tool" title={word("UI/Inventory/ViewModeWithCurrent", `View mode (${vm[2]})`, { current_view_mode: word(vm[1], vm[2]) })} onclick={viewModeMenu}
         style:background-image={`url(${clientTexture(`res:/ui/texture/eveicon/system_icons/${vm[3]}_16px.png`)})`}></button>
       {#if viewMode === "icons"}
         <button type="button" class="tool" title={word("UI/Common/SortBy", "Sort by")} onclick={sortMenu} style:background-image={`url(${clientTexture("res:/ui/texture/eveicon/system_icons/bars_sort_ascending_16px.png")})`}></button>
       {/if}
-      <!-- InvContCapacityGauge.GetHint: its capacity text -->
-      <div class="gauge" title={capacityText || undefined}>
-        <span class="gfill" use:morphFill={{ width: fill }}></span>
-        <span class="gfill add" class:over={addOver} use:morphFill={{ width: addFill, left: fill }}></span>
-        <span class="gfill sec" use:morphFill={{ width: secondaryFill }}></span>
-        <span class="gtext">{capacityText}</span>
+      <div class="filter-pane" bind:clientWidth={filterPaneWidth}>
+        <!-- InvContCapacityGauge.GetHint: its capacity text -->
+        <div class="gauge" title={capacityText || undefined}>
+          <span class="gfill" use:morphFill={{ width: fill }}></span>
+          <span class="gfill add" class:over={addOver} use:morphFill={{ width: addFill, left: fill }}></span>
+          <span class="gfill sec" use:morphFill={{ width: secondaryFill }}></span>
+          <span class="gtext">{capacityText}</span>
+        </div>
+        <!-- InvContQuickFilter: the SingleLineEdit (hint text UI/Common/Search) and its clear button (ShowClearButton: the
+             73_16_210 ButtonIcon, 16 x 16 at the right, shown once there is text; hint UI/Inventory/Clear) -->
+        <span class="search-box" style:width={`${searchWidth - 8}px`}>
+          <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions (An adjustable separator is focusable and takes arrow keys.) -->
+          <span class="divider search-divider" role="separator" aria-orientation="vertical" aria-label="Inventory search width" tabindex="0"
+            aria-valuemin={128} aria-valuenow={searchWidth} aria-valuemax={searchMax}
+            onpointerdown={e => dragDivider(e, false)} onkeydown={e => stepDivider(e, false)}></span>
+          <input class="search" placeholder="Search" value={$filterSig} oninput={(e) => filterSig.set((e.target as HTMLInputElement).value)} />
+          {#if $filterSig}
+            <button type="button" class="sclear" title={word("UI/Inventory/Clear", "Clear")} aria-label={word("UI/Inventory/Clear", "Clear")}
+              style:background-image={`url(${clientTexture("res:/UI/Texture/icons/73_16_210.png")})`} onclick={() => filterSig.set("")}></button>
+          {/if}
+        </span>
       </div>
-      <!-- InvContQuickFilter: the SingleLineEdit (hint text UI/Common/Search) and its clear button (ShowClearButton: the
-           73_16_210 ButtonIcon, 16 x 16 at the right, shown once there is text; hint UI/Inventory/Clear) -->
-      <span class="search-box">
-        <input class="search" placeholder="Search" value={$filterSig} oninput={(e) => filterSig.set((e.target as HTMLInputElement).value)} />
-        {#if $filterSig}
-          <button type="button" class="sclear" title={word("UI/Inventory/Clear", "Clear")} aria-label={word("UI/Inventory/Clear", "Clear")}
-            style:background-image={`url(${clientTexture("res:/UI/Texture/icons/73_16_210.png")})`} onclick={() => filterSig.set("")}></button>
-        {/if}
-      </span>
     </div>
     {:else}
     <!-- compact: topRightCont2 5 high (padBottom 8) holding only the capacity gauge, its label hidden (read natively, 14649:
@@ -1777,7 +1834,13 @@
     animation: inventory-load-spin 850ms linear infinite; pointer-events: none; }
   @keyframes inventory-load-spin { to { transform: rotate(360deg); } }
   @media (prefers-reduced-motion: reduce) { .load-wheel { animation: none; } }
-  .tree { position: relative; width: 152px; flex: none; display: flex; flex-direction: column; background: rgba(255, 255, 255, 0.03); margin: 0 12px 0 0; box-shadow: 1px 0 0 rgba(255, 255, 255, 0.1); }
+  .tree { position: relative; flex: none; display: flex; flex-direction: column; background: rgba(255, 255, 255, 0.03); margin: 0 12px 0 0; }
+  .divider { position: absolute; width: 8px; top: 0; bottom: 0; z-index: 1; cursor: col-resize; touch-action: none; }
+  .tree-divider { right: -8px; }
+  .search-divider { left: -8px; }
+  .divider::before { content: ""; position: absolute; left: 3px; top: 0; bottom: 0; width: 1px; background: transparent; transition: background 150ms; }
+  .search-divider::before { background: rgb(255 255 255 / 10%); }
+  .divider:is(:hover, :focus-visible, :active)::before { background: var(--theme-focus, #58a7bf); }
   /* invWindow's tree (read through gridcheck): a ScrollContainer padLeft -8 with 16 on top; each TreeViewEntry 24 high, its
      spacer (1 + level) * LEFTPUSH 8 + 16 wide with the 16 px toggle at its right (the Neocom arrowDown in it, padded 4 4 5 5,
      LED grey, turned a quarter while collapsed), the icon height - 2 = 22, the TextBody label 4 after it */
@@ -1872,21 +1935,21 @@
   .top { display: flex; align-items: center; gap: 0; height: 24px; margin-bottom: 16px; }
   /* ButtonIcon: its icon TextColor.NORMAL (0.75), HIGHLIGHT (0.9) hovered (read through gridcheck on Stack All, View mode, Sort By) */
   .tool { padding: 0; border: 0; background-color: transparent; cursor: pointer; width: 24px; height: 24px; flex: none; background: center / 16px 16px no-repeat; opacity: 0.75; }
-  .tool:hover { opacity: 0.9; }
+  .tool:disabled { opacity: 0.3; cursor: default; }
+  .tool:enabled:hover { opacity: 0.9; }
   /* the top row's dividerParent (gridcheck, 600 wide window): InvContCapacityGauge 170 wide at 262, the dragArea 8 (its
      DividerLine at 3), the quick filter the rest (142, to the content's right) */
   /* dividerParent: the gauge fills what the actions and the search (searchDividerCont, 150 with its handle) leave (natively 170
      wide with the sidebar, 338 without) */
-  .gauge { position: relative; flex: 1; min-width: 0; height: 24px; margin: 0 0 0 8px; background: rgba(0, 0, 0, 0.4); }
+  .filter-pane { flex: 1; display: flex; min-width: 0; margin-left: 8px; }
+  .gauge { position: relative; flex: 1; min-width: 0; height: 24px; margin: 0; background: rgba(0, 0, 0, 0.4); }
   .gauge.strip { flex: none; height: 5px; margin: 0 0 8px; }
   /* compact: the right pane 8 after the tree (_ExpandTree: invCont / topRightCont2 padLeft 8 in compact, 16 else; read natively,
      14649: invCont and the gauge at 170 by the tree's 10 + 160) */
   .inv.compact .tree { margin-right: 8px; }
-  .gauge.strip::after { display: none; }
   /* the sidebar hidden (_CollapseTree): the action container padLeft -4, rightCont and invCont padLeft 0, bottomRightCont 0 */
   .inv.nosidebar .top .tool:first-child { margin-left: -4px; }
   .inv.nosidebar .items, .inv.nosidebar .foot { padding-left: 0; }
-  .gauge::after { content: ""; position: absolute; right: -4px; top: 0; width: 1px; height: 24px; background: rgba(255, 255, 255, 0.1); }
   /* its fills (gridcheck): the bg black 0.4, the gauge THEME_FOCUSDARK at 0.6 (Photon 48, 86, 101), the label EveLabelSmall
      white 0.75 at 8, 1 below the middle */
   .gfill { position: absolute; left: 0; top: 0; bottom: 0; background: color-mix(in srgb, var(--theme-focus-dark, #305665) 60%, transparent); }
@@ -1895,8 +1958,8 @@
   /* capacityGaugeAdd, after the gauge: what is dragged over it, THEME_FOCUS 0.6 or eveColor.WARNING_ORANGE (#F39058) */
   .gfill.add { background: color-mix(in srgb, var(--theme-focus, #58a7bf) 60%, transparent); }
   .gfill.add.over { background: rgb(243, 144, 88); }
-  .gtext { position: absolute; left: 8px; top: 1px; line-height: 24px; font-size: 12px; font-family: var(--font-small); color: rgba(255, 255, 255, 0.75); white-space: nowrap; }
-  .search-box { position: relative; flex: none; width: 142px; min-width: 0; margin-left: 8px; display: flex; }
+  .gtext { overflow: hidden; right: 2px; text-overflow: ellipsis; position: absolute; left: 8px; top: 1px; line-height: 24px; font-size: 12px; font-family: var(--font-small); color: rgba(255, 255, 255, 0.75); white-space: nowrap; }
+  .search-box { position: relative; flex: none; min-width: 0; margin-left: 8px; display: flex; }
   /* the live client (gridcheck g253): in the 142 x 24 edit at 121, 4 (5 from its right), opacity 1 */
   .sclear { position: absolute; right: 5px; top: 50%; width: 16px; height: 16px; min-height: 0; max-height: 16px; box-sizing: border-box; margin-top: -8px; padding: 0; border: 0; background: center / 16px 16px no-repeat; cursor: pointer; }
   .search { width: auto; flex: 1; min-width: 0; margin-left: 0; height: 24px; box-sizing: border-box; border: 0; background: rgba(0, 0, 0, 0.3); color: #fff; padding: 0 6px; font-size: 14px; }

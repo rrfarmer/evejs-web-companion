@@ -201,6 +201,38 @@ test("Open Cargo reports the native refusal and keeps the current inventory unti
   assert.deepEqual(flow.cargoShown.get(), { n: 1, itemID: containerID });
 });
 
+test("tree requests keep their window choice, silent refreshes stay silent and a departed object cannot reopen", async () => {
+  const store = createClientStore();
+  const containerID = 80001;
+  let departing = false;
+  const { fetch } = makeFakeFetch(path => {
+    if (path === "/api/bridge/flight/status") return { status: 200, body: flightBody(false) };
+    if (path === "/api/bridge/space/snapshot") return { status: 200, body: spaceBodyWith({
+      itemID: containerID, typeID: 85231, kind: "container", name: "Drifter Collection", radius: 5,
+      position: { x: 1000, y: 0, z: 0 }, velocity: { x: 0, y: 0, z: 0 },
+    }) };
+    if (path === `/api/bridge/inventory/container/${containerID}?typeID=85231`) {
+      if (departing) store.apply({ type: "space/cleared" });
+      return { status: 200, body: containerReads(containerID, []) };
+    }
+    return { status: 200, body: { ok: true } };
+  });
+  const flow = createAppFlow(store, { fetch });
+  await flow.loadSpaceSnapshot();
+  await flow.showInventoryContainer(containerID, "primary");
+  assert.deepEqual(flow.cargoShown.get(), { n: 1, itemID: containerID, window: "primary" });
+  await flow.showInventoryContainer(containerID, "secondary");
+  const secondary = flow.cargoShown.get();
+  assert.deepEqual(secondary, { n: 2, itemID: containerID, window: "secondary" });
+  await flow.openContainer(containerID);
+  assert.equal(flow.cargoShown.get(), secondary);
+  await flow.openContainer(null);
+  departing = true;
+  await flow.showInventoryContainer(containerID, "primary");
+  assert.equal(store.inventory.get().container, null);
+  assert.equal(flow.cargoShown.get(), secondary);
+});
+
 test("a custom bot's loot-containers step leases and dispatches a container regardless of EVE item owner", async () => {
   const CONTAINER_ID = 80001;
   let containerReadsCount = 0;

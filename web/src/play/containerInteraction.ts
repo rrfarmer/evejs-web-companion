@@ -1,5 +1,7 @@
 import { MIN_WARP_DISTANCE } from "../bridge/probeResults.ts";
 import { isActiveComponent, type SpaceComponents } from "../space/deployables.ts";
+import { surfaceDistanceMeters } from "../space/overview.ts";
+import type { SpaceEntity } from "../store/types.ts";
 
 export const OPEN_CARGO_LABEL = "UI/Commands/OpenCargo";
 export const OPEN_CARGO_ICON = "res:/UI/Texture/icons/44_32_35.png";
@@ -74,4 +76,40 @@ export function spaceServices(target: ServiceTarget, components: SpaceComponents
     canFit: flying && mine && active && !target.isMoribund && reinforced !== true && reinforced !== 1 &&
       fittingRange !== undefined && distance >= 0 && distance <= fittingRange,
   };
+}
+
+type GridItem = Pick<SpaceEntity, "itemID" | "isSelf" | "kind" | "name" | "ownerID" | "position" | "radius" |
+  "geometryAvailable" | "typeID" | "groupID" | "categoryID" | "isMoribund" | "componentActive">;
+
+/** inventorysvc.GetInvLocationTreeData puts owned and public bays ahead of the
+ * temporary locations. Access and range affect the action, not membership. */
+export function gridInventory(entities: readonly GridItem[], components: SpaceComponents, pilotID: number | null, temporary: readonly number[]) {
+  const own = entities.find(e => e.isSelf);
+  const live = new Map<number, GridItem>();
+  const result: { entity: GridItem; removable: boolean; surface: number | null; inRange: boolean }[] = [];
+  const append = (entity: GridItem, removable: boolean, range: number) => {
+    const surface = !own || own.geometryAvailable === false || entity.geometryAvailable === false ? null :
+      surfaceDistanceMeters(own.position, own.radius, entity.position, entity.radius);
+    const inRange = surface !== null && surface <= range && isActiveComponent(components, entity.typeID, entity.componentActive);
+    result.push({ entity, removable, surface, inRange });
+  };
+  for (const e of entities) {
+    if (e.isSelf || e.isMoribund) continue;
+    const bay = e.typeID === null ? undefined : components.cargoBay.get(e.typeID);
+    if (bay) {
+      if (bay[1] || (pilotID !== null && pilotID === e.ownerID)) append(e, false, bay[0]);
+    } else if (temporary.length && (e.kind === "container" || e.kind === "wreck")) live.set(e.itemID, e);
+  }
+  for (const id of temporary) {
+    const item = live.get(id);
+    if (item) append(item, true, 2500);
+    live.delete(id);
+  }
+  return result;
+}
+
+/** Explicit tree commands keep their destination through the inventory read.
+ * Space commands use Inventory.OpenOrShow's primary tree preferences. */
+export function primaryInventory(treeVisible: boolean, alwaysSeparate: boolean, requested?: "primary" | "secondary"): boolean {
+  return requested ? requested === "primary" : treeVisible && !alwaysSeparate;
 }

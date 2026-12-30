@@ -82,7 +82,7 @@
   import { shipHoldTarget } from "./shipHold.ts";
   import { spaceComponentsNow } from "../space/deployables.ts";
   import { invAlwaysSeparate, invSidebar } from "./inventoryWindowSettings.ts";
-  import { shiftHeld } from "../play/keyState.ts";
+  import { primaryInventory } from "../play/containerInteraction.ts";
   import { standingWithSkillBonus } from "../bridge/agencyAgents.ts";
   import { addTempInvLocation, removeTempInvLocation, tempInvLocations, treeShownContainer } from "./invTemp.ts";
   import { markWreckViewed } from "../play/viewedWrecks.ts";
@@ -1425,7 +1425,6 @@
     containerWin.minimized = false;
     activeWinKey = containerWin.id;
   }
-  $effect(() => { if (spaceContainer) untrack(raiseContainer); });
   // tooltipHandler: every hint (an element's title) shown as the client's TooltipGeneric, with its delay and fades
   $effect(() => installClientHints());
   $effect(() => {
@@ -4278,16 +4277,76 @@
     });
     return () => stop.forEach(unsubscribe => unsubscribe());
   });
-  // Inventory.OpenOrShow applies to docked containers as well as cargo reached in space.
+  // Inventory.OpenOrShow chooses a window once, when a requested List succeeds.
+  // Name and content refreshes only update a window that's already showing that inventory.
   $effect(() => {
     if (stage !== "game" || !session) return;
-    const cargoShown = session.flow.cargoShown;
-    let served = cargoShown.get()?.n ?? 0;
-    return cargoShown.subscribe(shown => {
-      if (shown === null || shown.n === served) return;
-      served = shown.n;
-      if (spaceContainer?.itemID === shown.itemID) raiseContainer();
-      else open("inventory");
+    const s = session;
+    return untrack(() => {
+      const cargoShown = s.flow.cargoShown;
+      let served = cargoShown.get()?.n ?? 0;
+      const sync = (shown: ReturnType<typeof cargoShown.get> = null) => {
+        const c = s.store.inventory.get().container;
+        if (spaceContainer && spaceContainer.itemID !== c?.itemID) spaceContainer = null;
+        if (!c || (shown && c.itemID !== shown.itemID)) return;
+        const e = s.store.space.get().snapshot?.entities.find(x => x.itemID === c.itemID && !x.isMoribund);
+        if (!e) {
+          if (spaceContainer) spaceContainer = null;
+          if (shown && !shown.window) open("inventory");
+          return;
+        }
+        const component = spaceComponentsNow().cargoBay.has(c.typeID);
+        const temporary = !component && (e.kind === "container" || e.kind === "wreck");
+        if (shown) {
+          if (temporary) {
+            addTempInvLocation(c.itemID);
+            markWreckViewed(c.itemID, true, e.kind === "wreck");
+          }
+          if ((temporary || component) && primaryInventory(invSidebar.get(), invAlwaysSeparate.get(), shown.window)) {
+            spaceContainer = null;
+            treeShownContainer.set(c.itemID);
+            shipHoldTarget.ask(`temp:${c.itemID}`);
+            inventoryPrimary = true;
+            return;
+          }
+          treeShownContainer.set(null);
+        } else if (spaceContainer?.itemID !== c.itemID) return;
+
+        const typeName = resolvedName(s.store.names.get().resolved, "type", c.typeID, "");
+        if (!typeName && !e.name) s.flow.requestNames([{ kind: "type", id: c.typeID }]);
+        const title = view?.slimItemName(c.itemID) || e.name || typeName || "Container";
+        const windowID = component ? "SpaceComponentInventory" : e.kind === "wreck" ? "ItemWreck" : "ItemFloatingCargo";
+        if (spaceContainer?.itemID !== c.itemID) {
+          const kept = keptPlace(windowID);
+          if (kept) Object.assign(containerWin, kept);
+        }
+        if (spaceContainer?.itemID !== c.itemID || spaceContainer.title !== title || spaceContainer.windowID !== windowID)
+          spaceContainer = { itemID: c.itemID, title, windowID };
+        if (shown) raiseContainer();
+      };
+      const stop = [
+        cargoShown.subscribe(shown => {
+          if (!shown || shown.n === served) return;
+          served = shown.n;
+          sync(shown);
+        }),
+        s.store.inventory.subscribe(() => sync()),
+        s.store.names.subscribe(() => { if (spaceContainer) sync(); }),
+        s.store.space.subscribe(space => {
+          const ids = storeGet(tempInvLocations);
+          if (!spaceContainer && !ids.length) return;
+          const entities = space.snapshot?.entities ?? [];
+          const present = new Set(entities.filter(e => !e.isMoribund).map(e => e.itemID));
+          for (const id of ids) if (!present.has(id)) removeTempInvLocation(id);
+          if (spaceContainer && !present.has(spaceContainer.itemID)) spaceContainer = null;
+        }),
+      ];
+      return () => {
+        stop.forEach(unsubscribe => unsubscribe());
+        spaceContainer = null;
+        treeShownContainer.set(null);
+        tempInvLocations.set([]);
+      };
     });
   });
   /** The Drones window's title with how many are out of how many (the client's "Drones 0/5"). */
@@ -6160,61 +6219,6 @@
       };
     }
 
-    // An opened container that is a thing on the grid gets its own inventory window (Inventory.OpenOrShow on its invID),
-    // named after it (its slim item's name, else its type's)
-    let wreckMarkedFor: number | null = null;
-    let openedIntoPrimary: number | null = null;
-    const syncSpaceContainer = () => {
-      if (disposed) return;
-      const c = s.store.inventory.get().container;
-      const e = c ? s.store.space.get().snapshot?.entities.find((x) => x.itemID === c.itemID) : null;
-      if (!c || !e) { openedIntoPrimary = null; if (spaceContainer) spaceContainer = null; return; }
-      // a can or a wreck becomes a temporary location of the inventory trees; one the Active ship cargo window's tree
-      // shows needs no window of its own
-      if (e.kind === "container" || e.kind === "wreck") addTempInvLocation(c.itemID);
-      // Inventory.OpenOrShow(invID) after AddTemporaryInvLocation: with the primary window's tree shown (IsPrimaryInvTreeExpanded)
-      // and always_open_secondary_inventory_setting off and Shift not held, the primary inventory opens on the can or wreck, kept captioned Inventory - no window of its own (the live client,
-      // gridcheck g263: OpenCargo on a can left InventoryPrimary on (ItemFloatingCargo, can)); the opening marked once
-      const intoPrimary = (e.kind === "container" || e.kind === "wreck") && invSidebar.get() && !invAlwaysSeparate.get() && !shiftHeld() && c.itemID !== openedIntoPrimary;
-      if (intoPrimary) {
-        openedIntoPrimary = c.itemID;
-        treeShownContainer.set(c.itemID);
-        shipHoldTarget.ask(`temp:${c.itemID}`);
-        inventoryPrimary = true;
-      }
-      // menusvc._OpenCargo: ItemWreck.GetItems marks a wreck viewed (wrecksvc.MarkViewed, with its sound); any other can
-      // is an ItemFloatingCargo, whose GetItems marks it viewed too, without the sound - once per opening
-      if ((e.kind === "wreck" || e.kind === "container") && c.itemID !== wreckMarkedFor) { wreckMarkedFor = c.itemID; markWreckViewed(c.itemID, true, e.kind === "wreck"); }
-      if (storeGet(treeShownContainer) === c.itemID) { if (spaceContainer) spaceContainer = null; return; }
-      const typeName = resolvedName(s.store.names.get().resolved, "type", c.typeID, "");
-      if (!typeName && !e.name) s.flow.requestNames([{ kind: "type", id: c.typeID }]);
-      // invCtrl.BaseCelestialContainer.GetName: uix.GetSlimItemName - a wreck is "<the ship it was> Wreck"
-      const title = view?.slimItemName(c.itemID) || e.name || typeName || "Container";
-      // Inventory.GetWindowIDFromInvID remembers a depot separately from floating cargo and wrecks.
-      const windowID = e.kind === "wreck" ? "ItemWreck" :
-        spaceComponentsNow().cargoBay.has(c.typeID) ? "SpaceComponentInventory" : "ItemFloatingCargo";
-      if (spaceContainer?.itemID !== c.itemID || spaceContainer.title !== title || spaceContainer.windowID !== windowID) {
-        if (spaceContainer?.itemID !== c.itemID) {
-          const kept = keptPlace(windowID);
-          if (kept) Object.assign(containerWin, kept);
-        }
-        spaceContainer = { itemID: c.itemID, title, windowID };
-      }
-    };
-    s.store.inventory.subscribe(syncSpaceContainer);
-    s.store.names.subscribe(syncSpaceContainer);
-    // Inventory.DoBallRemove: a thing leaving the park takes its tree entries with it (RemoveTreeEntry: its temporary
-    // location removed, a window rooted on it closed, a tree showing it back to the default) - here the temporary
-    // locations no longer on the grid dropped and the container's own window closed (syncSpaceContainer finds no ball)
-    s.store.space.subscribe(() => {
-      if (disposed) return;
-      const entities = s.store.space.get().snapshot?.entities;
-      if (!entities || entities.length === 0) return;
-      const present = new Set(entities.map((x) => x.itemID));
-      for (const id of storeGet(tempInvLocations)) if (!present.has(id)) removeTempInvLocation(id);
-      const c = s.store.inventory.get().container;
-      if (spaceContainer && (!c || !present.has(spaceContainer.itemID))) syncSpaceContainer();
-    });
 
     // Destiny drone changes and item notices often describe the same launch or landing.
     liveFeed.fxListeners.add((name) => {

@@ -1,7 +1,7 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
 import type { SpaceComponents } from "../space/deployables.ts";
-import { activateCargoTarget, FITTING_SERVICE_LABEL, selectedCargo, spaceServices } from "./containerInteraction.ts";
+import { activateCargoTarget, FITTING_SERVICE_LABEL, gridInventory, primaryInventory, selectedCargo, spaceServices } from "./containerInteraction.ts";
 import { objectMenu, radialCommand } from "./spaceRadialActions.ts";
 
 const authority = { kind: "container", typeID: 85362, groupID: 306 };
@@ -92,4 +92,39 @@ test("the open wheel drops a fitting command if the pilot leaves range before re
   available.run?.();
   assert.equal(opens, 1);
   assert.equal(wheel().disabled, true);
+});
+
+const gridItem = (itemID: number, x: number, other: Partial<Parameters<typeof gridInventory>[0][number]> = {}) => ({
+  ...depot, itemID, isSelf: false, name: null, position: { x, y: 0, z: 0 }, radius: 10, categoryID: 22, ...other,
+});
+const own = gridItem(1, 0, { isSelf: true, radius: 90 });
+
+test("the grid contributes owned and public bays without opening them, then removable cans in opening order", () => {
+  const grid = [own, gridItem(2, 2600, { kind: null }), gridItem(3, 45, { ownerID: 66 }),
+    gridItem(4, 2600.01, { typeID: 33477, ownerID: 66 }), gridItem(5, 2500, wreck), gridItem(6, 45, authority)];
+  assert.deepEqual(gridInventory(grid, components, 123, []).map(t => t.entity.itemID), [2, 4]);
+  assert.deepEqual(gridInventory(grid, components, 123, [2, 3, 6, 20, 5, 6]).map(t =>
+    [t.entity.itemID, t.removable, t.inRange]), [[2, false, true], [4, false, false], [6, true, true], [5, true, true]]);
+  assert.deepEqual(gridInventory(grid, components, null, []).map(t => t.entity.itemID), [4]);
+});
+
+test("a bay stays in the tree during activation but movement and missing geometry restrict access", () => {
+  const waiting = gridItem(2, 250, { componentActive: false });
+  const active = gridItem(2, 250);
+  const entries = (target: typeof active) => gridInventory([own, target], components, 123, []);
+  assert.equal(entries(waiting)[0]?.inRange, false);
+  assert.equal(entries(active)[0]?.surface, 150);
+  assert.equal(entries(active)[0]?.inRange, true);
+  assert.equal(entries({ ...active, geometryAvailable: false })[0]?.inRange, false);
+  assert.equal(gridInventory([active], components, 123, [2])[0]?.inRange, false);
+  assert.deepEqual(entries({ ...active, isMoribund: true }), []);
+  assert.deepEqual(gridInventory([own], components, 123, [2]), []);
+});
+
+test("opening from space respects the tree setting while an explicit separate window survives Shift release", () => {
+  assert.equal(primaryInventory(true, false), true);
+  assert.equal(primaryInventory(false, false), false);
+  assert.equal(primaryInventory(true, true), false);
+  assert.equal(primaryInventory(true, false, "secondary"), false);
+  assert.equal(primaryInventory(true, true, "primary"), true);
 });
