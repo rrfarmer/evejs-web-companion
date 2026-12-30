@@ -246,9 +246,46 @@ test("cancelling, entering zero or changing ships in a quantity prompt cannot sp
     const pending = drop(true);
     const n = await ask();
     if (qty) store.apply({ type: "flight/status", status: { ...flight, shipID: 9002 } });
+    if (qty) assert.equal(flow.quantityAsked.get(), null, "the old launcher prompt should close");
     flow.answerQuantity(n, qty);
     await pending;
   }
+  assert.deepEqual(writes(), []);
+});
+
+test("a Shift-drop prompt retires on leaving the system and cannot return with the same hull", async () => {
+  const { flow, store, flight, drop, ask, writes } = await rackFlow();
+  const pending = drop(true);
+  const old = await ask();
+  store.apply({ type: "flight/status", status: { ...flight, shipSpeedFraction: 0.75 } });
+  assert.equal(flow.quantityAsked.get()?.n, old);
+  store.apply({ type: "flight/status", status: { ...flight, solarSystemID: flight.solarSystemID + 1 } });
+  assert.equal(flow.quantityAsked.get(), null);
+  store.apply({ type: "flight/status", status: flight });
+  await pending;
+  const next = drop(true);
+  const current = await ask();
+  flow.answerQuantity(old, 23);
+  assert.equal(flow.quantityAsked.get()?.n, current);
+  flow.answerQuantity(current, null);
+  await next;
+  assert.deepEqual(writes(), []);
+});
+
+test("the launcher must still occupy its original physical slot to keep a quantity prompt open", async () => {
+  const { flow, store, drop, ask, writes } = await rackFlow();
+  const pending = drop(true);
+  const n = await ask();
+  const fit = store.fitting.get();
+  const reload = { type: "fitting/loaded", activeShipID: fit.activeShipID, resources: fit.resources!, stats: fit.stats!,
+    slotsError: null, resourcesError: null, slots: fit.slots } as const;
+  store.apply(reload);
+  assert.equal(flow.quantityAsked.get()?.n, n);
+  store.apply({ ...reload, slots: fit.slots.map(slot => slot.module?.itemID === 5001 ? { ...slot, module: null } : slot) });
+  assert.equal(flow.quantityAsked.get(), null);
+  store.apply(reload);
+  flow.answerQuantity(n, 3);
+  await pending;
   assert.deepEqual(writes(), []);
 });
 

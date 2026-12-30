@@ -8020,7 +8020,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       const label = most === 0 ? "UI/Common/NoMoreUnits" : "UI/Common/SetQuantity";
       await wordsNow([label]).catch(() => {});
       if (!current()) return;
-      const qty = await askQuantity({ min: 0, max: most, value: most, hintLabel: label, hint: most === 0 ? "There are none left where they were." : "How many?" });
+      const qty = await askQuantity({ min: 0, max: most, value: most, hintLabel: label, hint: most === 0 ? "There are none left where they were." : "How many?" }, current);
       const portion = qty === null ? null : rackChargePortion(stacks, qty);
       if (!portion || !current()) return;
       chargeIDs = portion.ids;
@@ -10656,9 +10656,11 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     error: unknown, row: InventoryItemRow,
     to: InventoryPlace | { kind: "structureFighterBay"; capacity: CapacityInfo | null },
     mayAsk: boolean,
+    current = cargoQuantitySession(),
   ): Promise<number | null> {
     const refusal = refusalDialogOf(error);
     if (refusal === null || !ONE_STACK_ANSWERED.has(refusal.dialog)) throw error;
+    if (!current()) return null;
     const message = errorWords(error);
     const toHandler = (): never => {
       sayRefusalDialog(error, message);
@@ -10694,7 +10696,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
         throw new DialogAlreadySaid(message);
       }
     }
-    if (!mayAsk) return null;
+    if (!mayAsk || !current()) return null;
     // PromptUserForQuantity: the least of the stack, what is allowed, and what the place's room holds.
     const roomFor = capacity !== null && volume !== null ? Math.trunc((capacity.capacity - capacity.used) / volume + 1e-7) : null;
     const most = Math.min(...[stack, allowed, roomFor].filter((each): each is number => each !== null && each > 0));
@@ -10705,7 +10707,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       value: most,
       hintLabel: whole ? "UI/Common/NoMoreUnits" : "UI/Common/NoRoomForMore",
       hint: whole ? "There are no more units where these lie." : "There is no room for more where these are going.",
-    }).then((quantity) => (quantity !== null && quantity > 0 ? quantity : null));
+    }, current).then((quantity) => (current() && quantity !== null && quantity > 0 ? quantity : null));
   }
 
   /** A number a refusal's values hold under `key` (a dict as the bridge carries one), or null. */
@@ -16206,25 +16208,34 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
   }
   let quantityAnswer: ((quantity: number | null) => void) | null = null;
 
+  function cargoQuantitySession() {
+    const sameHull = hullSession(), ship = store.inventory.get().activeShipID;
+    const system = store.flight.get().status?.solarSystemID;
+    return () => sameHull() && ship === store.inventory.get().activeShipID && system === store.flight.get().status?.solarSystemID;
+  }
+
   async function askDefaultDistance(kind: DistanceAction): Promise<void> {
     const pilotID = onlineCharacterID();
     const flight = store.flight.get().status;
     if (pilotID === null || !flight?.inSpace || !flight.shipID || flight.structureID) return;
-    const generation = hullGeneration;
-    const chosen = await askQuantity(distancePrompt(kind, defaultDistance(kind)));
-    const current = store.flight.get().status;
-    if (chosen === null || generation !== hullGeneration || onlineCharacterID() !== pilotID ||
-        !current?.inSpace || current.structureID || current.shipID !== flight.shipID ||
-        current.solarSystemID !== flight.solarSystemID || current.shipTypeID !== flight.shipTypeID) return;
-    setDefaultDistance(kind, chosen);
+    const sameHull = hullSession();
+    const current = () => {
+      const status = store.flight.get().status;
+      return sameHull() && !!status?.inSpace && !status.structureID &&
+        status.solarSystemID === flight.solarSystemID && status.shipTypeID === flight.shipTypeID;
+    };
+    const chosen = await askQuantity(distancePrompt(kind, defaultDistance(kind)), current);
+    if (chosen !== null && current()) setDefaultDistance(kind, chosen);
   }
 
-  /** QtyPopup resolves with the chosen number or null on Cancel. */
-  function askQuantity(ask: Omit<QuantityAsk, "n">): Promise<number | null> {
+  /** QtyPopup resolves with the chosen number or null on Cancel. A ship-specific question
+   * also closes as soon as its original context disappears. */
+  function askQuantity(ask: Omit<QuantityAsk, "n">, current?: () => boolean): Promise<number | null> {
+    if (current && !current()) return Promise.resolve(null);
     quantityAnswer?.(null);
     dialogsSaidCount += 1;
     const n = dialogsSaidCount;
-    return new Promise((resolve) => {
+    const result = new Promise<number | null>((resolve) => {
       quantityAnswer = (quantity) => {
         quantityAnswer = null;
         quantityAskedSignal.set(null);
@@ -16233,6 +16244,12 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       };
       quantityAskedSignal.set({ n, ...ask });
     });
+    if (!current) return result;
+    // A delayed notification for this question cannot dismiss its replacement.
+    const verify = () => { if (!current()) answerQuantity(n, null); };
+    const stops = [store.flight.subscribe(verify), store.station.subscribe(verify),
+      store.fitting.subscribe(verify), store.inventory.subscribe(verify)];
+    return result.finally(() => { for (const stop of stops) stop(); });
   }
 
   function answerQuantity(n: number, quantity: number | null): void {
@@ -44426,12 +44443,13 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       const most = Math.min(...[stack, roomFor].filter((each): each is number => each !== null && each > 0));
       if (!Number.isFinite(most)) return null;
       const whole = most === stack;
+      const current = cargoQuantitySession();
       const quantity = await askQuantity({
         min: 0, max: most, value: most,
         hintLabel: whole ? "UI/Common/NoMoreUnits" : "UI/Common/NoRoomForMore",
         hint: whole ? "There are no more units where these lie." : "There is no room for more where these are going.",
-      });
-      return quantity !== null && quantity > 0 ? quantity : null;
+      }, current);
+      return current() && quantity !== null && quantity > 0 ? quantity : null;
     },
     async splitInventoryStack(itemID, target) {
       const place = typeof target === "string" ? { kind: target } as const : target;
@@ -44496,6 +44514,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
           place.kind === "container" || (place.kind === "shipBay" && Object.hasOwn(BAY_FLAGS, place.bay)) ||
           place.kind === "corp";
         if (pilotsOwn(from) && pilotsOwn(to)) {
+          const current = cargoQuantitySession();
           const present = (rowsAt(from) ?? []).filter((row) => itemIDs.includes(row.itemID));
           if (present.length === 0) {
             throw new Error("Those items are no longer where the panel last saw them; refresh and try again.");
@@ -44532,8 +44551,8 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
               break;
             } catch (error) {
               if (present.length !== 1) throw error;
-              const asked = await noRoomForAll(error, present[0] as InventoryItemRow, to, attempt === 0);
-              if (asked === null) return null;
+              const asked = await noRoomForAll(error, present[0] as InventoryItemRow, to, attempt === 0, current);
+              if (asked === null || !current()) return null;
               quantity = asked;
             }
           }

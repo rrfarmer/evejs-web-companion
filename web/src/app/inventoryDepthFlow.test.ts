@@ -208,6 +208,65 @@ function hangarMoving(afterMove: (rows: { fields: { itemID: number; quantity: nu
 
 const without = (...gone: number[]) => (rows: { fields: { itemID: number } }[]) => rows.filter((row) => !gone.includes(row.fields.itemID));
 
+test("a reduced cargo allowance can be retried once, only while still on the original ship", async () => {
+  for (const change of ["none", "awaiting reply", "choosing amount"]) {
+    const store = createClientStore();
+    dockedAtJita(store);
+    const amounts: unknown[] = [];
+    const { fetch } = standardFetch((_path, call) => {
+      if (call.method === "Add") {
+        amounts.push((call.kwargs as { qty: unknown }).qty);
+        if (change === "awaiting reply") store.apply({ type: "flight/status", status: {
+          docked: false, inSpace: true, stationID: null, structureID: null, shipID: 9002, shipTypeID: 670, shipIsCapsule: true,
+          shipMode: "STOP", shipSpeedFraction: 0, solarSystemID: 30000142,
+        } });
+        if (amounts.length === 1) return { status: 409, body: { ok: false, error: "CALL_REFUSED",
+          refusal: { key: "CannotAddToQtyLimit", values: { type: "dict", entries: [["maxToAdd", 7]] } } } };
+      }
+      return { status: 200, body: { ok: true, service: call.service, method: call.method, result: null, notifications: [] } };
+    });
+    const flow = createAppFlow(store, { fetch });
+    await flow.loadInventory();
+    const pending = flow.transferItems([100], { kind: "hangar" }, { kind: "cargo" }, 12);
+    for (let i = 0; i < 20 && !flow.quantityAsked.get(); i++) await new Promise(resolve => setTimeout(resolve, 0));
+    const question = flow.quantityAsked.get();
+    if (change === "awaiting reply") {
+      assert.equal(question, null);
+      await pending;
+      assert.deepEqual(amounts, [12]);
+      continue;
+    }
+    assert.ok(question, store.inventory.get().actionError ?? "Expected a smaller transfer");
+    assert.equal(question.max, 7);
+    if (change === "choosing amount") {
+      store.apply({ type: "character/offline" });
+      assert.equal(flow.quantityAsked.get(), null);
+    }
+    flow.answerQuantity(question.n, 6);
+    await pending;
+    assert.deepEqual(amounts, change === "none" ? [12, 6] : [12]);
+  }
+});
+
+test("a cargo quantity prompt closes if the pilot leaves the ship before choosing an amount", async () => {
+  const store = createClientStore();
+  dockedAtJita(store);
+  const { fetch, requests } = hangarMoving(without(100));
+  const flow = createAppFlow(store, { fetch });
+  await flow.loadInventory();
+  const move = () => flow.askMoveQuantity(100, { kind: "hangar" }, { kind: "cargo" });
+  const first = move();
+  flow.answerQuantity(flow.quantityAsked.get()!.n, 5);
+  assert.equal(await first, 5);
+  const second = move();
+  const old = flow.quantityAsked.get()!.n;
+  store.apply({ type: "character/offline" });
+  assert.equal(flow.quantityAsked.get(), null);
+  flow.answerQuantity(old, 5);
+  assert.equal(await second, null);
+  assert.equal(requests.some(r => r.body?.method === "Add"), false);
+});
+
 test("many things moved from the hangar to the hold are the client's one MultiAdd on the ship's own inventory, from the station", async () => {
   const store = createClientStore();
   dockedAtJita(store);

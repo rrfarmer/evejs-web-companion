@@ -176,6 +176,7 @@ test("a movement prompt cannot change a different hull, system or pilot", async 
       store.apply({ type: "flight/status", status: { ...status,
         ...(change === "ship" ? { shipID: SHIP_ID + 1 } : { solarSystemID: SOLAR_SYSTEM_ID + 1 }) } });
     }
+    assert.equal(flow.quantityAsked.get(), null, change);
     flow.answerQuantity(ask.n, 4200);
     await pending;
     assert.equal(flow.defaultDistance("KeepAtRange"), 1000, change);
