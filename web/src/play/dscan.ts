@@ -6,6 +6,8 @@
 
 import { dscanRows, type DScanRow } from "../bridge/directionalScan.ts";
 import { DirectionalScanCycle, scanFilterIndex } from "./dscanState.ts";
+import { readScannerDock, saveScannerDock, type ScannerDock } from "./scannerDock.ts";
+import { ScannerPanel } from "./scannerPanel.ts";
 export { dscanRows, type DScanRow };
 import { fittedColumnWidth, scrollListHomeEnd } from "../ui/scrollColumnFit.ts";
 import { ContextMenu } from "./contextMenu.ts";
@@ -55,6 +57,8 @@ export interface DScanHooks {
   menu?(itemID: number, typeID: number, x: number, y: number): void;
   /** MapBtnClicked: the solar system map opened. */
   openMap?(): void;
+  dockTarget?(): PlayWindow | null;
+  raise?(el: HTMLElement): void;
   /** The ship's maxDirectionalScanRange in metres (GetMaxRangeM); null where it is not read. */
   maxRangeMetres?(): number | null;
   /** The presets the filter box offers (GetPresetOptions' defaults, by category); empty until read. */
@@ -65,6 +69,8 @@ export interface DScanHooks {
 
 /** The labels the window asks the install for (directionalScannerPalette.py, directionalScanResultEntry.py). */
 export const DSCAN_WORDS: readonly string[] = [...WINDOW_ACTION_WORDS, "UI/Inflight/Scanner/DirectionalScanner", "/Carbon/UI/Controls/Window/EnableCompactMode", "/Carbon/UI/Controls/Window/DisableCompactMode", "UI/Inflight/Scanner/ScanResults",
+  "UI/Inflight/Scanner/OpenInWindow", "UI/Inflight/Scanner/DockInSolarSystemMap", "/Carbon/UI/Common/Close",
+  "UI/Inflight/Scanner/ScanTowards", "UI/Inflight/Scanner/AimTowardsShortcut",
   "UI/Inflight/Scanner/Range", "UI/Inflight/Scanner/UnitAU", "UI/Inflight/Scanner/UnitKm", "UI/Inflight/Scanner/Angle",
   "UI/Inflight/Scanner/AngleDegrees", "UI/Inflight/Scanner/Scan", "UI/Common/Group", "UI/Common/Name", "UI/Common/Type", "UI/Common/Distance",
   "UI/Inflight/Scanner/AlignWithCamera", "UI/Inflight/Scanner/ShowScanCone", "UI/Map/MapPallet/btnSolarsystemMap",
@@ -123,6 +129,10 @@ export class DScanWindow {
   setCompact(on: boolean): void {
     this.compact = on;
     try { localStorage.setItem("companion.ui.dscanCompact", on ? "1" : "0"); } catch { /* lasts the page */ }
+    if (!this.dock) this.layoutHeader(on);
+  }
+
+  private layoutHeader(on: boolean): void {
     const head = this.window.body.querySelector<HTMLElement>(".dscan-head") ?? this.window.root.querySelector<HTMLElement>(".pw-head .dscan-head");
     if (!head) return;
     if (on) this.window.headSlot(head); else if (head.parentElement !== this.window.body) this.window.headUnslot(head, this.window.body, this.window.body.firstChild);
@@ -191,11 +201,13 @@ export class DScanWindow {
   }
   private readonly tbody: HTMLTableSectionElement;
   private readonly status: HTMLDivElement;
+  private readonly scanButton: HTMLButtonElement;
   private readonly filterBox: HTMLButtonElement;
   private readonly alignButton: HTMLButtonElement;
   private readonly word: (label: string, own: string, args?: Readonly<Record<string, string | number>>) => string;
   private readonly cycle = new DirectionalScanCycle();
   rows: DScanRow[] = [];
+  private hasReading = false;
 
   /** Whether the window's close button has taken it off the page (it is put back on opening). */
   private detached = false;
@@ -214,6 +226,19 @@ export class DScanWindow {
         label: this.compact ? w("/Carbon/UI/Controls/Window/DisableCompactMode", "Disable compact mode") : w("/Carbon/UI/Controls/Window/EnableCompactMode", "Enable compact mode"),
         icon: this.compact ? "res:/UI/Texture/eveicon/system_icons/uncompact_16px.png" : "res:/UI/Texture/eveicon/system_icons/compact_16px.png",
         run: () => this.setCompact(!this.compact) }, this.compact)); } }, () => { this.hideFilters(); this.detached = true; });
+    if (hooks.dockTarget) {
+      const dock = document.createElement("button");
+      dock.type = "button";
+      dock.className = "pw-nodrag dscan-dock";
+      dock.title = w("UI/Inflight/Scanner/DockInSolarSystemMap", "Dock in Solar System Map");
+      dock.setAttribute("aria-label", dock.title);
+      const image = document.createElement("img");
+      image.alt = "";
+      image.src = clientTexture("res:/UI/Texture/classes/DockPanel/fullscreenButton.png");
+      dock.append(image);
+      dock.addEventListener("click", () => this.openInMap());
+      this.window.root.querySelector(".pw-buttons")!.prepend(dock);
+    }
     this.window.body.classList.add("dscan");
     queueMicrotask(() => { try { if (localStorage.getItem("companion.ui.dscanCompact") === "1") this.setCompact(true); } catch { /* not compact */ } });
     const icon = (path: string, title: string) => `<button type="button" class="dscan-ic pw-nodrag" title="${title}" disabled><img alt="" src="/client-res/${path}"></button>`;
@@ -314,7 +339,8 @@ export class DScanWindow {
       writeSetting("scanner_rangeEditMode", this.inKm ? 2 : 1);
       showUnit();
     });
-    this.window.body.querySelector(".dscan-go")!.addEventListener("click", () => void this.scan());
+    this.scanButton = this.window.body.querySelector(".dscan-go")!;
+    this.scanButton.addEventListener("click", () => void this.scan());
     this.filterBox = this.window.body.querySelector(".dscan-filter")!;
     this.word = w;
     // MapBtnClicked: the solar system map; OnShowConeBtn: SetScanConeDisplayState(not IsDscanConeShown()), the button
@@ -344,10 +370,8 @@ export class DScanWindow {
     // where there are none.
     this.filterBox.addEventListener("mouseenter", () => this.showFilters());
     this.filterBox.addEventListener("click", () => this.showFilters());
-    this.window.root.addEventListener("mouseleave", () => this.hideFilters());
-    this.window.root.addEventListener("pointerdown", (e) => {
-      if (e.target instanceof Node && !this.filterBox.contains(e.target) && !this.filterList?.contains(e.target)) this.hideFilters();
-    });
+    this.window.root.addEventListener("mouseleave", this.leaveWindow);
+    this.window.root.addEventListener("pointerdown", this.dismissFilters);
     this.window.root.style.display = "none";
   }
 
@@ -414,7 +438,7 @@ export class DScanWindow {
   }
 
   filterShortcut(e: KeyboardEvent): boolean {
-    const root = this.window.root;
+    const root = this.activeWindow.root;
     if (!this.isOpen || !root.classList.contains("pw-active") || root.classList.contains("minimized")) return false;
     const t = e.target instanceof HTMLElement ? e.target : null;
     const editing = !!t && (t.isContentEditable || t.matches("textarea,select,input:not([type=radio]):not([type=range])"));
@@ -439,7 +463,7 @@ export class DScanWindow {
 
   private showFilters(): void {
     if (this.filterList) return;
-    const root = this.window.root;
+    const root = this.activeWindow.root;
     const panel = document.createElement("div");
     panel.className = "dscan-filters pw-nodrag";
     const title = document.createElement("div");
@@ -553,19 +577,105 @@ export class DScanWindow {
     }
   }
 
-  get isOpen(): boolean { return !this.detached && this.window.root.style.display !== "none"; }
+  private readonly leaveWindow = () => this.hideFilters();
+  private readonly dismissFilters = (e: PointerEvent) => {
+    if (e.target instanceof Node && !this.filterBox.contains(e.target) && !this.filterList?.contains(e.target)) this.hideFilters();
+  };
+
+  private dock: ScannerPanel | null = null;
+  private dockSettings: ScannerDock | null = null;
+  private dockPilot: number | null = null;
+
+  private get placement(): ScannerDock {
+    const pilot = this.hooks.characterID?.() ?? null;
+    if (!this.dockSettings || this.dockPilot !== pilot) {
+      this.dockPilot = pilot;
+      this.dockSettings = readScannerDock(pilot);
+    }
+    return this.dockSettings;
+  }
+
+  private get activeWindow(): PlayWindow { return this.dock?.map ?? this.window; }
+
+  get isOpen(): boolean {
+    return !!this.dock || (!this.detached && this.window.root.style.display !== "none");
+  }
+
+  /** Closing the host map closes its scanner without changing the pilot's preference. */
+  mapClosed(): void {
+    if (this.dock) this.close();
+  }
+
   close(): void {
     this.hideFilters();
+    if (this.dock) {
+      this.dock.map.root.removeEventListener("pointerdown", this.dismissFilters);
+      this.dock.map.root.removeEventListener("mouseleave", this.leaveWindow);
+      this.window.root.append(this.window.body);
+      this.dock.remove();
+      this.dock = null;
+      this.layoutHeader(this.compact);
+    }
     this.window.root.classList.remove("pw-active");
     this.window.root.style.display = "none";
   }
-  toggle(): void { if (this.isOpen) this.close(); else this.open(); }
+
+  toggle(): void {
+    if (!this.isOpen) this.open();
+    else if (this.activeWindow.root.classList.contains("minimized")) {
+      this.activeWindow.root.dispatchEvent(new CustomEvent("companion:restore-window"));
+      this.hooks.raise?.(this.activeWindow.root);
+    } else this.close();
+  }
+
   open(): void {
     if (this.hooks.allowed?.() === false) return;
+    if (this.hooks.dockTarget && this.placement.embedded && this.openInMap()) return;
+    this.openFloating();
+  }
+
+  private openInMap(): boolean {
+    if (this.dock) return true;
+    const map = this.hooks.dockTarget?.();
+    if (!map) return false;
+    const settings = this.placement;
+    const save = () => saveScannerDock(this.dockPilot, settings);
+    if (!settings.embedded) {
+      settings.embedded = true;
+      save();
+    }
+    this.hideFilters();
+    this.window.root.classList.remove("pw-active");
+    this.window.root.style.display = "none";
+    this.layoutHeader(false);
+    this.dock = new ScannerPanel(map, this.window.body, settings, {
+      caption: this.window.caption,
+      description: this.word("UI/Inflight/Scanner/ScanTowards", "Scan towards") + " · "
+        + this.word("UI/Inflight/Scanner/AimTowardsShortcut", "Hold V and click a target", { shortcut: "V" }),
+      floatLabel: this.word("UI/Inflight/Scanner/OpenInWindow", "Open in Window"),
+      closeLabel: this.word("/Carbon/UI/Common/Close", "Close"),
+      close: () => this.close(),
+      float: () => {
+        settings.embedded = false;
+        save();
+        this.close();
+        this.openFloating(true);
+      },
+      save,
+    });
+    map.root.addEventListener("pointerdown", this.dismissFilters);
+    map.root.addEventListener("mouseleave", this.leaveWindow);
+    // Embedded palettes have scanOnOpen=False. Docking is a layout change.
+    this.updateMaxValue();
+    return true;
+  }
+
+  private openFloating(moving = false): void {
     if (this.detached) { this.host.appendChild(this.window.root); this.detached = false; }
     this.window.root.style.display = "";
-    this.window.activate();
-    if (this.scanning) this.updateMaxValue();
+    this.window.root.dispatchEvent(new CustomEvent("companion:restore-window"));
+    this.hooks.raise?.(this.window.root);
+    if (this.scanning || (moving && this.hasReading)) this.updateMaxValue();
     else void this.scan();
   }
 
@@ -573,12 +683,17 @@ export class DScanWindow {
    * A feed reset can also be a release, including a trip back to a station. */
   syncGrid(ready: boolean, replaced: boolean): void {
     const change = this.cycle.sync(ready, replaced);
-    if (!change) return;
+    if (!change) {
+      if (ready && this.scanButton.disabled && !this.scanning) this.scanButton.disabled = false;
+      return;
+    }
+    this.scanButton.disabled = !ready;
     this.hideFilters();
     this.status.textContent = "";
     this.selectedIDs.clear();
     this.anchorID = null;
     this.rows = [];
+    this.hasReading = false;
     this.draw();
     if (change === "ready" && this.isOpen) void this.scan();
   }
@@ -589,6 +704,7 @@ export class DScanWindow {
     if (this.hooks.allowed?.() === false) return;
     const request = this.cycle.begin(performance.now());
     if (request === null) return;
+    this.scanButton.disabled = true;
     const angle = ((ANGLES[Number(this.angle.value)] ?? 360) * Math.PI) / 180;
     this.updateMaxValue();
     const range = this.rangeMetres();
@@ -599,6 +715,7 @@ export class DScanWindow {
       const reply = await this.hooks.scan(angle, range, aim);
       if (!this.cycle.current(request)) return;
       this.rows = dscanRows(reply);
+      this.hasReading = true;
       this.draw();
       this.hooks.scanned?.({ rows: this.rows, direction: aim, rangeMetres: range });
       // directionalScanSvc.PlayResultSound: results, or none

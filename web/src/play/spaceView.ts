@@ -1722,7 +1722,6 @@ export class SpaceView {
   private readonly onPointer = (e: PointerEvent) => {
     if (this.options.covered?.()) { this.onBlur(); return; }
     this.clickMods = { ctrl: e.ctrlKey, shift: e.shiftKey, alt: e.altKey, at: performance.now() };
-    this.systemMap?.setActive(this.systemMap.window.root.contains(e.target as Node));
   };
   private clickMods = { ctrl: false, shift: false, alt: false, at: 0 };
   /** The combat command loaded (LoadCombatCommand): its name and the key that holds it. */
@@ -2122,6 +2121,7 @@ export class SpaceView {
       aimSpaceCamera: (direction) => this.aimSpaceCamera(direction),
       hologramTypes: this.actions.dscanHologramTypes,
       scanShortcutHeld: () => this.dscanKey !== null,
+      closed: () => this.dscan?.mapClosed(),
       scanTowards: (position) => this.scanTowards(position),
       selectCelestial: () => this.dscan?.setCameraMode(false),
       combatClick: (itemID) => {
@@ -2166,6 +2166,15 @@ export class SpaceView {
         characterID: () => this.live.hello?.characterID ?? null,
         maxRangeMetres: () => this.actions.shipAttribute?.(5796) ?? null,
         openMap: () => this.toggleSystemMap(),
+        dockTarget: () => {
+          const map = this.systemMap;
+          if (!map || directionalScannerSuppressed(this.live.hello?.solarSystemID ?? this.seenSystem)) return null;
+          if (!map.isOpen) map.open();
+          map.window.root.dispatchEvent(new CustomEvent("companion:restore-window"));
+          this.options.windowLayer?.raise(map.window.root);
+          return map.window;
+        },
+        raise: el => this.options.windowLayer?.raise(el),
         scanStarted: () => this.systemMap?.scanStarted(),
         scanned: (result) => this.systemMap?.scanEffect(result),
         hoverResult: (typeID) => this.systemMap?.hoverScanResult(typeID),

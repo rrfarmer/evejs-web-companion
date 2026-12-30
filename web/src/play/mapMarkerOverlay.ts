@@ -27,7 +27,7 @@ export class MapMarkerOverlay {
   private hoverTimer: ReturnType<typeof setTimeout> | undefined;
   private refreshAt = 0;
 
-  constructor(private readonly host: HTMLElement) {
+  constructor(host: HTMLElement) {
     this.layer.className = "ssm-markers";
     this.tooltip.className = "ssm-marker-tooltip";
     this.tooltip.setAttribute("role", "group");
@@ -147,9 +147,9 @@ export class MapMarkerOverlay {
     if (changed) this.tooltip.scrollTop = this.tooltip.scrollHeight;
     const x = owner.x + 7;
     const width = this.tooltip.offsetWidth, height = this.tooltip.offsetHeight;
-    const left = x + width <= this.host.clientWidth ? x : owner.x - 7 - width;
+    const left = x + width <= this.layer.clientWidth ? x : owner.x - 7 - width;
     this.tooltip.style.left = `${Math.max(0, left)}px`;
-    this.tooltip.style.top = `${Math.max(0, Math.min(this.host.clientHeight - height, owner.y - 7))}px`;
+    this.tooltip.style.top = `${Math.max(0, Math.min(this.layer.clientHeight - height, owner.y - 7))}px`;
   }
 
   private clearRowHover(): void {

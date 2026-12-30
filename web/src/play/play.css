@@ -892,12 +892,33 @@ select.client-combo option { background: #0a0c0e; color: rgba(255, 255, 255, 0.7
 .ov .ov-table.ov-sort-frozen th.sorted button::after { background-image: url(/client-res/ui/texture/classes/overview/columnlock.png); }
 /* DirectionalScanner: the header row, the scroll, the bottom container (range and angle halves, Scan at the right) */
 /* the solar system map's scene fills its window */
-.ssm { padding: 0 !important; overflow: hidden; }
-.ssm-canvas { display: block; width: 100%; height: 100%; cursor: grab; }
-.ssm { position: relative; }
-.ssm-markers { position: absolute; inset: 0; z-index: 0; pointer-events: none; overflow: hidden; }
+.ssm { position: relative; padding: 0 !important; overflow: hidden; }
+.ssm-canvas { display: block; width: calc(100% - var(--scanner-width, 0px)); height: 100%; cursor: grab; }
+.ssm-markers { position: absolute; inset: 0 var(--scanner-width, 0px) 0 0; z-index: 0; pointer-events: none; overflow: hidden; }
+/* MapViewSolarSystem keeps the camera and its marker coordinates in the space
+   to the left of the scanners. Resize the two panes independently. */
+.ssm-scanner-side { position: absolute; inset: 0 0 0 auto; z-index: 3; width: var(--scanner-width);
+  box-sizing: border-box; padding: 30px 4px 4px; background: rgb(20 30 38 / 24%); }
+.ssm-scanner-panel { display: flex; flex-direction: column; position: relative; min-width: 0; padding: 4px;
+  box-sizing: border-box; color: var(--text); background: rgb(20 28 34 / 84%); }
+.ssm-scanner-head { display: flex; align-items: center; gap: 4px; padding: 0 4px 0 5px; flex: 0 0 26px; background: rgb(255 255 255 / 5%); }
+.ssm-scanner-head span { font-size: 14px; color: var(--text-bright, white); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.ssm-scanner-head > img { margin-right: auto; opacity: .65; }
+.ssm-scanner-head img, .dscan-dock img { display: block; width: 16px; height: 16px; }
+.ssm-scanner-head button, .dscan-dock { min-height: 0; min-width: 0; flex: 0 0 auto; padding: 0; border: 0; background: none; opacity: .7; cursor: pointer; }
+.ssm-scanner-head button:hover, .dscan-dock:hover { opacity: 1; background: rgb(255 255 255 / 8%); }
+.dscan-dock { padding: 4px; }
+.ssm-scanner-panel > .dscan { padding: 2px 4px 4px; }
+.ssm-scanner-panel .dscan-scroll { margin-top: 2px; }
+.ssm-scanner-panel .dscan-ic:last-child { display: none; }
+.ssm-scanner-width, .ssm-scanner-height { position: absolute; z-index: 1; touch-action: none; }
+.ssm-scanner-width { cursor: ew-resize; width: 7px; left: -3px; top: 0; bottom: 0;
+  background: linear-gradient(90deg, transparent 3px, rgb(255 255 255 / 20%) 3px 4px, transparent 4px); }
+.ssm-scanner-height { cursor: ns-resize; height: 7px; bottom: -3px; left: 0; right: 0;
+  background: linear-gradient(transparent 3px, rgb(255 255 255 / 20%) 3px 4px, transparent 4px); }
+.ssm-scanner-width:hover, .ssm-scanner-height:hover { background-color: rgb(255 255 255 / 10%); }
 .dscan-ic.on { background: rgba(88, 167, 191, 0.25); }
-.ssm-views { position: absolute; left: 50%; bottom: 12px; width: 91px; height: 46px; transform: translateX(-50%); }
+.ssm-views { position: absolute; left: calc((100% - var(--scanner-width, 0px)) / 2); bottom: 12px; width: 91px; height: 46px; transform: translateX(-50%); }
 .ssm-view { all: unset; position: absolute; top: 0; width: 46px; height: 46px; cursor: pointer; opacity: 0.8; }
 .ssm-view:hover { opacity: 1; }
 .ssm-view img { width: 50px; height: 50px; margin: -2px; }
@@ -909,7 +930,7 @@ select.client-combo option { background: #0a0c0e; color: rgba(255, 255, 255, 0.7
 .ssm-probe span.ssm-icon { inset: 5px; width: 4px; height: 4px; border-radius: 50%; background: rgb(115 240 255); }
 .ssm-stack { position: absolute; left: -3px; top: -5px; width: 20px; height: 20px; pointer-events: none; }
 .ssm-stack img { position: absolute; left: 0; width: 20px; height: 20px; }
-.ssm-marker-tooltip { position: absolute; z-index: 2; max-width: 100%; max-height: min(262px, 100%); overflow: auto;
+.ssm-marker-tooltip { position: absolute; z-index: 2; max-width: calc(100% - var(--scanner-width, 0px)); max-height: min(262px, 100%); overflow: auto;
   box-sizing: border-box; padding: 1px; background: rgb(5 8 10 / 80%); border: 1px solid rgb(255 255 255 / 16%); }
 .ssm-marker-tooltip-row { display: flex; align-items: center; box-sizing: border-box; min-height: 26px; width: 100%; padding: 0 6px 0 0;
   gap: 2px; text-align: left; white-space: pre; color: rgb(255 255 255 / 80%); font: inherit; font-size: 11px; border: 0; background: none; }
@@ -938,7 +959,8 @@ select.client-combo option { background: #0a0c0e; color: rgba(255, 255, 255, 0.7
   -webkit-mask: var(--result-icon) center / 16px 16px no-repeat; mask: var(--result-icon) center / 16px 16px no-repeat; }
 .ssm-result .ssm-frame { opacity: 0; }
 .ssm-result .ssm-label { white-space: pre; }
-.ssm-menu { position: absolute; z-index: 5; display: flex; flex-direction: column; min-width: 160px; padding: 2px 0;
+.ssm-menu { position: absolute; z-index: 5; display: flex; flex-direction: column; box-sizing: border-box; max-height: 100%; overflow: auto;
+  min-width: min(160px, calc(100% - var(--scanner-width, 0px))); max-width: calc(100% - var(--scanner-width, 0px)); padding: 2px 0;
   background: rgba(20, 22, 24, 0.95); border: 1px solid rgba(255, 255, 255, 0.15); }
 .ssm-menu button { all: unset; padding: 3px 10px; color: #d8d8d8; font-size: 12px; cursor: default; }
 .ssm-menu button:hover { background: rgba(255, 255, 255, 0.12); }
@@ -1017,6 +1039,7 @@ select.client-combo option { background: #0a0c0e; color: rgba(255, 255, 255, 0.7
 .dscan-unit { flex: none; box-sizing: border-box; min-width: 30px; font-size: 14px; letter-spacing: 0; padding: 0 8px; height: 18px; min-height: 0; background: none; border: 0; color: rgba(255, 255, 255, 0.75); cursor: pointer; }
 .dscan-half input[type="range"] { width: 100%; height: 16px; min-height: 0; margin: 0; }
 .dscan-go { align-self: center; box-sizing: border-box; height: 32px; min-width: 59px; padding: 0 15px; font-size: 14px; letter-spacing: 0; }
+.dscan-go:disabled { cursor: default; opacity: .58; }
 .dscan-scroll .ov-table td { font-size: 14px; }
 /* DirectionalScanner (a WidgetWindow): its header 32 high */
 .pw:has(> .pw-body.dscan) > .pw-head { height: 32px; }

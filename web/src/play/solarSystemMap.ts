@@ -86,8 +86,8 @@
 //   GetScanResultMenuWithIgnore - an accurate result's warp within the default distance where out of warp range's
 //   minimum, Align To, then Ignore Result and Ignore Other Results). Not here: the radial menu on the left button
 //   (TryExpandActionMenu), the menu's Bookmark Location and its warp-within submenu.
-// Not here: the markers' distance fade, the bookmarks, the scan panels docked in it, the range indicator, the probe
-// handler, the d-scan cone (directionalScanHandler), the top / side view buttons, the nebula and starfield.
+// The directional palette attaches to this window from dscan.ts. The probe scanner
+// still has its own window. Markers and scan shapes share the canvas bounds.
 
 import * as THREE from "three";
 import { PlayWindow, clientTexture } from "./window.ts";
@@ -117,6 +117,7 @@ export interface MapCelestial {
 }
 
 export interface SolarSystemMapHooks {
+  closed?(): void;
   /** The system's celestials as the park has them (EVE's own coordinates, metres). */
   celestials(): readonly MapCelestial[];
   /** The ship's position (EVE's coordinates), or null. */
@@ -371,7 +372,6 @@ export class SolarSystemMapWindow {
   private markerPoi: THREE.Vector3 | null = null;
   private poiTween: { from: THREE.Vector3; start: number; duration: number } | null = null;
   private wasCameraMode = false;
-  private active = false;
   private distance = 100;
   private frame = 0;
   private detached = false;
@@ -381,11 +381,20 @@ export class SolarSystemMapWindow {
   /** What was drawn, for checks: planets, moons, orbits. */
   counts = { planets: 0, moons: 0, orbits: 0, stargates: 0 };
 
+  private readonly placeMap = () => this.window.placeDefault(this.mapBounds());
+  private mapBounds() {
+    return {
+      left: Math.max(56, Math.round(innerWidth / 2 - 450)), top: 60,
+      width: Math.min(900, Math.max(400, innerWidth - 72)),
+      height: Math.min(600, Math.max(300, innerHeight - 80)),
+    };
+  }
+
   constructor(private readonly hooks: SolarSystemMapHooks, private readonly host: HTMLElement) {
     this.holograms = new ScanHolograms(hooks.hologramTypes);
     const caption = hooks.word?.("UI/Map/MapPallet/btnSolarsystemMap") ?? "Solar System Map";
     this.window = new PlayWindow({ id: "solarSystemMap", caption, icon: clientTexture("res:/ui/texture/shared/brackets/solarsystem.png"),
-      left: Math.max(16, Math.round(innerWidth / 2 - 450)), top: 60, width: 900, height: 600, minWidth: 400, minHeight: 300, closable: true },
+      ...this.mapBounds(), minWidth: 400, minHeight: 300, closable: true },
     () => { this.detached = true; this.close(); });
     this.window.body.classList.add("ssm");
     this.canvas.className = "ssm-canvas";
@@ -433,6 +442,7 @@ export class SolarSystemMapWindow {
       if (!this.hover && this.editMode() === "position") { const id = this.pickBorder(e); if (id !== null) this.hover = { id, axis: "z", kind: "range" }; }
     });
     addEventListener("keydown", this.onModifiers);
+    addEventListener("resize", this.placeMap);
     addEventListener("keyup", this.onModifiers);
     this.canvas.addEventListener("dblclick", () => this.toggleView());
     const word = (label: string, own: string) => hooks.word?.(label) ?? own;
@@ -452,17 +462,22 @@ export class SolarSystemMapWindow {
   }
 
   get isOpen(): boolean { return !this.detached && this.window.root.style.display !== "none"; }
-  setActive(active: boolean): void { this.active = active; }
-  /** Whether the map is the active window (the last pressed in). */
-  get isActive(): boolean { return this.active && this.isOpen; }
+  /** Use PlayWindow focus for both pointer actions and keyboard or panel restores. */
+  get isActive(): boolean { return this.isOpen && this.window.root.classList.contains("pw-active"); }
   /** solarSystemViewPanel.CmdZoomInOut (CmdZoomIn / CmdZoomOut): one wheel notch in or out, as the wheel zooms. */
   zoomStep(direction: -1 | 1): void {
     this.distance = Math.min(MAX_DISTANCE, Math.max(MIN_DISTANCE, this.distance * Math.pow(1.0015, direction * 100)));
   }
-  toggle(): void { if (this.isOpen) this.close(); else this.open(); }
+  toggle(): void {
+    if (!this.isOpen) this.open();
+    else if (this.window.root.classList.contains("minimized")) this.window.root.dispatchEvent(new CustomEvent("companion:restore-window"));
+    else this.close();
+  }
   close(): void {
     this.window.root.style.display = "none";
-    this.active = false;
+    this.window.root.classList.remove("pw-active");
+    this.closeResultMenu();
+    this.hooks.closed?.();
     this.stop();
     this.holograms.reset();
     this.markerOverlay.clearTooltip();
@@ -471,6 +486,7 @@ export class SolarSystemMapWindow {
     this.close();
     this.coneModels.dispose();
     removeEventListener("keydown", this.onModifiers);
+    removeEventListener("resize", this.placeMap);
     removeEventListener("keyup", this.onModifiers);
     this.renderer?.dispose();
     this.window.root.remove();
@@ -478,7 +494,7 @@ export class SolarSystemMapWindow {
   open(): void {
     if (this.detached) { this.host.appendChild(this.window.root); this.detached = false; }
     this.window.root.style.display = "";
-    this.active = true;
+    this.window.activate();
     this.renderer ??= new THREE.WebGLRenderer({ canvas: this.canvas, antialias: true });
     this.build();
     this.start();
@@ -624,7 +640,7 @@ export class SolarSystemMapWindow {
     // In Camera mode the active map drives the space camera. While V is held or the map is inactive,
     // the space camera drives the map instead.
     let direction = cone ? mapPoint(cone.direction).normalize() : null;
-    const mapDrivesCamera = cameraMode && this.active && !this.window.root.classList.contains("minimized")
+    const mapDrivesCamera = cameraMode && this.isActive && !this.window.root.classList.contains("minimized")
       && !this.hooks.scanShortcutHeld?.();
     if (cameraMode && !mapDrivesCamera && direction?.lengthSq()) {
       this.pitchTween = null;
@@ -1263,6 +1279,9 @@ export class SolarSystemMapWindow {
     void Promise.resolve(this.hooks.moveProbes?.(moves)).catch(() => {}).finally(() => { this.preview = new Map(); this.previewRange = new Map(); });
   }
   private resultMenuEl: HTMLDivElement | null = null;
+  private readonly dismissResultMenu = (event: PointerEvent) => {
+    if (event.target instanceof Node && !this.resultMenuEl?.contains(event.target)) this.closeResultMenu();
+  };
   /** GetMenu: the result's entries at the mouse, closed by a choice or a click elsewhere. */
   openResultMenu(siteID: string, x: number, y: number): void {
     this.closeResultMenu();
@@ -1270,9 +1289,7 @@ export class SolarSystemMapWindow {
     if (entries.length === 0) return;
     const menu = document.createElement("div");
     menu.className = "ssm-menu";
-    const box = this.window.body.getBoundingClientRect();
-    menu.style.left = `${Math.round(x - box.left)}px`;
-    menu.style.top = `${Math.round(y - box.top)}px`;
+    const box = this.canvas.getBoundingClientRect();
     for (const entry of entries) {
       const b = document.createElement("button");
       b.type = "button";
@@ -1281,11 +1298,16 @@ export class SolarSystemMapWindow {
       menu.appendChild(b);
     }
     this.window.body.appendChild(menu);
+    menu.style.left = Math.max(0, Math.min(Math.round(x - box.left), box.width - menu.offsetWidth)) + "px";
+    menu.style.top = Math.max(0, Math.min(Math.round(y - box.top), box.height - menu.offsetHeight)) + "px";
     this.resultMenuEl = menu;
-    const away = (e: PointerEvent) => { if (!menu.contains(e.target as Node)) { this.closeResultMenu(); removeEventListener("pointerdown", away, true); } };
-    addEventListener("pointerdown", away, true);
+    addEventListener("pointerdown", this.dismissResultMenu, true);
   }
-  closeResultMenu(): void { this.resultMenuEl?.remove(); this.resultMenuEl = null; }
+  closeResultMenu(): void {
+    removeEventListener("pointerdown", this.dismissResultMenu, true);
+    this.resultMenuEl?.remove();
+    this.resultMenuEl = null;
+  }
   /** The open menu's entries, for checks. */
   get resultMenuEntries(): string[] { return [...(this.resultMenuEl?.querySelectorAll("button") ?? [])].map((b) => b.textContent ?? ""); }
 
