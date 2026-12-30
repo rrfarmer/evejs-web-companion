@@ -6830,6 +6830,8 @@
       renameShip: (id) => { void s.flow.renameShip(id).catch(() => {}); },
       enterShipPassword: () => { shipPasswordAsk = true; },
       ejectFromShip: (shipID, onSend) => { void s.flow.ejectFromShip(shipID, onSend).catch(() => {}); },
+      storageOffer: id => s.flow.storageOffer(id),
+      storeVessel: (offer, onSend) => { void s.flow.storeVessel(offer, onSend).catch(() => {}); },
       moduleMenu: (moduleID, typeID, x, y) => void openModuleMenu(s, moduleID, typeID, x, y, id => attributeLook.get(id)?.icon ?? null),
       safeLogoff: () => startSafeLogoff(s),
       loggingOffSafely: () => !!s.flow.safeLogoff.get(),

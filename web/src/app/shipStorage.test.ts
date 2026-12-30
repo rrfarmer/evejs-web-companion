@@ -1,0 +1,84 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { decodeFlightStatus } from "../bridge/flight.ts";
+import { decodeSpaceSnapshot } from "../bridge/space.ts";
+import { storageCandidate, storageOffer, type StorageScene } from "./shipStorage.ts";
+
+const pilot = { characterID: 140000001, corporationID: 98000000, allianceID: 99000000,
+  characterName: "Pilot", stationID: null, structureID: null, solarSystemID: 30000142 };
+const location = { shipID: 9001, solarSystemID: pilot.solarSystemID, inSpace: true };
+const flight = decodeFlightStatus({ ...location, shipTypeID: 601, shipGroupID: 237 });
+const position = (x: number) => ({ x, y: 0, z: 0 });
+const active = { itemID: 9001, isSelf: true, categoryID: 6, groupID: 237, ownerID: pilot.characterID,
+  typeID: 601, radius: 10, position: position(0) };
+const host = { itemID: 9002, categoryID: 6, groupID: 941, typeID: 28606, ownerID: 140000002, corporationID: 98000002,
+  radius: 500, position: position(5509) };
+const tower = { itemID: 9003, categoryID: 23, groupID: 365, typeID: 16213, radius: 200, position: position(15000) };
+const array = { ...host, categoryID: 23, groupID: 363, typeID: 12235, ownerID: pilot.corporationID };
+const scene = (target = host, fleet = false): StorageScene => ({
+  pilot, flight, snapshot: decodeSpaceSnapshot({ ...location, entities: [active, target, tower] }),
+  inFleetWith: id => fleet && id === host.ownerID,
+});
+const attributes = async (typeID: number, attribute: number) =>
+  typeID === host.typeID && attribute === 907 ? 1 : undefined;
+const denied = async () => { throw new Error("unrelated pilot or own ship must not request grants"); };
+const resolve = (data: StorageScene) => storageOffer(() => data, host.itemID, attributes, denied);
+
+test("a different maintenance ship requires service access and a strict 5 km surface range", async () => {
+  assert.equal(await resolve(scene()), null);
+  assert.equal(await resolve(scene({ ...host, position: position(5510) }, true)), null);
+  const fleet = () => scene(host, true);
+  const corp = () => scene({ ...host, corporationID: pilot.corporationID });
+  const allowed = async (read: () => StorageScene, key: string) =>
+    (await storageOffer(read, host.itemID, attributes, async () => ({ [key]: true })))?.kind === "ship";
+  assert.ok(await allowed(fleet, "SMB_AllowFleetAccess"));
+  assert.ok(await allowed(corp, "SMB_AllowCorpAccess"));
+  assert.ok(!await allowed(fleet, "SMB_AllowCorpAccess"));
+  assert.ok(!await allowed(corp, "SMB_AllowFleetAccess"));
+  assert.ok(!await allowed(fleet, "FleetHangar_AllowFleetAccess"));
+  assert.equal(await resolve({ ...scene({ ...host, corporationID: 1000009 }), pilot: { ...pilot, corporationID: 1000009 } }), null);
+  assert.equal(await storageOffer(fleet, host.itemID, async () => 0, denied), null);
+});
+
+test("own maintenance bay bypasses range and grants but never a ship, pod, structure or grid mismatch", async () => {
+  const own = scene({ ...host, ownerID: pilot.characterID, position: position(20000) });
+  assert.equal((await resolve(own))?.destinationID, 9002);
+  assert.equal(storageCandidate(own, 9001), null);
+  for (const change of [{ shipID: 9002 }, { shipIsCapsule: true }, { shipGroupID: 29 },
+    { structureID: 9001 }, { docked: true }, { solarSystemID: 30000140 }]) {
+    assert.equal(await resolve({ ...own, flight: { ...flight, ...change } }), null);
+  }
+  assert.equal(await resolve({ ...own, snapshot: null }), null);
+  assert.equal(await resolve({ ...own, pilot: null }), null);
+});
+
+test("an anchored array admits owners and allies, including inside the linked tower's shield", async () => {
+  assert.equal((await resolve(scene(array)))?.kind, "array");
+  assert.equal(await resolve(scene({ ...array, ownerID: 98000002 })), null);
+  const ally = { ...array, ownerID: 98000002, allianceID: pilot.allianceID };
+  assert.ok(await resolve(scene(ally)));
+  const free = { ...array, isFree: true };
+  assert.equal(await resolve(scene(free)), null);
+  const remote = { ...array, position: position(9000), controlTowerID: 9003 };
+  assert.equal(await resolve(scene(remote)), null);
+  for (const radius of [15000, 15001]) {
+    const result = await storageOffer(() => scene(remote), host.itemID, async (type, key) => {
+      assert.deepEqual([type, key], [tower.typeID, 680]);
+      return radius;
+    }, denied);
+    assert.equal(!!result, radius > 15000);
+  }
+});
+
+test("a slow ship configuration never transfers permission across a change of owner, fleet or pilot", async () => {
+  for (const next of [scene(), scene({ ...host, ownerID: pilot.characterID }),
+    { ...scene(host, true), pilot: { ...pilot, characterID: 140000003 } }]) {
+    let now = scene(host, true);
+    const offer = await storageOffer(() => now, host.itemID, attributes, async id => {
+      assert.equal(id, 9002);
+      now = next;
+      return { SMB_AllowFleetAccess: true };
+    });
+    assert.equal(offer, null);
+  }
+});

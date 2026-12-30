@@ -223,6 +223,7 @@ function projectEntity(park, ball, slim, ego, placed) {
   const itemID = number(ball.id);
   const categoryID = positive(slim.get("categoryID"));
   const groupID = positive(slim.get("groupID"));
+  const controlTowerID = groupID === 363 ? positive(slim.get("controlTowerID")) : null;
   const kind = kindOf(categoryID, groupID);
   const seen = park.damageSeen ? park.damageSeen.get(ball.id) : undefined;
   const hackingState = slim.get("hackingSecurityState");
@@ -241,6 +242,7 @@ function projectEntity(park, ball, slim, ego, placed) {
     name: text(slim.get("name")) || null,
     ...(nameMessageID !== null ? { nameMessageID } : {}),
     ...(wreckTypeID !== null ? { wreckTypeID } : {}),
+    ...(controlTowerID !== null ? { controlTowerID } : {}),
     ...(typeof objectiveTargetGroup === "string" ? { objectiveTargetGroup } : {}),
     ...(characterID !== null ? { characterID } : {}),
     ownerID: positive(slim.get("ownerID")),

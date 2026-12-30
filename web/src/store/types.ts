@@ -2158,6 +2158,8 @@ export interface SpaceEntity {
   /** A wreck's: the ship type it was (its slim nameID's WreckTypeID). */
   readonly wreckTypeID?: number;
   readonly ownerID: number | null;
+  /** The control tower linked to a ship maintenance array on this grid. */
+  readonly controlTowerID?: number;
   readonly radius: number;
   readonly position: SpaceVector;
   readonly velocity: SpaceVector;

@@ -146,6 +146,12 @@ export async function ejectFromShip(act: Ask): Promise<void> {
   await act("ship", "Eject", []);
 }
 
+/** menusvc.StoreVessel changes the active ship to a capsule at the host. */
+export async function storeVessel(act: Ask, destinationID: number): Promise<void> {
+  if (!known(destinationID)) throw new Error("Choose a ship maintenance bay.");
+  await act("ship", "StoreVessel", [destinationID]);
+}
+
 /** menuFunctions.SelfDestructShip (556 to 575): after its confirmation, the session change 'selfdestruct' with
  *  GetShipAccess().SelfDestruct(shipID) - the ship's countdown begun (its slim item's selfDestructTime). */
 export async function selfDestructShip(act: Ask, shipID: number): Promise<void> {

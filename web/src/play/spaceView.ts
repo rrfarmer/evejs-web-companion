@@ -99,6 +99,7 @@ import { ALERT_ANIMATION_MS, ALERT_DURATION_MS, CAPACITOR, CapsuleWarning, HULL,
 import { LocationBanner, DEPLETION_COLORS, DEPLETION_FORMATTED_LABEL, DEPLETION_LABELS, PLANET_TYPE_LABELS, beltOriginalCounts, depletionStatus, dungeonOriginalCounts, locationNameParts, RESOURCE_HARVESTING_ARCHETYPES } from "./locationBanner.ts";
 import { shipIndication, shipStoppingText, warpProgress } from "../space/actionIndication.ts";
 import { flightCaption, maneuverIndication, TemporaryCaption, WarpArrival } from "./flightCaption.ts";
+import { STORE_VESSEL_LABEL, type StorageOffer } from "../app/shipStorage.ts";
 import type { FlightNow, ShipManeuver } from "../bridge/movementWrites.ts";
 import { TargetBar, type TargetBarEntry } from "./targetBar.ts";
 import { ECM_TIME_LEFT, targetWeapons, type TargetWeapon } from "./targetWeapons.ts";
@@ -453,6 +454,8 @@ export interface SpaceActions {
   abortSelfDestructShip?(shipID: number): void;
   /** menuFunctions.Eject: out of the active ship into a capsule beside it (ConfirmEject first). */
   ejectFromShip?(shipID: number, onSend: () => () => void): void;
+  storageOffer?(destinationID: number): Promise<StorageOffer | null>;
+  storeVessel?(offer: StorageOffer, onSend: () => () => void): void;
   /** menusvc.EnterPOSPassword (playerOwned.EnterShipPassword): the shield harmonic password asked for and set. */
   enterShipPassword?(): void;
   /** menuFunctions.Board of an unpiloted ship in space. */
@@ -2239,7 +2242,7 @@ export class SpaceView {
         const cut = at < 0 ? entries.length : at > 0 && entries[at - 1] === null ? at - 1 : at;
         entries = [...entries.slice(0, cut), null, ...d.beforeLogoff, ...entries.slice(cut)];
       }
-      this.contextMenu.open(d.x, d.y, d.tail?.length ? [...entries, null, ...d.tail] : entries);
+      this.openEntityMenu(ids.length === 1 ? e : null, d.x, d.y, d.tail?.length ? [...entries, null, ...d.tail] : entries);
     };
     addEventListener("companion:open-space-menu", menuFor);
     // invWindow.OnTreeViewClick / OnTreeViewMouseEnter / OnTreeViewMouseExit: an inventory tree entry of an object in the
@@ -5276,7 +5279,24 @@ export class SpaceView {
     if (!e) return;
     this.select(e.isSelf ? this.selected : id);
     this.radial.close();
-    this.contextMenu.open(x, y, this.contextEntries(e));
+    this.openEntityMenu(e, x, y, this.contextEntries(e));
+  }
+
+  private openEntityMenu(e: Entity | null, x: number, y: number, entries: readonly (ContextEntry | null)[]): void {
+    const update = this.contextMenu.open(x, y, entries);
+    // Resolve bay permissions only for an open, single-item menu. The menu's
+    // updater drops the result if the pilot has closed or replaced it.
+    if (!e || e.isSelf || (e.categoryID !== 6 && e.groupID !== 363) ||
+        !this.actions.storageOffer || !this.actions.storeVessel) return;
+    const grid = this.live.resets;
+    void this.actions.storageOffer(e.itemID).then(offer => {
+      if (!offer || this.stopped || grid !== this.live.resets || this.snapshot?.ship?.itemID !== offer.shipID ||
+          !this.snapshot.entities.some(host => host.itemID === offer.destinationID && !host.isMoribund)) return;
+      update([...entries, null, {
+        path: STORE_VESSEL_LABEL, label: this.actions.word?.(STORE_VESSEL_LABEL) ?? "Store Vessel in Ship Maintenance Bay",
+        run: () => this.actions.storeVessel?.(offer, () => this.capsuleWarning.eject(offer.shipID)),
+      }]);
+    }, () => {});
   }
 
   /**

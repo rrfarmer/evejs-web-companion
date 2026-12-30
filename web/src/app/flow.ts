@@ -489,6 +489,7 @@ import { ACADEMY_TRAVEL_DECLINED, ACADEMY_UNDOCK_DIALOG, academyShipDeclineDialo
 import { EXORDIUM_REGION, academyFit, academyPlanRequirements, academyStandardType, academyStandardTypes, academyStateOf, academyTutorialLocked, type AcademyCatalogue, type AcademyOffer, type AcademyShipState } from "../bridge/academyShips.ts";
 import { readCloneGrade } from "../bridge/cloneGradeReads.ts";
 import { configureShip as configureShipCall, readShipConfig, type ShipConfig, type ShipConfigKey } from "../bridge/shipConfig.ts";
+import { sameStorageOffer, storageCandidate, storageOffer, type StorageOffer, type StorageScene } from "./shipStorage.ts";
 import { crimewatchCharacterIDs, decodeClientStates, decodeSecurityStatus } from "../bridge/boundCrimewatch.ts";
 import {
   classifyStandingKind,
@@ -1377,7 +1378,7 @@ import { warpToExpedition as warpToExpeditionCall, warpToMercenaryOperation as w
 import { dock as dockCall, dockAtStructure as dockAtStructureCall, enterWormhole as enterWormholeCall, isStation, jump as jumpCall, jumpThroughJumpGate as jumpThroughJumpGateCall, undock as undockCall, WORMHOLE_ENTRY_RANGE_M } from "../bridge/placeChanges.ts";
 import { jumpBridgeZone, liveBridgeLink, readJumpBridgeCharge } from "../bridge/jumpBridgePanel.ts";
 import { sessionPlace } from "../bridge/sessionPlace.ts";
-import { assembleShip as assembleShipCall, boardCorvette as boardCorvetteCall, boardShip as boardShipCall, CONFIRM_MOVE_TO_NEWBIE_SHIP, ejectFromShip as ejectFromShipCall, selfDestructShip as selfDestructShipCall, abortSelfDestructShip as abortSelfDestructShipCall, jettison as jettisonCall, leaveShip as leaveShipCall, type JettisonOutcome } from "../bridge/shipWrites.ts";
+import { assembleShip as assembleShipCall, boardCorvette as boardCorvetteCall, boardShip as boardShipCall, CONFIRM_MOVE_TO_NEWBIE_SHIP, ejectFromShip as ejectFromShipCall, storeVessel as storeVesselCall, selfDestructShip as selfDestructShipCall, abortSelfDestructShip as abortSelfDestructShipCall, jettison as jettisonCall, leaveShip as leaveShipCall, type JettisonOutcome } from "../bridge/shipWrites.ts";
 import { activityIDOf, averagePrices, createJobReckoner, type JobReckoner, type JobReckoning } from "../bridge/industryJobReckoning.ts";
 import { connectJob, decodeFacilityPlaces, disconnectJob, installJob, jobDump, jobPlaces, matchPlace, monitoredAs, type FacilityPlace, type Monitored } from "../bridge/industryMonitor.ts";
 import { NO_OPTIONAL_MATERIAL } from "../bridge/industryReckonings.mjs";
@@ -2547,6 +2548,8 @@ export interface AppFlow {
   boardSpaceShip(shipID: number, typeID: number | null): Promise<void>;
   /** menuFunctions.Eject: ConfirmEject (yes / no), then ship.Eject - the pilot in a capsule beside the ship. */
   ejectFromShip(shipID: number, onSend?: () => () => void): Promise<void>;
+  storageOffer(destinationID: number): Promise<StorageOffer | null>;
+  storeVessel(offer: StorageOffer, onSend?: () => () => void): Promise<void>;
   /** menuFunctions.SelfDestructShip: ConfirmSelfDestruct (ConfirmSelfDestructCapsule in a capsule), then ship.SelfDestruct. */
   selfDestructShip(shipID: number, capsule: boolean): Promise<void>;
   /** menuFunctions.AbortSelfDestructShip: ConfirmAbortSelfDestruct, then ship.AbortSelfDestruct. */
@@ -19103,6 +19106,33 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     const flight = store.flight.get().status;
     return !!pilot && store.station.get().online?.characterID === pilot &&
       !!flight?.inSpace && !flight.docked && flight.shipID === shipID;
+  }
+
+  function storageScene(): StorageScene {
+    const fleet = store.fleet.get();
+    return {
+      pilot: store.station.get().online, flight: store.flight.get().status, snapshot: store.space.get().snapshot ?? null,
+      inFleetWith: id => fleet.availability === "ready" && !!fleet.fleet?.initState.value.members.some(member => Number(member.charID) === id),
+    };
+  }
+
+  function vesselOffer(destinationID: number): Promise<StorageOffer | null> {
+    return storageOffer(storageScene, destinationID,
+      async (typeID, key) => (await attributesOfTypes([typeID], [key]))[typeID]?.[key],
+      shipID => readShipConfig(bridgeAsk, shipID));
+  }
+
+  async function leaveForCapsule(send: () => Promise<void>, onSend?: () => () => void): Promise<void> {
+    await runMutation(async () => {
+      const undo = onSend?.();
+      try {
+        await send();
+      } catch (error) {
+        undo?.();
+        throw error;
+      }
+    });
+    await refreshActiveShipViews();
   }
 
   /** globalConfig/const.py SHOW_COMMUNITY_FITTINGS_CONFIG, and its default ('1'). */
@@ -44355,16 +44385,23 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       if (!canEject() || !await askDialog("ConfirmEject", null, "Are you sure you want to eject from your ship?")) return;
       // ship.Eject takes no ID. Never apply a stale confirmation to a new hull.
       if (!canEject()) return;
-      await runMutation(async () => {
-        const undo = onSend?.();
-        try {
-          await ejectFromShipCall(bridgeDo);
-        } catch (error) {
-          undo?.();
-          throw error;
-        }
-      });
-      await refreshActiveShipViews();
+      await leaveForCapsule(() => ejectFromShipCall(bridgeDo), onSend);
+    },
+
+    storageOffer: vesselOffer,
+
+    async storeVessel(offer, onSend) {
+      // ship.StoreVessel names the destination alone. A switch while the menu or
+      // confirmation was open must never put a different ship into storage.
+      const current = () => sameStorageOffer(offer, storageCandidate(storageScene(), offer.destinationID)?.offer ?? null);
+      if (!current() || !await askDialog(
+        offer.kind === "ship" ? "ConfirmStoreVesselInShip" : "ConfirmStoreVesselInStructure",
+        { type: "dict", entries: [["dest", offer.destinationTypeID]] },
+        "Store your active ship in this ship maintenance bay and leave in your capsule?",
+        "yesno", { defaultAnswer: "no", suppressAnswer: "yes" },
+      )) return;
+      if (!current() || !sameStorageOffer(offer, await vesselOffer(offer.destinationID))) return;
+      await leaveForCapsule(() => storeVesselCall(bridgeDo, offer.destinationID), onSend);
     },
 
     async boardShip(shipID) {

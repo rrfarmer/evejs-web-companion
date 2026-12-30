@@ -431,6 +431,20 @@ test("a missile's row, from a slim item as Tranquility sends one: what it is, wh
   assert.equal(probe.nameMessageID, undefined);
 });
 
+test("an anchored maintenance array keeps the associated control tower for configuration range", () => {
+  const park = undockedPark();
+  const itemID = 9000000000008;
+  park.ballpark.addBall({ id: itemID, isFree: false, radius: 500, x: 5000 });
+  const tower = (groupID, controlTowerID) => {
+    park.slimItems.set(itemID, new Map(Object.entries({ itemID, groupID, typeID: 12235, categoryID: 23, ownerID: 98000000, controlTowerID })));
+    const space = projectSpace(park, { solarSystemID: SYSTEM, shipID: undock.shipID });
+    return space.entities.find(row => row.itemID === itemID).controlTowerID;
+  };
+  assert.equal(tower(363, 9003), 9003);
+  assert.equal(tower(363, -1), undefined);
+  assert.equal(tower(365, 9003), undefined);
+});
+
 test("survey rays receive Destiny's global membership even for bodies beyond the local grid", () => {
   const park = undockedPark();
   for (const [itemID, isGlobal] of [[40000401, true], [40000402, false]]) {

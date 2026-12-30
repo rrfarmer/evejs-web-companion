@@ -9,6 +9,7 @@ import assert from "node:assert/strict";
 import { createAppFlow } from "./flow.ts";
 import * as api from "./api.ts";
 import { undock as undockCall } from "../bridge/placeChanges.ts";
+import { decodeSpaceSnapshot } from "../bridge/space.ts";
 import { createClientStore } from "../store/clientStore.ts";
 
 interface Recorded {
@@ -121,7 +122,7 @@ test("taking and releasing docked control retires ship state, refreshes the new 
 /** What the page asked by the generic call, in order. */
 const calls = (requests: Recorded[]) => requests.filter((request) => request.path === "/api/bridge/call").map((request) => request.body);
 
-function countdownFixture(types: readonly number[], capsule = true, refuse?: "GetAverageMarketPrices" | "Eject") {
+function countdownFixture(types: readonly number[], capsule = true, refuse?: "GetAverageMarketPrices" | "Eject" | "StoreVessel") {
   const store = createClientStore();
   store.apply({ type: "character/online", station: null, character: {
     characterID: 140000001, characterName: "Pilot", stationID: null, structureID: null,
@@ -133,7 +134,7 @@ function countdownFixture(types: readonly number[], capsule = true, refuse?: "Ge
   const status = { ...IN_SPACE, shipMode: "STOP", shipIsCapsule: capsule, shipGroupID: capsule ? 29 : 25, shipTypeID: capsule ? 670 : 603 };
   store.apply({ type: "flight/status", status });
   const { fetch, requests } = makeFakeFetch((path, _method, body) => {
-    if (path === "/api/types/dogma") return { status: 200, body: { ok: true, attributes: { 103: { 1890: 1 }, 102: { 1890: 0 } } } };
+    if (path === "/api/types/dogma") return { status: 200, body: { ok: true, attributes: { 28606: { 907: 1 }, 103: { 1890: 1 }, 102: { 1890: 0 } } } };
     if (path === "/api/words") return { status: 200, body: { ok: true, available: true, words: {
       "UI/Inflight/ImplantsLostOnSelfDestruct": "Value <b>{[numeric]iskValue.isk, useGrouping}</b>",
       "UI/Util/FmtIsk": "{[numeric]amount, useGrouping, decimalPlaces=2} ISK",
@@ -245,6 +246,37 @@ test("a refused ship.Eject immediately restores the capsule warning", { timeout:
   await action;
   assert.deepEqual(steps().filter(step => step === "Eject"), ["Eject"]);
   assert.deepEqual(events, ["sent", "refused"]);
+});
+
+test("Store Vessel prompts for the destination type and only sends an approved, current transfer", { timeout: 5000 }, async () => {
+  for (const outcome of ["ship", "array", "changed", "cancel", "refusal"]) {
+    const { flow, store, status, answer, requests } = countdownFixture([], false, outcome === "refusal" ? "StoreVessel" : undefined);
+    const isShip = outcome !== "array";
+    const position = { x: 0, y: 0, z: 0 };
+    const typeID = isShip ? 28606 : 12235;
+    const snapshot = decodeSpaceSnapshot({ ...status, entities: [
+      { itemID: status.shipID, typeID: 603, isSelf: true, groupID: 25, categoryID: 6, position, radius: 10 },
+      { itemID: 9003, typeID, groupID: isShip ? 941 : 363, categoryID: isShip ? 6 : 23, ownerID: 140000001, position, radius: 500 },
+    ] });
+    store.apply({ type: "space/snapshot", snapshot, gateLinks: [] });
+    const offer = await flow.storageOffer(9003);
+    assert.ok(offer);
+    const warnings: string[] = [];
+    const action = flow.storeVessel(offer, () => {
+      warnings.push("sending");
+      return () => { warnings.push("restore"); };
+    });
+    if (outcome === "changed") store.apply({ type: "flight/status", status: { ...status, shipID: 9002 } });
+    assert.deepEqual(warnings, []);
+    const prompt = await answer(outcome !== "cancel");
+    assert.equal(prompt.dialog, isShip ? "ConfirmStoreVesselInShip" : "ConfirmStoreVesselInStructure");
+    assert.deepEqual(prompt.values, { type: "dict", entries: [["dest", typeID]] });
+    assert.equal(prompt.suppressAnswer, "yes");
+    await action;
+    const sent = outcome !== "changed" && outcome !== "cancel";
+    assert.deepEqual(warnings, outcome === "refusal" ? ["sending", "restore"] : sent ? ["sending"] : []);
+    assert.deepEqual(calls(requests).filter(c => c.method === "StoreVessel").map(c => [c.service, c.args]), sent ? [["ship", [9003]]] : []);
+  }
 });
 
 test("docking, switching ships or losing the session invalidates a pending countdown action", async () => {

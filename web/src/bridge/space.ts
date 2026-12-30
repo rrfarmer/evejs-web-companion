@@ -139,6 +139,7 @@ function decodeEntity(value: JsonValue): SpaceEntity | null {
   }
   const nameMessageID = idOrNull(raw.nameMessageID);
   const wreckTypeID = idOrNull(raw.wreckTypeID);
+  const controlTowerID = idOrNull(raw.controlTowerID);
   const bridge = raw.groupID === JUMP_BRIDGE_GROUP ? asObject(raw.jumpBridge) : null;
   const chargeTag = bridge ? countOrNull(bridge.chargeTag) : null;
   return {
@@ -150,6 +151,7 @@ function decodeEntity(value: JsonValue): SpaceEntity | null {
     name: stringOrNull(raw.name),
     ...(nameMessageID !== null ? { nameMessageID } : {}),
     ...(wreckTypeID !== null ? { wreckTypeID } : {}),
+    ...(controlTowerID !== null ? { controlTowerID } : {}),
     ownerID: idOrNull(raw.ownerID),
     ...(typeof raw.hackingSecurityState === "number" && Number.isSafeInteger(raw.hackingSecurityState) && raw.hackingSecurityState >= 0
       ? { hackingSecurityState: raw.hackingSecurityState } : {}),
