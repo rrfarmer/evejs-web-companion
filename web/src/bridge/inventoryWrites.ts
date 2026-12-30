@@ -85,9 +85,8 @@ export async function mergeStacks(
 //                 Ordinary move callers pass this through cachedInventoryMoves: invCache1027-1063 filters locks
 //                 and traverses a new acquired-minus-charges set AFTER this controller's volume sort.
 //
-// The window's flags: the hangar's flagHangar (StationItems, 1138), the ship's hold flagCargo (ShipCargo, 605), a bay
-// its own (BAY_FLAGS, below), and a container none (BaseInvContainer, 60): one thing into a container goes with
-// flag=None, many with flagNone. A bay is a flag on the ship's own inventory, and what lies in it lies in the ship.
+// ShipCargo and SpaceComponentInventory use flagCargo. Other ship bays use BAY_FLAGS.
+// An ordinary container has no location flag. Add uses None and MultiAdd uses flagNone.
 
 /**
  * A ship's bays by the page's key, each with the flag its window adds with (invControllers.py, ShipDroneBay to
@@ -111,7 +110,7 @@ export type MovePlace =
   | { readonly kind: "deliveries" }
   | { readonly kind: "hangarShip"; readonly shipID: number; readonly bay?: string }
   | { readonly kind: "cargo" }
-  | { readonly kind: "container"; readonly customsOffice?: boolean }
+  | { readonly kind: "container"; readonly customsOffice?: boolean; readonly cargoBay?: boolean }
   | { readonly kind: "shipBay"; readonly bay: string }
   | { readonly kind: "corp"; readonly division: number };
 
@@ -149,7 +148,7 @@ export async function officeAt(ask: Ask, dockedAt: number): Promise<number | nul
   return null;
 }
 
-/** The flag a place's window adds with: flagHangar, flagCargo, a bay's own, a division's own, and none for a container. */
+/** The location flag the inventory controller uses for a deposit. */
 type StructureBayPlace = { readonly kind: "structureBay"; readonly flag: 5 | 158 | 172 | 180 };
 
 export function moveFlagOf(place: MovePlace | StructureBayPlace): number | null {
@@ -165,7 +164,7 @@ export function moveFlagOf(place: MovePlace | StructureBayPlace): number | null 
     return bayFlag;
   }
   if (place.kind === "cargo") return 5;
-  if (place.kind === "container") return place.customsOffice ? 4 : null;
+  if (place.kind === "container") return place.customsOffice ? 4 : place.cargoBay ? 5 : null;
   if (place.kind === "corp") return corpDivisionFlag(place.division);
   const flag = BAY_FLAGS[place.bay];
   if (flag === undefined) throw new Error("That bay is not one the page knows.");

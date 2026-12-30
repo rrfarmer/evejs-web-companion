@@ -132,7 +132,7 @@ import { THROUGH_PORTAL, inPortalRange, samePortalOrder, type PortalOrder } from
 import { ACTIVATE_GATE_LABEL, IN_WARP_HINT_LABEL, isWarpGate } from "../bridge/gateActivation.ts";
 import { ENTER_WORMHOLE_LABEL } from "../bridge/placeChanges.ts";
 import { hasJumpPolarization, POLARIZED_LABEL, polarizationTime, type WormholePolarization } from "./wormholePolarization.ts";
-import { activateCargoTarget, OPEN_CARGO_ICON, OPEN_CARGO_LABEL, selectedCargo } from "./containerInteraction.ts";
+import { activateCargoTarget, FITTING_SERVICE_LABEL, OPEN_CARGO_ICON, OPEN_CARGO_LABEL, SCOOP_CARGO_LABEL, selectedCargo, spaceServices } from "./containerInteraction.ts";
 import { isNpcCorporation } from "../bridge/standingsReads.ts";
 import { isViewedWreck, markWreckViewed, viewedWrecksFor } from "./viewedWrecks.ts";
 import { locatedItemName } from "./slimItemName.ts";
@@ -2948,7 +2948,7 @@ export class SpaceView {
     const { ship, maneuver } = this.navigationOrders();
     if (action === "open" && open) {
       if (!ship) return;
-      if (selectedCargo(entity, this.snapshot?.ship?.mode === "WARP") === "enabled") {
+      if (this.objectMenuFor(entity).has(OPEN_CARGO_LABEL)) {
         void this.act("Open Cargo", () => open(itemID));
       }
     } else if (action === "align" && ship) {
@@ -3153,19 +3153,10 @@ export class SpaceView {
       const warpPoint = this.actions.warpToMoonMiningPoint;
       out.push({ key: "moonPoint", title: "Warp to Mining Point", icon: clientTexture("res:/UI/Texture/eveicon/control_icons/warp_to_mining_point_32px.png"), run: () => warpPoint(id, this.warpRange()) });
     }
-    const cargo = this.actions.openCargo;
-    let cargoState = selectedCargo(e, this.snapshot?.ship?.mode === "WARP");
-    // a deployable's cargo bay (OfferOpenCargoBay: the cargoBay component active, its owner's or free for all), as the
-    // client's Selected Item shows Open Cargo for a Mobile Depot
-    if (cargoState === "hidden" && e.typeID !== null) {
-      const comps = spaceComponentsNow();
-      const bay = comps.cargoBay.get(e.typeID);
-      const mine = e.ownerID != null && e.ownerID === this.snapshot?.ship?.ownerID;
-      if (bay && isActiveComponent(comps, e.typeID, e.componentActive) && (mine || bay[1])) cargoState = this.snapshot?.ship?.mode === "WARP" ? "disabled" : "enabled";
-    }
-    if (cargo && cargoState !== "hidden") {
+    // Containers keep their disabled slot. A deployable adds it when its bay becomes available.
+    if (this.actions.openCargo && (selectedCargo(e, false) !== "hidden" || available.has(OPEN_CARGO_LABEL))) {
       out.push({ key: "cargo", title: this.actions.word?.(OPEN_CARGO_LABEL) ?? "Open Cargo", icon: clientTexture("res:/UI/Texture/eveicon/control_icons/open_cargo_32px.png"),
-        disabled: cargoState === "disabled", run: () => cargo(id) });
+        run: async () => this.currentObjectMenu(e)?.get(OPEN_CARGO_LABEL)?.run?.() });
     }
     const activateGate = this.actions.activateGate;
     if (activateGate && isWarpGate(e.groupID, e.typeID) && this.snapshot?.ship?.mode !== "WARP") {
@@ -3192,7 +3183,7 @@ export class SpaceView {
     // SelectedItemWnd.ReconstructButtons: a button whose entry the object's menu has not now is drawn disabled
     // (MenuHints/NoReasonGiven where no reason is known)
     const PATH: Record<string, string> = {
-      approach: ACTION.approach, align: ACTION.align, warp: ACTION.warp, dock: ACTION.dock, board: ACTION.board,
+      approach: ACTION.approach, align: ACTION.align, warp: ACTION.warp, dock: ACTION.dock, board: ACTION.board, cargo: OPEN_CARGO_LABEL,
       orbit: ACTION.orbit, keep: ACTION.keep, lock: ACTION.lock, unlock: ACTION.unlock,
       look: "UI/Inflight/LookAtObject", track: "UI/Inflight/SetAsCameraInterest", info: "UI/Commands/ShowInfo",
       scoop: "UI/Drones/ScoopDroneToBay", jumpThrough: THROUGH_PORTAL, moonPoint: "UI/Inflight/WarpToMoonMiningPoint",
@@ -3251,6 +3242,13 @@ export class SpaceView {
       if (reset) return { key: a.key, icon: a.icon, title: reset, run: async () => this.focusOn(null) };
       if (a.disabled) return a;
       return { ...a, title: (a.key === "moonPoint" ? this.actions.word?.(path, { distance: fmtDistance(0) }) : this.actions.word?.(path)) ?? a.title, disabled: true, disabledReason: a.disabledReason ?? reasons[a.key] ?? this.actions.word?.("UI/Menusvc/MenuHints/NoReasonGiven") ?? "No reason given" };
+    });
+  }
+
+  private servicesFor(e: Entity, flying: boolean, distance: number) {
+    return spaceServices(e, spaceComponentsNow(), {
+      flying, distance, ownerID: this.snapshot?.ship?.ownerID ?? null,
+      warping: this.snapshot?.ship?.mode === "WARP", slim: this.live.park.slimItems.get(e.itemID),
     });
   }
 
@@ -4895,27 +4893,29 @@ export class SpaceView {
       }
       if (drill) more.push({ label: drill.title, icon: drill.icon, run: run(drill.title, drill.run) });
       for (const entry of this.metenoxEntries(e)) more.push({ label: entry.title, icon: entry.icon, run: run(entry.title, entry.run) });
+      // GetObjectsSecondaryActions appends the component commands after the type's own entries.
+      const services = this.servicesFor(e, ship, dist);
+      if (services.scoopSlot) more.push(command(SCOOP_CARGO_LABEL, say(SCOOP_CARGO_LABEL, "Scoop to Cargo Hold"),
+        RADIAL_ICON("res:/UI/Texture/Icons/scoopcargo.png")));
+      if (services.fittingSlot) more.push(command(FITTING_SERVICE_LABEL, say(FITTING_SERVICE_LABEL, "Use Fitting Service"),
+        RADIAL_ICON("res:/UI/Texture/classes/RadialMenuActions/useFittingService.png")));
       const wormhole = this.wormholeEntry(e);
       const planet = this.planetViewEntry(e);
       const portal = this.portalEntry(e);
       const primary: RadialOption | null = droneRadial ? droneRadial.primary
         : !ship && (e.kind === "station" || e.kind === "structure" || e.kind === "stargate" || wormhole || e.kind === "wreck" || e.kind === "container" || e.categoryID === 6) ? null
+        : services.cargoSlot ? command(OPEN_CARGO_LABEL, say(OPEN_CARGO_LABEL, "Open Cargo"), RADIAL_ICON(OPEN_CARGO_ICON))
         : e.kind === "station" || (e.kind === "structure" && e.typeID !== METENOX_TYPE_ID) ? command(ACTION.dock, say(ACTION.dock, "Dock"), icon(9))
         : e.kind === "stargate" ? command(ACTION.jump, say(ACTION.jump, "Jump"), icon(39))
         : portal ? command(THROUGH_PORTAL, portal.title, icon(39))
         : wormhole ? { label: wormhole.title, icon: icon(39), disabled: wormhole.disabled, run: run(wormhole.title, wormhole.run) }
         : planet ? { label: planet.title, icon: planet.icon, run: run(planet.title, planet.run) }
-        // spaceRadialMenuFunctions: a wreck's and a can's first action is Open Cargo (44_32_35)
-        : (e.kind === "wreck" || e.kind === "container") && this.actions.openCargo
-          ? { label: this.actions.word?.("UI/Commands/OpenCargo") ?? "Open Cargo", icon: icon(35), run: run("Open Cargo", () => this.actions.openCargo!(id)) }
         // primaryCategoryActions[categoryAsteroid]: Set Destination - never offered for a rock (FindRadialMenuOptions'
         // filterList), so an inactive option: a disabled slice with its label and setDestination.png (read live, g187)
         : (e as Entity & { categoryID?: number | null }).categoryID === 25 || e.kind === "asteroid" || e.groupID === 8 || e.groupID === 6 || e.kind === "moon" || e.kind === "sun"
           ? { label: this.actions.word?.("UI/Inflight/SetDestination") ?? "Set Destination", icon: RADIAL_ICON("res:/UI/Texture/classes/RadialMenuActions/setDestination.png"), disabled: true }
         : e.categoryID === 6 || e.kind === "ship"
           ? command(ACTION.board, say(ACTION.board, "Board Ship"), icon(40))
-        : e.kind === "wreck" || e.kind === "container"
-          ? { label: this.actions.word?.("UI/Commands/OpenCargo") ?? "Open Cargo", icon: icon(35), disabled: true }
         : e.kind === "planet"
           ? { label: this.actions.word?.("UI/PI/Common/ViewInPlanetMode") ?? "View in Planet Mode", icon: RADIAL_ICON("res:/UI/Texture/Icons/77_32_34.png"), disabled: true }
         : null;
@@ -6226,17 +6226,11 @@ export class SpaceView {
     const shownInOverview = group !== null && this.overview.groupShown(group) && !multiToggle;
     if (multiToggle) out.push(multiToggle);
     else if (group !== null && !shownInOverview) out.push({ path: "UI/Overview/AddGroupToOverview", label: word("UI/Overview/AddGroupToOverview", `Add ${groupName} to Overview`, { groupName }), run: () => this.overview.setGroupShown(group, true) });
-    // _CelestialMenu's space component entries (3698585): Use Fitting Service where the pilot's ship is within the
-    // fitting component's range of its own active one (OfferUseFittingService, IsShipWithinFittingRange), before Save
-    // Location...; after it, of one's own active thing Open Cargo (OfferOpenCargoBay: cargoBay, the owner or free for
-    // all) and Scoop to Cargo Hold (OfferScoopToCargoHold: a scoop component, IsOwnedByMe)
     const comps = spaceComponentsNow();
-    const typeID = e.typeID ?? null;
-    const active = isActiveComponent(comps, typeID, e.componentActive);
+    const services = this.servicesFor(e, ship, dist);
     const mine = e.ownerID != null && e.ownerID === this.snapshot?.ship?.ownerID;
-    const fittingRange = typeID !== null ? comps.fitting.get(typeID) : undefined;
-    if (fittingRange !== undefined && mine && active && dist <= fittingRange && this.actions.openFitting) {
-      out.push({ path: "UI/Fitting/UseFittingService", label: word("UI/Fitting/UseFittingService", "Use Fitting Service"), run: () => this.actions.openFitting?.() });
+    if (services.canFit && this.actions.openFitting) {
+      out.push({ path: FITTING_SERVICE_LABEL, label: word(FITTING_SERVICE_LABEL, "Use Fitting Service"), run: () => this.actions.openFitting?.() });
     }
     // OfferBookmarkLocation: not an entity, drone, ship or fighter
     if (this.actions.saveLocation && category !== 11 && category !== 6 && category !== 18 && category !== 87) out.push({ path: "UI/Inflight/BookmarkLocation", label: word("UI/Inflight/BookmarkLocation", "Save Location..."), run: () => this.actions.saveLocation?.(id, e.typeID ?? null) });
@@ -6248,16 +6242,9 @@ export class SpaceView {
       out.push(null);
       out.push({ path: "UI/Commands/SetName", label: word("UI/Commands/SetName", "Set Name"), run: () => this.actions.setName?.(id, e.name ?? "") });
     }
-    const bay = typeID !== null ? comps.cargoBay.get(typeID) : undefined;
-    // a can or a wreck: Open Cargo in a group of its own after Save Location... (read through gridcheck on a jettisoned can
-      // and a wreck: Save Location... | Open Cargo)
-    if (ship && (e.kind === "container" || e.kind === "wreck") && !bay && this.actions.openCargo) {
+    if (services.canOpen && this.actions.openCargo) {
       out.push(null);
-      out.push({ path: "UI/Commands/OpenCargo", label: word("UI/Commands/OpenCargo", "Open Cargo"), run: run("Open Cargo", () => this.actions.openCargo!(id)) });
-    }
-    if (bay && active && (mine || bay[1]) && this.actions.openCargo) {
-      out.push(null);
-      out.push({ path: "UI/Commands/OpenCargo", label: word("UI/Commands/OpenCargo", "Open Cargo"), run: run("Open Cargo", () => this.actions.openCargo!(id)) });
+      out.push({ path: OPEN_CARGO_LABEL, label: word(OPEN_CARGO_LABEL, "Open Cargo"), run: run("Open Cargo", () => this.actions.openCargo!(id)) });
     }
     // (the drone group under a line of its own, after Add ... to Overview)
     // OfferScoopToCargoHold (IsScoopable) and OfferScoopToFleetHangar (the same, a ship with hasFleetHangars, 911)
@@ -6271,7 +6258,7 @@ export class SpaceView {
         if ((this.actions.shipAttribute?.(2055) ?? 0) > 0) add(158, "UI/Inflight/ScoopToFighterBay", "Scoop to Fighter Bay");
         if ((this.actions.shipAttribute?.(911) ?? 0) > 0) add(155, "UI/Inflight/ScoopToFleetHangar", "Scoop to Fleet Hangar");
       } else if (category !== 87 && this.actions.scoopToCargo) {
-        scoops.push({ path: "UI/Inflight/ScoopToCargoHold", label: word("UI/Inflight/ScoopToCargoHold", "Scoop to Cargo Hold"), run: run("Scoop", () => this.actions.scoopToCargo!(id)) });
+        scoops.push({ path: SCOOP_CARGO_LABEL, label: word(SCOOP_CARGO_LABEL, "Scoop to Cargo Hold"), run: run("Scoop", () => this.actions.scoopToCargo!(id)) });
         if ((this.actions.shipAttribute?.(911) ?? 0) > 0 && this.actions.scoopToFleetHangar) {
           scoops.push({ path: "UI/Inflight/ScoopToFleetHangar", label: word("UI/Inflight/ScoopToFleetHangar", "Scoop to Fleet Hangar"), run: run("Scoop", () => this.actions.scoopToFleetHangar!(id)) });
         }

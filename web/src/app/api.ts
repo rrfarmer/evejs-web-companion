@@ -819,13 +819,15 @@ export interface RawContainerReads {
  * from that, without a word to the server; said here, the bridge can do the
  * same. A caller after the contents alone leaves it out, and on the game port
  * gets no capacity and costs the server none.
+ * SpaceComponentInventory lists its cargo flag on the game port.
  */
 export async function openContainer(
   containerID: number,
   options: ApiOptions = {},
   typeID: number | null = null,
+  spaceComponent = false,
 ): Promise<RawContainerReads> {
-  const said = typeID !== null && typeID > 0 ? `?typeID=${typeID}` : "";
+  const said = typeID !== null && typeID > 0 ? `?typeID=${typeID}${spaceComponent ? "&spaceComponent=1" : ""}` : "";
   const data = await getJson(`/api/bridge/inventory/container/${containerID}${said}`, options);
   return {
     containerID: asNumberOrNull(data.containerID) ?? containerID,

@@ -11268,6 +11268,12 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     store.apply({ type: "inventory/selection", itemIDs: [] });
   }
 
+  // SpaceComponentInventory uses the cargo flag on both reads and deposits.
+  // An assembled depot stored inside a ship is not an inventory on the grid.
+  async function hasSpaceCargoBay(typeID: number | null | undefined): Promise<boolean> {
+    return typeID != null && (await spaceComponents()).cargoBay.has(typeID);
+  }
+
   let containerReadGeneration = 0;
   const cargoShownSignal = createSignal<{ readonly n: number; readonly itemID: number } | null>(null);
   async function openContainer(containerID: number | null, fromSpace = false, show = fromSpace): Promise<void> {
@@ -11334,7 +11340,9 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     let reads: Awaited<ReturnType<typeof api.openContainer>>;
     try {
       const scope = inventoryPasswordScope();
-      reads = await scope.retry(() => api.openContainer(containerID, scope.options, knownTypeID), "List", [], containerID);
+      const spaceComponent = await hasSpaceCargoBay(inSpace?.typeID);
+      if (generation !== containerReadGeneration) return;
+      reads = await scope.retry(() => api.openContainer(containerID, scope.options, knownTypeID, spaceComponent), "List", [], containerID);
     } catch (error) {
       if (failureCode(error) === "SESSION_REQUEST_RETIRED") throw error;
       if (isSessionLost(error)) {
@@ -44369,9 +44377,10 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
             throw new Error("Items cannot be added to Asset Safety deliveries.");
           }
           const [destination, source] = [await inventoryOfPlace(to), await inventoryOfPlace(from)];
+          const container = to.kind === "container"
+            ? store.space.get().snapshot?.entities.find(entity => entity.itemID === to.itemID) : undefined;
           const destinationPlace: MovePlace = to.kind === "container"
-            ? { ...to, customsOffice: store.space.get().snapshot?.entities.some(entity =>
-              entity.itemID === to.itemID && entity.groupID === CUSTOMS_OFFICE_GROUP_ID) }
+            ? { ...to, customsOffice: container?.groupID === CUSTOMS_OFFICE_GROUP_ID, cargoBay: await hasSpaceCargoBay(container?.typeID) }
             : to as MovePlace;
           // invControllers._AddItem's two tries: a single stack's want of room answered as the client answers it,
           // the second try with the quantity the pilot gave (noRoomForAll).

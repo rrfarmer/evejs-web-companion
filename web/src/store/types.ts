@@ -304,9 +304,8 @@ export type InventoryPlace =
   | { readonly kind: "corp"; readonly division: number };
 
 /**
- * An open container. Its contents are read with a NO-FLAG List on the BFF
- * (container contents carry flagID 0), but that is a wire detail — here it is
- * just another set of rows.
+ * An open inventory. A space component lists its cargo flag. Ordinary containers
+ * request everything inside. The UI receives the rows for the chosen inventory.
  */
 export interface OpenContainerState {
   readonly itemID: number;

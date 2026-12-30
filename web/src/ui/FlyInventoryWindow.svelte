@@ -1,6 +1,7 @@
 <script lang="ts" module>
+  import type { InventoryPlace } from "../store/types.ts";
   // one drag for every inventory window: a stack dragged out of a container drops on the ship's tree, and back
-  let dragging: { from: string; ids: number[]; stacks: { typeID: number; quantity: number }[] } | null = null;
+  let dragging: { from: string; source: InventoryPlace; ids: number[]; stacks: { typeID: number; quantity: number }[] } | null = null;
 </script>
 
 <script lang="ts">
@@ -975,7 +976,7 @@
   function dragStart(id: number, e: DragEvent): void {
     hideLabelShortcutTooltip();
     const picked = selected.includes(id) ? [...selected] : [id];
-    dragging = { from: current, ids: picked, stacks: shown.filter((i) => picked.includes(i.itemID)).map((i) => ({ typeID: i.typeID, quantity: i.quantity })) };
+    dragging = { from: current, source: placeOf(current), ids: picked, stacks: shown.filter((i) => picked.includes(i.itemID)).map((i) => ({ typeID: i.typeID, quantity: i.quantity })) };
     const types = [...new Set(dragging.stacks.map((x) => x.typeID))].filter((t) => volumes[String(t)] === undefined);
     if (types.length) void flow.typeVolumes(types).then((v) => { volumes = { ...volumes, ...v }; }).catch(() => {});
     e.dataTransfer?.setData("text/plain", dragging.ids.join(","));
@@ -983,7 +984,7 @@
     const ids = dragging.ids;
     e.dataTransfer?.setData(INV_ITEMS_DRAG_TYPE, JSON.stringify(shown.filter((i) => ids.includes(i.itemID)).map((i) => ({ itemID: i.itemID, typeID: i.typeID }))));
     e.dataTransfer?.setData(MARKET_ITEM_DRAG_MIME, JSON.stringify(dragging.stacks.map(({ typeID }) => ({ typeID }))));
-    e.dataTransfer?.setData(INV_FROM_DRAG_TYPE, JSON.stringify(placeOf(current)));
+    e.dataTransfer?.setData(INV_FROM_DRAG_TYPE, JSON.stringify(dragging.source));
     // and the item the page's windows take (the fitting window's slots and holds, the industry window, a trade)
     const item = shown.find((i) => i.itemID === id);
     void activeShipOpened(current).catch(() => {});
@@ -1406,6 +1407,10 @@
     // (AssetSafetyDeliveries.acceptsDrops False; a wrap takes nothing in - invControllers._AddItem refuses an add to it)
     // (the corporation's deliveries take no drops: acceptsDrops False, oneWay)
     if (key === "safety" || d.from === "safety" || key.startsWith("wrap:") || key === "corpDeliveries" || key === "capsuleerDeliveries") return;
+    const source = d.source, destination = placeOf(key);
+    const shipID = store.flight.get().status?.shipID;
+    const stillHere = () => shipID === store.flight.get().status?.shipID &&
+      [source, destination].every(p => p.kind !== "container" || p.itemID === store.inventory.get().container?.itemID);
     moveError = "";
     try {
       // the moves judge by the inventory's own rows (the cargo's and the open ship's bays), read first
@@ -1413,14 +1418,18 @@
       // (a hangar ship's bays read for it - one ship's bays at a time - where the move is into or out of one)
       const hangarShipID = [d.from, key].map((k) => (k.startsWith("hship:") ? Number(k.split(":")[1]) : 0)).find((n) => n > 0) ?? 0;
       if (hangarShipID) await flow.openShipBays(hangarShipID); else if (ship) await flow.openShipBays(ship.itemID);
-      // invControllers._AddItem: a single stack dropped with Shift asks how many (PromptUserForQuantity)
-      const one = d.ids.length === 1 ? bays.find((b) => b.key === d.from)?.items?.find((i) => i.itemID === d.ids[0]) ?? null : null;
+      // The destination window may show only its own bay. Use the dragged stack and
+      // let the flow check the source rows again before opening the quantity prompt.
+      if (!stillHere()) return;
       let quantity: number | null = null;
-      if (e.shiftKey && one && one.quantity > 1) {
-        quantity = await flow.askMoveQuantity(one.itemID, placeOf(d.from), placeOf(key));
-        if (quantity === null) return;
+      if (e.shiftKey && d.ids.length === 1) {
+        if (d.stacks.length !== 1) return;
+        if (d.stacks[0]!.quantity > 1) {
+          quantity = await flow.askMoveQuantity(d.ids[0]!, source, destination);
+          if (quantity === null || !stillHere()) return;
+        }
       }
-      await flow.transferItems(d.ids, placeOf(d.from), placeOf(key), quantity);
+      await flow.transferItems(d.ids, source, destination, quantity);
       const inv = store.inventory.get();
       if (inv.actionError && !inv.actionErrorSaid) moveError = inv.actionError;
     } catch (cause) {

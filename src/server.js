@@ -4263,7 +4263,10 @@ app.get("/api/bridge/inventory/container/:itemID", requireAuth, async (req, res,
   const wreck = Boolean(containerType) && Number(containerType.groupID) === GROUP_WRECK;
   try {
     const asked = () => localCapacity ? { result: null } : boundCall(held, req.webSessionID, spec, "GetCapacity", [], null);
-    const listed = boundCall(held, req.webSessionID, spec, "List", [], null);
+    // SpaceComponentInventory.locationFlag is flagCargo. invCache.List sends that
+    // flag as a keyword on the game port. Plain containers and wrecks list all flags.
+    const spaceComponent = onGamePort && containerTypeID > 0 && req.query.spaceComponent === "1";
+    const listed = boundCall(held, req.webSessionID, spec, "List", spaceComponent ? [ITEM_FLAG_CARGO_HOLD] : [], null);
     const reckoned = async () => {
       const packaged = await packagedTablesOrNull();
       if (!packaged) return asked();

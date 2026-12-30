@@ -2285,6 +2285,14 @@ async function containerOnGamePort(query, { constants = holdConstants(), content
   return { payload: answer.payload, calls, methods: calls.map(([method]) => method).sort(), capacity: answer.payload.capacity === null ? null : Object.fromEntries(answer.payload.capacity.args.entries) };
 }
 
+test("a space component lists its cargo flag on the bound inventory and reckons capacity locally", async () => {
+  const { calls, capacity } = await containerOnGamePort("?typeID=77020&spaceComponent=1", {
+    contents: [holdRow({ itemID: 9211, flagID: 5, quantity: 1000, stacksize: 1000 })],
+  });
+  assert.deepEqual(calls, [["List", [5], "GetInventoryFromId:9200"]]);
+  assert.deepEqual(capacity, { capacity: 1200, used: 10 });
+});
+
 test("on the game port a container's capacity is its type's, and what is in it is summed, with the server asked for its List alone", async () => {
   // invCache.py 1224 on, for a container: evetypes.GetCapacity of its type, and the volume of everything it lists.
   const { payload, calls, capacity } = await containerOnGamePort("?typeID=77020");

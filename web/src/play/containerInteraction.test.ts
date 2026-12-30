@@ -1,6 +1,8 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
-import { activateCargoTarget, selectedCargo } from "./containerInteraction.ts";
+import type { SpaceComponents } from "../space/deployables.ts";
+import { activateCargoTarget, FITTING_SERVICE_LABEL, selectedCargo, spaceServices } from "./containerInteraction.ts";
+import { objectMenu, radialCommand } from "./spaceRadialActions.ts";
 
 const authority = { kind: "container", typeID: 85362, groupID: 306 };
 const wreck = { kind: "wreck", typeID: 26557, groupID: 186 };
@@ -24,4 +26,70 @@ test("double-click opens nearby loot, approaches mission containers and aligns a
   assert.equal(activateCargoTarget(mission, 2_400), "approach");
   assert.equal(activateCargoTarget(mission, 150_000), "align");
   assert.equal(activateCargoTarget(gate, 2_400), "approach");
+});
+
+const depot = { kind: "deployable", typeID: 33474, groupID: 1246, ownerID: 123, componentActive: true };
+const components: SpaceComponents = {
+  deploy: new Map(), activate: new Set([33474, 33477]),
+  cargoBay: new Map([[33474, [2500, false]], [33477, [2500, true]], [75932, [2500, true]]]),
+  fitting: new Map([[33474, 3000]]), scoop: new Set([33474]),
+};
+const pilot = { flying: true, ownerID: 123, warping: false, distance: 3000 };
+
+test("a depot keeps its radial positions during activation and only gives its pilot access", () => {
+  const waiting = { cargoSlot: true, fittingSlot: true, scoopSlot: true, canOpen: false, canFit: false };
+  assert.deepEqual(spaceServices({ ...depot, componentActive: false }, components, pilot), waiting);
+  assert.deepEqual(spaceServices({ ...depot, componentActive: undefined }, components, pilot), waiting);
+  assert.deepEqual(spaceServices(depot, components, { ...pilot, ownerID: 456 }), waiting);
+  assert.deepEqual(spaceServices(depot, components, { ...pilot, flying: false }), waiting);
+  assert.deepEqual(spaceServices(depot, components, pilot), { ...waiting, canOpen: true, canFit: true });
+});
+
+test("depot fitting rechecks the exact service radius, reinforcement and removal", () => {
+  for (const distance of [3000.1, Infinity, -1, NaN]) {
+    const actions = spaceServices(depot, components, { ...pilot, distance });
+    assert.equal(actions.canOpen, true);
+    assert.equal(actions.canFit, false);
+  }
+  assert.equal(spaceServices({ ...depot, isMoribund: true }, components, pilot).canFit, false);
+  for (const state of [[true, 123], { type: "tuple", items: [1, 123] }]) {
+    const slim = new Map([["component_reinforce", state]]);
+    assert.equal(spaceServices(depot, components, { ...pilot, slim }).canFit, false);
+  }
+  const slim = new Map([["component_reinforce", [false, null]]]);
+  assert.equal(spaceServices(depot, components, { ...pilot, slim }).canFit, true);
+});
+
+test("public bays, construction sites and traders use distinct paths", () => {
+  const publicBay = { ...depot, ownerID: 456, typeID: 33477 };
+  assert.equal(spaceServices(publicBay, components, pilot).canOpen, true);
+  assert.equal(spaceServices({ ...publicBay, componentActive: false }, components, pilot).canOpen, false);
+  const slim = new Map([["component_underConstruction_progress", 0]]);
+  for (const target of [trader, { ...publicBay, typeID: 75932 }]) {
+    const state = spaceServices(target, components, target === trader ? pilot : { ...pilot, slim });
+    assert.equal(state.cargoSlot, false);
+    assert.equal(state.canOpen, false);
+  }
+});
+
+test("warp and structure control disable the cargo command for cans and wrecks", () => {
+  for (const e of [authority, wreck, mission]) {
+    assert.equal(spaceServices(e, components, pilot).canOpen, true);
+    assert.equal(spaceServices(e, components, { ...pilot, warping: true }).canOpen, false);
+    assert.equal(spaceServices(e, components, { ...pilot, flying: false }).canOpen, false);
+  }
+});
+
+test("the open wheel drops a fitting command if the pilot leaves range before release", () => {
+  let distance = 3000, opens = 0;
+  const menu = () => objectMenu(spaceServices(depot, components, { ...pilot, distance }).canFit
+    ? [{ path: FITTING_SERVICE_LABEL, label: "Use Fitting Service", run: () => { opens++; } }] : []);
+  const wheel = () => radialCommand(menu(), menu)(FITTING_SERVICE_LABEL, "Use Fitting Service", "");
+  const available = wheel();
+  available.run?.();
+  assert.equal(opens, 1);
+  distance++;
+  available.run?.();
+  assert.equal(opens, 1);
+  assert.equal(wheel().disabled, true);
 });

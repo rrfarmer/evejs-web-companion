@@ -58,3 +58,16 @@ test("ship deposits use customs hangar custody for both single and bulk moves", 
     ["invbroker", "Add", [22, 25], { qty: 45, flag: null }, 24],
   ]);
 });
+
+test("a space component takes single stacks and bulk deposits into flagCargo", async () => {
+  const calls: unknown[][] = [];
+  const act = async (...call: unknown[]) => { calls.push(call); return null; };
+  const row = { itemID: 22, quantity: 100, singleton: false };
+  const depot = { kind: "container", cargoBay: true } as const;
+  await moveItems(act, 24, depot, 25, [row], 45);
+  await moveItems(act, 24, depot, 25, [row, { ...row, itemID: 23 }], null);
+  assert.deepEqual(calls, [
+    ["invbroker", "Add", [22, 25], { qty: 45, flag: 5 }, 24],
+    ["invbroker", "MultiAdd", [[22, 23], 25], { flag: 5 }, 24],
+  ]);
+});

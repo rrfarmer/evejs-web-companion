@@ -80,6 +80,7 @@
   import { typeCompareTarget } from "./typeCompare.ts";
   import { fittingWindowTarget } from "./fittingWindowTarget.ts";
   import { shipHoldTarget } from "./shipHold.ts";
+  import { spaceComponentsNow } from "../space/deployables.ts";
   import { invAlwaysSeparate, invSidebar } from "./inventoryWindowSettings.ts";
   import { shiftHeld } from "../play/keyState.ts";
   import { standingWithSkillBonus } from "../bridge/agencyAgents.ts";
@@ -1417,9 +1418,14 @@
     return () => window.removeEventListener("companion:open-filter-window", open);
   });
   let spaceContainer = $state.raw<{ itemID: number; title: string; windowID: string } | null>(null);
-  /** The container window over the others (opened or clicked last) or under the one clicked since. */
-  let containerFront = $state(true);
-  $effect(() => { if (spaceContainer) { containerFront = true; activeWinKey = "spaceContainer"; } });
+  /** Only the clicked window comes forward. A cargo drop still needs to reach
+   * a depot window over the overview after its source inventory gains focus. */
+  function raiseContainer() {
+    containerWin.z = topZ() + 1;
+    containerWin.minimized = false;
+    activeWinKey = containerWin.id;
+  }
+  $effect(() => { if (spaceContainer) untrack(raiseContainer); });
   // tooltipHandler: every hint (an element's title) shown as the client's TooltipGeneric, with its delay and fades
   $effect(() => installClientHints());
   $effect(() => {
@@ -4280,7 +4286,8 @@
     return cargoShown.subscribe(shown => {
       if (shown === null || shown.n === served) return;
       served = shown.n;
-      open("inventory");
+      if (spaceContainer?.itemID === shown.itemID) raiseContainer();
+      else open("inventory");
     });
   });
   /** The Drones window's title with how many are out of how many (the client's "Drones 0/5"). */
@@ -6183,9 +6190,9 @@
       if (!typeName && !e.name) s.flow.requestNames([{ kind: "type", id: c.typeID }]);
       // invCtrl.BaseCelestialContainer.GetName: uix.GetSlimItemName - a wreck is "<the ship it was> Wreck"
       const title = view?.slimItemName(c.itemID) || e.name || typeName || "Container";
-      // Inventory.GetWindowIDFromInvID: the window named after its inventory controller - ItemWreck for a wreck, else
-      // ItemFloatingCargo - so every can's window opens where the last was left (RegisterPositionAndSize by windowID)
-      const windowID = e.kind === "wreck" ? "ItemWreck" : "ItemFloatingCargo";
+      // Inventory.GetWindowIDFromInvID remembers a depot separately from floating cargo and wrecks.
+      const windowID = e.kind === "wreck" ? "ItemWreck" :
+        spaceComponentsNow().cargoBay.has(c.typeID) ? "SpaceComponentInventory" : "ItemFloatingCargo";
       if (spaceContainer?.itemID !== c.itemID || spaceContainer.title !== title || spaceContainer.windowID !== windowID) {
         if (spaceContainer?.itemID !== c.itemID) {
           const kept = keptPlace(windowID);
@@ -7597,7 +7604,7 @@
   <!-- The app's windows over space or the station, in front of the 3D view and under nothing else. -->
   <div class="fly-fade" bind:this={fadeEl}></div>
 
-  <div class="fly-windows" class:planet-covered={planetInMode !== null} bind:this={windowsEl} onpointerdowncapture={() => (containerFront = false)}>
+  <div class="fly-windows" class:planet-covered={planetInMode !== null} bind:this={windowsEl}>
     {#if !spaceViewActive && !controllingMetenox && planetInMode === null}
       <DesktopWindow win={stationServicesWindow} title="Station Services" killable={false}
         focused={activeWinKey === stationServicesID}
@@ -8026,6 +8033,15 @@
         </DesktopWindow>
       </ErrorBoundary>
     {/each}
+    {#if spaceContainer && !docked}
+      {@const c = spaceContainer}
+      <DesktopWindow win={containerWin} title={c.title} icon={clientTexture(c.windowID === "SpaceComponentInventory" ? "res:/UI/Texture/WindowIcons/itemHangar.png" : "res:/UI/Texture/WindowIcons/cargo.png")} focused={activeWinKey === containerWin.id} onFocus={raiseContainer}
+        onClose={() => void session.flow.openContainer(null)} onMove={(x, y) => { containerWin.x = x; containerWin.y = y; keepPlace({ ...containerWin, id: c.windowID }); }}
+        minWidth={300} minHeight={200} onResizeRect={(rect) => Object.assign(containerWin, rect)}
+        onGeometryCommit={() => keepPlace({ ...containerWin, id: c.windowID })}>
+        <FlyInventoryWindow store={session.store} flow={session.flow} containerMode={true} />
+      </DesktopWindow>
+    {/if}
   </div>
 
   {#if customsTarget && session}
@@ -8086,19 +8102,6 @@
   {#if bountiesAvailable && bountyOffice}
     <ErrorBoundary name="Bounty Office"><BountyOfficeWindow store={session.store} flow={session.flow} target={bountyOffice.target} onClose={() => (bountyOffice = null)}
       showInfo={(id, kind) => showInfo(kind === "corp" ? { kind: "corporation", corporationID: id } : kind === "alliance" ? { kind: "alliance", allianceID: id } : { kind: "character", characterID: id })} /></ErrorBoundary>
-  {/if}
-  <!-- Inventory.OpenOrShow on a thing in space (a can, a wreck, a deployable's cargo bay): its own inventory window,
-       the container alone, named after it; closing it lets the container go -->
-  {#if spaceContainer && !docked}
-    {@const c = spaceContainer}
-    <div class="space-container-layer" class:behind={!containerFront} onpointerdowncapture={() => (containerFront = true)}>
-      <DesktopWindow win={containerWin} title={c.title} icon={clientTexture("res:/UI/Texture/WindowIcons/cargo.png")} focused={activeWinKey === containerWin.id} onFocus={() => {}}
-        onClose={() => void session.flow.openContainer(null)} onMove={(x, y) => { containerWin.x = x; containerWin.y = y; keepPlace({ ...containerWin, id: c.windowID }); }}
-        minWidth={300} minHeight={200} onResizeRect={(rect) => Object.assign(containerWin, rect)}
-        onGeometryCommit={() => keepPlace({ ...containerWin, id: c.windowID })}>
-        <FlyInventoryWindow store={session.store} flow={session.flow} containerMode={true} />
-      </DesktopWindow>
-    </div>
   {/if}
     {#if filterWindow}
       {@const fw = filterWindow}
