@@ -99,7 +99,7 @@ import { ALERT_ANIMATION_MS, ALERT_DURATION_MS, CAPACITOR, CapsuleWarning, HULL,
 import { LocationBanner, DEPLETION_COLORS, DEPLETION_FORMATTED_LABEL, DEPLETION_LABELS, PLANET_TYPE_LABELS, beltOriginalCounts, depletionStatus, dungeonOriginalCounts, locationNameParts, RESOURCE_HARVESTING_ARCHETYPES } from "./locationBanner.ts";
 import { shipIndication, shipStoppingText, warpProgress } from "../space/actionIndication.ts";
 import { flightCaption, maneuverIndication, TemporaryCaption, WarpArrival } from "./flightCaption.ts";
-import { STORE_VESSEL_LABEL, type StorageOffer } from "../app/shipStorage.ts";
+import { STORE_VESSEL_LABEL, type StorageMenu, type StorageOffer } from "../app/shipStorage.ts";
 import type { FlightNow, ShipManeuver } from "../bridge/movementWrites.ts";
 import { TargetBar, type TargetBarEntry } from "./targetBar.ts";
 import { ECM_TIME_LEFT, targetWeapons, type TargetWeapon } from "./targetWeapons.ts";
@@ -454,7 +454,8 @@ export interface SpaceActions {
   abortSelfDestructShip?(shipID: number): void;
   /** menuFunctions.Eject: out of the active ship into a capsule beside it (ConfirmEject first). */
   ejectFromShip?(shipID: number, onSend: () => () => void): void;
-  storageOffer?(destinationID: number): Promise<StorageOffer | null>;
+  storageMenu?(destinationID: number): Promise<StorageMenu | null>;
+  openMaintenance?(offer: StorageOffer): Promise<void>;
   storeVessel?(offer: StorageOffer, onSend: () => () => void): void;
   /** menusvc.EnterPOSPassword (playerOwned.EnterShipPassword): the shield harmonic password asked for and set. */
   enterShipPassword?(): void;
@@ -2231,18 +2232,20 @@ export class SpaceView {
       if (!d || !e) return;
       this.radial.close();
       const ids = (d.itemIDs ?? [d.itemID]).filter((id) => this.snapshot?.entities.some((x) => x.itemID === id));
-      // a window's own entries after the object's menu, a group of their own (an inventory tree entry's TreeDataInv and
-      // TreeViewEntry.GetMenu: Open in new window, then a line and Close)
-      let entries = ids.length > 1 ? this.mergedDroneEntries(e, ids, d.droneExtra ?? []) : this.contextEntries(e, d.droneExtra ?? []);
-      // a tree entry's own entries that the client sorts ahead of the ship's destructive ones (the ship's cargo entry's Open
-      // in new window, before Log Off Safely / Eject / Self-Destruct), a group of their own
-      if (d.beforeLogoff?.length) {
-        const LAST = new Set(["UI/Inflight/SafeLogoff", "UI/Inflight/EjectFromShip", "UI/Inflight/SelfDestructShipOrPod", "UI/Inflight/AbortSelfDestruct"]);
-        const at = entries.findIndex((x) => x !== null && LAST.has(x.path ?? ""));
-        const cut = at < 0 ? entries.length : at > 0 && entries[at - 1] === null ? at - 1 : at;
-        entries = [...entries.slice(0, cut), null, ...d.beforeLogoff, ...entries.slice(cut)];
-      }
-      this.openEntityMenu(ids.length === 1 ? e : null, d.x, d.y, d.tail?.length ? [...entries, null, ...d.tail] : entries);
+      this.openEntityMenu(ids.length === 1 ? e : null, d.x, d.y, bays => {
+        // a window's own entries after the object's menu, a group of their own (an inventory tree entry's TreeDataInv and
+        // TreeViewEntry.GetMenu: Open in new window, then a line and Close)
+        let entries = ids.length > 1 ? this.mergedDroneEntries(e, ids, d.droneExtra ?? []) : this.contextEntries(e, d.droneExtra ?? [], bays);
+        // a tree entry's own entries that the client sorts ahead of the ship's destructive ones (the ship's cargo entry's Open
+        // in new window, before Log Off Safely / Eject / Self-Destruct), a group of their own
+        if (d.beforeLogoff?.length) {
+          const LAST = new Set(["UI/Inflight/SafeLogoff", "UI/Inflight/EjectFromShip", "UI/Inflight/SelfDestructShipOrPod", "UI/Inflight/AbortSelfDestruct"]);
+          const at = entries.findIndex((x) => x !== null && LAST.has(x.path ?? ""));
+          const cut = at < 0 ? entries.length : at > 0 && entries[at - 1] === null ? at - 1 : at;
+          entries = [...entries.slice(0, cut), null, ...d.beforeLogoff, ...entries.slice(cut)];
+        }
+        return d.tail?.length ? [...entries, null, ...d.tail] : entries;
+      });
     };
     addEventListener("companion:open-space-menu", menuFor);
     // invWindow.OnTreeViewClick / OnTreeViewMouseEnter / OnTreeViewMouseExit: an inventory tree entry of an object in the
@@ -5279,23 +5282,34 @@ export class SpaceView {
     if (!e) return;
     this.select(e.isSelf ? this.selected : id);
     this.radial.close();
-    this.openEntityMenu(e, x, y, this.contextEntries(e));
+    this.openEntityMenu(e, x, y, bays => this.contextEntries(e, [], bays));
   }
 
-  private openEntityMenu(e: Entity | null, x: number, y: number, entries: readonly (ContextEntry | null)[]): void {
-    const update = this.contextMenu.open(x, y, entries);
+  private openEntityMenu(e: Entity | null, x: number, y: number, build: (bays: readonly ContextEntry[]) => readonly (ContextEntry | null)[]): void {
+    const update = this.contextMenu.open(x, y, build([]));
     // Resolve bay permissions only for an open, single-item menu. The menu's
     // updater drops the result if the pilot has closed or replaced it.
     if (!e || e.isSelf || (e.categoryID !== 6 && e.groupID !== 363) ||
-        !this.actions.storageOffer || !this.actions.storeVessel) return;
+        !this.actions.storageMenu) return;
     const grid = this.live.resets;
-    void this.actions.storageOffer(e.itemID).then(offer => {
-      if (!offer || this.stopped || grid !== this.live.resets || this.snapshot?.ship?.itemID !== offer.shipID ||
+    void this.actions.storageMenu(e.itemID).then(menu => {
+      if (!menu || this.stopped || grid !== this.live.resets) return;
+      const { offer } = menu;
+      if (this.snapshot?.ship?.itemID !== offer.shipID ||
           !this.snapshot.entities.some(host => host.itemID === offer.destinationID && !host.isMoribund)) return;
-      update([...entries, null, {
+      const added: ContextEntry[] = [];
+      const open = this.actions.openMaintenance;
+      if (menu.open && open) {
+        const array = offer.kind === "array";
+        const path = array ? "UI/Inflight/POS/AccessPOSVessels" : "UI/Commands/OpenShipMaintenanceBay";
+        const label = this.actions.word?.(path) ?? (array ? "Access Vessels" : "Open Ship Maintenance Bay");
+        added.push({ path, label, run: () => void this.act(label, () => open(offer)) });
+      }
+      if (menu.store && this.actions.storeVessel) added.push({
         path: STORE_VESSEL_LABEL, label: this.actions.word?.(STORE_VESSEL_LABEL) ?? "Store Vessel in Ship Maintenance Bay",
         run: () => this.actions.storeVessel?.(offer, () => this.capsuleWarning.eject(offer.shipID)),
-      }]);
+      });
+      if (added.length) update(build(added));
     }, () => {});
   }
 
@@ -6383,7 +6397,7 @@ export class SpaceView {
     return e ? this.contextEntries(e) : null;
   }
 
-  private contextEntries(e: Entity, droneExtra: readonly ContextEntry[] = []): (ContextEntry | null)[] {
+  private contextEntries(e: Entity, droneExtra: readonly ContextEntry[] = [], bays: readonly ContextEntry[] = []): (ContextEntry | null)[] {
     const { ship, maneuver } = this.navigationOrders();
     const word = (label: string, own: string, args?: Readonly<Record<string, string | number>>) => this.actions.word?.(label, args) ?? own;
     const id = e.itemID;
@@ -6643,6 +6657,9 @@ export class SpaceView {
       out.push(null);
       out.push({ path: OPEN_CARGO_LABEL, label: word(OPEN_CARGO_LABEL, "Open Cargo"), run: run("Open Cargo", () => this.actions.openCargo!(id)) });
     }
+    // menuHierarchy places access and storage beside the other containers,
+    // before scoop commands, overview removal, broadcasts and window tails.
+    if (bays.length) out.push(null, ...bays);
     // (the drone group under a line of its own, after Add ... to Overview)
     // OfferScoopToCargoHold (IsScoopable) and OfferScoopToFleetHangar (the same, a ship with hasFleetHangars, 911)
     const scoops: ContextEntry[] = [];

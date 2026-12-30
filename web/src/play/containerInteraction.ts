@@ -1,6 +1,6 @@
 import { MIN_WARP_DISTANCE } from "../bridge/probeResults.ts";
 import { isActiveComponent, type SpaceComponents } from "../space/deployables.ts";
-import { surfaceDistanceMeters } from "../space/overview.ts";
+import { distanceMeters, surfaceDistanceMeters } from "../space/overview.ts";
 import type { SpaceEntity } from "../store/types.ts";
 
 export const OPEN_CARGO_LABEL = "UI/Commands/OpenCargo";
@@ -79,18 +79,38 @@ export function spaceServices(target: ServiceTarget, components: SpaceComponents
 }
 
 type GridItem = Pick<SpaceEntity, "itemID" | "isSelf" | "kind" | "name" | "ownerID" | "position" | "radius" |
-  "geometryAvailable" | "typeID" | "groupID" | "categoryID" | "isMoribund" | "componentActive">;
+  "geometryAvailable" | "typeID" | "groupID" | "categoryID" | "isMoribund" | "componentActive" | "controlTowerID">;
+
+export type ArrayRanges = Readonly<Record<number, Readonly<Record<number, number>>>>;
+
+/** Request operational distance and shield radius only for an open array.
+ * A stable key keeps movement from triggering fresh dogma reads. */
+export function arrayRangeTypes(entities: readonly GridItem[], temporary: readonly number[]): string {
+  if (!temporary.length) return "";
+  const types = new Set<number>();
+  for (const array of entities) {
+    if (array.groupID !== 363 || !array.typeID || !temporary.includes(array.itemID)) continue;
+    types.add(array.typeID);
+    const tower = array.controlTowerID && entities.find(e => e.itemID === array.controlTowerID);
+    if (tower && tower.typeID) types.add(tower.typeID);
+  }
+  return [...types].sort((a, b) => a - b).join(",");
+}
 
 /** inventorysvc.GetInvLocationTreeData puts owned and public bays ahead of the
  * temporary locations. Access and range affect the action, not membership. */
-export function gridInventory(entities: readonly GridItem[], components: SpaceComponents, pilotID: number | null, temporary: readonly number[]) {
+export function gridInventory(entities: readonly GridItem[], components: SpaceComponents, pilotID: number | null, temporary: readonly number[], ranges: ArrayRanges = {}) {
   const own = entities.find(e => e.isSelf);
   const live = new Map<number, GridItem>();
   const result: { entity: GridItem; removable: boolean; surface: number | null; inRange: boolean }[] = [];
   const append = (entity: GridItem, removable: boolean, range: number) => {
     const surface = !own || own.geometryAvailable === false || entity.geometryAvailable === false ? null :
       surfaceDistanceMeters(own.position, own.radius, entity.position, entity.radius);
-    const inRange = surface !== null && surface <= range && isActiveComponent(components, entity.typeID, entity.componentActive);
+    // BaseCelestialContainer.IsInRange also accepts the linked tower's shield.
+    const tower = entity.groupID === 363 && entity.controlTowerID && entities.find(e => e.itemID === entity.controlTowerID);
+    const shield = !!(own && tower && tower.typeID && !tower.isMoribund && tower.geometryAvailable !== false &&
+      distanceMeters(own.position, tower.position) < (ranges[tower.typeID]?.[680] ?? 0));
+    const inRange = surface !== null && (surface <= range || shield) && isActiveComponent(components, entity.typeID, entity.componentActive);
     result.push({ entity, removable, surface, inRange });
   };
   for (const e of entities) {
@@ -98,11 +118,11 @@ export function gridInventory(entities: readonly GridItem[], components: SpaceCo
     const bay = e.typeID === null ? undefined : components.cargoBay.get(e.typeID);
     if (bay) {
       if (bay[1] || (pilotID !== null && pilotID === e.ownerID)) append(e, false, bay[0]);
-    } else if (temporary.length && (e.kind === "container" || e.kind === "wreck")) live.set(e.itemID, e);
+    } else if (temporary.length && (e.kind === "container" || e.kind === "wreck" || e.categoryID === 6 || e.groupID === 363)) live.set(e.itemID, e);
   }
   for (const id of temporary) {
     const item = live.get(id);
-    if (item) append(item, true, 2500);
+    if (item) append(item, true, item.groupID === 363 && item.typeID ? ranges[item.typeID]?.[715] ?? 2500 : 2500);
     live.delete(id);
   }
   return result;

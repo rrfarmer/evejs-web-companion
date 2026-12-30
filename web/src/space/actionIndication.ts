@@ -133,7 +133,7 @@ export const INDICATION_WORD_LABELS: readonly string[] = [
     ...Object.values(ALIGN_LABELS),
     SHIP_STOPPING_LABEL, "UI/Commands/ShipStopping",
     "UI/Inflight/CapsuleEjected", "UI/Inflight/SafeLogoff", "UI/Inflight/EjectFromShip", "UI/Inflight/BoardShip", "UI/Inflight/SelfDestructShipOrPod", "UI/Inflight/AbortSelfDestruct", "UI/Inflight/ActivateAutopilot", "UI/Inflight/ResetCamera", "UI/Commands/ReconnectToLostDrones", "UI/Inflight/SetAsCameraInterest",
-    "UI/Inflight/POS/StoreVesselInSMA",
+    "UI/Inflight/POS/StoreVesselInSMA", "UI/Inflight/POS/AccessPOSVessels", "UI/Ship/ShipMaintenanceBay",
     // the moon radial's second level (spaceView openRadial, secondaryGroupActions[groupMoon])
     "UI/Inflight/WarpToMoonMiningPoint", "UI/Inflight/MoonMiningPoint",
     // the own ship radial default-distance slices (GetOrbitOption / GetKeepAtRangeOption / GetWarpToOption, isMyShip)

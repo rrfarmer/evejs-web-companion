@@ -12,6 +12,7 @@ const { once } = require("events");
 
 const gatewayClient = require("../src/eveGatewayClient");
 const { createApp } = require("../src/server");
+const { localFlight, sessionCookieName } = require("../src/config");
 
 const COOKIE_TOKEN = "raw-signed-login-cookie";
 const SESSION_ID = "signed-random-session-id";
@@ -188,7 +189,7 @@ async function startTestServer(options = {}) {
 async function apiRequest(baseUrl, path, options = {}) {
   const headers = { "content-type": "application/json", ...(options.headers || {}) };
   if (options.authenticated !== false) {
-    headers.cookie = `evejs_web_poc=${COOKIE_TOKEN}`;
+    headers.cookie = `${sessionCookieName}=${COOKIE_TOKEN}`;
   }
   const response = await ORIGINAL_FETCH(`${baseUrl}${path}`, {
     method: options.method || "GET",
@@ -240,10 +241,12 @@ test("GET /api/bridge/inventory binds hangar + cargo and lists both; no handle r
     assert.equal(call.bridgeSessionID, BRIDGE_SESSION_ID);
     assert.match(call.boundHandle, /^handle:invbroker:/);
   }
-  // List(flag) and GetCapacity(flag) dispatched for both containers.
+  // The local client derives capacity from its data, without a server GetCapacity.
   const methods = gateway.calls.boundCall.map((c) => `${c.method}(${c.args[0]})`);
-  assert.ok(methods.includes("List(4)") && methods.includes("GetCapacity(4)"));
-  assert.ok(methods.includes("List(5)") && methods.includes("GetCapacity(5)"));
+  for (const flag of [4, 5]) {
+    assert.ok(methods.includes(`List(${flag})`));
+    assert.equal(methods.includes(`GetCapacity(${flag})`), !localFlight);
+  }
 });
 
 test("a dock at a NEW station re-targets station-scoped reads (held station synced from live flight)", async () => {
@@ -414,16 +417,35 @@ test("a corvette asked for with no pilot held is refused as its route refused it
   assert.equal(gateway.calls.call.filter((each) => each.method === "CreateNewbieShip").length, 0);
 });
 
-test("the ship's other swaps are their routes' alone, whatever the generic call is told", async () => {
-  const gateway = fakeGateway();
-  const { baseUrl } = await startTestServer({ gateway });
-  await selectOnServer(baseUrl);
-  const before = gateway.calls.call.length;
-  for (const [service, method, args] of [["ship", "Eject", []], ["ship", "BoardStoredShip", [1_000_000_001, 2200]], ["ship", "StoreVessel", [1, 2]]]) {
-    const refused = await apiRequest(baseUrl, "/api/bridge/call", { method: "POST", body: { service, method, args, kwargs: null, pilot: true, confirm: true } });
-    assert.deepEqual([refused.response.status, refused.payload.error], [403, "BRIDGE_WRITE_REFUSED"], `${service}.${method}`);
+test("confirmed bay handoffs wait for the capsule or the stored hull, while launch keeps the active ship", async () => {
+  const host = 1_000_000_001;
+  for (const [method, args, expected] of [
+    ["Eject", [], 9900], ["StoreVessel", [host], 9900],
+    ["BoardStoredShip", [host, 2200], 2200], ["LaunchFromContainer", [host, 2200], ACTIVE_SHIP_ID],
+  ]) {
+    const gateway = fakeGateway();
+    let clockMs = 0;
+    const { baseUrl } = await startTestServer({
+      gateway, transitionNow: () => clockMs, transitionSleep: async ms => { clockMs += ms; },
+    });
+    await selectOnServer(baseUrl);
+    const call = more => apiRequest(baseUrl, "/api/bridge/call", { method: "POST",
+      body: { service: "ship", method, args, kwargs: null, pilot: true, confirm: true, ...more } });
+    for (const missing of [{ pilot: false }, { confirm: false }]) {
+      const refused = await call(missing);
+      assert.deepEqual([refused.response.status, refused.payload.error], [403, "BRIDGE_WRITE_REFUSED"], method);
+    }
+    if (method !== "Eject") {
+      for (const invalid of [{ args: [] }, { args: [host, host] }, { args: [0, 5] }, { kwargs: { itemID: 1 } }, { of: host }]) {
+        const refused = await call(invalid);
+        assert.equal(refused.response.status, 400, method);
+      }
+    }
+    const made = await call({});
+    assert.deepEqual([made.response.status, made.payload.ok], [200, true], method);
+    assert.deepEqual(gateway.calls.call.filter(each => each.method === method).map(each => [each.args, each.kwargs]), [[args, null]]);
+    assert.equal((await apiRequest(baseUrl, "/api/bridge/inventory")).payload.activeShipID, expected, method);
   }
-  assert.equal(gateway.calls.call.length, before);
 });
 
 test("a ship left with no pilot held is refused as its route refused it", async () => {

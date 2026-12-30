@@ -308,6 +308,8 @@ export type InventoryPlace =
  * request everything inside. The UI receives the rows for the chosen inventory.
  */
 export interface OpenContainerState {
+  /** Which pilot and ship opened this specific inventory in space. */
+  readonly maintenance?: StorageOffer;
   readonly itemID: number;
   readonly typeID: number;
   /** AssetSafetySvc's wrap name, rather than the generic type name. */
@@ -326,6 +328,16 @@ export interface OpenContainerState {
    */
   readonly hasCapacity?: boolean;
   readonly error: string | null;
+}
+
+export interface StorageOffer {
+  readonly shipID: number;
+  readonly pilotID: number;
+  readonly systemID: number;
+  readonly destinationID: number;
+  readonly destinationTypeID: number;
+  readonly ownerID: number;
+  readonly kind: "ship" | "array";
 }
 
 /** One corporation hangar division, addressed by ordinal and shown by NAME. */

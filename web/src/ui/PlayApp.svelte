@@ -4446,11 +4446,11 @@
           return;
         }
         const component = spaceComponentsNow().cargoBay.has(c.typeID);
-        const temporary = !component && (e.kind === "container" || e.kind === "wreck");
+        const temporary = !!c.maintenance || (!component && (e.kind === "container" || e.kind === "wreck"));
         if (shown) {
           if (temporary) {
             addTempInvLocation(c.itemID);
-            markWreckViewed(c.itemID, true, e.kind === "wreck");
+            if (!c.maintenance) markWreckViewed(c.itemID, true, e.kind === "wreck");
           }
           if (shown.window === "activeShip") {
             const active = bayWindows.find(b => b.key === "cargo");
@@ -4473,8 +4473,11 @@
 
         const typeName = resolvedName(s.store.names.get().resolved, "type", c.typeID, "");
         if (!typeName && !e.name) s.flow.requestNames([{ kind: "type", id: c.typeID }]);
-        const title = view?.slimItemName(c.itemID) || e.name || typeName || "Container";
-        const windowID = component ? "SpaceComponentInventory" : e.kind === "wreck" ? "ItemWreck" : "ItemFloatingCargo";
+        const name = view?.slimItemName(c.itemID) || e.name || typeName || "Container";
+        const bay = plainText(s.store.words.get().templates["UI/Ship/ShipMaintenanceBay"] ?? "") || "Ship Maintenance Bay";
+        const title = c.maintenance ? `${typeName || name} – ${bay}` : name;
+        const windowID = c.maintenance ? (c.maintenance.kind === "ship" ? "ShipMaintenanceBay" : "POSShipMaintenanceArray")
+          : component ? "SpaceComponentInventory" : e.kind === "wreck" ? "ItemWreck" : "ItemFloatingCargo";
         if (spaceContainer?.itemID !== c.itemID) {
           const kept = keptPlace(windowID);
           if (kept) Object.assign(containerWin, kept);
@@ -6830,7 +6833,8 @@
       renameShip: (id) => { void s.flow.renameShip(id).catch(() => {}); },
       enterShipPassword: () => { shipPasswordAsk = true; },
       ejectFromShip: (shipID, onSend) => { void s.flow.ejectFromShip(shipID, onSend).catch(() => {}); },
-      storageOffer: id => s.flow.storageOffer(id),
+      storageMenu: id => s.flow.storageMenu(id),
+      openMaintenance: offer => s.flow.openMaintenance(offer),
       storeVessel: (offer, onSend) => { void s.flow.storeVessel(offer, onSend).catch(() => {}); },
       moduleMenu: (moduleID, typeID, x, y) => void openModuleMenu(s, moduleID, typeID, x, y, id => attributeLook.get(id)?.icon ?? null),
       safeLogoff: () => startSafeLogoff(s),

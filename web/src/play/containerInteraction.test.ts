@@ -1,7 +1,7 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
 import type { SpaceComponents } from "../space/deployables.ts";
-import { activateCargoTarget, FITTING_SERVICE_LABEL, gridInventory, primaryInventory, selectedCargo, spaceServices } from "./containerInteraction.ts";
+import { activateCargoTarget, FITTING_SERVICE_LABEL, arrayRangeTypes, gridInventory, primaryInventory, selectedCargo, spaceServices } from "./containerInteraction.ts";
 import { objectMenu, radialCommand } from "./spaceRadialActions.ts";
 
 const authority = { kind: "container", typeID: 85362, groupID: 306 };
@@ -106,6 +106,29 @@ test("the grid contributes owned and public bays without opening them, then remo
   assert.deepEqual(gridInventory(grid, components, 123, [2, 3, 6, 20, 5, 6]).map(t =>
     [t.entity.itemID, t.removable, t.inRange]), [[2, false, true], [4, false, false], [6, true, true], [5, true, true]]);
   assert.deepEqual(gridInventory(grid, components, null, []).map(t => t.entity.itemID), [4]);
+});
+
+test("maintenance ships enter the temporary tree only when opened, and still observe transfer range", () => {
+  const host = gridItem(2, 2600, { kind: "ship", typeID: 28606, categoryID: 6, groupID: 941 });
+  assert.deepEqual(gridInventory([own, host], components, 123, []), []);
+  const open = gridInventory([own, host], components, 123, [2]);
+  assert.deepEqual(open.map(t => [t.entity.itemID, t.removable, t.inRange]), [[2, true, true]]);
+  const far = { ...host, position: { x: 2601, y: 0, z: 0 } };
+  assert.equal(gridInventory([own, far], components, 123, [2])[0]?.inRange, false);
+  assert.deepEqual(gridInventory([own, { ...host, isMoribund: true }], components, 123, [2]), []);
+});
+
+test("an array in the tree uses its operational distance or the associated tower's shield", () => {
+  const array = gridItem(2, 4200, { typeID: 12235, groupID: 363, categoryID: 23, controlTowerID: 3 });
+  const tower = gridItem(3, 18000, { typeID: 16213, groupID: 365, categoryID: 23 });
+  const grid = [own, array, tower];
+  assert.equal(arrayRangeTypes(grid, []), "");
+  assert.equal(arrayRangeTypes(grid, [2]), "12235,16213");
+  const check = (distance: number, radius: number) =>
+    gridInventory(grid, components, 123, [2], { 12235: { 715: distance }, 16213: { 680: radius } })[0]?.inRange;
+  assert.equal(check(4100, 0), true);
+  assert.equal(check(4099, 18000), false);
+  assert.equal(check(4099, 18001), true);
 });
 
 test("a bay stays in the tree during activation but movement and missing geometry restrict access", () => {

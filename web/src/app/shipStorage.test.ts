@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { decodeFlightStatus } from "../bridge/flight.ts";
 import { decodeSpaceSnapshot } from "../bridge/space.ts";
-import { storageCandidate, storageOffer, type StorageScene } from "./shipStorage.ts";
+import { readMaintenanceBay, storageCandidate, storageOffer, type StorageScene } from "./shipStorage.ts";
 
 const pilot = { characterID: 140000001, corporationID: 98000000, allianceID: 99000000,
   characterName: "Pilot", stationID: null, structureID: null, solarSystemID: 30000142 };
@@ -81,4 +81,35 @@ test("a slow ship configuration never transfers permission across a change of ow
     });
     assert.equal(offer, null);
   }
+});
+
+test("opening a bay differs from storing at the configuration boundary and the control tower shield", async () => {
+  const far = scene({ ...host, position: position(5510) }, true);
+  const allow = async () => ({ SMB_AllowFleetAccess: true });
+  assert.equal(await storageOffer(() => far, host.itemID, attributes, allow), null);
+  assert.ok(await storageOffer(() => far, host.itemID, attributes, allow, "open"));
+  const near = scene(array);
+  assert.ok(await resolve(near));
+  assert.equal(await storageOffer(() => near, host.itemID, attributes, denied, "open"), null);
+  const linked = { ...array, controlTowerID: tower.itemID };
+  for (const radius of [15000, 15001]) {
+    const open = await storageOffer(() => scene(linked), host.itemID, async () => radius, denied, "open");
+    assert.equal(!!open, radius > 15000);
+  }
+});
+
+test("an array asks for flag None and discards unrelated cargo without requesting a ship's bay capacity", async () => {
+  const offer = await resolve(scene(array));
+  assert.ok(offer);
+  const row = { itemID: 9111, locationID: array.itemID, flagID: 0, typeID: 601, categoryID: 6, quantity: -1 };
+  const container = await readMaintenanceBay(offer, async (...args) => {
+    assert.deepEqual(args, ["invbroker", "List", [], { flag: 0 }, array.itemID]);
+    return { type: "list", items: [row, { ...row, itemID: 9112, flagID: 90, typeID: 602 }] };
+  }, async ids => {
+    assert.deepEqual(ids, [601]);
+    return {};
+  }, async () => { throw new Error("unexpected dogma request"); });
+  assert.deepEqual(container.rows.map(r => [r.itemID, r.volume]), [[9111, null]]);
+  assert.equal(container.capacity, null);
+  await assert.rejects(readMaintenanceBay(offer, async () => null, async () => ({}), async () => 0), /could not be read/);
 });

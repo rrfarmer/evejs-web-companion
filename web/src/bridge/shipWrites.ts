@@ -152,6 +152,13 @@ export async function storeVessel(act: Ask, destinationID: number): Promise<void
   await act("ship", "StoreVessel", [destinationID]);
 }
 
+/** menuFunctions.BoardSMAShip and invItemFunctions.LaunchSMAContents both
+ * address the containing bay first, then the individual stored vessel. */
+export async function takeStoredShip(act: Ask, method: "BoardStoredShip" | "LaunchFromContainer", hostID: number, shipID: number): Promise<void> {
+  if (!known(hostID) || !known(shipID) || hostID === shipID) throw new Error("Choose a stored ship.");
+  await act("ship", method, [hostID, shipID]);
+}
+
 /** menuFunctions.SelfDestructShip (556 to 575): after its confirmation, the session change 'selfdestruct' with
  *  GetShipAccess().SelfDestruct(shipID) - the ship's countdown begun (its slim item's selfDestructTime). */
 export async function selfDestructShip(act: Ask, shipID: number): Promise<void> {

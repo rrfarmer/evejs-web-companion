@@ -259,7 +259,7 @@ test("Store Vessel prompts for the destination type and only sends an approved, 
       { itemID: 9003, typeID, groupID: isShip ? 941 : 363, categoryID: isShip ? 6 : 23, ownerID: 140000001, position, radius: 500 },
     ] });
     store.apply({ type: "space/snapshot", snapshot, gateLinks: [] });
-    const offer = await flow.storageOffer(9003);
+    const offer = (await flow.storageMenu(9003))?.offer;
     assert.ok(offer);
     const warnings: string[] = [];
     const action = flow.storeVessel(offer, () => {
@@ -277,6 +277,109 @@ test("Store Vessel prompts for the destination type and only sends an approved, 
     assert.deepEqual(warnings, outcome === "refusal" ? ["sending", "restore"] : sent ? ["sending"] : []);
     assert.deepEqual(calls(requests).filter(c => c.method === "StoreVessel").map(c => [c.service, c.args]), sent ? [["ship", [9003]]] : []);
   }
+
+function bayFixture() {
+  const store = createClientStore();
+  const pilot = { characterID: 140000001, characterName: "Pilot", stationID: null, structureID: null,
+    solarSystemID: IN_SPACE.solarSystemID, corporationID: 98000000 };
+  const status = { ...IN_SPACE, shipMode: "STOP", shipTypeID: 670, shipGroupID: 29, shipIsCapsule: true };
+  const position = { x: 0, y: 0, z: 0 };
+  const snapshot = decodeSpaceSnapshot({ ...status, entities: [
+    { itemID: 9001, typeID: 670, groupID: 29, categoryID: 6, isSelf: true, position, radius: 1 },
+    { itemID: 9002, typeID: 28606, groupID: 941, categoryID: 6, position, radius: 500, ownerID: 140000002, corporationID: 98000000 },
+  ] });
+  store.apply({ type: "character/online", station: null, character: pilot });
+  store.apply({ type: "flight/status", status });
+  store.apply({ type: "space/snapshot", snapshot, gateLinks: [] });
+  const vessel = { itemID: 9003, locationID: 9002, ownerID: pilot.characterID, typeID: 601, flagID: 90, categoryID: 6, groupID: 237, quantity: -1 };
+  const access = { allowed: true, far: false, onList: () => {} };
+  const { fetch, requests } = makeFakeFetch((path, _method, body) => {
+    let result: unknown = null;
+    if (path === "/api/types/dogma") return { status: 200, body: { ok: true, attributes: { 28606: { 907: 1, 908: 400000 } } } };
+    if (path.startsWith("/api/types/volumes?")) return { status: 200, body: { ok: true, volumes: { 601: 15000 } } };
+    if (body.method === "GetShipConfiguration") result = { type: "dict", entries: [["SMB_AllowCorpAccess", access.allowed]] };
+    if (body.method === "List") {
+      access.onList();
+      if (access.far) return { status: 409, body: { ok: false, error: "CALL_REFUSED", message: "NotCloseEnoughToOpen",
+        refusal: { key: "NotCloseEnoughToOpen", values: { type: "dict", entries: [["maxdist", 2500]] } } } };
+      result = { type: "list", items: [vessel, { ...vessel, itemID: 9004, flagID: 155 }, { ...vessel, itemID: 9005, locationID: 9009 },
+        { ...vessel, itemID: 9006, quantity: 1 }, { ...vessel, itemID: 9007, categoryID: 8 }] };
+    }
+    return { status: 200, body: { ok: true, service: body.service, method: body.method, result, notifications: [] } };
+  });
+  const flow = createAppFlow(store, { fetch });
+  const sent = () => calls(requests).filter(c => c.method === "BoardStoredShip" || c.method === "LaunchFromContainer");
+  return { store, flow, status, access, sent, requests };
+}
+
+test("a capsule can open another maintenance bay and board an assembled ship, without ever storing the capsule", async () => {
+  const { store, flow, requests, sent } = bayFixture();
+  const menu = await flow.storageMenu(9002);
+  assert.ok(menu?.open);
+  assert.equal(menu.store, false);
+  await flow.openMaintenance(menu.offer);
+  const container = store.inventory.get().container;
+  assert.deepEqual(container?.rows.map(row => row.itemID), [9003]);
+  assert.deepEqual(container?.capacity, { capacity: 400000, used: 15000 });
+  assert.equal(flow.cargoShown.get()?.itemID, 9002);
+  const list = calls(requests).find(call => call.method === "List")!;
+  assert.deepEqual([list.service, list.of, list.args, list.kwargs], ["invbroker", 9002, [], { flag: 90 }]);
+  await flow.takeStoredShip("BoardStoredShip", 9002, 9004, 9001);
+  await flow.takeStoredShip("BoardStoredShip", 9001, 9003, 9001);
+  await flow.takeStoredShip("BoardStoredShip", 9002, 9003, 9008);
+  assert.equal(sent().length, 0);
+  await flow.takeStoredShip("BoardStoredShip", 9002, 9003, 9001);
+  assert.deepEqual(sent().map(c => [c.service, c.method, c.args]), [["ship", "BoardStoredShip", [9002, 9003]]]);
+  assert.equal(store.inventory.get().container, null);
+});
+
+test("changing ship, closing the window or losing the grant retires maintenance inventory work", async () => {
+  for (const action of ["switch", "close", "revoke"]) {
+    const { store, flow, access, status, sent } = bayFixture();
+    const menu = await flow.storageMenu(9002);
+    assert.ok(menu?.open);
+    access.onList = () => {
+      if (action === "switch") store.apply({ type: "flight/status", status: { ...status, shipID: 9012 } });
+      if (action === "close") void flow.openContainer(null);
+    };
+    await flow.openMaintenance(menu.offer);
+    if (action === "revoke") {
+      assert.ok(store.inventory.get().container);
+      access.allowed = false;
+      await flow.takeStoredShip("BoardStoredShip", 9002, 9003, 9001);
+      assert.match(store.inventory.get().actionError ?? "", /no longer available/);
+    } else assert.equal(flow.cargoShown.get(), null);
+    assert.equal(store.inventory.get().container, null);
+    assert.equal(sent().length, 0);
+  }
+});
+
+test("a bay refused at range shows the server's distance without publishing an empty inventory", async () => {
+  const { store, flow, access } = bayFixture();
+  const menu = await flow.storageMenu(9002);
+  assert.ok(menu?.open);
+  access.far = true;
+  await flow.openMaintenance(menu.offer);
+  const [notice] = flow.dialogsSaid.get();
+  assert.equal(notice?.dialog, "NotCloseEnoughToOpen");
+  assert.deepEqual(notice?.values, { type: "dict", entries: [["maxdist", 2500]] });
+  assert.equal(store.inventory.get().container, null);
+  assert.equal(flow.cargoShown.get(), null);
+});
+
+test("launching from another bay checks warp, then addresses the bay and vessel separately", async () => {
+  const { store, flow, status, sent } = bayFixture();
+  const menu = await flow.storageMenu(9002);
+  assert.ok(menu?.open);
+  await flow.openMaintenance(menu.offer);
+  store.apply({ type: "flight/status", status: { ...status, shipMode: "WARP" } });
+  await flow.takeStoredShip("LaunchFromContainer", 9002, 9003, 9001);
+  assert.equal(flow.dialogsSaid.get()[0]?.dialog, "ShipInWarp");
+  assert.equal(sent().length, 0);
+  store.apply({ type: "flight/status", status });
+  await flow.takeStoredShip("LaunchFromContainer", 9002, 9003, 9001);
+  assert.deepEqual(sent().map(c => [c.service, c.method, c.args]), [["ship", "LaunchFromContainer", [9002, 9003]]]);
+});
 });
 
 test("docking, switching ships or losing the session invalidates a pending countdown action", async () => {

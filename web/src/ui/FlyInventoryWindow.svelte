@@ -55,7 +55,7 @@
   import { SHIP_HOLDS, CARGO_HOLD } from "../bridge/shipHolds.ts";
   import { deploymentSource, deployableSelection } from "../bridge/deployItems.ts";
   import { spaceComponents, spaceComponentsNow, type SpaceComponents } from "../space/deployables.ts";
-  import { gridInventory } from "../play/containerInteraction.ts";
+  import { arrayRangeTypes, gridInventory, type ArrayRanges } from "../play/containerInteraction.ts";
   import { additionalSpaceBays, treeRank } from "../play/activeHolds.ts";
   // TreeViewEntry.OnMouseEnter: PlaySound(uiconst.SOUND_ENTRY_HOVER), ui_button_soft2_play
   import { playUiEvent } from "../play/uiAudio.ts";
@@ -154,6 +154,8 @@
 
   const MENU = { market: "UI/Inventory/ItemActions/ViewTypesMarketDetails", buy: "UI/Inventory/ItemActions/BuyThisType", buyAll: "UI/Market/MarketQuote/BuyAll", compare: "UI/Compare/CompareButton",
     launchSelf: "UI/Inventory/ItemActions/LaunchForSelf",
+    boardStored: "UI/Inflight/POS/BoardShipFromBay", boardArray: "UI/Inflight/BoardShip",
+    launchStored: "UI/Inventory/ItemActions/LaunchShipFromBay", launchArray: "UI/Inventory/ItemActions/LaunchShip",
     jettison: "UI/Inventory/ItemActions/Jettison", launch: "UI/Drones/LaunchDrone", info: "UI/Commands/ShowInfo", contracts: "UI/Inventory/ItemActions/FindInContracts",
     assets: "UI/Inventory/ItemActions/FindPersonalAssets", quickbar: "UI/Inventory/ItemActions/AddTypeToMarketQuickbar", compress: "UI/Commands/Compress",
     consumeBooster: CONSUME_BOOSTER_LABEL, plugIn: PLUG_IN_LABEL, resculpt: RESCULPT_CERTIFICATE_LABEL, compressNone: "UI/Compression/FailureToCompressAny",
@@ -630,14 +632,30 @@
   onMount(() => {
     if (!docked && tree) void spaceComponents().then(data => { components = data; });
   });
+  const rangeTypes = $derived(!tree || docked ? "" : arrayRangeTypes($space.snapshot?.entities ?? [], $tempInvLocations));
+  let arrayRanges = $state.raw<ArrayRanges>({});
+  $effect(() => {
+    const ids = rangeTypes;
+    arrayRanges = {};
+    if (!ids) return;
+    let current = true;
+    void flow.typeAttributes(ids.split(",").map(Number), [680, 715]).then(ranges => {
+      if (current) arrayRanges = ranges;
+    }).catch(() => {});
+    return () => { current = false; };
+  });
   const locations = $derived(!tree || docked ? [] :
-    gridInventory($space.snapshot?.entities ?? [], components ?? spaceComponentsNow(), $stationState.online?.characterID ?? null, $tempInvLocations)
+    gridInventory($space.snapshot?.entities ?? [], components ?? spaceComponentsNow(), $stationState.online?.characterID ?? null, $tempInvLocations, arrayRanges)
       .filter(entry => tree?.full || entry.removable)
       .map(({ entity: e, surface, inRange, removable }) => {
-        const icon = !removable ? clientTexture("res:/UI/Texture/WindowIcons/itemHangar.png")
+        const icon = e.categoryID === 6 || e.groupID === 363 ? clientTexture("res:/ui/Texture/WindowIcons/settings.png")
+          : !removable ? clientTexture("res:/UI/Texture/WindowIcons/itemHangar.png")
           : e.kind === "container" ? clientTexture("res:/UI/Texture/Shared/Brackets/containerCargo_20x20.png")
           : bracketIcon({ typeID: e.typeID, groupID: e.groupID, categoryID: e.categoryID }) ?? clientTexture("res:/UI/Texture/WindowIcons/cargo.png");
-        return { id: e.itemID, typeID: e.typeID ?? 0, name: e.name || typeName(e.typeID ?? 0) || "",
+        const name = e.name || typeName(e.typeID ?? 0) || "";
+        const maintenance = e.categoryID === 6 || e.groupID === 363;
+        return { id: e.itemID, typeID: e.typeID ?? 0, maintenance, name: maintenance
+          ? `${typeName(e.typeID ?? 0) || name} – ${word("UI/Ship/ShipMaintenanceBay", "Ship Maintenance Bay")}` : name,
           dist: surface === null ? "" : fmtDist(surface, 1), icon, inRange, removable };
       }));
   function showLocation(id: number, separate: boolean): void {
@@ -1190,6 +1208,28 @@
       path: PVP_FILAMENT_ACTIVATE_LABEL, label: filamentActionLabel(first.typeID),
       run: () => activateItem(first.itemID, fromBay),
     }, 14);
+    // A pilot can board a vessel only from another bay. Launch is available
+    // from both the pilot's own bay and a maintenance inventory in space.
+    const open = $inventoryState.container;
+    const external = fromBay === "container" || fromBay === `temp:${open?.itemID}` ? open?.maintenance : undefined;
+    const active = $flightState.status?.shipID;
+    const host = fromBay === "shipMaintenance" ? active : external?.destinationID;
+    if (!docked && !multi && first.categoryID === 6 && first.singleton && active && host) {
+      const take = (method: "BoardStoredShip" | "LaunchFromContainer") => {
+        moveError = "";
+        selected = [];
+        void flow.takeStoredShip(method, host, first.itemID, active).catch(cause => {
+          moveError = cause instanceof Error ? cause.message : String(cause);
+        });
+      };
+      const array = external?.kind === "array";
+      if (external && host !== active) {
+        const path = array ? MENU.boardArray : MENU.boardStored;
+        entries.push({ path, label: word(path, array ? "Board Ship" : "Board Ship from Bay"), run: () => take("BoardStoredShip") }, array ? 1 : 14);
+      }
+      const path = array ? MENU.launchArray : MENU.launchStored;
+      entries.push({ path, label: word(path, array ? "Launch Ship" : "Launch Ship from Bay"), run: () => take("LaunchFromContainer") }, 17);
+    }
     entries.push({ label: word(MENU.market, "View Market Details"), path: MENU.market, run: () => showMarketDetails(first.typeID) }, 10);
     entries.push(multi
       ? { label: count(word(MENU.buyAll, "Buy All"), items.length), run: () => void flow.openMultiBuy(new Map(types.map((t) => [t, 1]))) }
@@ -1487,6 +1527,10 @@
     // (the corporation's deliveries take no drops: acceptsDrops False, oneWay)
     if (key === "safety" || d.from === "safety" || key.startsWith("wrap:") || key === "corpDeliveries" || key === "capsuleerDeliveries") return;
     const source = d.source, destination = placeOf(key);
+    // Generic cargo transfers have no ship maintenance flag.
+    if ((source.kind === "container" && store.inventory.get().container?.maintenance) ||
+        (destination.kind === "container" && (locations.some(t => t.maintenance && t.id === destination.itemID) ||
+          store.inventory.get().container?.maintenance?.destinationID === destination.itemID))) return;
     if (source.kind === "container" && destination.kind === "container" && source.itemID === destination.itemID) return;
     const shipID = store.flight.get().status?.shipID;
     // A drop on a tree node addresses that node even if another inventory
