@@ -428,8 +428,7 @@
    */
   const bayRows = $derived.by(() => ($drones.bay ?? []).map((stack) => ({
     typeID: stack.typeID, itemID: stack.itemID, label: typeName(stack.typeID, "Unknown drone"),
-    // (a quantity of -1 is a singleton: one assembled drone, as invItem quantity says it)
-    quantity: stack.quantity < 0 ? 1 : stack.quantity, itemIDs: [stack.itemID],
+    quantity: stack.quantity, itemIDs: [stack.itemID],
   })).sort((a, b) => a.label.toLowerCase().localeCompare(b.label.toLowerCase())));
   const simClock = getContext<(() => number | null) | undefined>("flightSimNow");
   let damageRevision = $state(0);

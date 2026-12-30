@@ -108,7 +108,10 @@ export function decodeDroneBay(raw: JsonValue | undefined): readonly DroneBaySta
       continue;
     }
     seen.add(itemID);
-    stacks.push({ itemID, typeID, quantity: numberOrNull(row.quantity) ?? 1 });
+    // The inventory marks an assembled drone with a negative quantity.
+    // Fitting, simulation and orders all use the corresponding stack size.
+    const quantity = numberOrNull(row.quantity) ?? 1;
+    stacks.push({ itemID, typeID, quantity: quantity < 0 ? 1 : quantity });
   }
   return stacks;
 }

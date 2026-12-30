@@ -1241,6 +1241,7 @@ import { readScanFullState } from "../bridge/scanFullState.ts";
 import { ammoMenu, AMMO_MENU_ATTRIBUTES, ATTRIBUTE as AMMO_ATTRIBUTE, chargePortion, isChargeCompatibleWithLauncher, roomForReload, type AmmoMenuEntry } from "../bridge/ammoMenu.ts";
 import { cargoModule, rackChargePortion, rackChargeStacks, rackDestination, rackOrigin, type RackInventoryDrop } from "../bridge/rackCharges.ts";
 import { reloadRefreshes } from "./reloadRefreshes.ts";
+import { droneRefreshes } from "./droneRefreshes.ts";
 import { applyFitting, CHARGEABLE_GROUP_IDS, destroyRig as destroyRigCall, stripFitting as stripFittingCall, fitModule as fitModuleCall, GROUPABLE_GROUP_IDS, linkWeapons as linkWeaponsCall, unfitModule as unfitModuleCall, unloadChargeToCargo as unloadChargeToCargoCall, unloadChargeToContainer as unloadChargeToContainerCall, unloadModuleToCargo as unloadModuleToCargoCall, unloadModuleToContainer as unloadModuleToContainerCall, THE_HANGAR, type FittingPlace, type ModuleDestination, type WeaponBanks } from "../bridge/fitModule.ts";
 import {
   CUSTOMS_OFFICE_GROUP_ID, customsOfficeForPlanet, exportToCustomsOffice, quoteCustomsTransfer, taxRateOf, transferAtCustomsOffice,
@@ -5303,6 +5304,8 @@ export interface AppFlow {
 
   /** R25 — the bay, the drones in space, and the server's launch limits. */
   loadDrones(): Promise<void>;
+  /** Share a refresh between Destiny updates and item notifications. */
+  scheduleDroneRefresh(): void;
   /**
    * R25 — launch from the bay.
    *
@@ -10196,39 +10199,17 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     }
   }
 
-  /**
-   * The drone bay's half of the same frame, coalesced harder and paid for only
-   * where it is read.
-   *
-   * ⚠ IT IS GATED ON `loaded`, WHICH IS THE WHOLE COST CONTROL. One drones read
-   * is three calls on the BFF (the bay, the ship's attributes, the space
-   * snapshot), and `OnItemsChanged` also fires on every ore grant of every
-   * mining cycle. A session that never opened the Drones window must not pay
-   * that per cycle — and one that did opened it precisely to watch this.
-   *
-   * It coalesces at the space refresh's beat rather than the hold's: the bay
-   * needs to be RIGHT, not to redraw once per stack. That beat is the Destiny
-   * tick's second (spacePoll.ts SPACE_POLL_INTERVAL_MS): a drone's state changes
-   * no faster than the batch that carries it.
-   */
-  const DRONE_REFRESH_COALESCE_MS = 1_000;
-  let droneRefreshTimer: ReturnType<typeof setTimeout> | null = null;
-  /** The ship whose bay the drones were last read for: the one an item's move is judged against. */
+  const droneReads = droneRefreshes(readDroneWindow);
+  const loadDrones = droneReads.read;
   let droneBayShipID: number | null = null;
+  function resetDroneReads(): void {
+    droneReads.reset();
+    droneBayShipID = null;
+  }
   function scheduleDroneRefresh(): void {
-    if (droneRefreshTimer !== null || !store.get().drones.loaded) {
-      return;
-    }
-    droneRefreshTimer = setTimeout(() => {
-      droneRefreshTimer = null;
-      // Best-effort, like both refreshes around it: a failed read leaves the
-      // last good bay on screen rather than emptying it, which is the one thing
-      // this panel may never do by accident.
-      void loadDrones().catch(() => {});
-    }, DRONE_REFRESH_COALESCE_MS);
-    if (typeof droneRefreshTimer === "object" && "unref" in droneRefreshTimer) {
-      (droneRefreshTimer as { unref(): void }).unref();
-    }
+    // OnItemsChanged also fires on every mining cycle. A pilot who has never
+    // opened the drone window doesn't need a bay and space read each time.
+    if (store.drones.get().loaded) droneReads.schedule();
   }
 
   // A fight pushes a shot per weapon per cycle, from both sides at once. R29
@@ -10281,6 +10262,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
   function stopLiveStream(): void {
     academyTravelConversation.set(false);
     rackRefreshes.clear();
+    resetDroneReads();
     inventoryMoves.clear();
     precursorSpools.clear();
     if (fittingRefreshTimer !== null) clearTimeout(fittingRefreshTimer);
@@ -10486,6 +10468,10 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       throw error;
     }
     if (generation !== hullGeneration) return;
+    // Boarding in station changes the inventory before the next flight status.
+    // Retire old reads before the store clears the previous hull's drone window.
+    const previous = store.inventory.get();
+    if (previous.loaded && previous.activeShipID !== panel.activeShipID) resetDroneReads();
     const reprocessableTypes = new Set(panel.reprocessableTypeIDs);
     store.apply({
       type: "inventory/loaded",
@@ -12121,6 +12107,20 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     return (Math.sign(value) * Math.floor(Math.abs(value) * 1e10 + 0.5)) / 1e10;
   }
 
+  /** Fitting uses the pilot's live bay and controlled drones. A missing or
+   * incomplete window on first load still needs a direct read for this hull. */
+  async function fittingDrones(shipID: number) {
+    await droneReads.flush();
+    if (store.fitting.get().activeShipID !== shipID) return { bay: [], inSpace: [] };
+    const shown = store.drones.get();
+    if (droneBayShipID === shipID && shown.loaded && !shown.error && shown.bay && shown.inSpace) {
+      return { bay: shown.bay, inSpace: shown.inSpace };
+    }
+    const read = await api.getDrones(callOptions).catch(() => null);
+    if (!read || (read.activeShipID != null && read.activeShipID !== shipID)) return { bay: [], inSpace: [] };
+    return { bay: decodeDroneBay(read.bay) ?? [], inSpace: decodeDronesInSpace(read.inSpace) ?? [] };
+  }
+
   /**
    * What the client's dogma location of the pilot's own ship is made of: godma's GetAllInfo (the hull, its modules and
    * their online state, its charges, the instance rows, the brain), the drone bay, and the static data. Null where any
@@ -12162,14 +12162,9 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     // (LoadItemsInLocation: invCache's list of the ship, the drone bay a valid flag).
     // A bay that cannot be read leaves the drones out, and the rest is reckoned all the same.
     // And its drones out in space under its control (the client's ship's drones, their location the solar system).
-    const droneRead = await api.getDrones(callOptions)
-      .then((answer) => ({
-        bay: decodeDroneBay(answer.bay) ?? [],
-        inSpace: (decodeDronesInSpace(answer.inSpace) ?? []).filter((drone) => drone.controlled && drone.typeID !== null),
-      }))
-      .catch(() => ({ bay: [], inSpace: [] }));
-    const bay = droneRead.bay;
-    const inSpace = droneRead.inSpace.map((drone) => ({ itemID: drone.itemID, typeID: drone.typeID as number }));
+    const { bay, inSpace: drones } = await fittingDrones(shipID);
+    const inSpace = drones.filter((drone) => drone.controlled && drone.typeID !== null)
+      .map((drone) => ({ itemID: drone.itemID, typeID: drone.typeID as number }));
     if (store.fitting.get().activeShipID !== shipID) return null;
     const squadrons = await fighters.fittingSquadrons(shipID, store.fitting.get().shipAttributes);
     const typeIDs = [shipInfo.typeID, pilotTypeID, ...modules.map((module) => module.typeID), ...charges.map((charge) => charge.typeID), ...bay.map((stack) => stack.typeID), ...inSpace.map((drone) => drone.typeID), ...squadrons.map((squadron) => squadron.typeID)];
@@ -32397,7 +32392,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     if (changedHull) {
       hullGeneration++;
       rackRefreshes.clear();
-      droneBayShipID = null;
+      resetDroneReads();
     }
     trackerOnPlaceChange(store.flight.get().status, status);
     const scannerBefore = store.scanner.get();
@@ -35283,14 +35278,12 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
 
   // --- R25 slice A: drones ---------------------------------------------------
 
-  /** Read the bay, what is in space, and the limits — one BFF round trip. */
-  async function loadDrones(): Promise<void> {
-    const generation = hullGeneration;
+  async function readDroneWindow(current: () => boolean): Promise<void> {
     let result;
     try {
       result = await api.getDrones(callOptions);
     } catch (error) {
-      if (generation !== hullGeneration) return;
+      if (!current()) return;
       if (isSessionLost(error)) {
         stopLiveStream();
         store.apply({ type: "character/offline" });
@@ -35302,7 +35295,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       });
       return;
     }
-    if (generation !== hullGeneration) return;
+    if (!current()) return;
     applyDroneRead(result);
   }
 
@@ -35418,12 +35411,12 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     /** The drones ordered and the message for mixed refusals: droneFunctions' HandleMultipleCallError(droneIDs, ret, messageName). */
     multi?: { readonly droneIDs: readonly number[]; readonly messageName: string },
   ): Promise<void> {
-    const generation = hullGeneration;
+    const generation = droneReads.session;
     let result;
     try {
-      result = await step();
+      result = await droneReads.track(step());
     } catch (error) {
-      if (generation !== hullGeneration) return;
+      if (generation !== droneReads.session) return;
       throwIfRequestRetired(error);
       if (isSessionLost(error)) {
         stopLiveStream();
@@ -35436,9 +35429,10 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       store.apply({ type: "drones/action-error", message, said: sayRefusalDialog(error, message) });
       return;
     }
-    if (generation !== hullGeneration) return;
+    if (generation !== droneReads.session) return;
     const inSpace = decodeDronesInSpace(result.read?.inSpace ?? null);
     store.apply({ type: "drones/action", action: label });
+    droneReads.commit(result.read);
     if (result.read) applyDroneRead(result.read, inSpace);
     else store.apply({ type: "drones/in-space", inSpace: null });
     // R34 — what the SERVER said, per drone, before this client judges anything.
@@ -35462,14 +35456,14 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     pending: (rows: readonly DroneInSpace[]) => boolean,
     waitMs = DRONE_UPDATE_WAIT_MS,
   ): Promise<api.DronesResult | null> {
-    const generation = hullGeneration;
+    const generation = droneReads.session;
     const current = callOptions.captureRequestGuard!();
     let retried = false;
-    for (let waited = 0; generation === hullGeneration; waited += DRONE_UPDATE_STEP_MS) {
+    for (let waited = 0; generation === droneReads.session; waited += DRONE_UPDATE_STEP_MS) {
       current();
       let read: api.DronesResult;
       try {
-        read = await api.getDrones(callOptions);
+        read = await droneReads.verify(() => api.getDrones(callOptions));
       } catch (error) {
         throwIfRequestRetired(error);
         if (isSessionLost(error)) throw error;
@@ -35481,7 +35475,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
         continue;
       }
       current();
-      if (generation !== hullGeneration) return null;
+      if (generation !== droneReads.session) return null;
       const rows = decodeDronesInSpace(read.inSpace);
       if (rows === null || waited >= waitMs || !pending(rows)) return read;
       await new Promise((resolve) => setTimeout(resolve, DRONE_UPDATE_STEP_MS));
@@ -46544,6 +46538,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     loadMiningHolds,
     loadMiningWindow,
     loadDrones,
+    scheduleDroneRefresh,
     launchDrones,
     typeVolumes: volumesOfTypes,
     typePackagedVolume: multiBuyVolumeOf,

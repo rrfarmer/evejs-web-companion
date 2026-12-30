@@ -56,6 +56,16 @@ test("an absent bay decodes to null, not an empty bay", () => {
   assert.deepEqual(decodeDroneBay([]), [], "an EMPTY array is a real, empty bay");
 });
 
+test("an assembled drone has stack size one for both fitting and launch orders", () => {
+  assert.deepEqual(decodeDroneBay([
+    { itemID: 11, typeID: 2454, quantity: -1 },
+    { itemID: 12, typeID: 2454, quantity: 4 },
+  ]), [
+    { itemID: 11, typeID: 2454, quantity: 1 },
+    { itemID: 12, typeID: 2454, quantity: 4 },
+  ]);
+});
+
 test("bay stacks decode itemID / typeID / quantity, long-wrapped or plain", () => {
   const bay = decodeDroneBay([
     { itemID: { type: "long", value: "7800001" }, typeID: 2456, quantity: 3 },

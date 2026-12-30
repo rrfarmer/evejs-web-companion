@@ -164,7 +164,10 @@ function itemsChangedFrame(sequence: number, method = "OnItemsChanged", args: un
  * the player is looking at.
  */
 function makeWorld() {
-  const state = { droneReads: 0, bayLoaded: false, cargoLoaded: false, writes: [] as unknown[] };
+  const state = {
+    activeShipID: DRONE_BOAT, droneReads: 0, blockRead: null as Promise<void> | null,
+    bayLoaded: false, cargoLoaded: false, writes: [] as unknown[],
+  };
   const dronesAt = (locationID: number, flagID: number) => ({
     type: "packedrow",
     fields: { itemID: 101, ownerID: CHARACTER_ID, locationID, flagID, typeID: HOBGOBLIN_TYPE,
@@ -198,11 +201,12 @@ function makeWorld() {
         shipInfo: null,
         errors: {},
       };
+      await state.blockRead;
     } else if (path === "/api/bridge/inventory") {
       body = {
         ok: true,
         stationID: 60003760,
-        activeShipID: DRONE_BOAT,
+        activeShipID: state.activeShipID,
         // The drones lie in the hangar until the move.
         hangar: {
           list: { type: "list", items: state.bayLoaded || state.cargoLoaded ? [] : [dronesAt(60003760, 4)] },
@@ -214,6 +218,8 @@ function makeWorld() {
       };
     } else if (path === "/api/bridge/call" && asked.service === "itemLocking") {
       // Original invCache.Add1009-1016 reads persistent locks before backing type and acquisition.
+      body = { ok: true, service: asked.service, method: asked.method, result: { type: "dict", entries: [] }, notifications: [] };
+    } else if (path === "/api/bridge/call" && asked.service === "entity" && asked.method === "CmdReturnBay") {
       body = { ok: true, service: asked.service, method: asked.method, result: { type: "dict", entries: [] }, notifications: [] };
     } else if (path === "/api/bridge/call" && asked.method === "GetStationItemBits") {
       body = { ok: true, service: asked.service, method: asked.method, result: [1, 60003760, 26, 1529], notifications: [] };
@@ -249,7 +255,7 @@ async function onlineFlow() {
 
 /**
  * Let the flow's OnItemsChanged coalescing window close: the drone bay's is a
- * Destiny tick, a second (flow.ts DRONE_REFRESH_COALESCE_MS), so a little more.
+ * Destiny tick, a second (droneRefreshes.ts), so a little more.
  */
 function settle(): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, 1_200));
@@ -288,6 +294,103 @@ test("a session that never opened the Drones window pays for no drone read", asy
   assert.equal(store.inventory.get().cargo.rows[0]?.itemID, 101);
   assert.equal(state.bayLoaded, false);
   assert.equal(state.droneReads, 0, "an unopened window must cost nothing");
+});
+
+test("the flight effects and inventory notifications share one drone refresh", async () => {
+  const { flow, source, state, store } = await onlineFlow();
+  await flow.loadDrones();
+  const before = state.droneReads;
+  state.bayLoaded = true;
+  flow.scheduleDroneRefresh();
+  source.emit(itemsChangedFrame(1, "OnDroneActivityChange"));
+  source.emit(itemsChangedFrame(2));
+  await settle();
+  assert.equal(state.droneReads - before, 1);
+  assert.equal(store.drones.get().bay?.[0]?.itemID, 101);
+});
+
+test("a refresh after a drone notice covers it and a later notice still gets through", async () => {
+  const { flow, source, state, store } = await onlineFlow();
+  await flow.loadDrones();
+  const before = state.droneReads;
+  source.emit(itemsChangedFrame(1));
+  state.bayLoaded = true;
+  await flow.loadDrones();
+  assert.equal(store.drones.get().bay?.length, 1);
+  await settle();
+  assert.equal(state.droneReads - before, 1);
+  state.bayLoaded = false;
+  source.emit(itemsChangedFrame(2));
+  await settle();
+  assert.equal(state.droneReads - before, 2);
+  assert.equal(store.drones.get().bay?.length, 0);
+});
+
+test("a later drone read wins when an older empty bay arrives last", async () => {
+  const { flow, state, store } = await onlineFlow();
+  let release!: () => void;
+  state.blockRead = new Promise<void>(resolve => { release = resolve; });
+  const first = flow.loadDrones();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(state.droneReads, 1);
+  state.blockRead = null;
+  state.bayLoaded = true;
+  await flow.loadDrones();
+  release();
+  await first;
+  assert.equal(store.drones.get().bay?.length, 1);
+});
+
+test("boarding a different docked hull retires the previous hull's pending drone read", async () => {
+  const { flow, state, store } = await onlineFlow();
+  await flow.loadInventory();
+  await flow.loadDrones();
+  state.bayLoaded = true;
+  let release!: () => void;
+  state.blockRead = new Promise<void>(resolve => { release = resolve; });
+  const previous = flow.loadDrones();
+  await new Promise(resolve => setImmediate(resolve));
+  state.activeShipID = POD;
+  await flow.loadInventory();
+  assert.equal(store.drones.get().loaded, false);
+  release();
+  await previous;
+  assert.equal(store.drones.get().loaded, false);
+  assert.equal(store.drones.get().bay, null);
+});
+
+test("a queued drone refresh waits for the complete command read", async () => {
+  const { store, flow, source, state } = await onlineFlow();
+  await flow.loadDrones();
+  const before = state.droneReads;
+  source.emit(itemsChangedFrame(1));
+  let release!: () => void;
+  state.blockRead = new Promise<void>(resolve => { release = resolve; });
+  state.bayLoaded = true;
+  const recalled = flow.recallDrones([101]);
+  await settle();
+  release();
+  await recalled;
+  assert.equal(store.drones.get().bay?.length, 1);
+  assert.equal(state.droneReads - before, 1);
+});
+
+test("a later landing notice survives a slow command read", async () => {
+  const { store, flow, source, state } = await onlineFlow();
+  await flow.loadDrones();
+  const before = state.droneReads;
+  let release!: () => void;
+  state.blockRead = new Promise<void>(resolve => { release = resolve; });
+  const recalled = flow.recallDrones([101]);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(state.droneReads - before, 1);
+  state.bayLoaded = true;
+  source.emit(itemsChangedFrame(1));
+  release();
+  await recalled;
+  await settle();
+  assert.equal(store.drones.get().bay?.length, 1);
+  assert.equal(state.droneReads - before, 2);
 });
 
 test("a bay changed by something ELSE is re-read off the live frame", async () => {

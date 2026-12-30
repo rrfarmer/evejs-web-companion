@@ -6161,12 +6161,9 @@
       if (spaceContainer && (!c || !present.has(spaceContainer.itemID))) syncSpaceContainer();
     });
 
-    // droneSvc: what each drone is doing comes from the park's OnDroneStateChange (and OnDroneControlLost), which the
-    // server sends through destiny, not as a notification; the Drones window's read is taken again on each, coalesced.
-    let droneReread: ReturnType<typeof setTimeout> | null = null;
+    // Destiny drone changes and item notices often describe the same launch or landing.
     liveFeed.fxListeners.add((name) => {
-      if (!["OnDroneStateChange", "OnDroneActivityChange", "OnDroneControlLost"].includes(name) || droneReread !== null) return;
-      droneReread = setTimeout(() => { droneReread = null; void s.flow.loadDrones().catch(() => {}); }, 1000);
+      if (["OnDroneStateChange", "OnDroneActivityChange", "OnDroneControlLost"].includes(name)) s.flow.scheduleDroneRefresh();
     });
 
     // The new HUD's module tooltip (moduleButtonTooltip.py): the types' static dogma facts (effects, default effect,
