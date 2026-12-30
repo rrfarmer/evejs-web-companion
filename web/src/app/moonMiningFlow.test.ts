@@ -168,6 +168,56 @@ function drillFixture() {
   const read = () => flow.loadMoonSchedule(refineryID);
   return { flow, store, release, read, state, calls };
 }
+test("the planner rechecks fuel at Start, debounces duplicate clicks and rejects reads from a released seat", async () => {
+  const { store, release } = drillFixture();
+  const { resources, stats } = store.fitting.get();
+  store.apply({ type: "fitting/loaded", activeShipID: refineryID, resources, stats, slots: [], slotsError: null, resourcesError: null });
+  store.apply({ type: "fitting/reckoned", shipID: refineryID, resources, stats,
+    structureFigures: { fuelPerDay: 120, fighterSquadrons: { full: 0, partial: 0 }, fighterDps: 0 },
+    bayReadout: null, warnings: [], skillWarning: null });
+  let units = 4640;
+  let leave = false;
+  let malformed = false;
+  const calls: BridgeCallRequestBody[] = [];
+  const flow = createAppFlow(store, { fetch: async (input, init) => {
+    assert.equal(String(input), "/api/bridge/call");
+    const call = JSON.parse(init!.body as string) as BridgeCallRequestBody;
+    calls.push(call);
+    const info = { type: "object", name: "util.KeyVal", args: { type: "dict", entries: [
+      ["ownerID", 98000001], ["typeID", 35835], ["fuelExpires", null],
+    ] } };
+    const list = { type: "list", items: [{ itemID: 123, locationID: refineryID, ownerID: 98000001,
+      typeID: 4051, groupID: 1136, flagID: 172, quantity: units }] };
+    if (call.method === "List" && leave) release();
+    const result = call.method === "GetStructureInfo" ? info : call.method === "List" && !malformed ? list : null;
+    return Response.json({ ok: true, service: call.service, method: call.method, result, notifications: [] });
+  } });
+  const hour = 3600000;
+  assert.equal(await flow.loadMoonFuelExpiry(refineryID), (Math.floor(Date.now() / hour) + 928) * hour);
+  assert.deepEqual(calls.map(c => c.method), ["GetStructureInfo", "List"]);
+  assert.equal(calls[1]!.service, "invbroker");
+  assert.equal(calls[1]!.of, refineryID);
+  assert.deepEqual(calls[1]!.kwargs, { flag: 172 });
+  units = 10;
+  const start = () => flow.startMoonPull(refineryID, Date.now() + 7 * 24 * hour, false);
+  const pending = Promise.all([start(), start()]);
+  for (let i = 0; !flow.dialogsSaid.get().length && i < 30; i++) await new Promise(resolve => setTimeout(resolve, 0));
+  const [question] = flow.dialogsSaid.get();
+  assert.equal(question?.dialog, "NotEnoughFuelForExtractionDuration");
+  assert.equal(calls.length, 4);
+  flow.answerDialog(question!.n, false);
+  await pending;
+  units = 4640;
+  await Promise.all([start(), start()]);
+  assert.equal(calls.filter(c => c.method === "StartNewExtraction").length, 1);
+  malformed = true;
+  await assert.rejects(start(), /current fuel supply/);
+  malformed = false;
+  leave = true;
+  await assert.rejects(start(), /control|seat/);
+  assert.equal(calls.filter(c => c.method === "StartNewExtraction").length, 1);
+});
+
 
 test("the dial and scheduler fire once using no synthetic extraction or structure argument", async () => {
   const { flow, read, state, calls } = drillFixture();

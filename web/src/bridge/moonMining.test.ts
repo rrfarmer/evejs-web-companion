@@ -1,8 +1,23 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { canManageMoonPull, decodeCorporationMoonPulls, decodeMoonResources, decodeMoonSchedule, estimateMoonOutput, MAX_MOON_PULL_SECONDS,
-  MIN_MOON_PULL_SECONDS, MOON_PLAN_HOUR_MS, moonPlanFuelBlock, moonPlanMinimum, moonPlanRange, moonPullDuration, moonPullStage,
+  MIN_MOON_PULL_SECONDS, MOON_PLAN_HOUR_MS, moonFuelExpiry, moonPlanFuelBlock, moonPlanMinimum, moonPlanRange, moonPullDuration, moonPullStage,
   sameMoonPull, snapMoonPlanTime } from "./moonMining.ts";
+
+test("fuel hours start at the last UTC hour and count only this owner's fuel blocks in this structure's fuel bay", () => {
+  const base = Date.parse("2026-12-30T08:00Z");
+  const now = base + 3_599_999;
+  const fuel = { flagID: 172, groupID: 1136, locationID: 7, ownerID: 9, quantity: 33 };
+  const expires = (rate: number, rows: typeof fuel[]) => moonFuelExpiry(now, rate * 24, rows, 7, 9);
+  assert.equal(expires(20.75, [fuel, { ...fuel, quantity: 7 }, { ...fuel, ownerID: 10 },
+    { ...fuel, flagID: 4 }, { ...fuel, locationID: 14 }, { ...fuel, groupID: 10 }]), base + 2 * MOON_PLAN_HOUR_MS);
+  assert.equal(expires(12, [fuel]), base + 2 * MOON_PLAN_HOUR_MS);
+  assert.equal(expires(0, [fuel]), base);
+  assert.equal(expires(20, []), base);
+  assert.equal(expires(20, [{ ...fuel, quantity: 0 }]), null);
+  assert.equal(expires(Infinity, [fuel]), null);
+  assert.equal(expires(1, [{ ...fuel, quantity: 1_000_000 }]), base + 876_600 * MOON_PLAN_HOUR_MS);
+});
 
 const structure = 1_030_000_000_000;
 const started = 1_795_100_000_000;

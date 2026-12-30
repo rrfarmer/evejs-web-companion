@@ -1,4 +1,5 @@
 import { filetimeToUnixMs } from "./activity.ts";
+import type { InventoryItemRow } from "../store/types.ts";
 import type { DogmaStatic } from "./dogma/location.ts";
 import type { BoundDogmaAllInfo } from "./boundDogma.ts";
 import { isListValue, readDictPairs, readKeyVal, unwrapLong, unwrapReal } from "./wire.ts";
@@ -46,6 +47,22 @@ export function moonPlanMinimum(nowMs: number): number {
 
 export function snapMoonPlanTime(atMs: number, nowMs: number, range: MoonPlanRange, stepMs = MOON_PLAN_STEP_MS): number {
   return Math.min(range.maxAtMs, Math.max(moonPlanMinimum(nowMs), Math.round(atMs / stepMs) * stepMs));
+}
+
+/** SchedulingService uses complete fuel hours from the last UTC hour,
+ * truncating the sum of adjusted service rates once before division. */
+export function moonFuelExpiry(nowMs: number, fuelPerDay: number, rows: readonly Pick<InventoryItemRow,
+  "flagID" | "locationID" | "groupID" | "quantity" | "ownerID">[], structureID: number, ownerID: number): number | null {
+  if (!Number.isFinite(fuelPerDay) || fuelPerDay < 0) return null;
+  const rate = Math.trunc(fuelPerDay / 24);
+  let units = 0;
+  for (const row of rows) {
+    if (row.flagID !== 172 || row.groupID !== 1136 || row.ownerID !== ownerID || row.locationID !== structureID) continue;
+    if (!Number.isSafeInteger(row.quantity) || row.quantity <= 0) return null;
+    units += row.quantity;
+  }
+  const hours = rate ? Math.min(876_600, Math.floor(units / rate)) : 0;
+  return (Math.floor(nowMs / MOON_PLAN_HOUR_MS) + hours) * MOON_PLAN_HOUR_MS;
 }
 
 export function moonPlanFuelBlock(fuelAtMs: number | null, range: MoonPlanRange): number | null {

@@ -26,6 +26,7 @@
   let planRange = $state.raw<MoonPlanRange | null>(null);
   let plannedAtMs = $state<number | null>(null);
   let fuelAtMs = $state<number | null>(null);
+  let fuelError = $state("");
   let readingFuel = false;
   let readFuelAgain = false;
   let previewMultiplier = $state<number | null>(null);
@@ -119,9 +120,9 @@
     readingFuel = true;
     try {
       const result = await flow.loadMoonFuelExpiry(refinery.id);
-      if (mounted) fuelAtMs = result;
-    } catch {
-      if (mounted) fuelAtMs = null;
+      if (mounted) { fuelAtMs = result; fuelError = ""; }
+    } catch (error) {
+      if (mounted) { fuelAtMs = null; fuelError = (error as Error).message; }
     } finally {
       readingFuel = false;
       if (mounted && readFuelAgain) { readFuelAgain = false; void readFuel(); }
@@ -135,7 +136,7 @@
       planRange = moonPlanRange(now);
       plannedAtMs = moonPlanMinimum(now);
     }
-    if (result.pull === null && schedule?.pull) void readYield();
+    if (result.pull === null && schedule?.pull) { void readYield(); void readFuel(); }
     schedule = result;
     scheduleError = "";
   }
@@ -161,9 +162,18 @@
       else scheduleError = update.error;
     });
     const stopFuel = flow.moonFuelChanged.subscribe(() => { if (!pull) void readFuel(); });
+    // Fitting figures can arrive after the schedule or change as another
+    // service goes online. Ignore unrelated resource and charge changes.
+    let lastRate = store.fitting.get().structureFigures?.fuelPerDay;
+    const stopFit = store.fitting.subscribe(fit => {
+      const rate = fit.activeShipID === refinery.id ? fit.structureFigures?.fuelPerDay : undefined;
+      if (rate === lastRate) return;
+      lastRate = rate;
+      if (rate !== undefined && !pull) void readFuel();
+    });
     const clock = setInterval(() => { now = Date.now() + clockOffsetMs; }, 1000);
     const fuelPoll = setInterval(() => { if (!pull) void readFuel(); }, 15_000);
-    return () => { mounted = false; stop(); stopFuel(); clearInterval(clock); clearInterval(fuelPoll); };
+    return () => { mounted = false; stop(); stopFuel(); stopFit(); clearInterval(clock); clearInterval(fuelPoll); };
   });
 </script>
 
@@ -205,6 +215,7 @@
       if (ready !== null && canStart && !pending) void run(() => flow.startMoonPull(refinery.id, ready, calendar));
     }}>
       <MoonPlanningTimeline range={planRange} selectedAtMs={plannedAtMs} {now} {fuelAtMs} disabled={pending} select={selectPlan} />
+      {#if fuelError}<p class="error" role="alert">{fuelError}</p>{/if}
       {#if !validPlan}<p>Choose a ready time from six days and one minute through 56 days from now.</p>{/if}
       <label class="calendar"><input type="checkbox" bind:checked={calendar} disabled={pending} /> Add to Calendar</label>
       <button class="primary" disabled={pending || !canStart}>Start Extraction</button>

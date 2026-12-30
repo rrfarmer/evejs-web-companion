@@ -557,7 +557,7 @@ import { decodeCombatDamage } from "../bridge/combatDamage.ts";
 import { isListValue, readDictEntry, readDictPairs, readKeyVal, readPlainJsonField, readCRowset, readRowField, readRowsetRows, unwrapBool, unwrapLong, unwrapReal, type CallKwargs, type JsonValue } from "../bridge/wire.ts";
 import { createMoonScheduleWatch } from "./moonSchedule.ts";
 import { canManageMoonPull, decodeCorporationMoonPulls, decodeMoonResources, decodeMoonSchedule, hasMoonStationManagerRole, MOON_YIELD_ATTRIBUTE_ID, moonRefineryHull, moonRefineryYieldMultiplier,
-  MOON_FRACTURE_MS, moonMiningID, moonPullDuration, sameMoonPull,
+  MOON_FRACTURE_MS, moonFuelExpiry, moonMiningID, moonPullDuration, sameMoonPull,
   type CorporationMoonSchedule, type MoonOrePricing, type MoonPull, type MoonRefinery, type MoonResource, type MoonSchedule } from "../bridge/moonMining.ts";
 import { CARGO_DEPOSIT_FLAGS, decodeAutoMoonDetails, decodeAutoMoonQuantities, FUEL_BLOCK_GROUP_ID, METENOX_ACCESS_SETTING,
   METENOX_CONTROL_SETTING, METENOX_DRILL_SLOT, METENOX_DRILL_TYPE_ID, METENOX_FUEL_FLAG, METENOX_GAS_TYPE_ID, METENOX_TYPE_ID,
@@ -35183,15 +35183,26 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
   }
 
   async function readControlledRefinery(structureID: number) {
-    const current = callOptions.captureRequestGuard!();
-    assertRefineryControl(structureID);
+    const current = refinerySeat(structureID);
     const info = await bridgeAsk("structureDirectory", "GetStructureInfo", [structureID]);
     current();
-    assertRefineryControl(structureID);
-    return {
-      ownerID: moonMiningID(readKeyVal(info, "ownerID")),
-      fuelExpiresAtMs: filetimeToUnixMs(unwrapLong(readKeyVal(info, "fuelExpires"))),
+    const ownerID = moonMiningID(readKeyVal(info, "ownerID"));
+    const directoryExpiry = filetimeToUnixMs(unwrapLong(readKeyVal(info, "fuelExpires")));
+    const rate = () => {
+      const fit = store.fitting.get();
+      return fit.activeShipID === structureID ? fit.structureFigures?.fuelPerDay : undefined;
     };
+    // The directory may omit the estimate. The native planner reads the
+    // controlled hull's bay and adjusted online service rates at Start.
+    if (!ownerID || rate() === undefined) return { ownerID, fuelExpiresAtMs: directoryExpiry };
+    const answer = await bridgeAsk("invbroker", "List", [], { flag: 172 }, structureID);
+    current();
+    const rows = decodeInventoryRowsChecked(answer);
+    const daily = rate();
+    if (!rows || daily === undefined) throw new Error("Could not read the refinery's current fuel supply.");
+    const fuelExpiresAtMs = moonFuelExpiry(serverNow(), daily, rows, structureID, ownerID);
+    if (fuelExpiresAtMs === null) throw new Error("Could not calculate the refinery's remaining fuel.");
+    return { ownerID, fuelExpiresAtMs };
   }
 
   async function loadMoonFuelExpiry(structureID: number): Promise<number | null> {
@@ -35326,21 +35337,29 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
 
   async function startMoonPull(structureID: number, readyAtMs: number, addToCalendar: boolean): Promise<void> {
     const current = refinerySeat(structureID);
-    // Fuel can move while the planner is open. Read it again at Start.
-    const { ownerID, fuelExpiresAtMs } = await readControlledRefinery(structureID);
-    if (ownerID === null) throw new Error("The refinery's current structure information could not be read.");
-    if (fuelExpiresAtMs !== null && readyAtMs > fuelExpiresAtMs
-      && !await askDialog("NotEnoughFuelForExtractionDuration", null, "The selected ready time is after the refinery's fuel expires. Start the extraction?")) return;
-    current();
-    const online = store.station.get().online;
-    if (!canManageMoonPull(ownerID, online?.corporationID ?? null, online?.corpRole ?? null)
-      && !await askDialog("ConfirmStartMoonminingEventWithoutRolesToStop", null, "Only a Station Manager for the owning corporation can stop this drill. Start the extraction?")) return;
-    current();
-    const duration = moonPullDuration(readyAtMs, serverNow());
-    if (duration === null) throw new Error("Choose a ready time within the allowed range.");
-    await bridgeDo("moonExtractions", "StartNewExtraction", [structureID, duration, addToCalendar]);
-    current();
-    moonExtractionChanged.update(revision => revision + 1);
+    if (moonCommand || moonFracturing.get()?.structureID === structureID) return;
+    const order = { structureID };
+    moonCommand = order;
+    try {
+      // Fuel can move while the planner is open. Read it again at Start.
+      const { ownerID, fuelExpiresAtMs } = await readControlledRefinery(structureID);
+      current();
+      if (ownerID === null) throw new Error("The refinery's current structure information could not be read.");
+      if (fuelExpiresAtMs !== null && readyAtMs > fuelExpiresAtMs
+        && !await askDialog("NotEnoughFuelForExtractionDuration", null, "The selected ready time is after the refinery's fuel expires. Start the extraction?")) return;
+      current();
+      const online = store.station.get().online;
+      if (!canManageMoonPull(ownerID, online?.corporationID ?? null, online?.corpRole ?? null)
+        && !await askDialog("ConfirmStartMoonminingEventWithoutRolesToStop", null, "Only a Station Manager for the owning corporation can stop this drill. Start the extraction?")) return;
+      current();
+      const duration = moonPullDuration(readyAtMs, serverNow());
+      if (duration === null) throw new Error("Choose a ready time within the allowed range.");
+      await bridgeDo("moonExtractions", "StartNewExtraction", [structureID, duration, addToCalendar]);
+      current();
+      moonExtractionChanged.update(revision => revision + 1);
+    } finally {
+      if (moonCommand === order) moonCommand = null;
+    }
   }
 
   async function controlMoonPull(structureID: number, expected: MoonPull, action: "fracture" | "cancel"): Promise<void> {
