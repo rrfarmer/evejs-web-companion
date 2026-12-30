@@ -196,6 +196,7 @@ test("game-port signal updates beat a slower probe rack and never make an extra 
   const source: EventSourceLike = { onmessage: null, onopen: null, onerror: null, close() {} };
   const store = createClientStore();
   let reads = 0, sequence = 0;
+  const warps: unknown[] = [];
   const registrations: unknown[] = [];
   let finishRack!: (response: Response) => void;
   const rack = new Promise<Response>(resolve => { finishRack = resolve; });
@@ -210,6 +211,7 @@ test("game-port signal updates beat a slower probe rack and never make an extra 
     if (url === CALL) {
       const { service, method } = JSON.parse(String(init?.body));
       if (method === "SignalTrackerRegister") registrations.push(JSON.parse(String(init?.body)));
+      if (method === "CmdWarpToStuff") warps.push(JSON.parse(String(init?.body)));
       if (method === "GetFullState") { reads++; return json(scanAnswer()); }
       return json({ ok: true, service, method, result: null, notifications: [] });
     }
@@ -242,9 +244,17 @@ test("game-port signal updates beat a slower probe rack and never make an extra 
   const ops = store.scanner.get().operations;
   assert.equal(ops.status, "ready");
   emit("OnSignalTrackerStructureUpdate", [SYSTEM_B, emptyDict, removed]);
+  await flow.warpToProbeResult("ZVM-318", 10000);
   assert.deepEqual(structures(), ["ZVM-318"]);
   emit("OnSignalTrackerStructureUpdate", [SYSTEM_A, emptyDict, removed]);
   assert.deepEqual(structures(), []);
+  await flow.warpToProbeResult("ZVM-318", 30000);
+  assert.deepEqual(warps, [
+    { service: "beyonce", method: "CmdWarpToStuff", args: ["item", 1990026318],
+      kwargs: { minRange: 10000, fleet: false }, pilot: true, confirm: true },
+    { service: "beyonce", method: "CmdWarpToStuff", args: ["scan", "ZVM-318"],
+      kwargs: { minRange: 30000, fleet: false }, pilot: true, confirm: true },
+  ]);
   await new Promise<void>(done => setImmediate(done));
   assert.equal(store.scanner.get().operations, ops);
   assert.equal(reads, 1);

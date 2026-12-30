@@ -130,14 +130,10 @@
 // already in warp is told so, and answered nothing. Either transport carries the call, asked of beyonce by its
 // name; the game port makes it on the ballpark's object.
 //
-// ⚠ THE PAGE'S SENSOR SUITE IS ITS LAST READ OF THE SCANNER. A client's suite keeps the sites it was told of, for
-// the system it is in. The page keeps what a bot's look last read (scanMgr.GetFullState, bridge/scanFullState.ts)
-// and the system that read was of; where it has none for the system the pilot is in now, the scanner is read
-// before the warp. A site whose number is no whole number the page can send goes by its label.
-//
-// ⚠ AND NO AUTOPILOT IS CANCELLED HERE, as for the other orders. What the client keeps of the warp's destination
-// for itself (space.WarpDestination, the result's label) the BFF keeps as the thing warped to, for a pilot on the
-// game port (pilots.js, afterMovementCall).
+// The in-flight tracker supplies the current system's latest sites. A script may also have a scanner
+// read of its own. Read scanMgr.GetFullState only when neither covers the pilot's current system.
+// A site whose numeric ID cannot be sent safely goes by its label. The caller cancels pending system
+// navigation, while the game-port bridge remembers the destination (pilots.js, afterMovementCall).
 //
 // SENT INTO WARP, TO A BOOKMARK. movementFunctions.WarpToBookmark (410 to 421), with a park:
 //

@@ -109,7 +109,7 @@ import { DScanWindow } from "./dscan.ts";
 import { SolarSystemMapWindow, MARKER_GROUPS, type MapScanResult } from "./solarSystemMap.ts";
 import { Neocom, NEOCOM_POSITION_CHANGED, neocomSideOffset, type ChatRailEntry, type NeocomSkillState } from "./neocom.ts";
 import { bracketIcon, bracketLabelsLeft, hasBracketData, loadBrackets } from "./brackets.ts";
-import { sensorOrders, siteCorners, siteDisplay, visibleSensorLocations, waitsForSweep, type SensorLocation, type SensorMark } from "./sensorSites.ts";
+import { sensorOrders, sensorWarpTarget, siteCorners, siteDisplay, visibleSensorLocations, waitsForSweep, type SensorLocation, type SensorMark } from "./sensorSites.ts";
 import { sensorPreferences, type SensorPreferences } from "./sensorPreferences.ts";
 import { PROXIMITY_TRAP_RANGES } from "./proximityTraps.ts";
 import { probeNumber } from "../bridge/scannerWrites.ts";
@@ -1136,7 +1136,7 @@ export class SpaceView {
         part.addEventListener("mouseenter", () => { for (const p of parts) p.classList.add("bo-hilite"); void playUiEvent("ui_button_soft2_play"); });
         part.addEventListener("mouseleave", () => { for (const p of parts) p.classList.remove("bo-hilite"); });
         part.dataset.site = s.dataset.site!;
-        part.addEventListener("dblclick", (ev) => { ev.stopPropagation(); s.dispatchEvent(new MouseEvent("dblclick", { bubbles: false })); });
+        this.bindSiteInput(part, s);
       }
       if (compact) { icons.append(icon); side.append(label); } else icons.append(icon, label, distEl);
     }
@@ -2785,7 +2785,7 @@ export class SpaceView {
   private select(itemID: number | null): boolean {
     if (this.dscanKey && itemID !== null) {
       const target = this.snapshot?.entities.find((entity) => entity.itemID === itemID);
-      if (target && this.scanTowards(target.position)) return false;
+      if (target && this.scanTowards(target.position, itemID)) return false;
     }
     // ExecuteCombatCommand: a click on an object while a combat command is loaded runs it on the object
     const combat = itemID !== null ? this.combat?.cmd ?? this.modifierCombat() : null;
@@ -3075,12 +3075,12 @@ export class SpaceView {
     this.refreshCameraButton();
   }
 
-  private trackObject(itemID: number | null): void {
+  private trackObject(target: number | HTMLElement | null): void {
     if (this.flightCamera.mode === "pov" || this.gateJump && !this.gateJump.returned) return;
     this.endExplosionCamera();
     this.stopEntryCamera();
     this.undockCam = null;
-    this.trackedObjective = itemID === (this.lookAt ?? this.snapshot?.ship?.itemID) ? null : itemID;
+    this.trackedObjective = target === (this.lookAt ?? this.snapshot?.ship?.itemID) ? null : target;
   }
 
   private aimSpaceCamera(direction: THREE.Vector3): void {
@@ -3090,15 +3090,17 @@ export class SpaceView {
   }
 
   /** ScanTowardsItem sends the pilot-to-target vector directly, before the camera turns. */
-  private scanTowards(position: Entity["position"]): boolean {
+  private scanTowards(position: Entity["position"], target: number | HTMLElement | null = null): boolean {
     const ego = this.snapshot?.ship?.position;
     if (!this.dscanKey || !this.dscan || !ego) return false;
     const direction = new THREE.Vector3(position.x - ego.x, position.y - ego.y, position.z - ego.z);
     if (!direction.lengthSq()) return false;
+    this.dscanKey.targeted = true;
     if (this.dscan.scanning) return true;
     direction.normalize();
-    this.dscanKey.targeted = true;
     void this.dscan.scan([direction.x, direction.y, direction.z]);
+    // A map scan steers its own cone. In space the camera keeps following the clicked ball.
+    this.trackObject(this.systemMap?.isOpen ? null : target);
     direction.z *= -1;
     this.aimSpaceCamera(direction);
     return true;
@@ -3507,7 +3509,7 @@ export class SpaceView {
   }
 
   private lookAt: number | null = null;
-  private trackedObjective: number | null = null;
+  private trackedObjective: number | HTMLElement | null = null;
   private highlightedObjective: number | null = null;
   private framedLook: number | null = null;
   private framedFor: number | null = null;
@@ -5280,6 +5282,14 @@ export class SpaceView {
     if (this.snapshot?.entities.some((e) => e.itemID === itemID)) this.focusOn(itemID);
   }
 
+  private retireSite(id: string, el: HTMLElement): void {
+    if (this.trackedObjective === el) this.trackedObjective = null;
+    if (el.classList.contains("overlap-lit")) this.closeOverlapTooltip();
+    if (el.classList.contains("radial-marked")) this.radial.close();
+    this.sensorEls.delete(id);
+    el.remove();
+  }
+
   /**
    * sensorSuite's overlay (24.02): the system's anomalies as SensorSuiteBrackets in space at their places - 16 px, the
    * inner diamond (diamond2, 20 px, INNER_ICON_COLOR white 0.5) and the four outer pieces (bracket_anomaly_1..4, 22 px at
@@ -5349,11 +5359,7 @@ export class SpaceView {
         });
         el.addEventListener("mouseleave", () => this.overlapLeft());
         el.addEventListener("mouseleave", () => el!.classList.remove("hover"));
-        el.addEventListener("dblclick", ev => {
-          ev.stopPropagation();
-          const current = this.currentSite(el!);
-          if (current) this.alignSite(current);
-        });
+        this.bindSiteInput(el, el);
         this.sensorLayer.append(el);
         this.sensorEls.set(id, el);
       }
@@ -5395,11 +5401,7 @@ export class SpaceView {
         (el.querySelector(".ss-name") as HTMLElement).textContent = s.dungeonName;
       }
     }
-    for (const [id, el] of this.sensorEls) if (!seen.has(id)) {
-      if (el.classList.contains("overlap-lit")) this.closeOverlapTooltip();
-      el.remove();
-      this.sensorEls.delete(id);
-    }
+    for (const [id, el] of this.sensorEls) if (!seen.has(id)) this.retireSite(id, el);
     if (compass?.visible) {
       compass.update(now, on, ego, this.camera.getWorldDirection(new THREE.Vector3()), visibleSites, sweep);
     }
@@ -5444,6 +5446,55 @@ export class SpaceView {
     return site && this.sensorEls.get(site.targetID) === el ? site : null;
   }
 
+  /** A site is a client-side ball. Hand its position or scan identity to the command,
+   * never a fabricated ship/target ID. Overlap rows and direct clicks share this path. */
+  private bindSiteInput(part: HTMLElement, el: HTMLElement): void {
+    part.addEventListener("click", ev => {
+      ev.stopPropagation();
+      // Don't let key-up replay this click against a previously focused Overview row.
+      if (this.combat) this.combat.executed = true;
+      if (this.moveCmd && (this.moveCmd.aim || this.moveCmd.state === 1)) {
+        this.addMovePoint();
+        return;
+      }
+      const site = this.currentSite(el);
+      if (!site?.position) return;
+      if (this.selected !== null) this.setSelectedState(null);
+      const [x, y, z] = site.position;
+      if (this.scanTowards({ x, y, z }, el)) return;
+      const cmd = this.combat?.cmd ?? this.modifierCombat();
+      if (!cmd) {
+        if (this.autoTracking && this.flightCamera.mode === "orbit") this.trackObject(el);
+        return;
+      }
+      if (!this.navigationOrders().allows(cmd)) return;
+      switch (cmd) {
+        case "CmdToggleCameraTracking": this.trackObject(this.trackedObjective === el ? null : el); break;
+        case "CmdAlignToItem": this.alignSite(site); break;
+        case "CmdWarpToItem": this.warpFromSite(el); break;
+        // Show Info via shortcut deliberately skips site balls. Structures have a menu entry.
+        default: return;
+      }
+      void playUiEvent("ui_radial_select_play");
+    });
+    part.addEventListener("dblclick", ev => {
+      ev.stopPropagation();
+      if (this.combat || this.dscanKey || this.moveCmd || ev.ctrlKey || ev.altKey) return;
+      const site = this.currentSite(el);
+      if (site) this.alignSite(site);
+    });
+  }
+
+  private warpFromSite(el: HTMLElement, range = this.warpRange()): void {
+    if (!this.navigationOrders().ship) return;
+    // Resolve the current menu again at release, including personal and mission bookmarks.
+    const warp = this.siteMenuOf(el, "bracket").find(e => e?.path === "UI/Inflight/Submenus/WarpToWithin");
+    if (!warp || warp.disabled) return;
+    const at = WARP_RANGES.findIndex(r => r === range);
+    const pick = at >= 0 ? warp.sub?.filter((e): e is ContextEntry => e !== null)[at] : null;
+    if (!pick?.disabled) (pick ?? warp).run?.();
+  }
+
   private alignSite(site: SensorMark): void {
     if (!this.navigationOrders().ship || !site.position) return;
     const at = site.position;
@@ -5452,7 +5503,7 @@ export class SpaceView {
   }
 
   /** Right-click, overlap tooltips and the action wheel share these orders. */
-  private siteMenuOf(el: HTMLElement): readonly (ContextEntry | null)[] {
+  private siteMenuOf(el: HTMLElement, source: "menu" | "bracket" = "menu"): readonly (ContextEntry | null)[] {
     const site = this.currentSite(el);
     if (!site) return [];
     const id = site.targetID;
@@ -5483,14 +5534,15 @@ export class SpaceView {
       const warp = (range: number) => () => {
         const current = this.currentSite(el);
         if (!current || !sensorOrders(current, this.snapshot?.ship?.position ?? null, this.navigationOrders().ship).warp) return;
-        void this.act("Warp", () => current.location ? this.actions.warpTo(current.location.itemID, range)
-          : this.actions.warpToSite?.(id, range) ?? Promise.resolve());
+        const target = sensorWarpTarget(current, source);
+        void this.act("Warp", () => target.kind === "item" ? this.actions.warpTo(target.id, range)
+          : this.actions.warpToSite?.(target.id, range) ?? Promise.resolve());
       };
       const d = this.warpRange();
       const path = "UI/Inflight/Submenus/WarpToWithin";
       entries.push({ label: word("UI/Inflight/WarpToWithinDistance", "Warp to Within " + fmtDistance(d),
         { distance: fmtDistance(d) }), icon: "res:/UI/Texture/eveicon/control_icons/warp_to_16px.png", run: warp(d) },
-        { path, label: word(path, "Warp to Within"), sub: WARP_RANGES.map(r => ({ label: within(r), run: warp(r) })) },
+        { path, label: word(path, "Warp to Within"), run: warp(d), sub: WARP_RANGES.map(r => ({ label: within(r), run: warp(r) })) },
         ...(this.actions.fleetWarpEntries?.(location ? { kind: "item", id: location.itemID } : { kind: "scan", id }) ?? []));
     }
     if (actions.align) entries.push({ path: "UI/Inflight/AlignTo", label: word("UI/Inflight/AlignTo", "Align To"),
@@ -5519,7 +5571,7 @@ export class SpaceView {
    * site's menu (siteData.GetMenu) has it; its name the site's (fallBackDisplayName)
    */
   private openSiteRadial(el: HTMLElement, x: number, y: number, button: number): void {
-    const menu = this.siteMenuOf(el).filter((e): e is ContextEntry => e !== null);
+    const menu = this.siteMenuOf(el, "bracket").filter((e): e is ContextEntry => e !== null);
     if (!menu.length) return;
     const byPath = (p: string) => menu.find((e) => e.path === p) ?? null;
     const icon = (n: number) => RADIAL_ICON(`res:/UI/Texture/Icons/44_32_${n}.png`);
@@ -5543,15 +5595,14 @@ export class SpaceView {
       { label: "Lock Target", icon: icon(17), disabled: true },
       align ? { label: align.label, icon: icon(23), run: () => align.run?.() } : { label: "Align to", icon: icon(23), disabled: true },
       info ? { label: info.label, icon: icon(24), run: () => info.run?.() } : { label: "Show Info", icon: icon(24), disabled: true },
-      warp ? { label: warp.label, icon: icon(18), ranges: WARP_RANGES, defaultRange: this.warpRange(), run: (r) => {
-        const at = WARP_RANGES.findIndex(range => range === (r ?? this.warpRange()));
-        const pick = at >= 0 ? warp.sub?.filter((x): x is ContextEntry => x !== null)[at] : null;
-        (pick ?? warp).run?.();
-      } } : { label: "Warp To Within", icon: icon(18), disabled: true },
+      warp ? { label: warp.label, icon: icon(18), ranges: WARP_RANGES, defaultRange: this.warpRange(),
+        disabled: !!warp.disabled, run: r => this.warpFromSite(el, r) }
+        : { label: "Warp To Within", icon: icon(18), disabled: true },
     ];
     const name = el.querySelector(".ss-code b")?.textContent || el.querySelector(".ss-name")?.textContent || "";
     this.contextMenu.close();
-    this.radial.open(x, y, name, options, button);
+    this.radial.open(x, y, name, options, button, () => el.classList.remove("radial-marked"));
+    el.classList.add("radial-marked");
   }
 
   /**
@@ -6881,6 +6932,8 @@ export class SpaceView {
     const systemChanged = systemID !== null && systemID !== this.primedSystem;
     if (systemChanged) {
       this.primedSystem = systemID;
+      // Codes can reappear after a gate. A held action still belongs to the old marker.
+      for (const [id, el] of this.sensorEls) this.retireSite(id, el);
       if (directionalScannerSuppressed(systemID)) {
         this.dscanKey = null;
         this.dscan?.close();
@@ -7149,9 +7202,12 @@ export class SpaceView {
         if (size !== null && this.flightCamera.mode !== "pov") this.frameShip(size, this.flightCamera.mode === "tactical");
       }
       if (this.trackedObjective !== null) {
-        const tracked = seen.has(this.trackedObjective) ? this.marks.get(this.trackedObjective) : null;
-        if (tracked) {
-          const direction = tracked.position.clone().sub(this.controls.target);
+        const target = this.trackedObjective;
+        const mark = typeof target === "number" && seen.has(target) ? this.marks.get(target) : null;
+        const site = typeof target === "number" ? null : this.currentSite(target)?.position;
+        const point = site ? new THREE.Vector3(site[0] - origin.x, site[1] - origin.y, origin.z - site[2]) : mark?.position.clone();
+        if (point) {
+          const direction = point.sub(this.controls.target);
           if (direction.lengthSq() > 0) this.aimSpaceCamera(direction);
         } else {
           this.trackedObjective = null;

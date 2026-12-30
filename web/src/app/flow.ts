@@ -21506,7 +21506,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       const formation = await warpFormation(stillLeading);
       const send = fencedDo(stillLeading);
       if (member !== null) return warpFleetToMemberCall(send, flightNow, member, range, formation);
-      if (target.kind === "scan") return warpToScanResultCall(send, flightNow, sitesLastRead, () => readScanFullState(bridgeAsk), target.id, range, formation);
+      if (target.kind === "scan") return warpToScanResultCall(send, flightNow, currentSensorSites(), () => readScanFullState(bridgeAsk), target.id, range, formation);
       if (target.kind === "bookmark") return warpToBookmarkCall(send, flightNow, target.id, range, formation);
       if (target.kind === "moonMiningPoint") return warpToMoonMiningPointCall(send, flightNow, target.id, range, formation);
       return warpToItemCall(send, flightNow, target.id, range, formation);
@@ -21857,16 +21857,21 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     await orbitCall(bridgeDo, readFlightNow, targetID, range);
   }
 
-  /** The scanner's sites as a bot's look last read them, and the system that read was of: what the page has for a sensor suite. */
+  /** Fallback for scripts which read the scanner before visiting the flight HUD. */
   let sitesLastRead: SitesReadIn | null = null;
 
-  /**
-   * A scan result warped to by the page's own call (bridge/movementWrites.ts), for the script bots: to the site's
-   * own number as an item where the look's read has the site, and by its label where it has not. The scanner is
-   * read first where no look read it for the system the pilot is in.
-   */
+  /** The tracker is authoritative while in flight. Only a script may have a
+   * scanner read without visiting the HUD. The write verifies the system again. */
+  function currentSensorSites(): SitesReadIn | null {
+    const state = store.scanner.get();
+    if (state.solarSystemID === null || state.scan.status !== "ready") return sitesLastRead;
+    const { anomalies, structures } = state.scan.value;
+    return { solarSystemID: state.solarSystemID, anomalies, structures };
+  }
+
   async function warpToSite(label: string): Promise<void> {
-    await warpToScanResultCall(bridgeDo, readFlightNow, sitesLastRead, () => readScanFullState(bridgeAsk), label);
+    cancelSystemNavigation();
+    await warpToScanResultCall(bridgeDo, readFlightNow, currentSensorSites(), () => readScanFullState(bridgeAsk), label);
   }
 
   /**
@@ -21874,7 +21879,8 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
    * pilot's own warp distance, or Warp to Within at one of the seven; by the page's own call, with the range.
    */
   async function warpToProbeResult(resultID: string, range: number): Promise<void> {
-    await warpToScanResultCall(bridgeDo, readFlightNow, sitesLastRead, () => readScanFullState(bridgeAsk), resultID, range);
+    cancelSystemNavigation();
+    await warpToScanResultCall(bridgeDo, readFlightNow, currentSensorSites(), () => readScanFullState(bridgeAsk), resultID, range);
   }
 
   /**
@@ -47572,7 +47578,8 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       // structures that goes by the result's label, as the page's warp to a result finds it.
       const now = await readFlightNow();
       if (!now.inSpace || now.solarSystemID === null) throw new Error("The ship is not in space; undock first.");
-      const sites = sitesLastRead !== null && sitesLastRead.solarSystemID === now.solarSystemID ? sitesLastRead : await readScanFullState(bridgeAsk);
+      const current = currentSensorSites();
+      const sites = current !== null && current.solarSystemID === now.solarSystemID ? current : await readScanFullState(bridgeAsk);
       const siteID = [...sites.anomalies, ...sites.structures].find((each) => each.targetID === result.resultID)?.siteID;
       if (typeof siteID === "number" && Number.isSafeInteger(siteID) && siteID > 0) {
         return bookmarkLocationCall(bridgeDo, siteID, result.folderID, result.label, result.note, result.expiry, result.subfolderID);

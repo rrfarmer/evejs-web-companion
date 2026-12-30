@@ -97,6 +97,15 @@ export interface SensorMark {
   readonly location?: SensorLocation;
 }
 
+/** The structure menu comes from its celestial. The wheel and S call WarpToAction
+ * on its scan result, even when the tracker resolves that code to the same item. */
+export function sensorWarpTarget(site: SensorMark, source: "menu" | "bracket") {
+  if (site.location && (site.location.kind === "landmark" || source === "menu")) {
+    return { kind: "item", id: site.location.itemID } as const;
+  }
+  return { kind: "scan", id: site.targetID } as const;
+}
+
 export function sensorOrders(site: SensorMark, origin: { x: number; y: number; z: number } | null, piloting: boolean) {
   const p = site.position;
   const known = !!p && p.every(Number.isFinite) && (site.kind !== "signature" || site.accurate === true);

@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import type { ScanSite } from "../bridge/boundSmallServices.ts";
 import {
-  sensorLocations, sensorOrders, siteCorners, siteDisplay, siteKinds, visibleSensorLocations, waitsForSweep,
+  sensorLocations, sensorOrders, sensorWarpTarget, siteCorners, siteDisplay, siteKinds, visibleSensorLocations, waitsForSweep,
 } from "./sensorSites.ts";
 
 const rig: ScanSite = {
@@ -48,6 +48,19 @@ test("incomplete locations introduce no synthetic targets", () => {
   }
   assert.deepEqual(sensorLocations({ structures: [], staticSites: [] }, new Set(), () => null, () => null), []);
 });
+test("structure wheels and shortcuts use the scan code, while celestial menus and landmarks warp by item", () => {
+  const [a, b] = locations(new Set());
+  const ruin = { ...a!, location: a! };
+  const structure = { ...b!, location: b! };
+  for (const source of ["menu", "bracket"] as const) {
+    assert.deepEqual(sensorWarpTarget(ruin, source), { kind: "item", id: 401 });
+    assert.deepEqual(sensorWarpTarget({ kind: "anomaly", targetID: "HOC-001", dungeonName: "" }, source),
+      { kind: "scan", id: "HOC-001" });
+  }
+  assert.deepEqual(sensorWarpTarget(structure, "menu"), { kind: "item", id: 1990026318 });
+  assert.deepEqual(sensorWarpTarget(structure, "bracket"), { kind: "scan", id: "ZVM-318" });
+});
+
 
 test("unresolved signatures have no travel orders and the warp limit does not hide Align or Save Location", () => {
   const own = { x: 0, y: 0, z: 0 };
