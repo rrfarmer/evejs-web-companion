@@ -246,7 +246,7 @@
                       <button type="button" role="menuitemradio" aria-checked={$combatAlignment === a} onclick={() => setCombatAlignment(a)}>{w(COMBAT_ALIGNMENT_LABELS[a], a)}</button>
                     {/each}
                     <span class="sep" role="separator"></span>
-                    <button type="button" role="menuitem" class="destructive" onclick={() => { resetCombatAlignment(); combatOpen = false; }}>{w("UI/Accessories/Log/ResetAlignment", "Reset Alignment")}</button>
+                    <button type="button" role="menuitem" class="destructive" onclick={() => { resetCombatAlignment(store?.station.get().online?.characterID ?? null); combatOpen = false; }}>{w("UI/Accessories/Log/ResetAlignment", "Reset Alignment")}</button>
                   {/if}
                 </div>
               {/if}

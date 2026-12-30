@@ -1779,6 +1779,7 @@ export class SpaceView {
 
   /** `onNeocom`: what a Neocom button opens; the app's play mode opens its own windows (PlayApp.svelte). */
   constructor(private readonly live: LivePark, private actions: SpaceActions, private readonly where: { system: string; security: number | null }, private readonly options: SpaceViewOptions = {}) {
+    this.combatMessage = new CombatMessage(this.root, options.overviewPilotID ?? null);
     this.sensors = sensorPreferences(options.overviewPilotID);
     useHullTextureRenderer(this.renderer);
     this.root.className = "space";
@@ -4129,7 +4130,7 @@ export class SpaceView {
   }
 
   /** The client's in-space combat notification (message.py CombatMessage: the lines at the top of the middle). */
-  readonly combatMessage: CombatMessage = new CombatMessage(this.root);
+  readonly combatMessage: CombatMessage;
   showDamage(entry: { direction: "dealt" | "taken"; otherPartyID: number | null; amount: number; weaponTypeID?: number | null; quality?: number | null; routing?: DamageRouting }): void {
     // the shot's hit or miss to the turret that fired it, as the client routes the message (turretFx.damageMessage)
     // bracketMgr.OnDamageMessage: what each attacker did to the ship, by the second, and its mark blinked

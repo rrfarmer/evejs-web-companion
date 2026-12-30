@@ -7550,14 +7550,9 @@
     const stopNeocomPortrait = () => { stopPortraitCharacter(); stopPortraitServer(); };
     // the drone groups follow launched stacks (droneGroupsController.OnItemLaunch)
     watchLaunches(s.flow);
-    // the combat notification's moving-mode example text (UI/Accessories/Log/ExampleText)
     s.flow.requestWords([
-      "UI/Accessories/Log/ExampleText", "UI/Accessories/Log/ExitMessageMovingMode",
       ...INDICATION_WORD_LABELS, ...SELECTED_ITEM_TIMER_LABELS, ...OVERVIEW_WORDS, OPEN_CARGO_LABEL, ENTER_WORMHOLE_LABEL, POLARIZED_LABEL, IN_WARP_HINT_LABEL, ACTIVATE_GATE_LABEL, JUMP_USING_BRIDGE, "UI/Inflight/Messages/ShipFullSpeedHeader", "UI/Commands/SpeedChangedTo",
     ]);
-    const combatWord = (label: string, own: string) => { const t = s.store.words.get().templates[label]; return typeof t === "string" ? plainText(t) : own; };
-    v.combatMessage.exampleText = () => combatWord("UI/Accessories/Log/ExampleText", "Example Text");
-    v.combatMessage.exitHint = () => combatWord("UI/Accessories/Log/ExitMessageMovingMode", "Exit Message Moving Mode");
     // The client's drones window comes up in space for a ship with a drone bay.
     if (!fixed()) void s.flow.loadDrones().then(() => {
       if (fixed() || s !== session || view !== v || docked) return;
@@ -8407,7 +8402,7 @@
       word={(label, own) => { const t = $hudWordStore?.templates[label]; return typeof t === "string" && t !== "" ? plainText(t) : own; }}
       onAbort={abortSafeLogoff} onQuitChange={(q) => session?.flow.setSafeLogoffQuit(q)} />
   {/if}
-  <ErrorBoundary name="Client dialogs"><ClientDialogs bind:this={clientDialogs} {session} inFront={true} showRepairShop={false} windowHost={windowsEl ? infoHost : null} onOpenIndustry={() => open("industry")} /></ErrorBoundary>
+  <ErrorBoundary name="Client dialogs"><ClientDialogs bind:this={clientDialogs} {session} combat={view?.combatMessage ?? null} inFront={true} showRepairShop={false} windowHost={windowsEl ? infoHost : null} onOpenIndustry={() => open("industry")} /></ErrorBoundary>
   {#key session.id}
     <ErrorBoundary name="Chat invitations"><ChatInvitations {session} inFront={true} /></ErrorBoundary>
     <ErrorBoundary name="Abyssal trace"><AbyssJumpHost {session} inFront={true} /></ErrorBoundary>

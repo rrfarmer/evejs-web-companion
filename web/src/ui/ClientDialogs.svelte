@@ -23,13 +23,14 @@
   //
   // Its line in the client's log: hint, notify, warning, question, infomodal and info logged with their type
   // (logger.AddMessage; gameLog.ts, the play page's Log window).
-  // Not done: the dialog's icon, its sound (audio.AudioMessage), the
-  // strip's place with the HUD at the top and its being dragged, and the box's holding the rest of the client still
-  // (is_modal) for a pilot not in front.
+  // Still missing the dialog's icon, sound and modal behavior for a pilot in the background.
   import { isPlayerItemID } from "../nav/waypoints.ts";
   import { getContext, onDestroy, tick, untrack } from "svelte";
   import { DO_NOT_ASK_AGAIN_LABEL, DO_NOT_SHOW_AGAIN_LABEL, answerKept, suppressKey } from "../bridge/dialogSuppression.ts";
   import { addGameLogLine, LOGGED_DIALOG_TYPES } from "./gameLog.ts";
+  import { combatMovingMode } from "./combatSettings.ts";
+  import type { CombatMessage } from "../play/combatMessage.ts";
+  import QuickMessage from "./QuickMessage.svelte";
   import { playUiEvent } from "../play/uiAudio.ts";
 
   function focusDefault(node: HTMLButtonElement, question: number | null) {
@@ -86,8 +87,9 @@
   import type { InfoWindowHost } from "./infoWindowHost.ts";
   import { allianceLogoUrl, portraitUrl, portraitDefaultPath } from "./ownerImages.ts";
 
-  let { session, inFront, windowHost, onOpenIndustry, showRepairShop = true }: {
+  let { session, inFront, windowHost, onOpenIndustry, showRepairShop = true, combat = null }: {
     session: Session; inFront: boolean; windowHost: InfoWindowHost | null; onOpenIndustry: () => void; showRepairShop?: boolean;
+    combat?: CombatMessage | null;
   } = $props();
   const academyTravel = $derived(session.flow.academyTravelConversation);
   const observatoryConversation = $derived(session.flow.observatoryConversation);
@@ -875,12 +877,28 @@
     return marked !== null && marked !== "" ? marked : labelEscaped(one.fallback);
   }
 
-  // The strip's own time, from when its text is put in. Kept apart from the effect's runs: a run for any other change
-  // of the store leaves the time as it is (the effect reads the whole store's words).
+  const messagePilot = $derived(retailChrome && inFront ? $station.online?.characterID ?? null : null);
+  const movingMessages = $derived(messagePilot !== null && $combatMovingMode);
+  $effect(() => {
+    if (movingMessages) flow.requestWords(["UI/Accessories/Log/ExampleText", "UI/Accessories/Log/ExitMessageMovingMode"]);
+  });
+  $effect(() => {
+    if (messagePilot !== null) return () => combatMovingMode.set(false);
+  });
+
+  // A real message already visible on entry gets a fresh five seconds on exit.
+  // If the preview was empty, close it even if a notice arrived while editing.
+  let enteredEmpty: boolean | null = null;
   let stripTimer: ReturnType<typeof setTimeout> | null = null;
   let stripTimed: number | null = null;
   $effect(() => {
-    const n = strip === null ? null : strip.said.n;
+    const current = strip?.said.n ?? null;
+    if (movingMessages) enteredEmpty ??= current === null;
+    else if (enteredEmpty !== null) {
+      if (enteredEmpty && current !== null) flow.dismissDialog(current);
+      enteredEmpty = null;
+    }
+    const n = movingMessages ? null : current;
     if (n === stripTimed) {
       return;
     }
@@ -1978,7 +1996,13 @@
     </div>
   </div>
 {/if}
-{#if strip !== null}
+{#if messagePilot !== null && (movingMessages || strip !== null)}
+  {#key messagePilot}
+    <QuickMessage pilotID={messagePilot} {combat} {strip} moving={movingMessages}
+      example={plainText(wordOf("UI/Accessories/Log/ExampleText", "Example Text"))}
+      exitHint={plainText(wordOf("UI/Accessories/Log/ExitMessageMovingMode", "Exit Message Moving Mode"))} />
+  {/key}
+{:else if strip !== null}
   <div class="client-strip" role="status" data-dialog={strip.said.dialog} data-in-front={inFront}>
     {#if !inFront && pilotName !== null}<span class="for-pilot">For {pilotName}</span>{/if}
     <span class="strip-text"><LabelText markup={strip.markup} /></span>

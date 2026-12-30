@@ -9,9 +9,10 @@
 //    the ticker, the weapon (false) and the hit quality (true); each usable only while the ones above it are on; then
 //    Enter / Exit Message Moving Mode (logger.MoveNotifications).
 //  - Font Size: dmgnotifictions_fontsize 10 / 12 / 14 (12). Font Alignment: dmgnotifictions_alignment auto / left /
-//    right / center (auto), then Reset Alignment (the box's place forgotten, the alignment auto).
-//  - The box's place: damageMessages_config (align, text alignment, left, topOffset), saved as it is dragged.
+//    right / center (auto), then Reset Alignment (both boxes returned to their default positions, the alignment auto).
+//  - General and combat message positions are saved separately for each pilot.
 import { get, writable } from "svelte/store";
+import { readMessagePosition, type MessagePosition } from "../play/messagePosition.ts";
 
 export interface CombatSetting {
   readonly key: string;
@@ -61,9 +62,6 @@ export const COMBAT_MENU_WORDS: readonly string[] = [
   ...Object.values(COMBAT_ALIGNMENT_LABELS),
 ];
 
-/** damageMessages_config: (align, textAlign, left, topOffset); null for the default (GetDefaultAlignmentValues). */
-export interface CombatBoxConfig { readonly align: "CENTERTOP" | "TOPLEFT" | "TOPRIGHT"; readonly textAlign: "left" | "right" | "center"; readonly left: number; readonly topOffset: number }
-
 const key = (name: string) => `companion.play.${name}`;
 const read = (name: string): string | null => { try { return localStorage.getItem(key(name)); } catch { return null; } };
 const write = (name: string, value: string | null): void => {
@@ -77,9 +75,44 @@ export const combatFlags = writable<Readonly<Record<string, boolean>>>(Object.fr
 })));
 export const combatFontSize = writable<number>((() => { const v = Number(read("dmgnotifictions_fontsize")); return COMBAT_FONT_SIZES.includes(v) ? v : 12; })());
 export const combatAlignment = writable<CombatAlignment>((() => { const v = read("dmgnotifictions_alignment") as CombatAlignment | null; return v && COMBAT_ALIGNMENTS.includes(v) ? v : "auto"; })());
-export const combatBoxConfig = writable<CombatBoxConfig | null>((() => {
-  try { const v = JSON.parse(read("damageMessages_config") ?? "null"); return v && typeof v.topOffset === "number" ? v as CombatBoxConfig : null; } catch { return null; }
-})());
+/** The two frames keep independent positions per pilot. Older builds kept a
+ * single combat location. Give it to the first pilot who resumes flying. */
+function messageSetting(name: string, pilotID: number | null) {
+  const scoped = name + "." + pilotID;
+  let position = pilotID === null ? null : readMessagePosition(read(scoped));
+  if (pilotID !== null && name === "damageMessages_config" && !position) {
+    const old = readMessagePosition(read(name));
+    if (old) {
+      position = old;
+      const value = JSON.stringify(old);
+      write(scoped, value);
+      if (read(scoped) === value) write(name, null);
+    }
+  }
+  const store = writable<MessagePosition | null>(position);
+  return {
+    subscribe: store.subscribe,
+    set(next: MessagePosition | null) {
+      if (pilotID !== null) write(scoped, next === null ? null : JSON.stringify(next));
+      store.set(next);
+    },
+  };
+}
+const boxesByPilot = new Map<number | null, {
+  combat: ReturnType<typeof messageSetting>; general: ReturnType<typeof messageSetting>;
+}>();
+export function messageBoxes(pilotID: number | null) {
+  let boxes = boxesByPilot.get(pilotID);
+  if (!boxes) {
+    boxes = {
+      combat: messageSetting("damageMessages_config", pilotID),
+      general: messageSetting("generalMessages_config", pilotID),
+    };
+    boxesByPilot.set(pilotID, boxes);
+  }
+  return boxes;
+}
+
 /** logger.inMovingMode (MoveNotifications). */
 export const combatMovingMode = writable(false);
 
@@ -105,16 +138,13 @@ export function setCombatAlignment(alignment: CombatAlignment): void {
   combatAlignment.set(alignment);
   write("dmgnotifictions_alignment", alignment);
 }
-export function saveCombatBoxConfig(config: CombatBoxConfig): void {
-  combatBoxConfig.set(config);
-  write("damageMessages_config", JSON.stringify(config));
-}
-/** ResetDmgNotificationAlignment: the saved place deleted, the alignment setting reset. */
-export function resetCombatAlignment(): void {
-  combatBoxConfig.set(null);
-  write("damageMessages_config", null);
-  setCombatAlignment("auto");
+/** Reset both live frames, including an open general example in moving mode. */
+export function resetCombatAlignment(pilotID: number | null): void {
+  combatAlignment.set("auto");
   write("dmgnotifictions_alignment", null);
+  const boxes = messageBoxes(pilotID);
+  boxes.combat.set(null);
+  boxes.general.set(null);
 }
 
 /** godma.OnDamageMessage's gates: whether a damage message is let through at all (the log's line and the Say). */

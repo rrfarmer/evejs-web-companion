@@ -6,17 +6,12 @@
 //    opacity [0,0] [0.2|0.05,1] [1,0] over 5 s (fadeOutTime).
 //  - One message put up each 1/6 s (numMessagePerSec), one older than 5 s dropped (expiryTime); an attacker's miss
 //    once in 10 s (noDamageMsgTimer), its damage not shown; the damage (damage_html) in its own label before the text.
-//  - The box: width the widest line (no less than 100) + 30, height the shown lines' + 10, its bottom at topOffset
-//    (top = max(-40, min(desktop height - height, topOffset - height)) - SetSizeAndPosition); its place from
-//    damageMessages_config (align, text alignment, left, topOffset) or GetDefaultAlignmentValues (CENTERTOP, centred,
-//    left 0, topOffset max(32 % of the height, 225)).
-//  - Moving mode (logger.MoveNotifications - EnterDragMode): the box takes the mouse, a faint frame and fill, a close
-//    button (Exit Message Moving Mode) at its top right, and where no line is up the example text (12 px, 380 wide, the
-//    box 400 x its height + 20). Dragged, its top follows the mouse and DoAlignment places it: within 200 px of the
-//    right edge (or alignment "right") anchored right, of the left edge (or "left") anchored left, else centred; the
-//    text aligned to match unless the alignment setting names one; saved as it moves.
+// Positions are saved per pilot. The oldest lines grow upward from the selected anchor.
+// The Log can also show a sample in a station, where there is no active flight renderer.
 import { labelColorCss, labelLines } from "../bridge/labelMarkup.ts";
-import { combatAlignment, combatBoxConfig, combatFlags, combatFontSize, combatMovingMode, saveCombatBoxConfig, type CombatBoxConfig } from "../ui/combatSettings.ts";
+import { combatAlignment, combatFlags, combatFontSize, combatMovingMode, messageBoxes, type CombatAlignment } from "../ui/combatSettings.ts";
+import { hudSetting } from "../store/hudSettings.ts";
+import { defaultMessagePosition, dragMessage, messageAnchor, messageRect, type MessagePosition } from "./messagePosition.ts";
 
 const PER_SECOND = 6;
 const EXPIRY_MS = 5000;
@@ -24,7 +19,6 @@ const FADE_S = 5;
 const LINES = 6;
 const STEP_PX = 20;
 const NO_DAMAGE_MS = 10_000;
-const MIN_TOP = -40;
 
 /** An icon drawn before the text (apply_message_to_container: Sprites in the icon container, the label's height
  *  square, in the message's icon_color). */
@@ -57,33 +51,34 @@ export class CombatMessage {
   private readonly shown: number[] = [];
   private readonly timer: ReturnType<typeof setInterval>;
   private readonly unsubscribe: (() => void)[] = [];
-  private config: CombatBoxConfig | null = null;
-  private alignment: "auto" | "left" | "right" | "center" = "auto";
+  private readonly saved: ReturnType<typeof messageBoxes>["combat"];
+  private config: MessagePosition | null = null;
+  private preview: MessagePosition | null = null;
+  private alignment: CombatAlignment = "auto";
+  private cancelDrag: (() => void) | null = null;
+  private hudTop = false;
   private moving = false;
   private frame: HTMLDivElement | null = null;
   private fake: HTMLDivElement | null = null;
-  /** The example text's words (UI/Accessories/Log/ExampleText), set by the page. */
-  exampleText: () => string = () => "Example Text";
-  /** The close button's hint (UI/Accessories/Log/ExitMessageMovingMode), set by the page. */
-  exitHint: () => string = () => "Exit Message Moving Mode";
+  private example = "";
   /** What was put up, for checks: each line's text, newest first. */
   get text(): string[] { return this.lines.map((l) => l.textContent ?? ""); }
   /** The box's place, for checks. */
   get box(): { left: number; top: number; width: number; height: number; textAlign: string } {
-    const r = this.root.getBoundingClientRect(), p = this.parent.getBoundingClientRect();
-    return { left: Math.round(r.left - p.left), top: Math.round(r.top - p.top), width: Math.round(r.width), height: Math.round(r.height), textAlign: this.current().textAlign };
+    const r = this.root.getBoundingClientRect(), p = (this.root.parentElement ?? this.parent).getBoundingClientRect();
+    return { left: Math.round(r.left - p.left), top: Math.round(r.top - p.top), width: Math.round(r.width), height: Math.round(r.height), textAlign: this.textAlign() };
   }
 
-  constructor(private readonly parent: HTMLElement) {
+  constructor(private readonly parent: HTMLElement, pilotID: number | null) {
+    this.saved = messageBoxes(pilotID).combat;
     this.root.className = "combat-msg";
     this.parent.appendChild(this.root);
     this.timer = setInterval(() => this.step(), 1000 / PER_SECOND);
     this.unsubscribe.push(
       combatFontSize.subscribe((size) => { this.root.style.fontSize = `${size}px`; this.place(); }),
-      combatBoxConfig.subscribe((config) => { this.config = config; this.place(); }),
-      // ChangeAlignment: DoAlignment again
-      combatAlignment.subscribe((alignment) => { const was = this.alignment; this.alignment = alignment; if (was !== alignment) this.doAlignment(0); }),
-      combatMovingMode.subscribe((on) => (on ? this.enterDragMode() : this.exitDragMode())),
+      this.saved.subscribe(config => { this.config = config; this.place(); }),
+      combatAlignment.subscribe(alignment => this.changeAlignment(alignment)),
+      hudSetting("shipuialigntop").subscribe(on => { this.hudTop = on; this.place(); }),
       // _on_show_inflight_messages_setting_changed: the box closed
       combatFlags.subscribe((flags) => { if (flags.damageMessageShowInspaceNotifications === false) this.clear(); }),
     );
@@ -120,9 +115,9 @@ export class CombatMessage {
   }
 
   /** GetDefaultAlignmentValues, or the saved damageMessages_config. */
-  private current(): CombatBoxConfig {
-    if (this.config) return this.config;
-    return { align: "CENTERTOP", textAlign: "center", left: 0, topOffset: Math.max(this.parent.clientHeight * 0.32, 225) };
+  private current(editingHeight = 0): MessagePosition {
+    const host = this.root.parentElement ?? this.parent;
+    return this.preview ?? this.config ?? defaultMessagePosition("combat", host.clientHeight, this.hudTop, editingHeight);
   }
 
   /** The text alignment shown: the setting's where it names one (SetTextAlignmentIfNeeded), else the place's. */
@@ -188,66 +183,55 @@ export class CombatMessage {
 
   /** SetSizeAndPosition, and the box placed by its align and left. */
   private place(): void {
-    const config = this.current();
-    const textAlign = this.textAlign();
-    this.root.dataset.textAlign = textAlign;
+    if (this.moving && !this.lines.length && !this.fake) {
+      this.fake = document.createElement("div");
+      this.fake.className = "combat-msg-fake";
+      this.fake.textContent = this.example;
+      this.root.appendChild(this.fake);
+    }
+    const host = this.root.parentElement ?? this.parent;
+    const area = { width: host.clientWidth, height: host.clientHeight };
+    this.root.dataset.textAlign = this.textAlign();
     let width: number, height: number;
     if (this.lines.length === 0 && this.fake) {
-      width = 400;
+      width = Math.min(area.width, 400);
+      this.root.style.width = width + "px";
       height = this.fake.offsetHeight + 20;
     } else {
       const widths = this.lines.map((l) => (l.firstElementChild as HTMLElement | null)?.offsetWidth ?? 0);
-      width = Math.max(100, ...widths) + 30;
+      // Keep the X clear even when the newest line is aligned to the right.
+      width = Math.max(100, ...widths) + (this.moving ? 52 : 30);
       height = this.lines.reduce((sum, l) => sum + l.offsetHeight, 0) + 10;
     }
-    const W = this.parent.clientWidth, H = this.parent.clientHeight;
-    const top = Math.max(MIN_TOP, Math.min(H - height, config.topOffset - height));
-    const left = config.align === "TOPLEFT" ? config.left : config.align === "TOPRIGHT" ? W - width - config.left : (W - width) / 2 + config.left;
-    Object.assign(this.root.style, { width: `${width}px`, height: `${height}px`, top: `${top}px`, left: `${left}px` });
+    const config = this.current(this.moving ? height : 0);
+    const rect = messageRect(config, area, { width, height });
+    Object.assign(this.root.style, { width: `${rect.width}px`, height: `${height}px`, top: `${rect.top}px`, left: `${rect.left}px` });
   }
 
-  /** DoAlignment: anchored right within 200 px of the right edge (or by the setting), left within 200 of the left,
-   *  else centred; left moved by the drag's xDiff; kept on the screen; saved. */
-  private doAlignment(xDiff: number): void {
-    const config = this.current();
-    const W = this.parent.clientWidth;
-    const r = this.root.getBoundingClientRect(), p = this.parent.getBoundingClientRect();
-    const absLeft = r.left - p.left, fromRightBorder = W - (r.right - p.left);
-    const auto = this.alignment === "auto";
-    let next: CombatBoxConfig;
-    if ((auto && fromRightBorder < 200) || this.alignment === "right") {
-      let left = config.align !== "TOPRIGHT" ? fromRightBorder : Math.max(0, config.left - xDiff);
-      left = Math.max(Math.min(left, W - 100), 0);
-      next = { align: "TOPRIGHT", textAlign: "right", left, topOffset: config.topOffset };
-    } else if ((auto && absLeft < 200) || this.alignment === "left") {
-      let left = config.align !== "TOPLEFT" ? absLeft : Math.max(0, config.left + xDiff);
-      left = Math.max(Math.min(left, W - 100), 0);
-      next = { align: "TOPLEFT", textAlign: "left", left, topOffset: config.topOffset };
-    } else {
-      let left = config.align !== "CENTERTOP" ? absLeft + r.width / 2 - W / 2 : config.left + xDiff;
-      left = Math.min(Math.max(left, -(W - 100) / 2), (W - 100) / 2);
-      next = { align: "CENTERTOP", textAlign: "center", left, topOffset: config.topOffset };
-    }
-    saveCombatBoxConfig(next);
+  private changeAlignment(alignment: CombatAlignment): void {
+    if (this.alignment === alignment) return;
+    this.cancelDrag?.();
+    this.alignment = alignment;
+    const host = this.root.parentElement;
+    if (!this.config || !host?.clientWidth) { this.place(); return; }
+    const box = this.root.getBoundingClientRect();
+    this.saved.set(messageAnchor(box.left - host.getBoundingClientRect().left, this.config.topOffset, host.clientWidth - box.width, alignment));
   }
 
-  /** EnterDragMode: the frame, the fill, the close button; the example text where no line is up. */
-  private enterDragMode(): void {
+  /** During editing the Log and the ship HUD use the same layer above the windows. */
+  enterDragMode(host: HTMLElement, example: string, exitHint: string): void {
     if (this.moving) return;
     this.moving = true;
+    this.example = example;
+    host.appendChild(this.root);
     this.root.classList.add("moving");
-    if (this.lines.length === 0) {
-      this.fake = document.createElement("div");
-      this.fake.className = "combat-msg-fake";
-      this.fake.textContent = this.exampleText();
-      this.root.appendChild(this.fake);
-    }
     this.frame = document.createElement("div");
     this.frame.className = "combat-msg-frame";
     const close = document.createElement("button");
     close.type = "button";
     close.className = "combat-msg-close";
-    close.title = this.exitHint();
+    close.title = exitHint;
+    close.setAttribute("aria-label", exitHint);
     close.addEventListener("pointerdown", (e) => e.stopPropagation());
     close.addEventListener("click", () => combatMovingMode.set(false));
     this.frame.appendChild(close);
@@ -255,11 +239,12 @@ export class CombatMessage {
     this.place();
   }
 
-  /** ExitDragMode: the frame, fill, button and example text gone; saved. */
-  private exitDragMode(): void {
+  exitDragMode(): void {
     if (!this.moving) return;
+    this.cancelDrag?.();
     this.moving = false;
     this.root.classList.remove("moving");
+    if (this.root.parentElement !== this.parent) this.parent.appendChild(this.root);
     this.frame?.remove();
     this.frame = null;
     this.fake?.remove();
@@ -267,27 +252,19 @@ export class CombatMessage {
     this.place();
   }
 
-  /** BeginDrag / CalculateRepositioning: the top follows the mouse (fromTop kept), topOffset its bottom; DoAlignment. */
   private beginDrag(e: PointerEvent): void {
-    if (!this.moving) return;
-    e.preventDefault();
-    const p = this.parent.getBoundingClientRect();
-    const fromTop = this.root.getBoundingClientRect().top - e.clientY;
-    let lastX = e.clientX;
-    const onMove = (m: PointerEvent) => {
-      const H = this.root.offsetHeight;
-      const top = Math.max(MIN_TOP, m.clientY - p.top + fromTop);
-      const xDiff = m.clientX - lastX;
-      lastX = m.clientX;
-      saveCombatBoxConfig({ ...this.current(), topOffset: top + H });
-      this.doAlignment(xDiff);
-    };
-    const onUp = () => { removeEventListener("pointermove", onMove); removeEventListener("pointerup", onUp); };
-    addEventListener("pointermove", onMove);
-    addEventListener("pointerup", onUp);
+    if (!this.moving || e.button !== 0 || !e.isPrimary) return;
+    this.cancelDrag?.();
+    this.cancelDrag = dragMessage(e, this.root, this.alignment, next => {
+      this.preview = next;
+      if (!next) this.cancelDrag = null;
+      this.place();
+    }, this.saved.set);
   }
 
   dispose(): void {
+    this.exitDragMode();
+    this.clear();
     clearInterval(this.timer);
     removeEventListener("resize", this.onResize);
     for (const off of this.unsubscribe) off();

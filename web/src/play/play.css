@@ -1318,28 +1318,31 @@ body:not(.no-target-crosshair) .bracket.locked .t-line, body:not(.no-target-cros
 /* the client's combat notification (combatMessage.ts, message.py CombatMessage): the box placed by the script (its
    bottom at topOffset), the lines bottom-aligned in it 20 px apart, the text aligned by the place or the setting; each
    line 0 -> 1 -> 0 over its 5 s (fadeOutTime [0,0] [0.2|0.05,1] [1,0]) */
-.space .combat-msg { position: absolute; pointer-events: none; z-index: 3; font-size: 12px; }
-.space .combat-msg-line { position: absolute; left: 0; right: 0; padding: 0 6px; text-align: center; white-space: nowrap; color: #fff;
+:is(.space, .message-moving-layer) .combat-msg { position: absolute; pointer-events: none; z-index: 3; font-size: 12px; }
+:is(.space, .message-moving-layer) .combat-msg-line { position: absolute; left: 0; right: 0; padding: 0 6px; text-align: center; white-space: nowrap; color: #fff;
   font-family: var(--font); line-height: 20px; text-shadow: 0 1px 2px #000, 0 0 3px #000; }
-.space .combat-msg[data-text-align="left"] .combat-msg-line { text-align: left; }
-.space .combat-msg[data-text-align="right"] .combat-msg-line { text-align: right; }
-.space .combat-msg-text { display: inline-block; opacity: 0; animation-timing-function: linear; animation-fill-mode: forwards; }
-.space .combat-msg-icon { display: inline-block; width: 1.3em; height: 1.3em; vertical-align: -0.3em; background-color: #fff;
+:is(.space, .message-moving-layer) .combat-msg[data-text-align="left"] .combat-msg-line { text-align: left; }
+:is(.space, .message-moving-layer) .combat-msg[data-text-align="right"] .combat-msg-line { text-align: right; }
+:is(.space, .message-moving-layer) .combat-msg-text { display: inline-block; opacity: 0; animation-timing-function: linear; animation-fill-mode: forwards; }
+:is(.space, .message-moving-layer) .combat-msg-icon { display: inline-block; width: 1.3em; height: 1.3em; vertical-align: -0.3em; background-color: #fff;
   -webkit-mask: var(--icon) center / contain no-repeat; mask: var(--icon) center / contain no-repeat; }
 @keyframes combat-msg-fade { 0% { opacity: 0; } 20% { opacity: 1; } 100% { opacity: 0; } }
 @keyframes combat-msg-fade-busy { 0% { opacity: 0; } 5% { opacity: 1; } 100% { opacity: 0; } }
 /* moving mode (EnterDragMode): the box takes the mouse; a white 0.25 frame with 5 px corners (FRAME_BORDER1_CORNER5,
    top -5), the fill (buttonDown.png), the close button (eveicon.close, 24 x 24, its icon 16) at the top right; the
-   example text 12 px, 380 wide */
-.space .combat-msg.moving { pointer-events: auto; cursor: move; }
-.space .combat-msg-frame { position: absolute; inset: -5px 0 0 0; border: 1px solid rgba(255, 255, 255, 0.25); border-radius: 5px;
+   the example wraps inside the frame, clear of the close button */
+.message-moving-layer .combat-msg.moving { pointer-events: auto; cursor: move; user-select: none; touch-action: none;
+  background: rgba(10, 18, 28, 0.76); border-radius: 4px; }
+:is(.message-moving-layer .combat-msg-frame, .client-strip .general-msg-frame) { position: absolute; inset: 0; border: 1px solid rgba(255, 255, 255, 0.25); border-radius: 5px;
   background: url("/client-res/ui/texture/classes/neocom/buttondown.png") center / 100% 100% no-repeat; pointer-events: none; }
-.space .combat-msg-close { position: absolute; top: 0; right: 0; width: 24px; height: 24px; padding: 0; border: 0; cursor: pointer;
+.message-moving-layer .combat-msg-line { padding-inline: 26px; pointer-events: none; }
+.message-moving-layer .combat-msg-frame { top: -5px; }
+:is(.message-moving-layer .combat-msg-close, .client-strip .general-msg-close) { position: absolute; z-index: 2; top: 0; right: 0; width: 24px; height: 24px; padding: 0; border: 0; cursor: pointer;
   pointer-events: auto; background: url("/client-res/ui/texture/eveicon/system_icons/close_16px.png") center / 16px 16px no-repeat; opacity: 0.8; }
-.space .combat-msg-close:hover { opacity: 1; }
-.space .combat-msg-fake { position: absolute; left: 6px; top: 5px; width: 380px; font: 12px/20px var(--font); color: #fff; }
-.space .combat-msg[data-text-align="center"] .combat-msg-fake { text-align: center; }
-.space .combat-msg[data-text-align="right"] .combat-msg-fake { text-align: right; }
+:is(.message-moving-layer .combat-msg-close, .client-strip .general-msg-close):hover { opacity: 1; }
+:is(.space, .message-moving-layer) .combat-msg-fake { position: absolute; left: 24px; top: 10px; width: calc(100% - 48px); font: 12px/16px var(--font); color: #fff; }
+:is(.space, .message-moving-layer) .combat-msg[data-text-align="center"] .combat-msg-fake { text-align: center; }
+:is(.space, .message-moving-layer) .combat-msg[data-text-align="right"] .combat-msg-fake { text-align: right; }
 
 /* CmdHideUI (Ctrl-F9): the UI layers hidden, the scene left (uiSvc.HideUi) */
 body.companion-ui-hidden .fly-space ~ *:not(.fly-fade):not(.fly-map) { visibility: hidden; }
