@@ -118,6 +118,43 @@ test("the Calendar reads the browsed month and keeps past events from all return
   assert.deepEqual(events.map(event => [event.eventID, event.flag, event.eventDateTime]), [[1, 8, BigInt(timestamp)], [2, 1, BigInt(timestamp)]]);
 });
 
+test("a scheduled moon pull survives packed calendar rows, classification and a month change", async t => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-12-30T00:00:00Z") });
+  const store = createClientStore();
+  const corp = 98000001, alliance = 99000002;
+  store.apply({ type: "character/online", station: null, character: {
+    characterID: 140000002, characterName: "Gunner", corporationID: corp, allianceID: alliance,
+    structureID: 1990026318, stationID: null, solarSystemID: 30002249,
+  } });
+  const packed = (...rows: Record<string, unknown>[]) => ({
+    type: "objectex2", header: [[{ type: "token", value: "carbon.common.script.sys.crowset.CRowset" }], {}],
+    list: rows.map(fields => ({ type: "packedrow", fields })), dict: [],
+  });
+  const entry = (eventID: number, ownerID: number) => ({ eventID, ownerID, isDeleted: 0, eventDuration: null,
+    eventTitle: { type: "wstring", value: "Ore schedule" }, eventDateTime: { type: "long", value: "134441250004432177" } });
+  const extraction = { ...entry(17, corp), autoEventType: 2 };
+  let cancelled = false;
+  const flow = createAppFlow(store, { fetch: async (input, init) => {
+    assert.equal(String(input), "/api/bridge/call");
+    const { service, method, args } = JSON.parse(String(init?.body));
+    const result = method === "GetResponsesForCharacter" ? { type: "list", items: [] }
+      : args[0] === 12 ? [packed(), packed({ ...extraction, eventID: { type: "long", value: "17" }, eventTitle: "Previous date" }), null]
+      : [packed(entry(10, corp), entry(11, alliance), entry(12, 1), entry(13, 140000002)),
+        packed({ ...extraction, isDeleted: Number(cancelled) }), null];
+    return json({ ok: true, service, method, result });
+  } });
+  const month = await flow.loadCalendarMonth(1, 2027);
+  assert.deepEqual(month.map(e => [e.eventID, e.flag]), [[10, 2], [11, 4], [12, 8], [13, 1], [17, 16]]);
+  assert.equal(month[4]!.autoEventType, 2);
+  assert.equal(month[4]!.eventDateTime, 134441250004432177n);
+  assert.equal(month[4]!.eventDuration, null);
+  const agenda = await flow.loadCalendarAgenda();
+  assert.deepEqual(agenda.events.filter(e => e.eventID === 17), [month[4]]);
+  assert.equal(month[4]!.eventTitle, "Ore schedule");
+  cancelled = true;
+  assert.equal((await flow.loadCalendarMonth(1, 2027))[4]!.isDeleted, true);
+});
+
 test("Calendar event and invitation reads use the opened row's event and owner IDs", async () => {
   const calls: unknown[] = [];
   const fetch: typeof globalThis.fetch = async (input, init) => {

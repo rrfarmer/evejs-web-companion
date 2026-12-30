@@ -1,14 +1,14 @@
 import { readable } from "svelte/store";
 import type { AppFlow } from "../app/flow.ts";
 import { filetimeToUnixMs } from "../bridge/activity.ts";
+import { CALENDAR_TAGS } from "../bridge/calendar.ts";
 import type { CalendarAgenda, CalendarEvent, CalendarEventNotice, CalendarEventScope, CalendarReply } from "../bridge/calendar.ts";
 import { hasChatManagerRole } from "../bridge/mail.ts";
 import { createSignal, readonlySignal } from "../store/signals.ts";
 import type { WinState } from "./desktop.ts";
 import { calendarDate, calendarDayStart, newCalendarEventStart, type CalendarDate } from "./calendarSelection.ts";
 
-// appConst.calendarTag* and eventResponse*.
-export const CALENDAR_TAGS = { personal: 1, corp: 2, alliance: 4, ccp: 8, automated: 16 } as const;
+export { CALENDAR_TAGS };
 const TAG_KEYS = Object.keys(CALENDAR_TAGS) as (keyof typeof CALENDAR_TAGS)[];
 export const CALENDAR_FILTERS = [...TAG_KEYS, "declined", "timestamp"] as const;
 type Filter = (typeof CALENDAR_FILTERS)[number];

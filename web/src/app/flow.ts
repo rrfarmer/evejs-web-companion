@@ -14910,7 +14910,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       bridgeAsk("calendarMgr", "GetResponsesForCharacter", []),
     ]);
     return {
-      events: decodeEventList(calendarEventsOfMonths([currentEvents, nextEvents])),
+      events: decodeEventList(calendarEventsOfMonths([currentEvents, nextEvents]), store.station.get().online),
       responses: decodeResponsesForCharacter(responses),
       nowMs: serverNow(),
     };
@@ -14918,7 +14918,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
 
   async function loadCalendarMonth(month: number, year: number): Promise<readonly CalendarEvent[]> {
     const answer = await bridgeAsk("calendarProxy", "GetEventList", [month, year]);
-    return decodeEventList(calendarEventsOfMonths([answer]));
+    return decodeEventList(calendarEventsOfMonths([answer]), store.station.get().online);
   }
 
   async function loadCalendarEvent(eventID: number, ownerID: number): Promise<EventDetails | null> {

@@ -97,8 +97,8 @@ New browser profiles start with the classic round ship HUD. A saved preview choi
 ## Run a manual moon extraction
 
 1. Dock at a powered refinery near a moon mining beacon. Check the core, fuel and service slot in **Holds & Bays** and **Fitting**. The hull must finish coming online before you can activate the drill.
-2. Take control. Click the stopped drill or the smaller scheduling button. Choose the chunk's ready time in UTC, review projected ore and the calendar option, then select **Start Extraction**. The orange marker shows the estimated fuel expiry. **Start Extraction** checks the fuel bay again. If the selected date exceeds the supply, choose **No** to keep editing.
-3. The main button stays inactive while the chunk is moving. The smaller button still opens the schedule. A Station Manager in the owning corporation can stop a pull before it is ready.
+2. Take control. Click the stopped drill or the smaller scheduling button. Choose the chunk's ready time in UTC, review projected ore and choose whether to **Add to Calendar**, then select **Start Extraction**. The orange marker shows the estimated fuel expiry. **Start Extraction** checks the fuel bay again. If the selected date exceeds the supply, choose **No** to keep editing.
+3. The main button stays inactive while the chunk is moving. The smaller button still opens the schedule. A Station Manager in the owning corporation can stop a pull before it is ready. When the corporation calendar confirms the entry, the planner shows **Event scheduled**. Stopping the drill cancels that entry.
 4. When the tooltip says **Ready to Fire**, click the drill once. The window's **Fire Laser** button issues the same order. Watch the green progress ring during the 30-second cycle. The drill returns to stopped when the server clears the extraction.
 
 ## Check a portrait

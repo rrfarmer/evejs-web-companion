@@ -1,37 +1,14 @@
-// The calendar reads, decoded to plain event/response records (goal R59,
-// PLUMBING ONLY — no UI).
-//
-// GET /api/bridge/calendar returns four raw retail-shaped results across two
-// services (calendarMgr + the TOP-LEVEL calendarProxy). Captured live from Farmer
-// (character 140000005) on 2026-07-22:
-//
-//   • responsesForCharacter = calendarMgr.GetResponsesForCharacter()
-//       -> {type:"list", items:[util.KeyVal{eventID, status}, ...]}. EMPTY live
-//          (Farmer has responded to nothing) — a REAL empty state.
-//   • eventList = calendarProxy.GetEventList(month, year)
-//       -> [ {type:"list", items:[<event-row KeyVal>, ...]}, null, null ]: a
-//          3-TUPLE whose FIRST element is the month's events. Live for 2026-07
-//          carried one real event ("Make a wish", eventID 980000000006, ownerID 1).
-//   • responsesToEvent = calendarMgr.GetResponsesToEvent(eventID[, ownerID])
-//       -> {type:"list", items:[util.KeyVal{characterID, status}, ...]}. Empty
-//          live for that event (no one responded).
-//   • eventDetails = calendarProxy.GetEventDetails(eventID, ownerID)
-//       -> util.KeyVal{eventText, creatorID}. Live: {eventText:"The clock reads
-//          11:11 — make a wish.", creatorID:1}. ⚠ With no eventID (the default 0)
-//          the handler REFUSES ("no such event") — the route reports that as this
-//          read's error code, not a failure, and eventDetails is null.
-//
-// One event row (from GetEventList), live-captured:
-//   util.KeyVal{eventID, ownerID, eventDateTime(long), eventDuration, eventTitle,
-//     importance, dateModified(long), isDeleted, flag, autoEventType}.
-//
-// ⚠ eventDateTime / dateModified are FILETIME longs (bigint). R7d: ownerID /
-// creatorID / characterID / eventID stay as plain numeric fields for a future UI
-// to resolve — never forced into a label, never dropped.
+// CalendarProxy returns a tuple of rowsets. EveSharper packs player and
+// automated events separately. Read each supplied set, keeping FILETIMEs
+// exact and assigning display groups for the current pilot. CalendarMgr
+// responses and event details are KeyVals.
 
 import { filetimeToUnixMs, unixMsToFiletime } from "./activity.ts";
 import {
   isKeyValValue,
+  isPackedRowValue,
+  readCRowset,
+  readRowField,
   isListValue,
   readKeyVal,
   readPlainJsonField,
@@ -194,36 +171,42 @@ function calendarText(value: unknown): string {
   return "";
 }
 
-/**
- * Decode calendarProxy.GetEventList. The result is a 3-tuple [list, null, null];
- * the events are the first element's `items`. A non-array result, or a first
- * element that is not a list, yields [] — a real "no events this month" answer.
- * Rows without a positive eventID are dropped.
- */
-export function decodeEventList(
-  result: JsonValue | null | undefined,
-): readonly CalendarEvent[] {
-  const tuple = Array.isArray(result) ? result : [];
+export const CALENDAR_TAGS = { personal: 1, corp: 2, alliance: 4, ccp: 8, automated: 16 } as const;
+type CalendarPilot = { corporationID: number | null; allianceID?: number | null };
+
+export function* calendarEventRows(answer: JsonValue | undefined): Generator<JsonValue> {
+  for (const rowset of listItems(answer)) {
+    const rows = readCRowset(rowset) ?? listItems(rowset);
+    for (const row of rows) if (isPackedRowValue(row) || isKeyValValue(row)) yield row;
+  }
+}
+
+/** GetEventFlag classifies the owning corporation's automatic events separately. */
+function eventFlag(pilot: CalendarPilot, ownerID: number, autoEventType: number | null): number {
+  if (ownerID === pilot.corporationID) return autoEventType === null ? CALENDAR_TAGS.corp : CALENDAR_TAGS.automated;
+  if (ownerID === pilot.allianceID) return CALENDAR_TAGS.alliance;
+  return ownerID === 1 ? CALENDAR_TAGS.ccp : CALENDAR_TAGS.personal;
+}
+
+export function decodeEventList(result: JsonValue | null | undefined, pilot?: CalendarPilot | null): readonly CalendarEvent[] {
   const events: CalendarEvent[] = [];
-  for (const row of listItems(tuple[0] as JsonValue | undefined)) {
-    if (!isKeyValValue(row)) {
-      continue;
-    }
-    const eventID = toNumber(readKeyVal(row, "eventID"));
-    if (eventID <= 0) {
-      continue;
-    }
+  for (const row of calendarEventRows(result)) {
+    const field = (key: string) => readRowField(row, key);
+    const eventID = toNumber(field("eventID"));
+    if (eventID <= 0) continue;
+    const ownerID = toNumber(field("ownerID"));
+    const autoEventType = toNullableNumber(field("autoEventType"));
     events.push({
       eventID,
-      ownerID: toNumber(readKeyVal(row, "ownerID")),
-      eventDateTime: unwrapLong(readKeyVal(row, "eventDateTime")),
-      eventDuration: toNullableNumber(readKeyVal(row, "eventDuration")),
-      eventTitle: calendarText(readKeyVal(row, "eventTitle")),
-      importance: toNumber(readKeyVal(row, "importance")),
-      dateModified: unwrapLong(readKeyVal(row, "dateModified")),
-      isDeleted: readKeyVal(row, "isDeleted") === true,
-      flag: toNumber(readKeyVal(row, "flag")),
-      autoEventType: toNullableNumber(readKeyVal(row, "autoEventType")),
+      ownerID,
+      eventDateTime: unwrapLong(field("eventDateTime")),
+      eventDuration: toNullableNumber(field("eventDuration")),
+      eventTitle: calendarText(field("eventTitle")),
+      importance: toNumber(field("importance")),
+      dateModified: unwrapLong(field("dateModified")),
+      isDeleted: field("isDeleted") === true || toNumber(field("isDeleted")) === 1,
+      flag: pilot ? eventFlag(pilot, ownerID, autoEventType) : toNumber(field("flag")),
+      autoEventType,
     });
   }
   return events;

@@ -7,11 +7,12 @@
 // turn an invalid standalone value into []) get a chance to collapse them.
 
 import {
+  calendarEventRows,
   decodeEventList,
   decodeResponsesForCharacter,
 } from "./calendar.ts";
 import { decodeNotifications } from "./notifications.ts";
-import { isKeyValValue, isListValue, readKeyVal, type JsonValue } from "./wire.ts";
+import { isListValue, readRowField, unwrapLong, type JsonValue } from "./wire.ts";
 import type {
   ActivityCalendarEventRow,
   ActivityCalendarResponseRow,
@@ -186,13 +187,9 @@ export interface ActivityCalendarReads {
 export function calendarEventsOfMonths(answers: readonly JsonValue[]): JsonValue {
   const byEvent = new Map<string, JsonValue>();
   for (const answer of answers) {
-    const rowsets = Array.isArray(answer) ? answer : isListValue(answer) ? answer.items : [];
-    for (const rowset of rowsets) {
-      const rows = Array.isArray(rowset) ? rowset : isListValue(rowset) ? rowset.items : [];
-      for (const row of rows) {
-        if (!isKeyValValue(row)) continue;
-        byEvent.set(JSON.stringify(readKeyVal(row, "eventID") ?? null), row);
-      }
+    for (const row of calendarEventRows(answer)) {
+      const id = unwrapLong(readRowField(row, "eventID"));
+      if (id !== null && id > 0n) byEvent.set(id.toString(), row);
     }
   }
   return [{ type: "list", items: [...byEvent.values()] }];
