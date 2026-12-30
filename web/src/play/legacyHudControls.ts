@@ -3,6 +3,7 @@ import { combatMovingMode } from "../ui/combatSettings.ts";
 import { hudSetting, hudSettingNow, setHudSetting, type HudSettingName } from "../store/hudSettings.ts";
 import { drawModuleTooltip, placeModuleTooltip } from "./moduleTooltipPanel.ts";
 import { GAUGE_LABELS, gaugeReadings } from "./gaugeReadings.ts";
+import { fullSpeedHint, LEGACY_SPEED_WORDS, speedReading, SPEED_HINT } from "./legacySpeed.ts";
 import { GaugeTooltip } from "./gaugeTooltip.ts";
 import { ContextMenu, type ContextEntry } from "./contextMenu.ts";
 import {
@@ -31,6 +32,7 @@ const H = "UI/Inflight/HUDOptions/";
 const ABOVE_FULLSCREEN = "/Carbon/UI/Controls/Window/AlwaysAboveFullScreenViews";
 export const LEGACY_HUD_WORDS = [
   ...GAUGE_LABELS,
+  ...LEGACY_SPEED_WORDS,
   ...SENSOR_FILTER_WORDS,
   ...Object.values(HEAT_LABELS),
   ABOVE_FULLSCREEN, "UI/Accessories/Log/EnterMessageMovingMode", "UI/Accessories/Log/ExitMessageMovingMode",
@@ -101,6 +103,9 @@ export const LEGACY_CONTROL_STYLE = COMPASS_STYLE + SENSOR_FILTER_STYLE + SCANNE
 .ship-hud-root .health-readout > div::after { content: ""; display: inline-block; vertical-align: middle;
   width: clamp(0px, var(--hud-left-room, 600px) - 210px, 55px); height: 1px; background: #a6b5bc80; margin-left: 4px; }
 .ship-hud-root .legacy-speed { cursor: pointer; clip-path: polygon(7% 72%,93% 72%,93% 100%,7% 100%); pointer-events: auto; }
+.ship-hud-root button.legacy-throttle { position: absolute; width: 12px; height: 12px; min-width: 0; min-height: 0;
+  border: 0; padding: 0; background: transparent center / contain no-repeat; }
+.ship-hud-root button.legacy-throttle:focus-visible { outline: 1px solid currentColor; }
 .ship-hud-root .legacy-button.fighter-toggle, .ship-hud-root .legacy-button.fighter-toggle img {
   width: 24px; height: 24px; background-image: none;
 }
@@ -149,6 +154,7 @@ export class LegacyHudControls {
   private readonly off: (() => void)[] = [];
   private readonly readout = document.createElement("div");
   private readonly gaugeTip = new GaugeTooltip();
+  private speedPortionAtPointer = .5;
   private readonly load = document.createElement("div");
   private readonly cargoBlink = document.createElement("div");
   private safety!: HTMLButtonElement;
@@ -226,6 +232,32 @@ export class LegacyHudControls {
     el.addEventListener("mouseleave", hideLabelShortcutTooltip);
   }
 
+  protected speedButton(name: "StopButton" | "MaxSpeedButton", left: number, top: number,
+    icon: string, command: () => void): void {
+    const stop = name === "StopButton";
+    const hint = () => stop ? this.word(SPEED_HINT.stop) ?? "Stop the ship"
+      : fullSpeedHint(this.state?.maxSpeed ?? null, this.wordWith);
+    const el = document.createElement("button");
+    el.type = "button";
+    el.dataset.name = name;
+    el.className = "legacy-hit legacy-throttle";
+    el.style.left = left + "px";
+    el.style.top = top + "px";
+    el.style.backgroundImage = "url(" + icon + ")";
+    el.ariaLabel = hint();
+    el.addEventListener("mouseenter", () => { void playUiEvent("ui_button_soft1_play"); });
+    el.addEventListener("focus", () => { el.ariaLabel = hint(); });
+    el.addEventListener("click", e => {
+      e.stopPropagation();
+      hideLabelShortcutTooltip();
+      if (this.controllingStructure) return;
+      void playUiEvent("ui_button_soft4_play");
+      command();
+    });
+    this.tip(el, hint);
+    this.root.append(el);
+  }
+
   protected buildControls(pick: HTMLElement, hp: HTMLElement, cap: HTMLElement, heatPick: HTMLElement, outline: HTMLElement): void {
     pick.classList.add("legacy-speed");
     pick.setAttribute("aria-label", "Set speed");
@@ -233,15 +265,16 @@ export class LegacyHudControls {
       const rect = pick.getBoundingClientRect();
       return gaugeSpeedFraction(e.clientX - rect.left - rect.width / 2, e.clientY - rect.top - rect.height / 2);
     };
+    const followPointer = (e: MouseEvent) => { this.speedPortionAtPointer = portion(e); };
+    pick.addEventListener("mouseenter", followPointer);
+    pick.addEventListener("mousemove", followPointer);
     pick.addEventListener("click", e => {
       e.stopPropagation();
-      if (!this.state?.warping && !this.state?.controllingStructure) this.onSetSpeed(portion(e));
+      if (!this.state || this.state.warping || this.controllingStructure) return;
+      void playUiEvent("ui_button_soft4_play");
+      this.onSetSpeed(portion(e));
     });
-    pick.addEventListener("mousemove", e => {
-      const v = this.state?.maxSpeed;
-      pick.title = this.state?.warping ? "Cannot change speed while warping"
-        : "Set speed to " + (v ? Math.round(v * portion(e)) + " m/s" : Math.round(portion(e) * 100) + "%");
-    });
+    this.gaugeTip.bind(pick, "speed", outline);
     hp.classList.add("legacy-health");
     heatPick.className = "legacy-heat";
     this.gaugeTip.bind(hp, "health", outline);
@@ -361,7 +394,7 @@ export class LegacyHudControls {
       hudSetting("showModuleTooltips").subscribe(on => { if (!on) this.clearModuleTip(); }),
       hudSetting("shipuialigntop").subscribe(on => {
         this.clearModuleTip();
-      this.gaugeTip.clear();
+        this.gaugeTip.clear();
         this.root.style.top = on ? "0" : "";
         this.root.style.bottom = on ? "auto" : "";
       }),
@@ -508,8 +541,10 @@ export class LegacyHudControls {
       }
     }
     if (this.gaugeTip.active) {
-      this.gaugeTip.update(performance.now(), kind => gaugeReadings(kind, state,
-        (label, args) => this.wordWith?.(label, args) ?? null, this.healthFacts), hudSettingNow("shipuialigntop"));
+      this.gaugeTip.update(performance.now(), kind => kind === "speed"
+        ? speedReading(state, this.speedPortionAtPointer, this.wordWith)
+        : gaugeReadings(kind, state, (label, args) => this.wordWith?.(label, args) ?? null, this.healthFacts),
+        hudSettingNow("shipuialigntop"));
     }
     if (this.readout.hidden) return;
     const rows = healthReadout(state, hudSettingNow("readoutType"));

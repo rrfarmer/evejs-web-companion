@@ -30,6 +30,9 @@ import { useFarBoosters } from "../three/boosterVolumetric.ts";
 import { celestialModel, systemCelestials, setPlanetEnvironment, type CelestialItem } from "../three/celestialModel.ts";
 import { planetDestinations, type OrbitRow } from "./planetMenu.ts";
 import { ShipHud, type HudModule } from "./shipHud.ts";
+import { singleLength } from "../space/shipSpeed.ts";
+import { SPEED_HINT, speedValue } from "./legacySpeed.ts";
+import { needsHeading, SpeedOrders } from "./speedOrders.ts";
 import { distanceAction, distanceMenu, type DistanceAction as DefaultDistanceKind } from "../app/movementDefaults.ts";
 import { formatTemplate, plainText } from "../bridge/clientWords.ts";
 import { selectedItemTimerText } from "./selectedItemTimers.ts";
@@ -1737,8 +1740,7 @@ export class SpaceView {
   private warpSound = { exploded: false, wind: false };
   private warpWind: AbortController | null = null;
   private warpPreparation: { shipID: number; abort: AbortController } | null = null;
-  /** CmdAccelerate / CmdDecelerate's CallCombiner (0.3 s). */
-  private speedCombiner: ReturnType<typeof setTimeout> | null = null;
+  private readonly speedOrders = new SpeedOrders();
   /** The system the space menu's reads were last primed for. */
   private primedSystem: number | null = null;
   private shortcutIndication: { header: string; sub: string; icon?: string | null } | null = null;
@@ -1856,7 +1858,7 @@ export class SpaceView {
       this.stanceButtons = new StanceButtons(this.shipHud.root, options.stances, cmd => this.actions.runCommand?.(cmd));
     }
     this.shipHud.onStop = () => void this.stopShip();
-    this.shipHud.onFullSpeed = () => void this.fullSpeed();
+    this.shipHud.onFullSpeed = () => void this.setSpeedRatio(1, "max");
     this.shipHud.onModuleMenu = (m, x, y) => this.actions.moduleMenu?.(m.itemID, m.typeID, x, y);
     this.shipHud.onShipMenu = (x, y) => { const id = this.snapshot?.ship?.itemID; if (id) dispatchEvent(new CustomEvent("companion:open-space-menu", { detail: { itemID: id, x, y, tail: [] } })); };
     this.shipHud.onModuleHover = (m) => {
@@ -2404,6 +2406,7 @@ export class SpaceView {
   private offHudTop: (() => void) | null = null;
 
   dispose(): void {
+    this.speedOrders.cancel();
     this.closeOverlapTooltip();
     this.dscan?.syncGrid(false, true);
     this.selectedSize.disconnect();
@@ -2490,55 +2493,45 @@ export class SpaceView {
     });
   }
 
-  /**
-   * CmdSetShipFullSpeed: a stopped ship starts along its own heading; a ship in motion keeps the current order.
-   */
-  private async fullSpeed(): Promise<void> {
-    const ego = this.snapshot?.ship;
-    if (!ego || this.actions.controllingStructure?.()) return;
-    await this.act("Full speed", async () => {
-      if (ego.mode === "STOP") {
-        const holder = this.marks.get(ego.itemID);
-        if (!holder) return;
-        const f = new THREE.Vector3(0, 0, 1).applyQuaternion(holder.quaternion);
-        await this.actions.gotoDirection(f.x, f.y, -f.z);
-      }
-      await this.actions.setSpeedFraction(1);
-      const speed = ego.maxVelocity;
-      this.showTemporaryIndication(
-        this.actions.word?.("UI/Inflight/Messages/ShipFullSpeedHeader") ?? "Full speed",
-        speed === null ? "" : this.actions.word?.("UI/Commands/SpeedChangedTo", { speed: speed >= 100 ? Math.trunc(speed) : speed }) ?? `${Math.round(speed)} m/s`,
-      );
-    });
+  /** Only manually piloted ships start along the hull's heading. */
+  private throttleHeading(ego: NonNullable<Snapshot["ship"]>): (() => Promise<void>) | null {
+    if (!needsHeading(ego.mode, this.actions.autopilotOn?.())) return null;
+    const holder = this.marks.get(ego.itemID);
+    if (!holder) return null;
+    const f = new THREE.Vector3(0, 0, 1).applyQuaternion(holder.quaternion);
+    return () => this.actions.gotoDirection(f.x, f.y, -f.z);
   }
 
-  /**
-   * activeShipController.SetSpeed (the new HUD's speedometer): 0 stops the ship; else a stopped ship starts along its
-   * heading (CmdGotoDirection) and the fraction is set (CmdSetSpeedFraction), "Speed changed to {speed}" said.
-   */
-  private async setSpeedRatio(ratio: number): Promise<void> {
+  private async setSpeedRatio(ratio: number, source: "gauge" | "max" | "shortcut" = "gauge"): Promise<void> {
     const ego = this.snapshot?.ship;
-    if (!ego || this.actions.controllingStructure?.() || ego.mode === "WARP") return;
+    const full = source !== "gauge";
+    if (!ego || this.actions.controllingStructure?.() || !Number.isFinite(ratio) || (!full && ego.mode === "WARP")) return;
     if (ratio <= 0) { await this.stopShip(); return; }
-    await this.act("Set speed", async () => {
-      if (ego.mode === "STOP") {
-        const holder = this.marks.get(ego.itemID);
-        if (holder) {
-          const f = new THREE.Vector3(0, 0, 1).applyQuaternion(holder.quaternion);
-          await this.actions.gotoDirection(f.x, f.y, -f.z);
-        }
+    const fraction = Math.min(1, ratio);
+    await this.act(full ? "Full speed" : "Set speed", async () => {
+      const sent = await this.speedOrders.select(fraction, ego.speedFraction, this.throttleHeading(ego),
+        speed => this.actions.setSpeedFraction(speed), full);
+      if (!sent) return;
+      let text = "";
+      if (ego.maxVelocity !== null) {
+        const speed = ego.maxVelocity * fraction;
+        const formatted = speedValue(speed, this.shipHud.wordWith);
+        // The command service takes a number. The dial and plus button take a speed with its units.
+        text = source === "shortcut"
+          ? this.actions.word?.("UI/Commands/SpeedChangedTo", { speed: speed >= 100 ? Math.trunc(speed) : speed }) || formatted
+          : this.actions.word?.(SPEED_HINT.changed, { speed: formatted }) || "Speed changed to " + formatted;
       }
-      await this.actions.setSpeedFraction(Math.min(1, ratio));
-      const speed = ego.maxVelocity === null ? null : ego.maxVelocity * Math.min(1, ratio);
-      if (speed !== null) this.showTemporaryIndication(this.actions.word?.("UI/Commands/SpeedChangedTo", { speed: speed >= 100 ? Math.trunc(speed) : Math.round(speed * 10) / 10 }) ?? `${Math.round(speed)} m/s`);
+      if (full) this.showTemporaryIndication(this.actions.word?.("UI/Inflight/Messages/ShipFullSpeedHeader") ?? "Full speed", text);
+      else if (text) this.showTemporaryIndication(text);
     });
   }
 
   private async stopShip(): Promise<void> {
     if (this.actions.controllingStructure?.()) return;
     await this.act("Stop", async () => {
-      await this.actions.stop();
-      this.showTemporaryIndication(shipStoppingText(this.options.indicationWords?.() ?? {}));
+      if (await this.speedOrders.stop(() => this.actions.stop())) {
+        this.showTemporaryIndication(shipStoppingText(this.options.indicationWords?.() ?? {}));
+      }
     });
   }
 
@@ -2873,6 +2866,7 @@ export class SpaceView {
     if (this.moveCmd || (e.buttons & 2)) return;
     const from = this.lastLeftPress;
     if (from && Math.hypot(e.clientX - from.x, e.clientY - from.y) > 6) return;
+    this.speedOrders.cancel();
     if (this.flightCamera.mode === "pov") {
       const heading = this.camera.getWorldDirection(new THREE.Vector3());
       void this.act("Move", () => this.actions.gotoDirection(heading.x, heading.y, -heading.z));
@@ -4534,25 +4528,18 @@ export class SpaceView {
       this.zoomStep(cmd);
       return;
     }
-    if (cmd === "CmdSetShipFullSpeed") { e.preventDefault(); void this.fullSpeed(); return; }
-    // CmdAccelerate / CmdDecelerate: the ball's speed fraction a tenth up or down (SetSpeedFractionThrottled, a
-    // CallCombiner of 0.3 s: the last asked within it is sent); a stopped ship, with no autopilot, first set going along
-    // its own heading (CmdGotoDirection)
+    if (cmd === "CmdSetShipFullSpeed") { e.preventDefault(); void this.setSpeedRatio(1, "shortcut"); return; }
     if (cmd === "CmdAccelerate" || cmd === "CmdDecelerate") {
       e.preventDefault();
       const ego = this.snapshot?.ship;
-      if (!ego) return;
+      if (!ego || this.actions.controllingStructure?.()) return;
       const up = cmd === "CmdAccelerate";
-      if (up && ego.mode === "STOP" && !this.actions.autopilotOn?.()) {
-        const holder = this.marks.get(ego.itemID);
-        if (holder) {
-          const f = new THREE.Vector3(0, 0, 1).applyQuaternion(holder.quaternion);
-          void this.act("Accelerate", () => this.actions.gotoDirection(f.x, f.y, -f.z));
-        }
-      }
-      const fraction = Math.max(0, Math.min(1, (ego.speedFraction ?? 0) + (up ? 0.1 : -0.1)));
-      if (this.speedCombiner) clearTimeout(this.speedCombiner);
-      this.speedCombiner = setTimeout(() => { this.speedCombiner = null; void this.act("Set speed", () => this.actions.setSpeedFraction(fraction)); }, 300);
+      const heading = up && this.throttleHeading(ego);
+      if (heading) void this.act("Accelerate", heading);
+      this.speedOrders.step(ego.speedFraction, up, fraction => {
+        if (this.snapshot?.ship?.itemID !== ego.itemID || this.actions.controllingStructure?.()) return;
+        void this.act("Set speed", () => this.actions.setSpeedFraction(fraction));
+      });
       return;
     }
     // CmdToggleTacticalOverlay (Ctrl-D): tactical.ToggleOnOff - the overlay shown or hidden (viewTactical)
@@ -6365,7 +6352,7 @@ export class SpaceView {
       }
       return [
         { path: e.groupID === 29 ? ACTION.stopPod : ACTION.stop,
-          label: word(e.groupID === 29 ? "UI/Inflight/StopMyCapsule" : "UI/Inflight/StopMyShip", e.groupID === 29 ? "Stop My Capsule" : "Stop My Ship"), run: run("Stop", () => this.actions.stop()) },
+          label: word(e.groupID === 29 ? "UI/Inflight/StopMyCapsule" : "UI/Inflight/StopMyShip", e.groupID === 29 ? "Stop My Capsule" : "Stop My Ship"), run: () => void this.stopShip() },
         ...(this.actions.autopilotOn?.() ? [] : [{ path: "UI/Inflight/ActivateAutopilot", label: word("UI/Inflight/ActivateAutopilot", "Activate Autopilot"), run: () => this.actions.runCommand?.("CmdToggleAutopilot") }]),
         // (one group with Track and Look At My Ship: the menu as menuDataFactory.CreateMenuDataWithEntries shows it, read
         // through gridcheck on the client's own ship - no line between Activate Autopilot and Track)
@@ -6975,6 +6962,7 @@ export class SpaceView {
     this.frameCount++;
     const systemID = this.live.hello?.solarSystemID ?? null;
     if (systemID && systemID !== this.sceneFor) {
+      this.speedOrders.cancel();
       this.radial.close();
       this.warpTunnel.setSystem(systemID);
       void this.loadScene(systemID);
@@ -6984,6 +6972,10 @@ export class SpaceView {
     let snap: Snapshot | null = null;
     if (park.validState) {
       snap = projectSpace(park, { solarSystemID: null, shipID: this.live.hello?.shipID ?? null, simTime: this.live.simNow() }) as unknown as Snapshot;
+    }
+    if (snap?.ship?.itemID !== this.snapshot?.ship?.itemID ||
+        (snap?.ship?.mode === "WARP" && this.snapshot?.ship?.mode !== "WARP")) {
+      this.speedOrders.cancel();
     }
     this.snapshot = snap;
     if (this.radialTarget !== null && !snap?.entities.some(row => row.itemID === this.radialTarget)) {
@@ -7375,7 +7367,7 @@ export class SpaceView {
     this.updateShipAlerts(ego, alertCap, performance.now());
     this.updateIndication(snap, performance.now());
     if (ego) {
-      const speed = Math.hypot(ego.velocity.x, ego.velocity.y, ego.velocity.z);
+      const speed = singleLength(ego.velocity);
       this.shipHud.update({
         shieldRatio: ego.shieldRatio ?? null, armorRatio: ego.armorRatio ?? null, hullRatio: ego.hullRatio ?? null,
         // The capacitor from the app's session where there is one (its fitting's capacitor total, the space read's

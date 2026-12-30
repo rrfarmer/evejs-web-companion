@@ -2,6 +2,36 @@ import { clientTexture } from "./window.ts";
 import { fadePanelIn, foldPanelAway, hideLabelShortcutTooltip, notePanelClosed, panelDelay } from "./labelShortcutTooltip.ts";
 import { placeModuleTooltip, tooltipFrame } from "./moduleTooltipPanel.ts";
 import type { GaugeKind, gaugeReadings } from "./gaugeReadings.ts";
+import type { speedReading } from "./legacySpeed.ts";
+
+type Speed = ReturnType<typeof speedReading>;
+type Kind = GaugeKind | "speed";
+
+/** Speed changes continuously. Keep the frame and icon while updating the text. */
+function speedPanel(panel: HTMLDivElement) {
+  const frame = tooltipFrame(panel);
+  panel.style.padding = "5px 8px";
+  const grid = document.createElement("div");
+  Object.assign(grid.style, { position: "relative", display: "grid", gridTemplateColumns: "24px auto auto",
+    alignItems: "center", gap: "2px 7px", lineHeight: "17px" });
+  const icon = document.createElement("img");
+  icon.width = icon.height = 24;
+  icon.alt = "";
+  icon.src = clientTexture("res:/UI/Texture/Icons/22_32_13.png");
+  const name = document.createElement("strong"), value = document.createElement("strong");
+  Object.assign(value.style, { textAlign: "right", color: "rgba(255,255,255,.7)", whiteSpace: "nowrap" });
+  const note = document.createElement("div");
+  // Leave room for Warp Drive Active and its distance line above the gauge.
+  Object.assign(note.style, { gridColumn: "2 / 4", width: "max-content", minWidth: "min(198px, 75vw)",
+    maxWidth: "min(310px, 75vw)", whiteSpace: "normal", textWrap: "balance" });
+  grid.append(icon, name, value, note);
+  panel.replaceChildren(frame, grid);
+  return (reading: Speed) => {
+    if (name.textContent !== reading.name) name.textContent = reading.name;
+    if (value.textContent !== reading.value) value.textContent = reading.value;
+    if (note.textContent !== reading.note) note.textContent = reading.note;
+  };
+}
 
 type Details = ReturnType<typeof gaugeReadings>;
 function draw(panel: HTMLDivElement, data: Details) {
@@ -45,7 +75,8 @@ export class GaugeTooltip {
   private panel: HTMLDivElement | null = null;
   private anchor: HTMLElement | null = null;
   private pending: ReturnType<typeof setTimeout> | null = null;
-  private kind: GaugeKind | null = null;
+  private kind: Kind | null = null;
+  private setSpeed: ((reading: Speed) => void) | null = null;
   private previous = "";
   private bounds: HTMLElement | null = null;
   private lastPosition = "";
@@ -53,7 +84,7 @@ export class GaugeTooltip {
 
   get active() { return this.anchor !== null; }
 
-  bind(el: HTMLElement, kind: GaugeKind, bounds: HTMLElement) {
+  bind(el: HTMLElement, kind: Kind, bounds: HTMLElement) {
     el.addEventListener("mouseenter", () => {
       this.clear();
       hideLabelShortcutTooltip();
@@ -67,11 +98,12 @@ export class GaugeTooltip {
       }, panelDelay(false));
     });
     el.addEventListener("mouseleave", () => this.clear(true));
-    for (const event of ["pointerdown", "contextmenu", "dragstart"]) el.addEventListener(event, () => this.clear());
+    if (kind !== "speed") el.addEventListener("pointerdown", () => this.clear());
+    for (const event of ["contextmenu", "dragstart"]) el.addEventListener(event, () => this.clear());
   }
 
-  update(now: number, read: (kind: GaugeKind) => Details, alignTop: boolean) {
-    if (!this.bounds || !this.anchor || !this.kind || now - this.last < 50) return;
+  update(now: number, read: (kind: Kind) => Details | Speed, alignTop: boolean) {
+    if (!this.bounds || !this.anchor || !this.kind || now - this.last < (this.kind === "speed" ? 10 : 50)) return;
     if (!this.anchor.isConnected || !this.anchor.matches(":hover")) {
       this.clear();
       return;
@@ -87,11 +119,13 @@ export class GaugeTooltip {
       panel.dataset.gauge = this.kind;
     }
     if (this.previous !== key) {
-      draw(panel, readings);
+      if ("value" in readings) (this.setSpeed ??= speedPanel(panel))(readings);
+      else draw(panel, readings);
       this.previous = key;
     }
     const rect = this.bounds.getBoundingClientRect();
-    const position = [rect.left, rect.top, innerWidth, innerHeight, alignTop, key].join("|");
+    const size = this.setSpeed ? panel.offsetWidth + "x" + panel.offsetHeight : key;
+    const position = [rect.left, rect.top, innerWidth, innerHeight, alignTop, size].join("|");
     if (this.lastPosition !== position) {
       this.lastPosition = position;
       placeModuleTooltip(panel, this.bounds, alignTop);
@@ -104,6 +138,7 @@ export class GaugeTooltip {
     this.pending = null;
     this.anchor = null;
     this.kind = null;
+    this.setSpeed = null;
     this.previous = "";
     this.bounds = null;
     this.lastPosition = "";

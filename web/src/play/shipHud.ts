@@ -28,6 +28,7 @@
 import { fmtAmt } from "../bridge/pyNumbers.ts";
 import { WeaponGroupButton } from "./weaponGroupButton.ts";
 import { LegacyHudControls, LEGACY_CONTROL_STYLE } from "./legacyHudControls.ts";
+import { speedDial } from "./legacySpeed.ts";
 import { rackInventoryDrop, type RackInventoryDrop } from "../bridge/rackCharges.ts";
 import { INV_FROM_DRAG_TYPE, INV_ITEMS_DRAG_TYPE } from "../ui/droneGroups.ts";
 import { LEGACY_RACK_WIDTH } from "./legacyHudPosition.ts";
@@ -524,14 +525,8 @@ export class ShipHud extends LegacyHudControls {
     addEventListener("pointermove", this.onPointer, { passive: true });
 
     // overlayContainer (on top): StopButton (minus) and MaxSpeedButton (plus), 12x12
-    const stop = sprite(root, TEX.minus, OVERLAY.left + 75, OVERLAY.top + 155, 12, 12, "StopButton");
-    stop.className = "legacy-hit";
-    stop.title = "Stop the ship";
-    stop.addEventListener("click", (e) => { e.stopPropagation(); this.onStop(); });
-    const max = sprite(root, TEX.plus, OVERLAY.left + 168, OVERLAY.top + 155, 12, 12, "MaxSpeedButton");
-    max.className = "legacy-hit";
-    max.title = "Set full speed";
-    max.addEventListener("click", (e) => { e.stopPropagation(); this.onFullSpeed(); });
+    this.speedButton("StopButton", OVERLAY.left + 75, OVERLAY.top + 155, TEX.minus, () => this.onStop());
+    this.speedButton("MaxSpeedButton", OVERLAY.left + 168, OVERLAY.top + 155, TEX.plus, () => this.onFullSpeed());
 
     this.buildControls(pick, hp, cap, heatPick, outline);
     if (options.slots) {
@@ -639,10 +634,7 @@ export class ShipHud extends LegacyHudControls {
       this.speedPortion = portion;
       this.needle.style.transform = `rotate(${-(45 + 90 * portion)}deg)`;
     }
-    // activeShipController._GetSpeedFormatted: one decimal under 100 m/s, whole metres above
-    // speedGauge.UpdateSpeedThread: in warp the label is UI/Inflight/WarpSpeedNotification with
-    // UI/Inflight/Scanner/Warping, "(Warping)", not the speed
-    const text = warping ? "(Warping)" : !Number.isFinite(speed) ? "" : speed < 100 ? `${(Math.round(speed * 10) / 10).toFixed(1)} m/s` : `${Math.trunc(speed).toLocaleString("en-US")} m/s`;
+    const text = speedDial(speed, warping, this.wordWith);
     if (text !== this.speedText) { this.speedText = text; this.speedLabel.textContent = text; }
   }
 
