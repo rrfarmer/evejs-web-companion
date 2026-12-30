@@ -220,7 +220,7 @@ test("a login that auto-created the account carries the flag into the session sl
   assert.equal(store.character.get().characters.length, 0);
 });
 
-test("selectCharacter brings the character online and runs the three docked reads", async () => {
+test("selectCharacter brings the character online and runs station and account reads", async () => {
   const { fetch, requests } = makeFakeFetch(bridgeCallResponder);
   const store = createClientStore();
   const flow = createAppFlow(store, { fetch });
@@ -249,8 +249,10 @@ test("selectCharacter brings the character online and runs the three docked read
   // fetches them as the neocom is set up (redeemsvc.py 37 to 46); the account's daily login campaign, as the client's login
   // campaign service asks it as its neocom button is set up (loginCampaignService.py 111), and the seasonal
   // campaign on, as the client's seasonal campaign service asks it as it starts (seasonalLoginCampaignService.py 44).
+  // The wallet reads the pilot's cash balance on entry.
   // Login's character roster and the concurrent mission journal are not station-panel reads.
   assert.deepEqual(dockedReads.filter(call => call !== "charUnboundMgr.GetCharacterSelectionData" && call !== "agentMgr.GetMyJournalDetails").sort(), [
+    "account.GetCashBalance",
     "crimewatch.GetClientStates",
     "loginCampaignManager.get_client_campaign_state",
     "seasonalLoginCampaignManager.get_active_campaign",

@@ -41,7 +41,7 @@ test("nothing is said when the ship follows nothing, is doing something else, or
   assert.equal(actionIndication("ORBIT", 77, Number.NaN), null);
 });
 
-test("the labels asked for are a header and a line beneath for each of the five, each asked for once", () => {
+test("the HUD requests each movement label once alongside ship commands, holds and arrival text", () => {
   assert.deepEqual(INDICATION_LABELS, {
     orbit: { header: "UI/Inflight/Messages/OrbitingHeader", sub: "UI/Inflight/Messages/OrbitingSubText" },
     approach: { header: "UI/Inflight/Messages/ApproachingHeader", sub: "UI/Inflight/Messages/ApproachingSubText" },
@@ -49,12 +49,15 @@ test("the labels asked for are a header and a line beneath for each of the five,
     approachPoint: { header: "UI/Inflight/Messages/ApproachingHeader", sub: "UI/Inflight/Messages/ApproachingPointSubText" },
     alignPoint: { header: "UI/Inflight/Messages/AligningHeader", sub: "UI/Inflight/Messages/AligningToPointSubText" },
   });
-  // Approaching a thing and approaching a point share a header: nine labels, not ten. And six for a warp.
-  // ...three for what was aligned to, and one for a stop.
-  assert.equal(INDICATION_WORD_LABELS.length, 19);
-  assert.equal(new Set(INDICATION_WORD_LABELS).size, 19);
-  for (const label of [...Object.values(ALIGN_LABELS), SHIP_STOPPING_LABEL]) assert.ok(INDICATION_WORD_LABELS.includes(label), label);
-  for (const label of Object.values(WARP_LABELS)) assert.ok(INDICATION_WORD_LABELS.includes(label), label);
+  const movement = new Set([
+    ...Object.values(INDICATION_LABELS).flatMap(pair => [pair.header, pair.sub]),
+    ...Object.values(ALIGN_LABELS), ...Object.values(WARP_LABELS), SHIP_STOPPING_LABEL,
+  ]);
+  assert.equal(movement.size, 19);
+  assert.equal(new Set(INDICATION_WORD_LABELS).size, INDICATION_WORD_LABELS.length);
+  for (const label of [...movement, "UI/Inflight/SafeLogoff", "UI/Inflight/BoardShip", "UI/Inflight/SetDefaultOrbitDistanceShort",
+    "UI/Commands/OpenAmmoHold", "UI/Commands/OpenFuelBay", "UI/Mining/DepletionStatusFormatted", "UI/PI/PlanetType/Lava",
+    "UI/Inflight/ActiveItem/NoObjectSelected"]) assert.ok(INDICATION_WORD_LABELS.includes(label), label);
 });
 
 test("worded by the client's labels when the page holds them: the name, and the range in the order with no decimals", () => {

@@ -22,9 +22,10 @@ const miningRequest = {
   miningModuleIDs: [7001], healthFloor: 0.5, useDrones: false,
 };
 
-function harness(override: (path: string, body: Record<string, unknown>) => Promise<Response> | Response | undefined) {
+function harness(override: (path: string, body: Record<string, unknown>) => Promise<Response> | Response | undefined,
+                 stationID: number | null = null) {
   const store = createClientStore();
-  const character = (characterID: number) => ({ characterID, characterName: "Pilot", stationID: null, structureID: null,
+  const character = (characterID: number) => ({ characterID, characterName: "Pilot", stationID, structureID: null,
     solarSystemID: 30000142, corporationID: 98000000 });
   store.apply({ type: "session/logged-in", accountID: 4001, username: "pilot", accountCreated: false });
   store.apply({ type: "character/online", character: character(42), station: null });
@@ -34,7 +35,7 @@ function harness(override: (path: string, body: Record<string, unknown>) => Prom
     const overridden = override(path, body);
     if (overridden) return overridden;
     if (path === "/api/bridge/select") return response({ ok: true, character: character(body.characterID), station: null });
-    if (path === "/api/bridge/flight/status") return response(flightBody(false));
+    if (path === "/api/bridge/flight/status") return response(flightBody(stationID !== null));
     if (path === "/api/bridge/space/snapshot") return response(spaceBody());
     if (path === "/api/bridge/fitting") return response(fittingBody());
     if (path === "/api/bridge/ship/ore-hold") return response(holdsBody(0, []));
@@ -188,11 +189,11 @@ for (const outcome of ["refused", "ambiguous"] as const) {
 
 test("a replaced pilot's late refusal cannot blank the new pilot's corp panel or mark it offline", async () => {
   const corp = deferred<Response>();
-  const { flow, store } = harness(path => path === "/api/bridge/inventory/corp" ? corp.promise : undefined);
+  const { flow, store } = harness(path => path === "/api/bridge/inventory/corp" ? corp.promise : undefined, 60003760);
   const loading = flow.loadCorpHangar();
   const retired = assert.rejects(loading, error => error instanceof BridgeCallError && error.code === "SESSION_REQUEST_RETIRED");
   await flow.selectCharacter(43);
-  store.apply({ type: "inventory/corp-loaded", available: true, reason: null, divisions: [] });
+  store.apply({ type: "inventory/corp-loaded", available: true, dockedLocationID: 60003760, reason: null, divisions: [] });
   corp.resolve(response({ ok: false, error: "SESSION_NOT_FOUND" }, 404));
   await retired;
   assert.equal(store.station.get().online?.characterID, 43);
@@ -203,11 +204,12 @@ test("a replaced pilot's late refusal cannot blank the new pilot's corp panel or
 test("a refused pilot switch keeps the previous pilot's pending reads valid", async () => {
   const corp = deferred<Response>();
   const { flow, store } = harness(path => path === "/api/bridge/inventory/corp" ? corp.promise
-    : path === "/api/bridge/select" ? response({ ok: false, error: "SELECT_REFUSED" }, 409) : undefined);
+    : path === "/api/bridge/select" ? response({ ok: false, error: "SELECT_REFUSED" }, 409) : undefined, 60003760);
   const loading = flow.loadCorpHangar();
   await assert.rejects(flow.selectCharacter(43), /HTTP 409/);
   corp.resolve(response({ ok: true, available: true, reason: null, divisions: [] }));
   await loading;
   assert.equal(store.station.get().online?.characterID, 42);
   assert.equal(store.inventory.get().corp.available, true);
+  assert.equal(store.inventory.get().corp.dockedLocationID, 60003760);
 });

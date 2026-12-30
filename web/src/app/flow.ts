@@ -5,6 +5,7 @@
 // it stays framework-agnostic and unit-testable under node:test.
 
 import { isFlightPage } from "./pageRoute.ts";
+import { createSafeLogoff, type SafeLogoffState } from "./safeLogoff.ts";
 import { initialSettings, savedLights, type CreationShot, type LightSettings, type PortraitScenes, type PortraitSettings } from "./creationPortrait.ts";
 import { dailyRewardIDs } from "../bridge/dailyRewards.ts";
 import { ShipStances } from "../bridge/shipStance.ts";
@@ -2546,9 +2547,9 @@ export interface AppFlow {
   selfDestructShip(shipID: number, capsule: boolean): Promise<void>;
   /** menuFunctions.AbortSelfDestructShip: ConfirmAbortSelfDestruct, then ship.AbortSelfDestruct. */
   abortSelfDestructShip(shipID: number): Promise<void>;
-  /** gameui's safe logoff, as the server tells it (OnSafeLogoffTimerStarted / Activated / Aborted / Failed): the timer's
-   *  end in epoch ms and whether it has run out; null with none running. */
-  readonly safeLogoff: ReadableSignal<{ readonly deadlineMs: number; readonly completed: boolean } | null>;
+  /** SafeLogoffTimer2 only completes on the ship service's activation notice. */
+  readonly safeLogoff: ReadableSignal<SafeLogoffState | null>;
+  setSafeLogoffQuit(quitting: boolean): void;
   /** playerOwned.EnterShipPassword's OK: the ship's shield harmonic password (ship.SetShipPassword). */
   setShipPassword(password: string): Promise<void>;
   /** menuFunctions.SafeLogoff: ship.SafeLogoff(); its failed conditions said (CustomNotify under ConditionsFailedHeader). */
@@ -10122,27 +10123,8 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       oneItemChanged(args);
       return;
     }
-    if (method === "OnSafeLogoffTimerStarted") {
-      // gameui.OnSafeLogoffTimerStarted(safeLogoffTime): the timer to that blue time
-      const raw = args[0] as unknown;
-      const v = raw !== null && typeof raw === "object" && "value" in (raw as Record<string, unknown>) ? (raw as Record<string, unknown>).value : raw;
-      try {
-        const ms = Number(BigInt(String(v)) - 116444736000000000n) / 10000;
-        if (Number.isFinite(ms)) safeLogoffSignal.set({ deadlineMs: ms, completed: false });
-      } catch { /* not a time */ }
-      return;
-    }
-    if (method === "OnSafeLogoffActivated") {
-      const running = safeLogoffSignal.get();
-      safeLogoffSignal.set({ deadlineMs: running?.deadlineMs ?? Date.now(), completed: true });
-      return;
-    }
-    if (method === "OnSafeLogoffAborted" || method === "OnSafeLogoffFailed") {
-      safeLogoffSignal.set(null);
-      const first = args[0] as unknown;
-      const labels = method === "OnSafeLogoffAborted" ? [String(first ?? "")]
-        : (isListValue(first as JsonValue) ? (first as { items: JsonValue[] }).items : Array.isArray(first) ? first as JsonValue[] : []).map((x) => String(x));
-      void saySafeLogoffStop(labels.filter((x) => x !== ""), method === "OnSafeLogoffFailed");
+    if (method?.startsWith("OnSafeLogoff")) {
+      if (!sessionClosing && onlineCharacterID() !== null) safeLogoff.notice(method, args);
       return;
     }
     if (method === "OnDamageMessage") {
@@ -16044,12 +16026,21 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
   // The dialogs the server's refusals named (dialogsSaid), as the client puts up a UserError. A box stays until its
   // OK, the passing strip until its time is gone by (ClientDialogs.svelte); twenty at most are kept.
   const dialogsSaidSignal = createSignal<readonly SaidDialog[]>([]);
-  const safeLogoffSignal = createSignal<{ readonly deadlineMs: number; readonly completed: boolean } | null>(null);
+  const safeLogoff = createSafeLogoff(command => command === "SafeLogoff"
+    ? bridgeDo("ship", "SafeLogoff", []) : bridgeDo("ship", "AbortSafeLogoff", []), saySafeLogoffStop);
+  let logoffPilot = onlineCharacterID();
+  store.station.subscribe(station => {
+    const id = station.online?.characterID ?? null;
+    if (id !== logoffPilot) safeLogoff.reset();
+    logoffPilot = id;
+  });
   /** gameui.OnSafeLogoffFailed / OnSafeLogoffAborted: CustomNotify of the failed conditions under their header, or of
    *  the reason the running one stopped. */
   async function saySafeLogoffStop(labels: readonly string[], failed: boolean): Promise<void> {
+    const pilot = onlineCharacterID(), generation = sessionCloseGeneration;
     const header = "UI/Inflight/SafeLogoff/ConditionsFailedHeader";
     await wordsNow([...(failed ? [header] : []), ...labels]).catch(() => {});
+    if (!pilot || pilot !== onlineCharacterID() || sessionClosing || generation !== sessionCloseGeneration) return;
     const t = store.words.get().templates;
     const say = (label: string) => { const w = t[label]; return typeof w === "string" && w !== "" ? plainText(w) : label; };
     const lines = [...(failed ? [say(header)] : []), ...labels.map(say)];
@@ -33045,6 +33036,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       // gateway that serialises them. Locks change on human timescales; the
       // grid's smoothness is not a reason to ask about them more often.
       if (
+        spaceViewers > 0 && !sessionClosing && !safeLogoff.state.get()?.completed &&
         store.space.get().snapshot?.inSpace === true &&
         store.customBot.get().status !== "running" &&
         targetsReadIsDue(lastTargetsReadAtMs, Date.now())
@@ -33054,7 +33046,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       }
     },
     shouldPoll: () => {
-      if (spaceViewers <= 0) {
+      if (spaceViewers <= 0 || sessionClosing || safeLogoff.state.get()?.completed) {
         return false;
       }
       if (!pageIsVisible()) {
@@ -39353,6 +39345,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     closeMedalDesigner();
     sessionCloseGeneration += 1;
     pendingOverloads.reset();
+    safeLogoff.reset();
     // Stop producers before attempting release. A refused or ambiguous release
     // keeps the token and pilot held, with automation stopped for reconciliation.
     stopMiningController();
@@ -44231,23 +44224,18 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       await boardShipChecked(shipID, typeID);
     },
 
-    safeLogoff: readonlySignal(safeLogoffSignal),
-
+    safeLogoff: safeLogoff.state,
+    setSafeLogoffQuit: safeLogoff.choose,
     async startSafeLogoff() {
-      // menuFunctions.SafeLogoff: the failed conditions it answers said at once (the timer, if any, by OnSafeLogoffTimerStarted)
-      const failed = await bridgeDo("ship", "SafeLogoff", []);
-      const list = isListValue(failed as JsonValue) ? (failed as { items: JsonValue[] }).items : Array.isArray(failed) ? failed as JsonValue[] : [];
-      if (list.length > 0) await saySafeLogoffStop(list.map((x) => String(x)), true);
+      if (sessionClosing || onlineCharacterID() === null || !store.flight.get().status?.inSpace) return;
+      await safeLogoff.start();
     },
 
     async setShipPassword(password) {
       await bridgeDo("ship", "SetShipPassword", [password]);
     },
 
-    async abortSafeLogoff() {
-      await bridgeDo("ship", "AbortSafeLogoff", []);
-      safeLogoffSignal.set(null);
-    },
+    abortSafeLogoff: safeLogoff.abort,
 
     async selfDestructShip(shipID, capsule) {
       const pilot = store.station.get().online?.characterID;

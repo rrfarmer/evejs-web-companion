@@ -517,31 +517,44 @@ export function installClientHints(doc: Document = document): () => void {
     if (t !== null) { el.removeAttribute("title"); if (t) el.dataset.clientHint = t; else delete el.dataset.clientHint; }
     return el.dataset.clientHint ?? null;
   };
+  // SetHint can change under a stationary pointer, including when the
+  // keyboard changes the choice on an open safe-logoff panel.
+  const watch = typeof MutationObserver === "undefined" ? null : new MutationObserver(() => {
+    if (owner) update(owner.isConnected ? owner : null);
+  });
+  function update(el: HTMLElement | null) {
+    const text = el ? textOf(el) : null;
+    if (el === owner && text === ownerText) return;
+    watch?.disconnect();
+    if (!el || !text) {
+      if (owner) cancelGenericHint();
+      owner = null;
+      ownerText = null;
+      return;
+    }
+    owner = el;
+    ownerText = text;
+    watch?.observe(el, { attributes: true, attributeFilter: ["title", "data-client-hint"] });
+    const esc = text.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
+    scheduleGenericHint(el, esc.split("\n").join("<br>"));
+  }
   const over = (ev: Event) => {
     const target = ev.target as HTMLElement | null;
     const el = target?.closest?.<HTMLElement>("[title], [data-client-hint]") ?? null;
-    if (el && el.closest(".label-shortcut-tooltip")) return;
-    const text = el ? textOf(el) : null;
-    if (!el || !text) { if (owner) { owner = null; ownerText = null; cancelGenericHint(); } return; }
-    // SetHint while the mouse is on it (a hint that follows a value, or where on its owner it is): the new text shown
-    if (el === owner && text === ownerText) return;
-    owner = el;
-    ownerText = text;
-    const esc = text.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
-    scheduleGenericHint(el, esc.split("\n").join("<br>"));
+    if (!el?.closest(".label-shortcut-tooltip")) update(el);
   };
   const out = (ev: MouseEvent) => {
-    if (!owner) return;
-    const to = ev.relatedTarget as Node | null;
-    if (to && owner.contains(to)) return;
-    owner = null;
-    ownerText = null;
-    cancelGenericHint();
+    if (owner && (!ev.relatedTarget || !owner.contains(ev.relatedTarget as Node))) update(null);
   };
   doc.addEventListener("mouseover", over, true);
   doc.addEventListener("mousemove", over, true);
   doc.addEventListener("mouseout", out, true);
-  return () => { doc.removeEventListener("mouseover", over, true); doc.removeEventListener("mousemove", over, true); doc.removeEventListener("mouseout", out, true); if (owner) cancelGenericHint(); owner = null; ownerText = null; };
+  return () => {
+    doc.removeEventListener("mouseover", over, true);
+    doc.removeEventListener("mousemove", over, true);
+    doc.removeEventListener("mouseout", out, true);
+    update(null);
+  };
 }
 export function showGenericHint(anchor: HTMLElement, html: string): void {
   showLabelShortcutTooltip(anchor, "", "", [], "top");

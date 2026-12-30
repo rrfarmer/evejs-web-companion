@@ -1579,7 +1579,7 @@
     sovHubConfig = { hub, details, extras };
   }
   const stationManager = (s: Session) => (BigInt(s.store.station.get().online?.corpRole ?? "0") & 2048n) !== 0n;
-  let stage = $state<"login" | "select" | "create" | "entering" | "game">("login");
+  let stage = $state<"login" | "select" | "create" | "entering" | "game" | "leaving">("login");
   let creationState = $state<CharacterCreationState | null>(null);
   let createdCharacterID = $state<number | null>(null);
   let rosterBusy = $state(false);
@@ -1730,27 +1730,28 @@
   const memberDetails = $derived(session?.flow.memberDetailsShown);
   // gameui's safe logoff timer (OnSafeLogoffTimerStarted ... OnSafeLogoffActivated), and the choice its radios make
   const safeLogoff = $derived(session?.flow.safeLogoff);
-  let safeLogoffQuitting = false;
   const SAFE_LOGOFF_WORDS = ["UI/Inflight/SafeLogoffTimerCaption", "UI/Inflight/SafeExitTimerCaption", "UI/Inflight/SafeLogoffTimerHint", "UI/Inflight/SafeExitTimerHint",
     "UI/Inflight/SafeLogoffLogOutCb", "UI/Inflight/SafeLogoffQuitGameCb", "UI/Commands/Abort", "UI/Inflight/SafeLogoffDisconnect"];
-  /**
-   * gameui.OnSafeLogoffActivated: the timer at 0.0, then, logging out, the session change 'character logoff' -
-   * DoCharacterLogoff back to character selection; quitting, CustomNotify UI/Inflight/SafeLogoffDisconnect and the
-   * client's exit (a page has no exit of its own: it goes back to character selection as well).
-   */
-  let safeLogoffHandled = false;
+  // OnSafeLogoffActivated returns to the roster or exits the account. A
+  // completion from an earlier pilot must never close a later session.
   $effect(() => {
-    const state = $safeLogoff;
-    if (!state?.completed) { safeLogoffHandled = false; return; }
-    if (safeLogoffHandled || !session) return;
-    safeLogoffHandled = true;
-    const pilot = session;
-    if (safeLogoffQuitting) {
+    const state = $safeLogoff, pilot = session;
+    if (!state?.completed || !pilot || stage !== "game") return;
+    if (state.quitting) {
+      const online = pilot.store.station.get().online;
       const t = pilot.store.words.get().templates["UI/Inflight/SafeLogoffDisconnect"];
-      const text = typeof t === "string" && t !== "" ? plainText(t) : "You have safely logged off.";
+      const text = typeof t === "string" && t && online
+        ? plainText(formatTemplate(t, { charid: online.characterID }, { nameOf: () => online.characterName }))
+        : "You have safely logged off.";
       pilot.flow.sayDialog("CustomNotify", { type: "dict", entries: [["notify", text]] }, text);
     }
-    setTimeout(() => backToCharacterSelection(pilot), 1000);
+    const timer = setTimeout(() => {
+      const active = pilot.flow.safeLogoff.get();
+      if (session !== pilot || stage !== "game" || !active?.completed || active.deadlineMs !== state.deadlineMs) return;
+      if (active.quitting) void signOut();
+      else backToCharacterSelection(pilot);
+    }, 1000);
+    return () => clearTimeout(timer);
   });
   /**
    * ShipModuleButton.GetMenu (shipmodulebutton.py 453 to 523) in space: GetAmmoMenu's entries for a charge-taking module
@@ -1821,10 +1822,7 @@
   }
   /** gameui.DoCharacterLogoff: the pilot released and the page back on character selection. */
   function backToCharacterSelection(pilot: Session): void {
-    live?.close();
-    live = null;
-    spaceClaimed = null;
-    void pilot.flow.releaseSession().catch(() => {}).finally(() => { if (session === pilot) stage = "select"; });
+    if (stage === "game") void leaveSession(pilot, false);
   }
   /** eveCommands.CmdLogOff docked: AskLogoffToCharacterSelection (yes / no, a yes kept by its suppress box), then LogOffCharacter. */
   async function logOffDocked(): Promise<void> {
@@ -1832,11 +1830,18 @@
     if (!pilot) return;
     if (await pilot.flow.askClientDialog("AskLogoffToCharacterSelection", "Log off to character selection?", true)) backToCharacterSelection(pilot);
   }
+  function safeLogoffError(pilot: Session, cause: unknown): void {
+    if (session !== pilot || stage !== "game" || (cause as { code?: string } | null)?.code === "SESSION_REQUEST_RETIRED") return;
+    notify({ kind: "danger", title: "Log Off Safely", detail: cause instanceof Error ? cause.message : String(cause) });
+  }
   function startSafeLogoff(pilot = session): void {
-    if (!pilot) return;
+    if (!pilot || session !== pilot || stage !== "game") return;
     pilot.flow.requestWords(SAFE_LOGOFF_WORDS);
-    safeLogoffQuitting = false;
-    void pilot.flow.startSafeLogoff().catch(() => {});
+    void pilot.flow.startSafeLogoff().catch(cause => safeLogoffError(pilot, cause));
+  }
+  function abortSafeLogoff(): void {
+    const pilot = session;
+    if (pilot) void pilot.flow.abortSafeLogoff().catch(cause => safeLogoffError(pilot, cause));
   }
 
   // A refusal the server gave an order (a lock, a module, a move, a fit, an item's move), as the client puts it up:
@@ -2273,26 +2278,51 @@
     stage = "select";
   }
 
-  async function signOut(): Promise<void> {
-    const pilot = session;
-    if (!pilot || rosterBusy) return;
+  function signOut(): Promise<void> {
+    return session ? leaveSession(session, true) : Promise.resolve();
+  }
+
+  /** Release the flight view's own polling claim exactly once. Unmount readers
+   * before the bridge clears its account, and keep the feed for a refused exit. */
+  async function leaveSession(pilot: Session, quit: boolean): Promise<void> {
+    if (session !== pilot || rosterBusy || stage === "leaving") return;
+    const previous = stage;
+    const polling = spaceClaimed === pilot;
     rosterBusy = true;
     error = "";
     try {
-      await pilot.flow.logout({ forgetAccount: true });
+      if (polling) {
+        pilot.flow.stopSpacePolling();
+        spaceClaimed = null;
+      }
+      if (previous === "game") {
+        stage = "leaving";
+        await tick();
+      }
+      if (quit) await pilot.flow.logout({ forgetAccount: true });
+      else await pilot.flow.releaseSession();
       if (session !== pilot) return;
+      offActionMessages?.();
+      offActionMessages = null;
       live?.close();
       live = null;
-      spaceClaimed = null;
       systemMenu = false;
-      session = null;
-      password = "";
-      createdCharacterID = null;
-      avatarPilotID = null;
-      stage = "login";
+      if (quit) {
+        session = null;
+        password = "";
+        createdCharacterID = null;
+        avatarPilotID = null;
+      }
+      stage = quit ? "login" : "select";
     } catch (cause) {
-      error = (cause as Error).message;
-      if (stage === "game") notify({ kind: "danger", title: "Quit Game", detail: error });
+      if (session !== pilot) return;
+      if (polling) {
+        pilot.flow.startSpacePolling();
+        spaceClaimed = pilot;
+      }
+      stage = previous;
+      error = cause instanceof Error ? cause.message : String(cause);
+      if (previous === "game") notify({ kind: "danger", title: quit ? "Quit Game" : "Log Off", detail: error });
     } finally {
       rosterBusy = false;
     }
@@ -3777,6 +3807,7 @@
     let slotsPaused = false;
     const paint = () => {
       const sk = s.store.skills.get();
+      if (!active || stage !== "game" || !s.store.station.get().online || s.flow.safeLogoff.get()?.completed) return;
       if (sk.queue === null && Date.now() - triedAt > 30000) { triedAt = Date.now(); void s.flow.loadSkills().catch(() => {}); }
       if (Date.now() - plansAt > 60000) {
         plansAt = Date.now();
@@ -7513,7 +7544,9 @@
   </div>
 {/if}
 
-{#if stage === "login"}
+{#if stage === "leaving"}
+  <div class="screen" role="status">Logging off…</div>
+{:else if stage === "login"}
   <div class="screen"><form class="login-box" onsubmit={signIn}>
     <h1>EveSharper</h1>
     <label for="pu">Username</label><input id="pu" bind:value={username} autocomplete="username" />
@@ -8150,10 +8183,10 @@
     <div class="fleet-invitations fly-invitations"><FleetInvitation {session} inFront={true} /></div>
   </ErrorBoundary>
   <ErrorBoundary name="Server question"><ServerQuestion store={session.store} flow={session.flow} /></ErrorBoundary>
-  {#if stage === "game" && session && $safeLogoff}
-    <SafeLogoffTimer deadlineMs={$safeLogoff.deadlineMs} completed={$safeLogoff.completed}
-      word={(label, own) => { const t = session?.store.words.get().templates[label]; return typeof t === "string" && t !== "" ? plainText(t) : own; }}
-      onAbort={() => void session?.flow.abortSafeLogoff().catch(() => {})} onQuitChange={(q) => { safeLogoffQuitting = q; }} />
+  {#if stage === "game" && session}
+    <SafeLogoffTimer state={$safeLogoff ?? null}
+      word={(label, own) => { const t = $hudWordStore?.templates[label]; return typeof t === "string" && t !== "" ? plainText(t) : own; }}
+      onAbort={abortSafeLogoff} onQuitChange={(q) => session?.flow.setSafeLogoffQuit(q)} />
   {/if}
   <ErrorBoundary name="Client dialogs"><ClientDialogs bind:this={clientDialogs} {session} inFront={true} showRepairShop={false} windowHost={windowsEl ? infoHost : null} onOpenIndustry={() => open("industry")} /></ErrorBoundary>
   {#key session.id}

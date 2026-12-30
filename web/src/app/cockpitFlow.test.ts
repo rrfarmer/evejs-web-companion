@@ -204,12 +204,12 @@ function makeWorld() {
   return { state, fetch: fetchImpl };
 }
 
-async function onlineFlow(reply?: (path: string) => unknown) {
+async function onlineFlow(reply?: (path: string, init?: RequestInit) => unknown) {
   const store = createClientStore();
   const world = makeWorld();
   const { factory, sources } = makeFakeEventSource();
   const fetch: typeof globalThis.fetch = async (input, init) => {
-    const response = reply?.(String(input));
+    const response = reply?.(String(input), init);
     return response === undefined ? world.fetch(input, init) : Response.json(response);
   };
   const flow = createAppFlow(store, { fetch, eventSource: factory });
@@ -227,6 +227,37 @@ async function onlineFlow(reply?: (path: string) => unknown) {
 function settle(): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, 300));
 }
+
+test("safe logoff uses ship calls and stream events, then releases the completed timer with the pilot", async () => {
+  const calls: unknown[] = [];
+  const { flow, store, source } = await onlineFlow((path, init) => {
+    if (path !== "/api/bridge/call" || typeof init?.body !== "string") return;
+    const call = JSON.parse(init.body);
+    if (call.service !== "ship") return;
+    calls.push([call.method, call.args]);
+    return { ok: true, service: call.service, method: call.method, result: null, notifications: [] };
+  });
+  await flow.loadFlightStatus();
+  const start = (seq: number) => source.emit(notificationFrame("OnSafeLogoffTimerStarted", [
+    { type: "long", value: "134431026544395710" },
+  ], seq));
+  await flow.startSafeLogoff();
+  assert.equal(flow.safeLogoff.get(), null);
+  start(1);
+  assert.equal(flow.safeLogoff.get()?.deadlineMs, 1_798_629_054_439);
+  flow.setSafeLogoffQuit(true);
+  await flow.abortSafeLogoff();
+  assert.equal(flow.safeLogoff.get(), null);
+  await flow.startSafeLogoff();
+  start(2);
+  assert.equal(flow.safeLogoff.get()?.quitting, false);
+  source.emit(notificationFrame("OnSafeLogoffActivated", [], 3));
+  assert.equal(flow.safeLogoff.get()?.completed, true);
+  await flow.releaseSession();
+  assert.equal(store.station.get().online, null);
+  assert.equal(flow.safeLogoff.get(), null);
+  assert.deepEqual(calls, [["SafeLogoff", []], ["AbortSafeLogoff", []], ["SafeLogoff", []]]);
+});
 
 test("the ship HUD combines GetAllInfo, local effect details and live changes without erasing other timers", async () => {
   const itemID = 9941031000019, typeID = 30845, iconID = 24303;
