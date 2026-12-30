@@ -959,7 +959,10 @@ const itemsOf = (value) => (Array.isArray(value) ? value : value && Array.isArra
 /** buffBarConst.FX_GUIDS_BY_SLOT's effects: the buff bar's slots an effect on the ship brings up. */
 const BUFF_BAR_FX_GUIDS = new Set(["effects.Tethering", "effects.TetheringRepair", "effects.ReserveBankHackingBeam", "effects.MainBankHackingBeam", "effects.DataLink", "effects.LinkedToTraceGate"]);
 /** The events in an OnMultiEvent the page is told of as godma scatters them (godma.OnMultiEvent_). */
-const SCATTERED_FROM_MULTI_EVENT = new Set(["OnEwarStart", "OnEwarEnd", "OnJamStart", "OnJamEnd", "OnJamStop", "OnTarget", "OnTargetClear"]);
+const SCATTERED_FROM_MULTI_EVENT = new Set([
+  "OnEwarStart", "OnEwarEnd", "OnJamStart", "OnJamEnd", "OnJamStop", "OnTarget", "OnTargetClear",
+  "OnShipScanCompleted", "OnCargoScanComplete",
+]);
 
 /** A keyword by name from a decoded dict, or undefined. */
 function dictValue(dict, name) {
@@ -5415,10 +5418,8 @@ function createGamePortPilots({
         },
       });
       // michelle.DoDestinyUpdate: the dogma messages riding with a ballpark update are scattered as OnMultiEvent, which is godma's.
-      // godma.OnMultiEvent_ scatters the events it does not fold itself, each as if it had come alone: the electronic
-      // warfare's and the jams' (OnEwarStart and OnEwarEnd for tactical, OnJamStart and OnJamEnd for godma and shipUI,
-      // which Tranquility sends this way) are handed on to the page so. The target service hears the OnTarget ones (as
-      // OnTargets), which is how the server tells of a lock made or lost; the page is told of them too.
+      // The page receives scan results, electronic warfare and targeting notices in simulation order.
+      // The target service also tracks locks locally, like godma's OnTargets listener.
       // And the page is handed the OnMultiEvent itself, as it is when the server sends one alone (no destiny update
       // that tick): a gun's rounds going down and its effect starting and stopping ride here in a fight, nearly
       // every tick, and the page heard of neither.

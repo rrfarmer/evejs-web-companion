@@ -6891,6 +6891,31 @@ test("what the ship has locked, and what has it locked, are asked for once on ar
   assert.deepEqual([tally["dogmaIM.GetTargets"], tally["dogmaIM.GetTargeters"]], [[1, { same: 1 }], [1, { same: 1 }]]);
 });
 
+test("ship and cargo scan results reach the pilot once in simulation order on both game-port paths", async () => {
+  const { pilots, session, handle, read } = await flying({ "bound:GetTargets": idsOf() });
+  await read();
+  const target = 1990002583;
+  const time = 134431045000000000n;
+  const hardware = { type: "list", items: [[561, 1], [561, 1], [222, 200], [222, 200]] };
+  const hold = { type: "list", items: [[222, 80], [222, 68], [681, -2]] };
+  const ship = [target, 812.272, 812.5, hardware];
+  const cargo = [target, hold];
+  const batch = [
+    [[Buffer.from("OnCargoScanComplete"), ...cargo], time + 1n],
+    [[Buffer.from("OnShipScanCompleted"), ...ship], time],
+  ];
+  const results = async () => (await pilots.readSpaceSnapshot(handle)).notifications
+    .filter(n => n.method === "OnCargoScanComplete" || n.method === "OnShipScanCompleted")
+    .map(n => [n.method, ...n.args]);
+  const expected = [["OnShipScanCompleted", ...ship], ["OnCargoScanComplete", ...cargo]];
+  session.notify("OnMultiEvent", [batch]);
+  assert.deepEqual(await results(), expected);
+  assert.deepEqual(await results(), []);
+  session.notify("DoDestinyUpdate", [[], false, batch]);
+  assert.deepEqual(await results(), expected);
+  assert.deepEqual(await results(), []);
+});
+
 test("the browser sees locks and successful ECM in simulation time and scatter order", async () => {
   const { pilots, session, handle, read } = await flying({ "bound:GetTargets": idsOf() });
   await read();
