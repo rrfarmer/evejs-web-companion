@@ -77,9 +77,11 @@ const EARLIER_WRITE_METHODS = freezeMethodMap({
   dogmaIM: ["SetModuleOnline", "TakeModuleOffline", "AddTarget", "RemoveTarget", "CancelAddTarget", "Activate", "Deactivate", "LoadAmmo", "UnloadAmmo", "CreateNewbieShip"],
   ship: ["Board", "Undock", "LaunchDrones", "ScoopDrone"],
   agentMgr: ["DoAction"],
-  beyonce: ["CmdWarpToStuffAutopilot", "CmdWarpToStuff", "CmdSetSpeedFraction", "CmdFollowBall", "CmdStargateJump", "CmdDock", "CmdOrbit", "CmdAlignTo", "CmdStop", "CmdJumpToFleetModuleBeacon", "CmdGroupJumpToFleetModuleBeacon", "CmdBridgeToFleetModuleBeacon"],
+  beyonce: ["CmdWarpToStuffAutopilot", "CmdWarpToStuff", "CmdSetSpeedFraction", "CmdFollowBall", "CmdStargateJump", "CmdDock", "CmdOrbit", "CmdAlignTo", "CmdStop",
+    "CmdJumpToFleetModuleBeacon", "CmdGroupJumpToFleetModuleBeacon", "CmdBridgeToFleetModuleBeacon",
+    "CmdJumpToFleetDeployableBeacon", "CmdGroupJumpToFleetDeployableBeacon", "CmdBridgeToFleetDeployableBeacon"],
   structureJumpBridgeMgr: ["CmdJumpThroughStructureStargate"],
-  structureCynoBeaconMgr: ["CmdJumpToStructureBeacon", "CmdBridgeToStructureBeacon"],
+  structureCynoBeaconMgr: ["CmdJumpToStructureBeacon", "CmdBridgeToStructureBeacon", "CmdGroupJumpToStructureBeacon"],
   industryManager: ["InstallJob", "CompleteJob", "CancelJob"],
   industryMonitor: ["ConnectJob", "DisconnectJob"],
   marketProxy: ["PlaceBuyOrder", "PlaceMultiSellOrder", "CancelCharOrder", "ModifyCharOrder"],
@@ -980,6 +982,8 @@ const PAGE_WRITE_PAIR_KEYS = Object.freeze([
   "industryManager.CompleteManyJobs",
   "structureCynoBeaconMgr.CmdJumpToStructureBeacon",
   "structureCynoBeaconMgr.CmdBridgeToStructureBeacon",
+  "structureCynoBeaconMgr.CmdGroupJumpToStructureBeacon",
+  "beyonce.CmdJumpToFleetDeployableBeacon", "beyonce.CmdGroupJumpToFleetDeployableBeacon", "beyonce.CmdBridgeToFleetDeployableBeacon",
   "shipStanceMgr.SetShipStance",
   "fighterMgr.LoadFightersToTube",
   "fighterMgr.UnloadTubeToFighterBay",
@@ -1159,9 +1163,8 @@ function swapTargetOf(service, method, args) {
  *   beyonce.CmdStargateJump  gateJumpSvc.JumpThroughGate (98 to 127) and autopilot.py 358: the session from one
  *                    system into the next through a stargate. Its keeping binds the park again in the new system
  *                    before it answers, as its route's did (reparkAfterArrival).
- *   beyonce.CmdJumpToFleetModuleBeacon, beyonce.CmdGroupJumpToFleetModuleBeacon  cynoTravelSvc.py 30 to 37 and 97 to
- *                    104: the session from one system into a fleet member's cyno's, by the ship's jump drive. Kept
- *                    as a stargate's jump is, into the beacon's system (a cyno).
+ *   Jump and conduit orders to module, deployable and structure beacons wait for the new system.
+ *   Opening a bridge leaves its provider in the old system, even for a deployable.
  *   structureJumpBridgeMgr.CmdJumpThroughStructureStargate  autopilot.py 349 and menusvc.py 2106: the session from one
  *                    system into the next through an Ansiblex jump gate, by the service's name with the Ansiblex. Kept
  *                    as a stargate's jump is (a bridge).
@@ -1176,7 +1179,17 @@ function swapTargetOf(service, method, args) {
  *                    PerformSessionChange('JumpToAbyss', ...), the session into the trace's pocket. Kept as a stargate's
  *                    jump is (an abyss entrance).
  */
-const PAGE_PLACE_CHANGE_CALLS = Object.freeze(new Map([["ship.Undock", "undock"], ["structureDocking.Undock", "undock"], ["beyonce.CmdDock", "dock"], ["structureDocking.Dock", "dock"], ["beyonce.CmdStargateJump", "stargate"], ["wormholeMgr.WormholeJump", "wormhole"], ["structureCynoBeaconMgr.CmdJumpToStructureBeacon", "cyno"], ["beyonce.CmdJumpToFleetModuleBeacon", "cyno"], ["beyonce.CmdGroupJumpToFleetModuleBeacon", "cyno"], ["structureJumpBridgeMgr.CmdJumpThroughStructureStargate", "bridge"], ["abyssalMgr.AbyssalEntranceDeployment", "abyss"], ["abyssalMgr.AbyssalEndGateActivation", "abyssExit"], ["abyssalMgr.AbyssalEntranceGateActivation", "abyssEntrance"], ["jumpCloneSvc.CloneJump", "clone"]]));
+const PAGE_PLACE_CHANGE_CALLS = Object.freeze(new Map([
+  ["ship.Undock", "undock"], ["structureDocking.Undock", "undock"],
+  ["beyonce.CmdDock", "dock"], ["structureDocking.Dock", "dock"],
+  ["beyonce.CmdStargateJump", "stargate"], ["wormholeMgr.WormholeJump", "wormhole"],
+  ["structureCynoBeaconMgr.CmdJumpToStructureBeacon", "cyno"], ["structureCynoBeaconMgr.CmdGroupJumpToStructureBeacon", "cyno"],
+  ["beyonce.CmdJumpToFleetModuleBeacon", "cyno"], ["beyonce.CmdGroupJumpToFleetModuleBeacon", "cyno"],
+  ["beyonce.CmdJumpToFleetDeployableBeacon", "cyno"], ["beyonce.CmdGroupJumpToFleetDeployableBeacon", "cyno"],
+  ["structureJumpBridgeMgr.CmdJumpThroughStructureStargate", "bridge"],
+  ["abyssalMgr.AbyssalEntranceDeployment", "abyss"], ["abyssalMgr.AbyssalEndGateActivation", "abyssExit"],
+  ["abyssalMgr.AbyssalEntranceGateActivation", "abyssEntrance"], ["jumpCloneSvc.CloneJump", "clone"],
+]));
 for (const pair of PAGE_PLACE_CHANGE_CALLS.keys()) {
   if (!pageWritePairKeySet.has(pair)) throw new Error(`${pair} is among the page's changes of place and is none of its writes.`);
 }

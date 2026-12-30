@@ -3310,6 +3310,36 @@ test("what is no warp of a client's that a route makes is said to differ, and go
   for (const context of [{}, { shipID: null }, { shipID: undefined }]) assert.equal(flying(["item", 5000], context).status, "same");
 });
 
+test("cyno travel keeps the destination in the right position and opens bridges without moving", () => {
+  const { madeOnAnObject } = require("../src/gamePort/retailCalls");
+  const { placeChangeOf } = require("../src/bridgeCallPolicy");
+  const allowed = pilotCallSet();
+  const system = 30002249;
+  for (const [service, suffix, ids] of [
+    ["beyonce", "FleetModuleBeacon", [140000001, 1990018355, system]],
+    ["beyonce", "FleetDeployableBeacon", [1990019679, system, 1990019680]],
+    ["structureCynoBeaconMgr", "StructureBeacon", [1000000000911, system]],
+  ]) {
+    for (const verb of ["Jump", "GroupJump", "Bridge"]) {
+      const method = "Cmd" + verb + "To" + suffix;
+      assert.ok(allowed.has(service + "." + method), method);
+      assert.ok(isBridgeWritePair(service, method));
+      assert.ok(isPageWritePair(service, method));
+      assert.equal(madeOnAnObject(service, method), service === "beyonce");
+      assert.equal(placeChangeOf(service, method, ids), verb === "Bridge" ? null : "cyno");
+      const form = retailForm(service, method, ids, null);
+      assert.equal(form.status, "same");
+      assert.deepEqual(form.args, ids);
+      assert.equal(form.kwargs, null);
+      assert.match(form.source, /cynoTravelSvc\.py:/);
+      for (const wrong of [ids.slice(1), [...ids, 1], [0, ...ids.slice(1)], [String(ids[0]), ...ids.slice(1)], [...ids.slice(0, -1), 1.5]]) {
+        assert.equal(retailForm(service, method, wrong, null).status, "differs");
+      }
+      assert.equal(retailForm(service, method, ids, { extra: 1 }).status, "differs");
+    }
+  }
+});
+
 test("the bound fleet passenger order keeps all four IDs in cynoTravelSvc order", () => {
   const args = [140000001, 1990019631, 1990018344, 30002249];
   const check = (values, kwargs = null) => retailForm("beyonce", "CmdJumpThroughFleet", values, kwargs);

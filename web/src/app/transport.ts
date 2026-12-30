@@ -360,7 +360,10 @@ export function localApiUrl(input: RequestInfo | URL, init: RequestInit | undefi
  */
 export const HOSTED_PLACE_CHANGE_CALLS: ReadonlySet<string> = new Set([
   "ship.Undock", "structureDocking.Undock", "beyonce.CmdDock", "structureDocking.Dock", "beyonce.CmdStargateJump",
+  "wormholeMgr.WormholeJump", "jumpCloneSvc.CloneJump",
+  "structureCynoBeaconMgr.CmdJumpToStructureBeacon", "structureCynoBeaconMgr.CmdGroupJumpToStructureBeacon",
   "beyonce.CmdJumpToFleetModuleBeacon", "beyonce.CmdGroupJumpToFleetModuleBeacon",
+  "beyonce.CmdJumpToFleetDeployableBeacon", "beyonce.CmdGroupJumpToFleetDeployableBeacon",
   "structureJumpBridgeMgr.CmdJumpThroughStructureStargate", "abyssalMgr.AbyssalEntranceDeployment",
   "abyssalMgr.AbyssalEndGateActivation", "abyssalMgr.AbyssalEntranceGateActivation",
 ]);

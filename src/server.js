@@ -1782,11 +1782,13 @@ app.post("/api/bridge/call", requireAuth, async (req, res, next) => {
   // A write that takes the pilot to another place is made under the BFF's keeping of the session change, as the
   // client's session manager makes it and as its route made it (bridgeCallPolicy.js, PAGE_PLACE_CHANGE_CALLS): it
   // is answered as any call here is, once the pilot is usable in its new place.
-  if (body.service === "structureCynoBeaconMgr" &&
-      (!Array.isArray(body.args) || body.args.length !== 2 || body.kwargs != null ||
-       !body.args.every(id => Number.isSafeInteger(id) && id > 0))) {
-    res.status(400).json({ ok: false, error: "INVALID_BEACON", message: "Choose a structure beacon and its destination system." });
-    return;
+  if (body.service === "structureCynoBeaconMgr" ||
+      (body.service === "beyonce" && /^Cmd(?:GroupJump|Jump|Bridge)ToFleet(?:Module|Deployable)Beacon$/.test(body.method))) {
+    if (body.kwargs != null || body.of != null || !Array.isArray(body.args) ||
+        retailForm(body.service, body.method, body.args, null).status !== "same") {
+      res.status(400).json({ ok: false, error: "INVALID_BEACON", message: "Choose a beacon and its destination system." });
+      return;
+    }
   }
   const placeChange = placeChangeOf(body.service, body.method, body.args);
   if (objectKind === "corporationExpected") {
@@ -5700,8 +5702,8 @@ async function dispatchShipSwapWrite(req, res, next, service, method, args, targ
  *            hull is still inert).
  *   wormhole  through a scanned wormhole. RealEnterWormhole calls the named service with only the local endpoint.
  *            The next system and ship must arrive before the BFF releases the transition and binds the new park.
- *   cyno     by the ship's jump drive into a fleet member's cyno's system (cynoTravelSvc.py: CmdJumpToFleetModuleBeacon
- *            and CmdGroupJumpToFleetModuleBeacon(charID, beaconID, solarsystemID)). Refused for a pilot not in space and
+ *   cyno     a jump drive or conduit to a member, mobile or structure beacon. The system precedes the beacon ID
+ *            for mobile beacons and is last for both other forms. Refused for a pilot outside space and
  *            for a member, a beacon or a system that is no number. Kept as a stargate's jump is (its keeping, latch
  *            and repark), into the beacon's system.
  *   abyss    a filament's solo deploy into its pocket (keyActivationWindow.py 49 to 51: PerformSessionChange('JumpToAbyss',
@@ -5789,8 +5791,8 @@ async function dispatchPlaceChangeWrite(req, res, next, kind, service, method, a
         return;
       }
       const expectedCount = service === "structureCynoBeaconMgr" ? 2 : 3;
-      const ids = args.map(Number);
-      const beaconSystemID = ids.at(-1);
+      const ids = args;
+      const beaconSystemID = method.endsWith("FleetDeployableBeacon") ? ids[1] : ids.at(-1);
       if (ids.length !== expectedCount || !ids.every((id) => Number.isSafeInteger(id) && id > 0)) {
         res.status(400).json({ ok: false, error: "INVALID_BEACON", message: "Choose a beacon and its destination system." });
         return;

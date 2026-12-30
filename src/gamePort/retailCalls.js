@@ -606,6 +606,13 @@ const judged = (source, judge, note) => Object.freeze({
   note,
   shape: (args, kwargs, context) => ({ args, kwargs, ...judge(args, kwargs, context) }),
 });
+// The member and deployable forms put the destination in different positions.
+// Keep the order sent by the client and validate the same positive scalar IDs.
+function cynoCommand(line, count, note) {
+  return judged(`eve/client/script/parklife/cynoTravelSvc.py:${line}`,
+    (args, kwargs) => ({ status: args.length === count && args.every(wholeAndPositive) && !Object.keys(kwargs).length ? "same" : "differs" }),
+    note);
+}
 const webOnly = (source, note) => Object.freeze({ status: "web-only", source, note });
 /** The same entry, with what the pilot must have before the call can be shaped: "dogma" is godma primed for the ship. */
 const needing = (entry, needs) => Object.freeze({ ...entry, needs });
@@ -747,6 +754,7 @@ const TRANSPORT_OWN_CALLS = Object.freeze([
 const GAME_PORT_ONLY_CALLS = Object.freeze([
   "structureCynoBeaconMgr.CmdJumpToStructureBeacon",
   "structureCynoBeaconMgr.CmdBridgeToStructureBeacon",
+  "structureCynoBeaconMgr.CmdGroupJumpToStructureBeacon",
   "shipStanceMgr.SetShipStance",
   "shipCosmeticsMgr.GetEnabledCosmetics",
   "shipCosmeticsMgr.GetLicencedSkins", "shipCosmeticsMgr.GetLicencedSkinsForShipType", "shipCosmeticsMgr.ApplySkinToShip", "shipCosmeticsMgr.ActivateSkinLicense",
@@ -1112,6 +1120,7 @@ const GAME_PORT_ONLY_CALLS = Object.freeze([
   // A jump to a fleet member's lit cyno, the fleet's jump with the pilot's own, and a bridge opened to it
   // (cynoTravelSvc.py 36, 103 and 62), on the ballpark's object. The gateway's list has none of them.
   "beyonce.CmdJumpToFleetModuleBeacon", "beyonce.CmdGroupJumpToFleetModuleBeacon", "beyonce.CmdBridgeToFleetModuleBeacon",
+  "beyonce.CmdJumpToFleetDeployableBeacon", "beyonce.CmdGroupJumpToFleetDeployableBeacon", "beyonce.CmdBridgeToFleetDeployableBeacon",
   // The systems of the Triglavians' and EDENCOM's minor victories and EDENCOM's fortresses, which the client's map
   // service asks for the autopilot's avoidance ticks (mapSvc.py 501 to 513) and which a Tranquility client asks as it
   // logs in. The gateway's list has the map service's history and none of these.
@@ -1195,7 +1204,9 @@ const ON_AN_ANSWERED_OBJECT = Object.freeze(new Set(["scanMgr.GetFullState"]));
 // bp.CmdGotoBookmark, on the ballpark's object.)
 // (CmdJumpToFleetModuleBeacon, CmdGroupJumpToFleetModuleBeacon and CmdBridgeToFleetModuleBeacon on 2026-10-15, the fleet
 // menu's Jump To, Conduit Jump To and Bridge To: cynoTravelSvc.py's bp.Cmd..., on the ballpark's object.)
-const ON_THE_PARK = Object.freeze(new Set(["CallComponentFromClient", "CmdFleetTagTarget", "CmdGotoPoint", "CmdGotoDirection", "CmdSteerDirection", "CmdFleetRegroup", "BookmarkScanResult", "CmdGotoBookmark", "CmdAlignTo", "CmdFollowBall", "CmdSetSpeedFraction", "CmdOrbit", "CmdStop", "BookmarkLocation", "CmdWarpToStuff", "CmdWarpToStuffAutopilot", "CmdDock", "CmdStargateJump", "CmdJumpToFleetModuleBeacon", "CmdGroupJumpToFleetModuleBeacon", "CmdBridgeToFleetModuleBeacon"]));
+const ON_THE_PARK = Object.freeze(new Set(["CallComponentFromClient", "CmdFleetTagTarget", "CmdGotoPoint", "CmdGotoDirection", "CmdSteerDirection", "CmdFleetRegroup", "BookmarkScanResult", "CmdGotoBookmark", "CmdAlignTo", "CmdFollowBall", "CmdSetSpeedFraction", "CmdOrbit", "CmdStop", "BookmarkLocation", "CmdWarpToStuff", "CmdWarpToStuffAutopilot", "CmdDock", "CmdStargateJump",
+  "CmdJumpToFleetModuleBeacon", "CmdGroupJumpToFleetModuleBeacon", "CmdBridgeToFleetModuleBeacon",
+  "CmdJumpToFleetDeployableBeacon", "CmdGroupJumpToFleetDeployableBeacon", "CmdBridgeToFleetDeployableBeacon"]));
 const madeOnMoniker = (service, method) => Object.hasOwn(MONIKER_SERVICES, service) && !MONIKER_SERVICES[service].has(method) && method !== "MachoBindObject";
 /**
  * Whether the game port makes a call on an object though it is asked of a service by its name: on the service's
@@ -2649,9 +2660,12 @@ const RETAIL_CALLS = Object.freeze({
   "beyonce.CmdJumpThroughFleet": judged("eve/client/script/parklife/cynoTravelSvc.py:102",
     (args, kwargs) => ({ status: args.length === 4 && args.every(wholeAndPositive) && !Object.keys(kwargs).length ? "same" : "differs" }),
     "CmdJumpThroughFleet takes the provider's character and ship, followed by the field and destination system."),
-  "beyonce.CmdJumpToFleetModuleBeacon": same("eve/client/script/parklife/cynoTravelSvc.py:36", "bp.CmdJumpToFleetModuleBeacon(charID, beaconID, solarsystemID), on the ballpark's object, through sessionMgr.PerformSessionChange('jump', ...): the member whose cyno it is, the beacon and its system as fleetSvc keeps them (menusvc.JumpToMember)."),
-  "beyonce.CmdGroupJumpToFleetModuleBeacon": same("eve/client/script/parklife/cynoTravelSvc.py:103", "bp.CmdGroupJumpToFleetModuleBeacon(charID, beaconID, solarsystemID), on the ballpark's object, through sessionMgr.PerformSessionChange('jump', ...) (menusvc.GroupJumpToMember). In no recording."),
-  "beyonce.CmdBridgeToFleetModuleBeacon": same("eve/client/script/parklife/cynoTravelSvc.py:62", "bp.CmdBridgeToFleetModuleBeacon(charID, beaconID, solarsystemID), on the ballpark's object, no session change: the ship that opens the bridge stays (menusvc.BridgeToMember). In no recording."),
+  "beyonce.CmdJumpToFleetModuleBeacon": cynoCommand(38, 3, "Jump to a member by character, beacon and destination system."),
+  "beyonce.CmdGroupJumpToFleetModuleBeacon": cynoCommand(112, 3, "Conduit to a member by character, beacon and destination system."),
+  "beyonce.CmdBridgeToFleetModuleBeacon": cynoCommand(67, 3, "Bridge to a member by character, beacon and destination system."),
+  "beyonce.CmdJumpToFleetDeployableBeacon": cynoCommand(48, 3, "Jump by deployable, destination system and beacon."),
+  "beyonce.CmdGroupJumpToFleetDeployableBeacon": cynoCommand(122, 3, "Conduit by deployable, destination system and beacon."),
+  "beyonce.CmdBridgeToFleetDeployableBeacon": cynoCommand(77, 3, "Bridge by deployable, destination system and beacon."),
   "abyssalMgr.AbyssalEntranceDeployment": same("abyss/client/abyssal_service.py:53", "RemoteSvc('abyssalMgr').AbyssalEntranceDeployment(item_id, game_mode_id), by the service's name, from the key activation window's button (keyActivationWindow.py 49 to 54): the filament and the game mode, 1 solo, 2 co-op, 3 two-player; solo's through sessionMgr.PerformSessionChange('JumpToAbyss', ...), the others' without. In no recording."),
   "abyssalMgr.AbyssalEntranceGateActivation": same("abyss/client/abyssal_service.py:58", "RemoteSvc('abyssalMgr').AbyssalEntranceGateActivation(item_id), by the service's name, from a trace's jump window (AbyssJumpWindow.py JumpActivationController._Activate), through sessionMgr.PerformSessionChange('JumpToAbyss', ...): the trace. In no recording."),
   "abyssalMgr.AbyssalGateActivation": same("eve/client/script/ui/services/menuSvcExtras/movementFunctions.py:569", "RemoteSvc('abyssalMgr').AbyssalGateActivation(itemID, violateSafetyTimer=True), by the service's name, through sessionMgr.PerformSessionChange('abyssToAbyssJump', ...): a pocket's Transfer Conduit (typeAbyssEncounterGate), from the menu's Activate Gate once the ship is within 2,500 m (menusvc.ActivateAbyssalAccelerationGate). In no recording."),
@@ -2730,10 +2744,9 @@ const RETAIL_CALLS = Object.freeze({
   "structureDirectory.GetStructureMapData": same("eve/client/script/ui/services/structure/structureDirectory.py:76", "RemoteSvc('structureDirectory').GetStructureMapData(solarsystemID), the system's structures for its items (mapSvc.GetSolarsystemItems), kept three minutes (Memoize(3))"),
   "structureDirectory.GetMyAccessibleOnlineCynoBeaconStructures": same("eve/client/script/ui/services/structure/structureDirectory.py:80",
     "Capital navigation lists online beacons available to the selected pilot. The service takes no arguments."),
-  "structureCynoBeaconMgr.CmdJumpToStructureBeacon": same("eve/client/script/parklife/cynoTravelSvc.py:58",
-    "The jump changes session through the named structure service with structureID and solarSystemID in that order."),
-  "structureCynoBeaconMgr.CmdBridgeToStructureBeacon": same("eve/client/script/parklife/cynoTravelSvc.py:88",
-    "A fleet bridge is opened through the named structure service without moving the pilot to the destination."),
+  "structureCynoBeaconMgr.CmdJumpToStructureBeacon": cynoCommand(58, 2, "Jump by structure and destination system."),
+  "structureCynoBeaconMgr.CmdBridgeToStructureBeacon": cynoCommand(88, 2, "Bridge by structure and destination system."),
+  "structureCynoBeaconMgr.CmdGroupJumpToStructureBeacon": cynoCommand(134, 2, "Conduit by structure and destination system."),
   "structureDirectory.CheckMyDockingAccessToStructures": reshaped("eve/client/script/ui/services/structure/structureDirectory.py:87-88",
     (args, kwargs) => ({ args: [list(args[0]), ...args.slice(1)], kwargs }),
     "The location parameter and job board pass a Python list of structure IDs."),

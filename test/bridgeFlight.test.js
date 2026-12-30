@@ -146,8 +146,11 @@ function fakeGateway(overrides = {}) {
       } else if (service === "structureJumpBridgeMgr" && method === "CmdJumpThroughStructureStargate") {
         state.solarSystemID = DEST_SYSTEM_ID;
         state.shipMode = "STOP";
-      } else if (service === "structureCynoBeaconMgr" && method === "CmdJumpToStructureBeacon") {
+      } else if (service === "structureCynoBeaconMgr" && ["CmdJumpToStructureBeacon", "CmdGroupJumpToStructureBeacon"].includes(method)) {
         state.solarSystemID = args[1];
+        state.shipMode = "STOP";
+      } else if (service === "beyonce" && /^Cmd(?:Group)?JumpToFleet(?:Module|Deployable)Beacon$/.test(method)) {
+        state.solarSystemID = method.endsWith("ModuleBeacon") ? args[2] : args[1];
         state.shipMode = "STOP";
       }
       return { service, method, result: null, notifications: [] };
@@ -395,6 +398,40 @@ test("a structure beacon jump waits for the destination park and a bridge leaves
   assert.equal(after.transition.phase, "ready");
   assert.ok(after.transition.egoReady && after.transition.sceneReady && after.transition.locationReady);
 });
+
+for (const [service, method, args] of [
+  ["beyonce", "CmdJumpToFleetDeployableBeacon", [1990019679, DEST_SYSTEM_ID, 1990019680]],
+  ["beyonce", "CmdGroupJumpToFleetDeployableBeacon", [1990019679, DEST_SYSTEM_ID, 1990019680]],
+  ["beyonce", "CmdGroupJumpToFleetModuleBeacon", [140000002, 1990019680, DEST_SYSTEM_ID]],
+  ["structureCynoBeaconMgr", "CmdGroupJumpToStructureBeacon", [1000000000901, DEST_SYSTEM_ID]],
+]) {
+  test(method + " waits for the destination park without treating a field ID as a system", async () => {
+    const gateway = fakeGateway();
+    gateway.state.inSpace = true;
+    gateway.state.shipMode = "STOP";
+    const origin = gateway.state.solarSystemID;
+    const { baseUrl } = await startTestServer({ gateway });
+    await selectOnServer(baseUrl);
+    const bridge = method.replace(/Cmd(?:Group)?Jump/, "CmdBridge");
+    const send = (verb, extra) => apiRequest(baseUrl, "/api/bridge/call", {
+      method: "POST", body: { service, method: verb, args, pilot: true, confirm: true, ...extra },
+    });
+    const sent = () => gateway.calls.call.filter(c => c.service === service && [method, bridge].includes(c.method)).map(c => [c.method, c.args]);
+    for (const changes of [{ args: args.slice(1) }, { args: ["1", ...args.slice(1)] }, { kwargs: { extra: true } }, { of: 7 }]) {
+      assert.equal((await send(method, changes)).response.status, 400, JSON.stringify(changes));
+    }
+    assert.notEqual((await send(bridge, { confirm: false })).response.status, 200);
+    assert.deepEqual(sent(), []);
+    assert.equal((await send(bridge)).response.status, 200);
+    assert.equal(gateway.state.solarSystemID, origin);
+    assert.equal((await send(method)).response.status, 200);
+    assert.deepEqual(sent(), [[bridge, args], [method, args]]);
+    const after = (await apiRequest(baseUrl, "/api/bridge/flight/status")).payload.flight;
+    assert.equal(after.solarSystemID, DEST_SYSTEM_ID);
+    assert.equal(after.transition.phase, "ready");
+    assert.ok(after.transition.egoReady && after.transition.sceneReady && after.transition.locationReady);
+  });
+}
 
 test("wormhole entry accepts one local endpoint and waits for the destination park", async () => {
   const gateway = fakeGateway();
