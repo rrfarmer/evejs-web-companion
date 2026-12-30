@@ -16,6 +16,7 @@
 
 import * as THREE from "three";
 import { renderFlightFrame } from "./frameStats.ts";
+import { watchSpaceCanvas } from "./spaceGraphics.ts";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { projectSpace } from "virtual:destiny";
 import { LivePark } from "../three/livePark.ts";
@@ -684,6 +685,7 @@ const HALF_TURN = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1
 export class SpaceView {
   readonly root = document.createElement("div");
   private readonly renderer = new THREE.WebGLRenderer({ antialias: true, logarithmicDepthBuffer: true });
+  private readonly graphics = watchSpaceCanvas(this.renderer.domElement, () => this.discardLighting());
   /** Space's bloom (the space scenes' Tr2PPBloomEffect): the sun, engine flames, glow maps, weapons fire, lava. */
   private bloom: Bloom | null = null;
   private readonly observatoryEnvironment = new ObservatoryEnvironment();
@@ -2361,9 +2363,9 @@ export class SpaceView {
     }
     this.stopped = true;
     this.renderer.setAnimationLoop(null);
+    this.graphics.dispose();
     this.spaceShadows.dispose();
-    this.reflectionProbe?.dispose();
-    this.sceneEnv?.dispose();
+    this.dropReflections();
     this.bloom?.dispose();
     this.exposure.dispose();
     this.controls.dispose();
@@ -6517,12 +6519,39 @@ export class SpaceView {
   private hasMiningPoint(moonID: number): boolean {
     return this.orbits?.some(row => row.itemID === moonID && row.groupID === 8 && row.hasMiningBeacon === true) ?? false;
   }
-  /** The system's reflection cube, filtered (loadScene). */
+  /** The system's filtered sky and its original local texture. */
   private sceneEnv: THREE.WebGLRenderTarget | null = null;
   private reflectionSky: THREE.Texture | null = null;
   private reflectionProbe: VortexReflectionProbe | null = null;
 
+  private dropReflections(): void {
+    this.scene.environment = null;
+    this.scene.environmentRotation.set(0, Math.PI, 0);
+    this.reflectionProbe?.dispose();
+    this.reflectionProbe = null;
+    this.sceneEnv?.dispose();
+    this.sceneEnv = null;
+  }
+
+  private discardLighting(): void {
+    this.dropReflections();
+    for (const mark of this.marks.values()) {
+      (mark.userData.vortex as ObservatoryVortex | undefined)?.invalidateLightmap();
+    }
+  }
+
   private updateReflections(eye: THREE.Vector3, quality: number, sources: VortexReflection[]): void {
+    // Build from the source cube on the first drawable frame, including after
+    // WebGL recovery or when readScene finished while rendering was suspended.
+    if (!this.sceneEnv && this.reflectionSky) {
+      const pmrem = new THREE.PMREMGenerator(this.renderer);
+      try {
+        this.sceneEnv = pmrem.fromCubemap(this.reflectionSky as THREE.CubeTexture);
+        this.scene.environment = this.sceneEnv.texture;
+      } finally {
+        pmrem.dispose();
+      }
+    }
     if (this.reflectionSky && sources.length) {
       this.reflectionProbe ??= new VortexReflectionProbe(this.renderer, this.reflectionSky);
       const texture = this.reflectionProbe.update(eye, quality, sources);
@@ -6564,6 +6593,8 @@ export class SpaceView {
 
   private async readScene(solarSystemID: number): Promise<void> {
     this.reflectionSky = null;
+    this.dropReflections();
+    setPlanetEnvironment(null);
     const info = await (await requestAsset(`/client-assets/scene/${solarSystemID}`, true)).json() as { name?: string; security?: number; maps?: Record<string, string> | null };
     if (this.stopped || this.sceneFor !== solarSystemID) return;
     this.options.onSystem?.(solarSystemID, typeof info.security === "number" ? info.security : null);
@@ -6580,16 +6611,8 @@ export class SpaceView {
     if (info.maps?.reflection) {
       const refl = await loadDds(info.maps.reflection);
       if (this.stopped || this.sceneFor !== solarSystemID) return;
-      // filtered for rough surfaces here, once (PMREM), not left to three's first draw of a standard material (which
-      // converts it in the middle of that draw: hangarView.ts setScene); the planets read the cube itself
-      const pmrem = new THREE.PMREMGenerator(this.renderer);
-      this.sceneEnv?.dispose();
-      this.sceneEnv = pmrem.fromCubemap(refl as unknown as THREE.CubeTexture);
-      pmrem.dispose();
       this.reflectionSky = refl;
-      this.scene.environment = this.sceneEnv.texture;
       setPlanetEnvironment(refl);
-      this.scene.environmentRotation.copy(halfTurn);
       this.scene.environmentIntensity = 1.55; // EveSpaceScene.reflectionIntensity
     }
   }
@@ -6804,7 +6827,7 @@ export class SpaceView {
         } else hideMetenoxBeam(mark);
       }
       const vortex = mark.userData.vortex as ObservatoryVortex | undefined;
-      vortex?.update(e.radius, settings.volumetricQuality, this.renderer, this.sunDir, rendering.shadows);
+      if (!this.graphics.lost) vortex?.update(e.radius, settings.volumetricQuality, this.renderer, this.sunDir, rendering.shadows);
       if (reflectClouds && e.radius > 0 && vortex?.reflection) reflectionSources.push(vortex.reflection);
       if (e.radius > 0 && vortex?.mesh.visible) {
         if (rendering.shadows) shadowClouds.push(vortex.mesh);
@@ -7210,7 +7233,7 @@ export class SpaceView {
       const m = this.muzzleOf(ship, moduleID, shot, target, origin);
       return m ? new THREE.Vector3().setFromMatrixPosition(m) : null;
     };
-    this.turretFx.update((id) => this.placeOf(id, origin), now, (id) => this.snapshot?.entities.find((e) => e.itemID === id)?.radius ?? this.gone.get(id)?.radius ?? null, this.camera, this.renderer);
+    this.turretFx.update((id) => this.placeOf(id, origin), now, (id) => this.snapshot?.entities.find((e) => e.itemID === id)?.radius ?? this.gone.get(id)?.radius ?? null, this.camera, this.graphics.lost ? null : this.renderer);
     // the ShipEffects at their balls: the model's bounding sphere radius (GetBoundingSphereRadius: its SOF hull's),
     // else the ball's
     this.shipFx.update((id) => {
@@ -7377,7 +7400,7 @@ export class SpaceView {
     this.lodBoostersFar = boostersFar;
     this.lodChildMeshesHidden = childMeshesHidden;
     this.missileFx.explosionLimit = settings.lodQuality * 30;
-    if (this.options.covered?.()) return;
+    if (this.graphics.lost || this.options.covered?.()) return;
     renderFlightFrame("Space", this.renderer, () => {
       this.updateReflections(eye, settings.reflectionQuality, reflectionSources);
       this.sunLight.position.copy(this.sunDir);
@@ -7408,6 +7431,7 @@ export class SpaceView {
         : undefined;
       this.bloom.render(environment, crossing.body === null ? sun : null, clouds);
     });
+    this.graphics.painted();
   }
 
   private unlockTracked(id: number): Promise<void> {

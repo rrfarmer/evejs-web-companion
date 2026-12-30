@@ -354,6 +354,8 @@ export class ObservatoryVortex {
     }).catch((error: unknown) => console.warn("Observatory vortex texture:", error));
   }
 
+  invalidateLightmap(): void { this.baked.invalidate(); }
+
   dispose(): void {
     this.stopped = true;
     this.baked.dispose();

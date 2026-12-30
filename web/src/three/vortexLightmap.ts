@@ -79,6 +79,9 @@ export class VortexLightmap {
   });
   private readonly quad = new FullScreenQuad(this.material);
 
+  /** The GPU slices are gone, even when the source volume and sun are unchanged. */
+  invalidate(): void { this.layer = 0; }
+
   update(renderer: THREE.WebGLRenderer, volume: THREE.Data3DTexture, direction: THREE.Vector3, density: number): THREE.Data3DTexture | null {
     if (this.source !== volume) {
       this.source = volume;

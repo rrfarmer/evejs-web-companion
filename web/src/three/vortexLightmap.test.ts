@@ -39,6 +39,13 @@ test("publishes a complete lightmap and rebakes it when the sun or density sourc
     assert.equal(bake(), completed);
     assert.equal(draws.length, 9);
 
+    lightmap.invalidate();
+    assert.equal(bake(), null);
+    assert.deepEqual(draws.slice(-4), [0, 1, 2, 3]);
+    assert.equal(bake(), null);
+    assert.equal(bake(), completed);
+    assert.deepEqual(draws.slice(-9), [0, 1, 2, 3, 4, 5, 6, 7, 8]);
+
     direction.set(0, 1, 0);
     assert.equal(bake(), null);
     assert.deepEqual(draws.slice(-4), [0, 1, 2, 3]);
