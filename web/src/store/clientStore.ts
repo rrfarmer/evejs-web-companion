@@ -1714,6 +1714,8 @@ export function createClientStore(): ClientStore {
         const authoritative = event.availability !== "unavailable";
         const switchedFleet =
           authoritative && current.authoritativeFleetID !== event.fleet.fleetID;
+        // Initial beacon, bridge and respawn notices may arrive before the first roster.
+        const resetDestinations = event.availability === "not-in-fleet" || (switchedFleet && current.authoritativeFleetID !== null);
         fleet.set({
           ...current,
           loaded: true,
@@ -1726,9 +1728,9 @@ export function createClientStore(): ClientStore {
           lastBroadcast: switchedFleet ? null : current.lastBroadcast,
           lootHistory: switchedFleet && current.authoritativeFleetID !== null ? [] : current.lootHistory,
           memberHistory: switchedFleet && current.authoritativeFleetID !== null ? [] : current.memberHistory,
-          // EveSharper sends the initial list before the joining pilot's first roster.
-          respawnPoints: event.availability === "not-in-fleet" || (switchedFleet && current.authoritativeFleetID !== null)
-            ? [] : current.respawnPoints,
+          respawnPoints: resetDestinations ? [] : current.respawnPoints,
+          jumpBeacons: resetDestinations ? {} : current.jumpBeacons,
+          bridges: resetDestinations ? {} : current.bridges,
           targetTags: switchedFleet ? null : current.targetTags,
           watchlist: switchedFleet || event.availability === "not-in-fleet" ? [] : current.watchlist,
           watchDamage: switchedFleet ? true : current.watchDamage,
@@ -1814,6 +1816,16 @@ export function createClientStore(): ClientStore {
         break;
       case "fleet/respawn-points": {
         fleet.set({ ...fleet.get(), respawnPoints: event.points });
+        break;
+      }
+      case "fleet/bridge": {
+        const bridges = { ...fleet.get().bridges };
+        const previous = bridges[event.shipID];
+        // A repeated notice for the same open portal keeps its menu actions live.
+        if (previous && event.portal?.solarSystemID === previous.solarSystemID && event.portal.beaconID === previous.beaconID) break;
+        if (event.portal === null) delete bridges[event.shipID];
+        else bridges[event.shipID] = event.portal;
+        fleet.set({ ...fleet.get(), bridges });
         break;
       }
       case "fleet/jump-beacon": {

@@ -1,11 +1,4 @@
-// R103 Phase-4 client wrapper for one of the bound-beyonce writes: jumpThroughFleet
-// (CmdJumpThroughFleet). The route is requireWriteConfirmation-gated at the
-// BFF, so the point of these tests is the body the wrapper sends — confirm
-// missing means a 400 CONFIRMATION_REQUIRED in the real server — plus that the
-// uniform ack decodes through bridge/boundBeyonceWrites.ts unchanged.
-//
-// The other, the fleet's target tag (CmdFleetTagTarget), the page makes itself
-// since 2026-10-10: its tests are beside bridge/fleetWrites.ts.
+// The bound park route requires explicit confirmation and returns the new flight.
 
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -47,9 +40,9 @@ test("jumpThroughFleet posts otherCharID/otherShipID/beaconID/solarSystemID + co
   });
 });
 
-test("jumpThroughFleet decodes the uniform ack", async () => {
+test("jumpThroughFleet decodes the flight and keeps jump notifications", async () => {
   const { fetch } = recordingFetch(() =>
-    json({ ok: true, applied: true, result: null, flight: { solarSystemID: 30000143 }, notifications: [] }),
+    json({ ok: true, applied: true, result: null, flight: { solarSystemID: 30000143 }, notifications: [{ method: "OnJumpTimersUpdated" }] }),
   );
 
   const ack = await jumpThroughFleet(90000001, 2002, 3003, 30000143, { fetch, token: "t" });
@@ -58,6 +51,7 @@ test("jumpThroughFleet decodes the uniform ack", async () => {
     ok: true,
     applied: true,
     result: null,
+    notifications: [{ method: "OnJumpTimersUpdated" }],
     flight: { solarSystemID: 30000143 },
   });
 });

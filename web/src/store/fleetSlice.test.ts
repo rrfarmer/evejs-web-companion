@@ -232,6 +232,35 @@ test("the watch list only shows the latest icon from a watched sender and clears
   assert.equal(store.fleet.get().watchDamage, true);
 });
 
+test("a portal and cyno can arrive before the roster, survive a failed read and clear on a fleet change", () => {
+  const store = createClientStore();
+  const portal = { solarSystemID: 30002249, beaconID: 33 };
+  const beacon = { ...portal, typeID: 21094 };
+  const ready = (id: number) => store.apply({ type: "fleet/loaded", ...readyFleet(id), readError: null, refreshedAtMs: 1 });
+  const light = () => {
+    store.apply({ type: "fleet/bridge", shipID: 22, portal });
+    store.apply({ type: "fleet/jump-beacon", characterID: 44, beacon });
+  };
+  const check = (lit: boolean) => {
+    assert.deepEqual(store.fleet.get().bridges?.[22], lit ? portal : undefined);
+    assert.deepEqual(store.fleet.get().jumpBeacons?.["44"], lit ? beacon : undefined);
+  };
+  light();
+  ready(8001);
+  check(true);
+  store.apply({ type: "fleet/bridge", shipID: 22, portal: { ...portal } });
+  assert.equal(store.fleet.get().bridges?.[22], portal, "duplicate announcement keeps the active destination");
+  store.apply({ type: "fleet/loaded", ...readyFleet(8001), availability: "unavailable", readError: "later", refreshedAtMs: 2 });
+  check(true);
+  ready(8001);
+  check(true);
+  ready(8002);
+  check(false);
+  light();
+  store.apply({ type: "fleet/loaded", ...readyFleet(8002), availability: "not-in-fleet", readError: null, refreshedAtMs: 3 });
+  check(false);
+});
+
 test("fleet/loaded clears the broadcast and tags only when the fleetID actually switches", () => {
   const store = createClientStore();
   store.apply({

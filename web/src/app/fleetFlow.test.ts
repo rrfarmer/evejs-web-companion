@@ -196,6 +196,28 @@ async function onlineFleetFlow(
   return { store, flow, source, state };
 }
 
+test("bridge notifications carry the provider ship separately from the pilot lighting the field", async () => {
+  const { store, flow, source } = await onlineFleetFlow(() => json(populatedFleet([140000005, 140000001, 140000002])));
+  let seq = 0;
+  const push = async (method: string, args: unknown[]) => {
+    source.emit(notificationFrame(method, ++seq, args));
+    await new Promise<void>(r => setImmediate(r));
+  };
+  const bridge = (active: unknown) => push("OnBridgeModeChange", [{ type: "long", value: "1990000222" }, 30002249, 1990018344, active]);
+  await bridge(true);
+  await push("OnFleetJumpBeaconModuleChange", [140000002, 30002249, 1990018344, 21094, true]);
+  await flow.loadFleet();
+  const portal = { solarSystemID: 30002249, beaconID: 1990018344 };
+  assert.deepEqual(store.fleet.get().bridges?.[1990000222], portal);
+  assert.deepEqual(store.fleet.get().jumpBeacons?.["140000002"], { ...portal, typeID: 21094 });
+  await bridge("false");
+  await push("OnBridgeModeChange", [1990000222, 30002249, null, true]);
+  assert.deepEqual(store.fleet.get().bridges?.[1990000222], portal);
+  await bridge(false);
+  assert.equal(store.fleet.get().bridges?.[1990000222], undefined);
+  assert.equal(store.fleet.get().jumpBeacons?.["140000002"]?.typeID, 21094);
+});
+
 test("watchlist changes send the complete selection, or None when damage updates are disabled", async () => {
   const calls: unknown[] = [];
   const { store, flow } = await onlineFleetFlow(() => json(populatedFleet([11, 12])),

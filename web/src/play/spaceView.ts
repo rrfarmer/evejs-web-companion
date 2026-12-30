@@ -81,7 +81,7 @@ import { hideLabelShortcutTooltip, showLabelShortcutTooltip, tooltipDue } from "
 // actionConst.CMD_BY_ACTIONID: each Selected Item button's command, whose shortcut its tooltip shows
 const CMD_BY_ACTION: Readonly<Record<string, CombatCommand>> = { info: "CmdShowItemInfo", approach: "CmdApproachItem", align: "CmdAlignToItem", orbit: "CmdOrbitItem",
   keep: "CmdKeepItemAtRange", lock: "CmdLockTargetItem", unlock: "CmdUnlockTargetItem", look: "CmdToggleLookAtItem", track: "CmdToggleCameraTracking",
-  dock: "CmdDockOrJumpOrActivateGate", jump: "CmdDockOrJumpOrActivateGate", activateGate: "CmdDockOrJumpOrActivateGate", enterWormhole: "CmdDockOrJumpOrActivateGate",
+  dock: "CmdDockOrJumpOrActivateGate", jump: "CmdDockOrJumpOrActivateGate", jumpThrough: "CmdDockOrJumpOrActivateGate", activateGate: "CmdDockOrJumpOrActivateGate", enterWormhole: "CmdDockOrJumpOrActivateGate",
   warp: "CmdWarpToItem", cargo: "CmdOpenSelectedCargoContainer" };
 // (a warp it cannot make comes as UI/Inflight/Submenus/WarpToWithin, which is not in CMD_BY_ACTIONID: no shortcut then)
 import { buildTurrets, slotOfFlag, turretModelInfo, turretSetCount, type HullTurretData, type TurretFit, type TurretRig, type TurretSetState } from "../three/turretModel.ts";
@@ -126,6 +126,7 @@ import { RadialMenu, RADIAL_CSS, RADIAL_ICON, WARP_RANGES, holdToOpen, radialRan
 import { METENOX_BOARD_RANGE, METENOX_DEPOSIT_RANGE, METENOX_MATERIAL_RANGE, METENOX_TYPE_ID } from "../bridge/autoMoonMining.ts";
 import { hideMetenoxBeam, updateMetenoxPresentation } from "./metenoxPresentation.ts";
 import { JUMP_BRIDGE_GROUP, type JumpBridgeSlim } from "../bridge/jumpBridgePanel.ts";
+import { THROUGH_PORTAL, inPortalRange, samePortalOrder, type PortalOrder } from "./fleetPortal.ts";
 import { ACTIVATE_GATE_LABEL, IN_WARP_HINT_LABEL, isWarpGate } from "../bridge/gateActivation.ts";
 import { ENTER_WORMHOLE_LABEL } from "../bridge/placeChanges.ts";
 import { hasJumpPolarization, POLARIZED_LABEL, polarizationTime, type WormholePolarization } from "./wormholePolarization.ts";
@@ -219,6 +220,8 @@ export interface SpaceViewOptions {
   mountJumpBridge?: (host: HTMLElement, gate: Entity, state: JumpBridgePanelState) =>
     { update(state: JumpBridgePanelState): void; destroy(): void };
   jumpBridge?: (itemID: number) => Promise<void>;
+  fleetPortal?: (shipID: number, characterID: number) => { order: PortalOrder; title: string } | null;
+  jumpThroughFleet?: (order: PortalOrder) => Promise<void>;
   wormholePolarization?: (itemID: number) => Promise<WormholePolarization | null>;
   onNeocom?: (id: string) => void;
   /** A rail bound to the same pilot and window groups used while docked. */
@@ -3047,6 +3050,32 @@ export class SpaceView {
     return true;
   }
 
+  private portalFor(e: Entity) {
+    const ship = this.snapshot?.ship;
+    if (!ship || e.isSelf || e.isMoribund || (e.categoryID !== 6 && e.kind !== "ship") ||
+      !this.live.park?.validState || !this.navigationOrders().ship || !inPortalRange(ship.mode === "WARP", this.distanceTo(e))) return null;
+    const pilot = e.characterID || e.ownerID;
+    const bridge = pilot && this.options.fleetPortal?.(e.itemID, pilot);
+    return bridge && bridge.order.passengerShipID === ship.itemID && bridge.order.originID === this.live.hello?.solarSystemID
+      ? bridge : null;
+  }
+
+  private portalEntry(e: Entity): ItemAction | null {
+    const jump = this.options.jumpThroughFleet;
+    const bridge = jump && this.portalFor(e);
+    if (!bridge || !jump) return null;
+    const { title, order } = bridge;
+    return {
+      key: "jumpThrough", title, icon: clientTexture("res:/UI/Texture/eveicon/control_icons/jump_to_32px.png"),
+      run: async () => {
+        // The ship can move out of range or stop bridging with the menu open.
+        const live = this.snapshot?.entities.find(x => x.itemID === order.shipID);
+        if (!live || !samePortalOrder(order, this.portalFor(live)?.order ?? null)) return;
+        await jump(order);
+      },
+    };
+  }
+
   private wormholeEntry(e: Entity): ItemAction | null {
     const enter = this.actions.enterWormhole;
     if (!enter || e.groupID !== WORMHOLE_GROUP) return null;
@@ -3084,8 +3113,9 @@ export class SpaceView {
     // under the pilot's control, droneCheckers.IsScoopableDrone)
     if (e.categoryID === 18) out.push({ key: "scoop", title: this.actions.word?.("UI/Drones/ScoopDroneToBay") ?? "Scoop to Drone Bay", icon: clientTexture("res:/UI/Texture/eveicon/control_icons/recall_drones_32px.png"),
       run: async () => this.actions.droneOrder?.("scoop", [id]) });
-    // (the own ship too: its Board Ship button shown disabled, IsYourShip)
-    if (e.categoryID === 6 || e.isSelf) out.push({ key: "board", title: this.actions.word?.("UI/Inflight/BoardShip") ?? "Board Ship", icon: icon("board"), run: async () => {} });
+    const portal = this.portalEntry(e);
+    if (portal) out.push(portal);
+    else if (e.categoryID === 6 || e.isSelf) out.push({ key: "board", title: this.actions.word?.("UI/Inflight/BoardShip") ?? "Board Ship", icon: icon("board"), run: async () => {} });
     if (this.overview.groupOf(e) === JUMP_BRIDGE_GROUP) {
       const jump = this.options.jumpBridge;
       if (jump && e.jumpBridge?.targetSystemID && e.jumpBridge.activationState === 2) {
@@ -3147,6 +3177,7 @@ export class SpaceView {
       dock: "UI/Inflight/DockInStation", board: "UI/Inflight/BoardShip", orbit: "UI/Inflight/OrbitObject", keep: "UI/Inflight/Submenus/KeepAtRange", lock: "UI/Inflight/LockTarget",
       unlock: "UI/Inflight/UnlockTarget", look: "UI/Inflight/LookAtObject", track: "UI/Inflight/SetAsCameraInterest", info: "UI/Commands/ShowInfo", scoop: "UI/Drones/ScoopDroneToBay" };
     if (e.kind === "stargate") PATH.jump = "UI/Inflight/Jump";
+    PATH.jumpThrough = THROUGH_PORTAL;
     PATH.moonPoint = "UI/Inflight/WarpToMoonMiningPoint";
     // the menu's reasonsWhyNotAvailable the checkers give: IsValidForKeepAtRange (CannotKeepInRange with the group's name:
     // an asteroid, a cloud, a mining drone, a container, a station, a stargate, a wreck) and IsWithinTargettingRange
@@ -4643,8 +4674,8 @@ export class SpaceView {
         if (e?.kind === "station" || e?.kind === "structure") run("Dock", () => this.actions.dock(id));
         else if (e?.kind === "stargate") run("Jump", () => this.actions.jump(id));
         else {
-          const wormhole = e && this.wormholeEntry(e);
-          if (wormhole && !wormhole.disabled) run(wormhole.title, wormhole.run);
+          const travel = e && (this.portalEntry(e) ?? this.wormholeEntry(e));
+          if (travel && !travel.disabled) run(travel.title, travel.run);
         }
         break;
       }
@@ -4829,10 +4860,12 @@ export class SpaceView {
       for (const entry of this.metenoxEntries(e)) more.push({ label: entry.title, icon: entry.icon, run: run(entry.title, entry.run) });
       const wormhole = this.wormholeEntry(e);
       const planet = this.planetViewEntry(e);
+      const portal = this.portalEntry(e);
       const primary: RadialOption | null = droneRadial ? droneRadial.primary
         : !ship && (e.kind === "station" || e.kind === "structure" || e.kind === "stargate" || wormhole || e.kind === "wreck" || e.kind === "container" || e.categoryID === 6) ? null
         : e.kind === "station" || (e.kind === "structure" && e.typeID !== METENOX_TYPE_ID) ? { label: this.actions.word?.("UI/Inflight/DockInStation") ?? "Dock", icon: icon(9), run: run("Dock", () => this.actions.dock(id)) }
         : e.kind === "stargate" ? { label: this.actions.word?.("UI/Inflight/Jump") ?? "Jump", icon: icon(39), run: run("Jump", () => this.actions.jump(id)) }
+        : portal ? { label: portal.title, icon: icon(39), run: run(portal.title, portal.run) }
         : wormhole ? { label: wormhole.title, icon: icon(39), disabled: wormhole.disabled, run: run(wormhole.title, wormhole.run) }
         : planet ? { label: planet.title, icon: planet.icon, run: run(planet.title, planet.run) }
         // spaceRadialMenuFunctions: a wreck's and a can's first action is Open Cargo (44_32_35)
@@ -6245,6 +6278,8 @@ export class SpaceView {
     if (group !== null && shownInOverview) out.push(null, ...scoops, { path: "UI/Overview/RemoveGroupFromOverview", label: word("UI/Overview/RemoveGroupFromOverview", `Remove ${groupName} from Overview`, { groupName }), run: () => this.overview.setGroupShown(group, false) });
     out.push(...droneFleet);
     if (broadcasts.length) out.push(null, ...broadcasts);
+    const portal = this.portalEntry(e);
+    if (portal) out.push(null, { path: THROUGH_PORTAL, label: portal.title, run: run(portal.title, portal.run) });
     // OfferMarkWreckNotViewed / OfferMarkWreckViewed (wrecksvc), a group of its own after the broadcasts
     if (e.kind === "wreck") {
       const seen = isViewedWreck(id);

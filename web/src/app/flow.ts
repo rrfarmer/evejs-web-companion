@@ -1131,6 +1131,7 @@ import {
 import { buildGateLinks, type GateLink } from "../space/gateLinks.ts";
 import { CRIMEWATCH_NOTICES, CRIMEWATCH_SESSION_NAMES } from "../space/crimewatch.ts";
 import { decodeJumpTimers, type JumpTimers } from "../play/jumpTimers.ts";
+import { fleetPortalOrder, samePortalOrder, THROUGH_PORTAL, type PortalOrder } from "../play/fleetPortal.ts";
 import type { SafetyLevel } from "../space/crimewatch.ts";
 import { CLONE_GRADE_ALPHA, CLONE_GRADE_NOTICE, cloneGradeOf } from "../bridge/cloneGrade.ts";
 import type { AgentFinderRow, AgentRow, HoldItem, JournalMission, MissionSpot, SpaceEntity } from "../store/types.ts";
@@ -3265,6 +3266,7 @@ export interface AppFlow {
    * BridgeToMember): by the member's cyno the fleet told of, nothing where it told of none.
    */
   toFleetMemberBeacon(characterID: number, how: "jump" | "group" | "bridge"): Promise<void>;
+  jumpThroughFleet(order: PortalOrder): Promise<void>;
   readCynoBeacons(): Promise<readonly CynoBeaconStructure[]>;
   travelToBeacon(shipID: number, source: number, beacon: CynoBeaconStructure, bridge: boolean): Promise<void>;
   /**
@@ -9773,6 +9775,21 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
           ? [{ characterID, solarSystemID }] : [];
       });
       store.apply({ type: "fleet/respawn-points", points });
+      return;
+    }
+    if (method === "OnBridgeModeChange") {
+      // fleetSvc indexes activeBridge by the ship maintaining the portal.
+      const shipID = wholeNumberOf(args[0]);
+      const solarSystemID = wholeNumberOf(args[1]);
+      const beaconID = wholeNumberOf(args[2]);
+      if (!shipID || shipID < 0 || args.length !== 4) return;
+      if (args[3] === false || args[3] === 0) {
+        store.apply({ type: "fleet/bridge", shipID, portal: null });
+      } else if ((args[3] === true || args[3] === 1) && solarSystemID && solarSystemID > 0 && beaconID && beaconID > 0) {
+        store.apply({ type: "fleet/bridge", shipID, portal: { solarSystemID, beaconID } });
+        requestWords([THROUGH_PORTAL, "UI/Fleet/JumpThrough"]);
+        requestNames([{ kind: "system", id: solarSystemID }]);
+      }
       return;
     }
     if (method === "OnFleetJumpBeaconModuleChange") {
@@ -21333,6 +21350,17 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       if (target.kind === "moonMiningPoint") return warpToMoonMiningPointCall(send, flightNow, target.id, range, formation);
       return warpToItemCall(send, flightNow, target.id, range, formation);
     }));
+  }
+
+  async function jumpThroughFleet(order: PortalOrder): Promise<void> {
+    const { characterID, shipID, portal } = order;
+    const now = fleetPortalOrder(store.fleet.get(), store.flight.get().status, shipID, characterID);
+    if (!samePortalOrder(order, now)) return;
+    await runFlightStep("Jump Through", async () => {
+      const result = await api.jumpThroughFleet(characterID, shipID, portal.beaconID, portal.solarSystemID, callOptions);
+      if (!result.applied || !result.flight) throw new Error("Fleet bridge travel was not confirmed.");
+      return result;
+    });
   }
 
   // menusvc.JumpToMember, GroupJumpToMember and BridgeToMember (2614 to 2681): the member's cyno as fleetSvc keeps it
@@ -45369,6 +45397,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     fleetFormationsDetached: () => charUiSetting("fleetFormationStandalone") === "true",
     detachFleetFormations: detach => setCharUiSetting("fleetFormationStandalone", String(detach)),
     toFleetMemberBeacon,
+    jumpThroughFleet,
     readCynoBeacons: () => readCynoBeacons(bridgeAsk),
     async travelToBeacon(shipID, source, beacon, bridge) {
       if (bridge && !store.fleet.get().authoritativeFleetID) {

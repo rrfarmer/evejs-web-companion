@@ -377,6 +377,7 @@ export const SELECTED_ITEM_POINTER_BY_ACTION: Readonly<Record<string, string>> =
   activateGate: "selectedItemActivateGate", align: "selectedItemAlignTo", approach: "selectedItemApproach",
   board: "selectedItemBoardShip", cargo: "selectedItemOpenCargo", dock: "selectedItemDock",
   enterWormhole: "selectedItemEnterWormhole", info: "selectedItemShowInfo", jump: "selectedItemJump",
+  jumpThrough: "selectedItemJumpThroughToSystem",
   keep: "selectedItemKeepAtRange", lock: "selectedItemLockTarget", look: "selectedItemLookAt",
   moonPoint: "selectedItemMoonminingPoint", orbit: "selectedItemOrbit", planet: "selectedItemViewInPlanetMode",
   track: "selectedItemSetInterest", unlock: "selectedItemUnLockTarget", warp: "selectedItemWarpTo",

@@ -2610,13 +2610,8 @@ export function isContrabandWarning(error: unknown): error is BridgeCallError {
 // /api/bridge/flight/fleet-tag-target), on 2026-10-10.
 
 /**
- * JUMP through a fleet-mate's cyno bridge (beyonce.CmdJumpThroughFleet).
- * Confirm-gated at the BFF; consumes bridge fuel and transitions the session
- * to a new system, so it also waits out the route-transition handshake there.
- *
- * `otherCharID`/`otherShipID` name the bridge owner's character and ship; the
- * BFF validates both against the session's own fleet membership server-side,
- * so a foreign (non-fleet) ship cannot be named here to hijack a bridge.
+ * The passenger uses the park bound to the current system. EveSharper checks
+ * both pilots, the bridge, distance and available fuel before the transition.
  */
 export async function jumpThroughFleet(
   otherCharID: number,
@@ -2624,13 +2619,13 @@ export async function jumpThroughFleet(
   beaconID: number,
   solarSystemID: number,
   options: ApiOptions = {},
-): Promise<BeyonceWriteAck> {
+): Promise<BeyonceWriteAck & FlightStepResult> {
   const data = await postJson(
     "/api/bridge/flight/jump-through-fleet",
     { otherCharID, otherShipID, beaconID, solarSystemID, confirm: true },
     options,
   );
-  return decodeBeyonceWriteAck(data as unknown as JsonValue);
+  return { ...decodeBeyonceWriteAck(data as unknown as JsonValue), ...readFlightStep(data) };
 }
 
 // --- R11 Space overview + ship HUD -----------------------------------------

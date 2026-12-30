@@ -248,6 +248,7 @@
   import { fleetWarpCommands } from "./fleetWarpCommands.ts";
   import { fleetBeaconOffers } from "../bridge/fleetBeaconMenu.ts";
   import { fleetRosterMenu, rosterShip } from "../play/fleetRosterMenu.ts";
+  import { fleetPortalOrder, THROUGH_PORTAL } from "../play/fleetPortal.ts";
   import { spaceOffersOf, subfolderNameOf, unzipMemo, type SpaceBall } from "../bridge/locationsList.ts";
   import type { ActiveBookmarks, Bookmark } from "../bridge/bookmarks.ts";
   import { safetyBadge, safetyLocks } from "../space/crimewatch.ts";
@@ -6999,6 +7000,18 @@
         return { update: next => state.set(next), destroy: () => { void unmount(panel); } };
       },
       jumpBridge: (id) => s.flow.jumpThroughAnsiblex(id),
+      fleetPortal: (shipID, characterID) => {
+        const order = fleetPortalOrder(s.store.fleet.get(), s.store.flight.get().status, shipID, characterID);
+        if (!order) return null;
+        const id = order.portal.solarSystemID;
+        const name = resolvedName(s.store.names.get().resolved, "system", id, "");
+        const labels = s.store.words.get().templates;
+        const template = labels[THROUGH_PORTAL];
+        const title = name && template ? plainText(formatTemplate(template, { solarsystem: id }, { nameOf: () => name }))
+          : name ? "Jump Through to " + name : labels["UI/Fleet/JumpThrough"] || "Jump Through";
+        return { order, title };
+      },
+      jumpThroughFleet: order => s.flow.jumpThroughFleet(order),
       openAutoMoonMiner: showAutoMoonMiner,
       openMoonMaterialBay: showMoonMaterialBay,
       boardMetenox,

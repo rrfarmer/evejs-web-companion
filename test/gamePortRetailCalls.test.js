@@ -3296,6 +3296,19 @@ test("what is no warp of a client's that a route makes is said to differ, and go
   for (const context of [{}, { shipID: null }, { shipID: undefined }]) assert.equal(flying(["item", 5000], context).status, "same");
 });
 
+test("the bound fleet passenger order keeps all four IDs in cynoTravelSvc order", () => {
+  const args = [140000001, 1990019631, 1990018344, 30002249];
+  const check = (values, kwargs = null) => retailForm("beyonce", "CmdJumpThroughFleet", values, kwargs);
+  const form = check(args);
+  assert.equal(form.status, "same");
+  assert.deepEqual(form.args, args);
+  assert.equal(form.kwargs, null);
+  assert.match(form.source, /cynoTravelSvc\.py:102/);
+  assert.equal(check(args.slice(0, 2)).status, "differs");
+  assert.equal(check([...args.slice(0, 3), 0]).status, "differs");
+  assert.equal(check(args, { extra: 1 }).status, "differs");
+});
+
 // A call asked of a service by its name is made on an object by the game port where the client asks the service's
 // moniker, and where it is the ballpark's own (pilots.js, callMethod). Whatever else is asked by name goes by name:
 // the audit goes by this to say where a call of the page's own is no client's (scripts/game-port-audit.js).
