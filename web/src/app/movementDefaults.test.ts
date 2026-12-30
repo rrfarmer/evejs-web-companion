@@ -62,18 +62,18 @@ test("warp stays per pilot across hulls and updates existing subscribers through
   assert.equal(saved.size, 0);
   pilot(31);
   fly(621);
-  keepWarpDistance(10000);
+  keepWarpDistance(15001);
   fly(601);
-  assert.equal(distance("WarpTo"), 10000);
-  assert.deepEqual(JSON.parse(saved.get("31.defaultTypeWarpToDist")!), { 0: 10000 });
+  assert.equal(distance("WarpTo"), 15001);
+  assert.deepEqual(JSON.parse(saved.get("31.defaultTypeWarpToDist")!), { 0: 15001 });
   store.apply({ type: "character/offline" });
   pilot(32);
   keepWarpDistance(70000);
   pilot(31);
-  assert.equal(warpDistance.get(), 10000);
+  assert.equal(warpDistance.get(), 15001);
   stop();
   keepWarpDistance(50000);
-  assert.deepEqual(changes, [0, 10000, 0, 70000, 10000]);
+  assert.deepEqual(changes, [0, 15001, 0, 70000, 15001]);
 });
 
 test("range dictionaries ignore broken values, preserve other hulls and stay usable without browser storage", () => {

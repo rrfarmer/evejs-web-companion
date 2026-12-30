@@ -40,15 +40,15 @@ test("a group order follows the bookmark, item, known site and unknown scan labe
   const act: Ask = async (...args) => { calls.push(args); return null; };
   const now = async () => ({ inSpace: true, solarSystemID: 30002187, shipID: 1990000001 });
   const read = async () => ({ structures: [], anomalies: [{ targetID: "ABC-123", siteID: 351001 }] });
-  await warpToItem(act, now, 60002569, 10_000, arrow);
-  await warpToMoonMiningPoint(act, now, 40000123, 10_000, arrow);
-  await warpToBookmark(act, now, 15001, 10_000, arrow);
-  await warpToScanResult(act, now, null, read, "ABC-123", 10_000, arrow);
-  await warpToScanResult(act, now, null, read, "ABC-456", 10_000, arrow);
+  await warpToItem(act, now, 60002569, 15_001, arrow);
+  await warpToMoonMiningPoint(act, now, 40000123, 15_001, arrow);
+  await warpToBookmark(act, now, 15001, 15_001, arrow);
+  await warpToScanResult(act, now, null, read, "ABC-123", 15_001, arrow);
+  await warpToScanResult(act, now, null, read, "ABC-456", 15_001, arrow);
   await assert.rejects(warpToItem(act, now, 1990000001, 0, arrow));
-  await assert.rejects(warpToScanResult(act, now, null, read, "ABC-456", 7, arrow));
+  await assert.rejects(warpToScanResult(act, now, null, read, "ABC-456", 7.5, arrow));
   assert.deepEqual(calls, [["item", 60002569], ["moonMiningPoint", 40000123], ["bookmark", 15001], ["item", 351001], ["scan", "ABC-456"]]
-    .map(target => ["beyonce", "CmdWarpToStuff", target, { minRange: 10_000, fleet: true, fleetFormationSettings: arrow }]));
+    .map(target => ["beyonce", "CmdWarpToStuff", target, { minRange: 15_001, fleet: true, fleetFormationSettings: arrow }]));
 });
 
 test("group menus use the pilot's range, and stale orders cannot follow a fleet, ship, system or role change", () => {
@@ -61,7 +61,7 @@ test("group menus use the pilot's range, and stale orders cannot follow a fleet,
   } as unknown as ReturnType<typeof createClientStore>;
   const orders: unknown[] = [];
   const flow = {
-    requestWords() {}, fleetFormation: { get: () => arrow }, warpDistance: { get: () => 20000 },
+    requestWords() {}, fleetFormation: { get: () => arrow }, warpDistance: { get: () => 15001 },
     warpFleet: async (...args: unknown[]) => { orders.push(args); },
     keepWarpDistance: (r: number) => { orders.push(r); },
   } as unknown as AppFlow;
@@ -87,7 +87,7 @@ test("group menus use the pilot's range, and stale orders cannot follow a fleet,
   status.shipID--;
   status.solarSystemID++;
   main!.run!();
-  assert.deepEqual(orders, [[target, 20000], [target, 100000], 10000]);
+  assert.deepEqual(orders, [[target, 15001], [target, 100000], 10000]);
 });
 
 test("each shape and distance step has its own skill cap, including the two hidden controls", () => {

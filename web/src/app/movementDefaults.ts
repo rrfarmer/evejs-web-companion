@@ -1,11 +1,11 @@
-import { KEEP_AT_RANGE_DEFAULT_M, ORBIT_DEFAULT_M } from "../bridge/movementWrites.ts";
+import { KEEP_AT_RANGE_DEFAULT_M, ORBIT_DEFAULT_M, WARP_LIMITS_M } from "../bridge/movementWrites.ts";
 import type { ClientStore } from "../store/clientStore.ts";
 import { createSignal, type ReadableSignal } from "../store/signals.ts";
 
 export type DistanceAction = "Orbit" | "KeepAtRange" | "WarpTo";
 
 const initial = { Orbit: ORBIT_DEFAULT_M, KeepAtRange: KEEP_AT_RANGE_DEFAULT_M, WarpTo: 0 };
-const limits = { Orbit: [500, 1_000_000], KeepAtRange: [50, 1_000_000], WarpTo: [0, 100_000] } as const;
+const limits = { Orbit: [500, 1_000_000], KeepAtRange: [50, 1_000_000], WarpTo: WARP_LIMITS_M } as const;
 
 const choices = {
   Orbit: { action: "OrbitObject", label: "Orbit", setting: "SetDefaultOrbitDistance" },

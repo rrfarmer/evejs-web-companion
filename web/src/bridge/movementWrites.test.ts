@@ -5,7 +5,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { alignTo, approach, autopilotWarp, goToPoint, keepAtRange, orbit, stopShip, warpToBookmark, warpToFleetMember, warpToItem, warpToLaunch, warpToMissionLocation, warpToScanResult, WARP_RANGES_M, APPROACH_RANGE_M, KEEP_AT_RANGE_DEFAULT_M, ORBIT_DEFAULT_M, type FlightNow, type SitesKnown, type SitesReadIn } from "./movementWrites.ts";
+import { alignTo, approach, autopilotWarp, goToPoint, keepAtRange, orbit, stopShip, warpToBookmark, warpToFleetMember, warpToItem, warpToLaunch, warpToMissionLocation, warpToMoonMiningPoint, warpToScanResult, warpFleetToMember, WARP_RANGES_M, APPROACH_RANGE_M, KEEP_AT_RANGE_DEFAULT_M, ORBIT_DEFAULT_M, type FlightNow, type SitesKnown, type SitesReadIn } from "./movementWrites.ts";
 
 const [SHIP, SYSTEM] = [9988400023309, 30000144];
 const POINT = { x: 1000, y: -2500.5, z: 300000000000 };
@@ -505,10 +505,41 @@ test("a thing is warped to as the menu warps to one: its number as an item, and 
   assert.deepEqual([...WARP_RANGES_M], [0, 10000, 20000, 30000, 50000, 70000, 100000]);
 });
 
-test("a range that is none of the menu's seven never leaves: nothing is read either", async () => {
-  for (const range of [5000, -1, 1, 100001, Number.NaN, Number.POSITIVE_INFINITY]) {
+test("custom warp defaults reach item, bookmark, member, mining and scan orders in whole metres", async () => {
+  const { asked, act, flightNow } = harness();
+  await warpToItem(act, flightNow, 50001248, 1);
+  await warpToBookmark(act, flightNow, 900001732, 5000);
+  await warpToFleetMember(act, flightNow, 140000003, 12_345);
+  await warpToMoonMiningPoint(act, flightNow, 40000123, 99_999);
+  await warpToScanResult(act, flightNow, readIn(NO_SITES), async () => NO_SITES, "ZVM-895", 15_001);
+  assert.deepEqual(asked, [
+    ["beyonce", "CmdWarpToStuff", ["item", 50001248], { minRange: 1 }],
+    ["beyonce", "CmdWarpToStuff", ["bookmark", 900001732], { minRange: 5000, fleet: false }],
+    ["beyonce", "CmdWarpToStuff", ["char", 140000003], { minRange: 12_345 }],
+    ["beyonce", "CmdWarpToStuff", ["moonMiningPoint", 40000123], { minRange: 99_999, fleet: false }],
+    ["beyonce", "CmdWarpToStuff", ["scan", "ZVM-895"], { minRange: 15_001, fleet: false }],
+  ]);
+  const group = harness();
+  await warpFleetToMember(group.act, group.flightNow, 140000003, 15_001);
+  assert.deepEqual(group.asked, [
+    ["beyonce", "CmdWarpToStuff", ["char", 140000003], { minRange: 15_001, fleet: true, fleetFormationSettings: FORMATION }],
+  ]);
+  const mission = agentsHarness();
+  await warpToMissionLocation(mission.act, mission.flightNow, { agentID: AGENT, locationType: "dungeon", locationNumber: 0 }, 15_001, true);
+  assert.deepEqual(mission.asked, [
+    ["agentMgr", "WarpToLocation", ["dungeon", 0, { type: "real", value: 15_001 }, false, null, FORMATION], null, AGENT],
+  ]);
+});
+
+test("out-of-bounds or fractional warp defaults never start a flight or scanner read", async () => {
+  for (const range of [-1, 1.5, 100001, Number.NaN, Number.POSITIVE_INFINITY]) {
     const { did, act, flightNow } = harness();
-    await assert.rejects(warpToItem(act, flightNow, 50001248, range), /The warp range must be one of the offered distances\./, String(range));
+    for (const warp of [warpToItem, warpToBookmark, warpToFleetMember, warpFleetToMember, warpToMoonMiningPoint]) {
+      await assert.rejects(warp(act, flightNow, 50001248, range), /whole warp distance/, String(range));
+    }
+    await assert.rejects(warpToMissionLocation(act, flightNow,
+      { agentID: AGENT, locationType: "dungeon", locationNumber: 0 }, range), /whole warp distance/);
+    await assert.rejects(warpToScanResult(act, flightNow, null, async () => assert.fail(), "ABC-123", range), /whole warp distance/);
     assert.deepEqual(did, [], String(range));
   }
 });

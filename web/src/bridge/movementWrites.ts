@@ -1,237 +1,46 @@
-// The ship's own movement orders that the page makes itself.
+// ThreeJS movement writes. The caller decides when to cancel pending system navigation
+// and stop autopilot. The writes check the pilot before sending. The game's ballpark receives the order on its bound
+// beyonce object. A successful reply never proves arrival. Follow the ship on the live grid.
 //
-// SENT TO A POINT. movementFunctions._Ship_GoToPoint (320 to 324):
+// Native call shapes for the offline game port (src/gamePort/retailCalls.js).
 //
-//   sm.GetService('autoPilot').CancelSystemNavigation()
-//   bp.CmdGotoPoint(*position)
+// * movementFunctions._Ship_GoToPoint (320–324) uses three absolute coordinates. Convert
+//   positional control's drag to a system position and fence it to the measured ship and system.
+//   scanSvc.AlignToPosition (459–465) instead sends three components of the difference between
+//   the destination and ship positions. Double-click in free space sends a unit direction.
+// * menusvc._AlignTo (2778–2793) always supplies dstID and bookmarkID by name, one set to None.
+//   For Approach Location use CmdGotoBookmark with just the bookmark ID. The game-port session
+//   keeps the current align target for the HUD (pilots.js, afterMovementCall).
+// * ShipApproach (302) and _Ship_KeepAtRange (229) both use CmdFollowBall. Menu approach is
+//   50 m. Autopilot (451–454) opens the throttle at 1.0 and sends a floating point 0.0 range.
+//   _Ship_Orbit (260) truncates ranges of at least 10 m and keeps smaller values as floats.
+//   Duplicate manual follows and orbits are checked against the active ballpark by followCall.
+//   eveCommands.CmdStopShip (1097–1110) sends CmdStop with no arguments.
 //
-// bp is michelle.GetRemotePark(), the ballpark's own object, and the position's three are floats: the positional
-// control's drag (positionalControl.py 199 to 213) adds where the pilot dragged to, to the ballpark's own position
-// of the ship. It answers nothing. A pilot controlling a structure sends nothing (IsControllingStructure).
+// Warp subject and keywords depend on how the pilot initiated the order.
 //
-// In no Tranquility recording (CmdGotoDirection, the double click in space, is in six). The server flies the
-// session's own ship (beyonceService.Handle_CmdGotoPoint): it trusts nothing of the caller but the point. Either
-// transport carries it, asked of beyonce by its name; the game port makes it on the ballpark's object, with each
-// of the three a float.
+// * movementFunctions.WarpToItem (439–455) uses minRange in metres. A default from the quantity
+//   prompt (113–122) is any whole metre in bounds. GetWarpToRanges (335–344) supplies seven
+//   menu choices. The autopilot's AP_WarpToDestID uses CmdWarpToStuffAutopilot(destinationID)
+//   with no keywords. EveSharper's RouteRules.AutopilotWarpMeters is 10 km.
+// * A sensor bracket uses its own WarpToAction. menusvc._WarpXToScanResult (1418–1428) resolves
+//   the code against anomalies and structures (sensorSuiteService, 799). Send "item" with the
+//   site ID if known, otherwise "scan" with the code. A solo scan warp keeps fleet=False in
+//   either case. The scanner list can send minRange=None. The results menu supplies a distance.
+//   Use the latest tracker state for the current system and fall back to scanMgr.GetFullState.
+// * A personal "bookmark" warp includes fleet=False. A "char" warp (menusvc.WarpToMember,
+//   2748) names the pilot and omits that flag. Both encode the range as a float. "launch"
+//   uses the launch ID with no keywords (journal, 453). A group order includes fleet=True
+//   and the commander's formation (michelle.SetFleetFormationSettings, 755–760).
+// * Mission bookmarks (movementFunctions.WarpToBookmark, 410–421) go to the agent's own object.
+//   WarpToLocation takes the location type and number, range, fleet flag, referring agent and
+//   formation. Preserve the menu's real-valued distance and the journal's integer zero.
+//   These are client call shapes. A live mission also requires support from the agent service.
 //
-// ⚠ THE PAGE'S POINT IS A MEASURED ONE, AND THE CLIENT'S IS NOT. A client's point is where its pilot dragged to
-// a moment ago. A point measured from a scene belongs to the ship and system observed at the time.
-// The order is held to that ship and system by the page's own read of the
-// pilot's flight just before: what the route did with the BFF's read until 2026-10-10. On the game port that
-// read is of what the BFF holds of the session, and asks the server nothing.
-//
-// ⚠ AND NO AUTOPILOT IS CANCELLED HERE. The client's is its own, in the same process. The page's askers are bots
-// that hold the ship's movement for themselves, and refuse to run beside another controller.
-//
-// ALIGNED TO A THING. menusvc._AlignTo (2778 to 2793), the only place the client makes the call:
-//
-//   bp.CmdAlignTo(dstID=targetID, bookmarkID=bookmarkID)
-//
-// Nothing goes by position. Of the two by name one is an ID and the other None: a thing, or a bookmark. With no
-// park, which is a pilot that is docked, the client sends nothing; and AlignTo (2770) sends nothing for the
-// pilot's own ship. It answers nothing. Both of Tranquility's recordings have it so, on the ballpark's bound
-// object, the thing a long. (Against this server a client holds a station's or a celestial's ID as the server
-// sent it, a whole number within 32 bits, and sends that back: so does the game port.)
-//
-// The server aligns the session's own ship in the session's own system (beyonceService.Handle_CmdAlignTo): it
-// trusts nothing of the caller but the thing, does nothing for a session with no ship in space, and refuses
-// nothing. Either transport carries it, asked of beyonce by its name; the game port makes it on the ballpark's
-// object.
-//
-// The page aligns to things, and to bookmarks from a bookmark's menu in the Locations window (AlignToBookmark,
-// 2804: the bookmark by name, and no thing). What the client keeps of an align for itself (StoreAlignTarget, for
-// the HUD's words) the BFF keeps for a pilot on the game port (pilots.js, afterMovementCall).
-//
-// ⚠ AND NOTHING IS CANCELLED HERE EITHER. After the call the client forgets its own navigation in the system
-// (autoPilot.CancelSystemNavigation, autopilot.py 494: a destination in the system it was flying to by steps of
-// its own). The page's travel autopilot is not stopped by an align, as it was not when the route made it; the
-// overview holds its own movement buttons while an order it began is still running, and no more than that.
-
-// SENT AFTER A THING: THE APPROACH AND KEEP AT RANGE. One call for both, and for the autopilot's approach:
-//
-//   bp.CmdFollowBall(targetID, range)
-//
-// movementFunctions.ShipApproach (302) sends const.approachRange, fifty metres; _Ship_KeepAtRange (229) the
-// distance the pilot chose, no nearer than that; the autopilot (autopilot.py 451 to 454) opens the throttle,
-// park.CmdSetSpeedFraction(1.0), and then follows with a range of 0.0. None is sent for the pilot's own ship
-// (_IsInvalidMovementTarget). It answers nothing. Tranquility's recordings have 168 follows: 138 at 50, 22 at
-// 5000 and 6 at 7500, each a whole number, and the autopilot's twice, its range a float of nought; and ten
-// throttles, every fraction a float. The game port sends the same forms (retailCalls.js).
-//
-// The server flies the session's own ship (beyonceService.Handle_CmdFollowBall): it trusts nothing of the caller
-// but the thing and the range, does nothing for a session with no ship in space, and refuses the same follow
-// sent again within a second (ThrottleGeneric, which the page has words for).
-//
-// ⚠ TWO THINGS THE CLIENT DOES HERE ARE THE BFF'S, NOT THE PAGE'S (src/server.js, followCall). The client's menu
-// sends nothing where the ship already follows that thing at that range (_IsAlreadyFollowingBallAtRange): it
-// goes by its own ballpark, and a game-port pilot's ballpark is the BFF's, so the BFF holds the order back and
-// answers it as taken. And through the gateway the BFF opens the throttle before the menu's follow, as its
-// routes always did there. Neither is done for the autopilot's.
-//
-// What the routes did until 2026-10-11 the page does: a default range, keep at range's floor, a range that is a
-// distance of a million metres at most, and the refusal of a pilot that is not in space.
-//
-// SET TO ORBIT A THING. movementFunctions.Orbit (243) and _Ship_Orbit (260), the only place the client makes the
-// call:
-//
-//   bp.CmdOrbit(targetID, followRange)
-//
-// The range is made float(range) under ten metres and int(range) from there, before the call. Nothing is sent
-// for the pilot's own ship, nor where the ship already orbits that thing at that range. It answers nothing.
-// Tranquility's 79 recordings are of whole numbers (1000, 5000, 7500, 10000), none under ten metres. The server
-// flies the session's own ship, and refuses the same orbit sent again within a second (ThrottleGeneric).
-//
-// The hold-back and the gateway's throttle are the BFF's here too (followCall), for an orbit of nought as for
-// any other. The route rounded a range of ten metres or more to the nearest whole number; the page cuts it, as
-// int() does.
-//
-// STOPPED. eveCommands.CmdStopShip (1097 to 1110), and menusvc.Activate (2432) for a double click on the pilot's
-// own capsule:
-//
-//   bp.CmdStop()
-//
-// With nothing. The command does nothing unless the pilot is in a ship in space. Tranquility's 24 recordings have
-// it so, on the ballpark's bound object. It answers nothing. The server stops the session's own ship
-// (beyonceService.Handle_CmdStop), tells a ship stopped in warp that it is in warp (OnRemoteMessage, ShipInWarp),
-// and refuses a second stop within a second (ThrottleGeneric). The route held nothing back and opened no
-// throttle: nor does the BFF for the page's call.
-//
-// ⚠ WHAT THE CLIENT DOES OF ITS AUTOPILOT AROUND A STOP IS THE CALLER'S HERE. The command forgets the autopilot's
-// navigation in the system before the call and switches the autopilot off after it. The page's panel gives its
-// autopilot up before it asks (flow.stopShip); a script bot's and a
-// support ship's stop is one step of a program that carries on, and gives nothing up.
-//
-// TURNED TOWARD A PLACE. scanSvc.AlignToPosition (459 to 465), a probe result's Align To (GetAlignToMenu, 704 to
-// 707, in an accurate result's menu):
-//
-//   directionalVector = geo2.Vec3SubtractD(position, myPosition)
-//   rbp.CmdGotoDirection(directionalVector[0], directionalVector[1], directionalVector[2])
-//
-// the place less the ship's own ball's position, on the ballpark's object. It answers nothing. Tranquility has the
-// call in six recordings, three floats and nothing else (the double click in space's, of length one). The server
-// (beyonceService.Handle_CmdGotoDirection) turns the session's own ship toward the direction. The page's "own
-// position" is its space read's of the ship, as the results' distances are.
-//
-// SENT INTO WARP, TO A SCAN RESULT. menusvc._WarpXToScanResult (1418 to 1428), which the scanner's list calls with
-// no range (scannerListEntries.py 276). With a park, the sensor suite is asked for the site that goes by the
-// result's label among its anomalies and its structures (sensorSuiteService.py 799), and the warp is
-//
-//   michelle.CmdWarpToStuff('item', siteID, minRange=None, fleet=False)     where it has one
-//   michelle.CmdWarpToStuff('scan', label, minRange=None, fleet=False)      where it has none
-//
-// on the ballpark's object (michelle.py 737). It answers nothing. Two of Tranquility's recordings have the item's
-// form, with fleet=False beside the range; none has a warp by a label. The probe results' menu makes the same warp
-// with a range (menusvc.SolarsystemScanMenu, 1403 to 1407: Warp To at the pilot's own warp distance, Warp to Within
-// at one of the seven, GetWarpOptions 1369 to 1381 and WarpToMenu 2254 to 2270), the range a float.
-//
-// The server (beyonceService.Handle_CmdWarpToStuff) flies the session's own ship in the session's own system: an
-// item is a thing of the session's scene, a site the server seeded is given its contents on the way, and a label
-// is looked up among that system's sites. A warp that comes to nothing is refused with a user's error; a ship
-// already in warp is told so, and answered nothing. Either transport carries the call, asked of beyonce by its
-// name; the game port makes it on the ballpark's object.
-//
-// The in-flight tracker supplies the current system's latest sites. A script may also have a scanner
-// read of its own. Read scanMgr.GetFullState only when neither covers the pilot's current system.
-// A site whose numeric ID cannot be sent safely goes by its label. The caller cancels pending system
-// navigation, while the game-port bridge remembers the destination (pilots.js, afterMovementCall).
-//
-// SENT INTO WARP, TO A BOOKMARK. movementFunctions.WarpToBookmark (410 to 421), with a park:
-//
-//   michelle.CmdWarpToStuff('bookmark', bookmarkID, minRange=warpRange, fleet=fleet)
-//
-// The bookmark's menu gives the range as a float of the pilot's own warp distance, nought by default (menusvc.py
-// 1481 to 1483), and the fleet's word False. It answers nothing. No recording has one. The server looks the
-// bookmark up among the session's own character's (beyonceService.js, resolveBookmarkAnyStore), refuses one
-// that is not there (BookmarkNotAvailable), and flies the session's own ship to the thing the bookmark is of, or
-// to its point.
-//
-// The page says fleet=False, and the range the pilot chose from a bookmark's menu in the Locations window (Warp to
-// Within: the pilot's own warp distance, or one of the menu's seven), or nought for the script bots. Its JSON has
-// one kind of number: on the game port the range is made the client's float where the call is sent
-// (retailCalls.js, warping), as a follow's nought is.
-//
-// ⚠ A MISSION'S BOOKMARK IS NOT WARPED TO SO BY A CLIENT. One that has an agent and a location's number is asked
-// of the agent (GetAgentMoniker(agentID).WarpToLocation, 416), and never of the ballpark. The page's mission
-// block asks the agent so too, since 2026-10-11 (warpToMissionLocation, below), and reads no folder of bookmarks.
-//
-// SENT TO A BOOKMARK: APPROACH LOCATION. movementFunctions.ApproachLocation (397 to 407), with a park:
-//
-//   sm.GetService('menu').StoreAlignTarget(alignTargetID=None, aligningToBookmark=False)
-//   bp.CmdGotoBookmark(bookmark.bookmarkID)
-//
-// The bookmark's number alone, on the ballpark's object. It answers nothing. No recording has one. The server
-// (beyonceService.Handle_CmdGotoBookmark) looks the bookmark up among the session's own character's, refuses one
-// that is not there (BookmarkNotAvailable), and flies the session's own ship after the thing the bookmark is of
-// where its scene holds it, else to its point. What the client forgets of an align the BFF forgets for a pilot on
-// the game port (pilots.js, afterMovementCall). An agent's bookmark is the agent's to go to (GotoLocation, 402):
-// the Locations window lists none.
-//
-// SENT INTO WARP, TO A LAUNCH. journal.py 452 to 453, the journal's "warp to" on a launch in the pilot's system
-// that is farther off than a warp's least distance (433 to 440):
-//
-//   sm.GetService('michelle').CmdWarpToStuff('launch', launchID)
-//
-// and nothing else. It answers nothing. The server looks the launch up among the session's own character's
-// (planetRuntimeStore.getLaunch), and flies the ship to its container, or to its point where that fails.
-//
-// ⚠ A PAGE'S WARP IS HELD TO THESE FORMS BY THE BFF (src/server.js, notAClientsWarp). The server's handler would
-// fly the ship to a point a caller gave; no client gives one.
-//
-// SENT INTO WARP, TO A THING. movementFunctions.WarpToItem (437 to 452), the menu's "warp to" and its "warp to
-// within": nothing for the pilot's own ship (438), and with a park
-//
-//   michelle.CmdWarpToStuff('item', itemID, minRange=warpRange)
-//
-// The range is the pilot's own warp distance where none is said, a whole number and nought by default; the menu's
-// list offers seven (GetWarpToRanges, 334 to 343), from nought to a hundred kilometres. It answers nothing.
-// Tranquility's recordings have it with a whole nought. The server flies the session's own ship to a thing of its
-// scene, to stop that far short of it.
-//
-// ⚠ WHERE THE SENSOR SUITE HAS A BRACKET FOR THE THING, THE CLIENT MAKES THE BRACKET'S OWN WARP IN THIS ONE'S PLACE
-// (443 to 446): a scan result's, or a bookmark's. The page makes this one for every thing.
-//
-// SENT INTO WARP, AS THE AUTOPILOT WARPS. autopilot.AP_WarpToDestID (465):
-//
-//   sm.GetService('michelle').GetRemotePark().CmdWarpToStuffAutopilot(destinationID)
-//
-// The thing alone. Tranquility has it recorded so. The server's handler takes one number of the caller, flies the
-// session's own ship to that thing of its scene, and stops it ten kilometres short: the autopilot's warp of the
-// client is not one to nought.
-//
-// ⚠ THE PAGE'S OWN AUTOPILOTS DO NOT MAKE THE AUTOPILOT'S CALL. Its travel autopilot, its mining bot and its script
-// bots warp by the menu's call at a range of nought (nav/autopilotLoop.ts says why: the ten kilometres). The flight
-// panel's warp, when it says no range, makes the autopilot's.
-//
-// SENT INTO WARP, TO A FLEET MEMBER. menusvc.WarpToMember (2748), from the fleet's menu:
-//
-//   michelle.CmdWarpToStuff('char', charID, minRange=warpRange)
-//
-// and no word of a fleet's. The menu gives the range as a float of the pilot's own warp distance, nought by
-// default (712). One recording has it, with a float's nought. The server (beyonceService.js,
-// resolveFleetMemberWarpTarget) looks the pilot up in the session's own fleet and flies the ship to that member's
-// ship, on this grid or off it; it refuses one who is in no fleet of the session's, is not online, or is in
-// another system. The page says a range of nought; on the game port it is made the client's float where the call
-// is sent.
-//
-// SENT INTO WARP, TO A MISSION'S MARKED SPOT. movementFunctions.WarpToBookmark (410 to 421): a bookmark that has an
-// agent and a location's number is not the ballpark's to warp to, but the agent's (414 to 416):
-//
-//   GetAgentMoniker(agentID).WarpToLocation(locationType, locationNumber, warpRange, fleet, referringAgentID,
-//                                           GetFormationSettings())
-//
-// on the agent's own object. Such bookmarks are the journal's (bookmarkSvc.GetAgentBookmarks, 121 to 136, from
-// agentMgr.GetMyJournalDetails: each mission's seventh). Tranquility has the call recorded 23 times, each
-// ('dungeon', 0, nought, False, None, {formationType: 0, formationSpacing: 1000, formationSize: 10000}); the range
-// a whole nought in 12 and a float's in 11. The settings are the pilot's own for a fleet's warp, sent whether
-// the warp is a fleet's or not: those three are what a pilot who has chosen none has (evefleet/client/util.py
-// 11 to 34; the client's own compiled constants, asked of its own Python: the decompiled tables are wrong).
-//
-// The server (agentMgrService.Handle_WarpToLocation) reads the type, the range and the other agent. It finds the
-// session's own character's mission with that agent, gives a deadspace mission's site its contents, and flies the
-// session's own ship there. It answers nothing whether it warped or not.
-//
-// The page says the client's six: the spot's type and number as the journal has them, a whole nought, False, no
-// other agent, and the three settings of a pilot who has chosen none.
+// The client recordings used for comparison included two item aligns, six direction changes,
+// 168 follows, ten throttle changes, 79 orbits, 24 stops, two item-form scan warps, a personal
+// member warp and 23 agent warps (12 with integer zero and 11 with floating point zero).
+// For EveSharper, see SpaceBallparkService and Ballpark.ResolveWarp for destination resolution.
 
 import type { Ask } from "./ask.ts";
 import { DEFAULT_FLEET_FORMATION, type FleetFormation } from "./fleetFormations.ts";
@@ -287,8 +96,17 @@ export interface SitesReadIn extends SitesKnown {
 
 const isAnID = (id: unknown): id is number => Number.isSafeInteger(id) && (id as number) > 0;
 
-/** The distances the client's menu offers a warp at (movementFunctions.GetWarpToRanges), in metres. */
+/** The default-distance popup accepts every whole metre in these bounds.
+ * GetWarpToRanges supplies shortcuts in the menu and on the wheel. */
+export const WARP_LIMITS_M = [0, 100_000] as const;
 export const WARP_RANGES_M: readonly number[] = Object.freeze([0, 10000, 20000, 30000, 50000, 70000, 100000]);
+
+function requireWarpRange(metres: number): void {
+  const [minimum, maximum] = WARP_LIMITS_M;
+  if (!Number.isSafeInteger(metres) || metres < minimum || metres > maximum) {
+    throw new Error("Choose a whole warp distance from 0 to 100,000 metres.");
+  }
+}
 
 /** const.approachRange: how far short of a thing the client's own approach stops, in metres. */
 export const APPROACH_RANGE_M = 50;
@@ -440,6 +258,7 @@ export async function stopShip(act: Ask, flightNow: () => Promise<FlightNow>): P
  */
 export async function warpToScanResult(act: Ask, flightNow: () => Promise<FlightNow>, kept: SitesReadIn | null, readSites: () => Promise<SitesKnown>, label: string, minRange: number | null = null,
   formation?: FleetFormation): Promise<void> {
+  if (minRange !== null) requireWarpRange(minRange);
   if (label === "") {
     throw new Error("A scan-site label is required.");
   }
@@ -447,9 +266,6 @@ export async function warpToScanResult(act: Ask, flightNow: () => Promise<Flight
   requirePilotedShip(now);
   const sites = kept !== null && kept.solarSystemID !== null && kept.solarSystemID === now.solarSystemID ? kept : await readSites();
   const siteID = [...sites.anomalies, ...sites.structures].find((each) => each.targetID === label)?.siteID;
-  if (minRange !== null && !(Number.isFinite(minRange) && minRange >= 0)) {
-    throw new Error("A warp's range is a distance of nought or more.");
-  }
   await act("beyonce", "CmdWarpToStuff", isAnID(siteID) ? ["item", siteID] : ["scan", label],
     formation ? fleetWarpKeywords(minRange ?? 0, formation) : { minRange, fleet: false });
 }
@@ -464,18 +280,14 @@ async function aPlaceToWarpTo(flightNow: () => Promise<FlightNow>, id: number, n
 }
 
 /**
- * Warps the pilot's ship to one of its bookmarks, as the bookmark's menu does: by the bookmark's number, to stop
- * `range` metres short of it (nought where none is said, one of the seven the menu offers), and the fleet's word
- * False. Fails as the call fails, and before it where the range is none of those, for what is no bookmark's number
- * and for a pilot that is not in space.
+ * Warp to the pilot's bookmark with a menu preset or the pilot's custom default.
+ * The client includes the fleet flag even for a solo bookmark warp.
  *
  * ⚠ THE CALL COMING BACK IS AN ORDER TAKEN, NEVER AN ARRIVAL.
  */
 export async function warpToBookmark(act: Ask, flightNow: () => Promise<FlightNow>, bookmarkID: number, range = 0,
   formation?: FleetFormation): Promise<void> {
-  if (!WARP_RANGES_M.includes(range)) {
-    throw new Error("The warp range must be one of the offered distances.");
-  }
+  requireWarpRange(range);
   await aPlaceToWarpTo(flightNow, bookmarkID, "A bookmark is required.");
   await act("beyonce", "CmdWarpToStuff", ["bookmark", bookmarkID],
     formation ? fleetWarpKeywords(range, formation) : { minRange: range, fleet: false });
@@ -535,18 +347,14 @@ export async function warpToMercenaryOperation(act: Ask, flightNow: () => Promis
 }
 
 /**
- * Warps the pilot's ship to a thing in space, as the client's menu does: to stop `range` metres short of it, one
- * of the seven distances the menu offers. Fails as the call fails, and before it where the range is none of
- * those, or the client sends nothing: for what is no thing, for a pilot that is not in space, and for the pilot's
- * own ship.
+ * Warp to an item using the selected preset or the pilot's custom distance.
+ * Reject invalid targets, including the pilot's own ship, before issuing the order.
  *
  * ⚠ THE CALL COMING BACK IS AN ORDER TAKEN, NEVER AN ARRIVAL.
  */
 export async function warpToItem(act: Ask, flightNow: () => Promise<FlightNow>, targetID: number, range: number,
   formation?: FleetFormation): Promise<void> {
-  if (!WARP_RANGES_M.includes(range)) {
-    throw new Error("The warp range must be one of the offered distances.");
-  }
+  requireWarpRange(range);
   await aThingToOrderAbout(flightNow, targetID, "A ship cannot warp to itself.");
   await act("beyonce", "CmdWarpToStuff", ["item", targetID],
     formation ? fleetWarpKeywords(range, formation) : { minRange: range });
@@ -562,7 +370,7 @@ export async function warpToItem(act: Ask, flightNow: () => Promise<FlightNow>, 
  */
 export async function warpToMoonMiningPoint(act: Ask, flightNow: () => Promise<FlightNow>, moonID: number, range: number,
   formation?: FleetFormation): Promise<void> {
-  if (!Number.isFinite(range) || range < 0) throw new Error("The warp range must be a distance.");
+  requireWarpRange(range);
   await aThingToOrderAbout(flightNow, moonID, "A ship cannot warp to itself.");
   await act("beyonce", "CmdWarpToStuff", ["moonMiningPoint", moonID],
     formation ? fleetWarpKeywords(range, formation) : { minRange: range, fleet: false });
@@ -581,18 +389,13 @@ export async function autopilotWarp(act: Ask, flightNow: () => Promise<FlightNow
 }
 
 /**
- * Warps the pilot's ship to a member of its fleet, as the fleet's menu does: by the member's own number (a pilot's,
- * not a ship's), at the range chosen (Warp to Member at the pilot's default, its submenu at one of the seven: menusvc.py
- * FleetMenu; nought where none is said) and nothing else; the transport sends the range as the float the client's
- * menu makes it. Fails as the call fails, and before it where the range is none of those, for what is no pilot's
- * number and for a pilot that is not in space.
+ * Warp to a member of the fleet by character ID with a menu preset or custom distance.
+ * The transport encodes the range as a float. This solo order omits the fleet flag.
  *
  * ⚠ THE CALL COMING BACK IS AN ORDER TAKEN, NEVER AN ARRIVAL. The member need not be on this grid.
  */
 export async function warpToFleetMember(act: Ask, flightNow: () => Promise<FlightNow>, characterID: number, range = 0): Promise<void> {
-  if (!WARP_RANGES_M.includes(range)) {
-    throw new Error("The warp range must be one of the offered distances.");
-  }
+  requireWarpRange(range);
   await aPlaceToWarpTo(flightNow, characterID, "A fleet member is required.");
   await act("beyonce", "CmdWarpToStuff", ["char", characterID], { minRange: range });
 }
@@ -609,15 +412,12 @@ export async function warpToFleetMember(act: Ask, flightNow: () => Promise<Fligh
  */
 export async function warpFleetToMember(act: Ask, flightNow: () => Promise<FlightNow>, characterID: number, range = 0,
   formation: FleetFormation = DEFAULT_FLEET_FORMATION): Promise<void> {
-  if (!WARP_RANGES_M.includes(range)) {
-    throw new Error("The warp range must be one of the offered distances.");
-  }
+  requireWarpRange(range);
   await aPlaceToWarpTo(flightNow, characterID, "A fleet member is required.");
   await act("beyonce", "CmdWarpToStuff", ["char", characterID], fleetWarpKeywords(range, formation));
 }
 
 function fleetWarpKeywords(minRange: number, formation: FleetFormation) {
-  if (!WARP_RANGES_M.includes(minRange)) throw new Error("The warp range must be one of the offered distances.");
   return { minRange, fleet: true, fleetFormationSettings: { ...formation } };
 }
 
@@ -665,9 +465,7 @@ export async function warpToMissionLocation(act: Ask, flightNow: () => Promise<F
   if (!isAnID(spot.agentID) || spot.locationType === "" || !Number.isSafeInteger(spot.locationNumber)) {
     throw new Error("That is no spot of a mission's.");
   }
-  if (!WARP_RANGES_M.includes(range)) {
-    throw new Error("The warp range must be one of the offered distances.");
-  }
+  requireWarpRange(range);
   const now = await flightNow();
   requirePilotedShip(now);
   const warpRange: JsonValue = fromBookmarkMenu ? { type: "real", value: range } : range;
