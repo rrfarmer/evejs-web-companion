@@ -300,7 +300,7 @@ export type InventoryPlace =
   | { readonly kind: "hangarShip"; readonly shipID: number; readonly bay?: string }
   | { readonly kind: "cargo" }
   | { readonly kind: "shipBay"; readonly bay: string }
-  | { readonly kind: "container"; readonly itemID: number }
+  | { readonly kind: "container"; readonly itemID: number; readonly sharedBay?: StorageOffer }
   | { readonly kind: "corp"; readonly division: number };
 
 /**
@@ -309,7 +309,7 @@ export type InventoryPlace =
  */
 export interface OpenContainerState {
   /** Which pilot and ship opened this specific inventory in space. */
-  readonly maintenance?: StorageOffer;
+  readonly sharedBay?: StorageOffer;
   readonly itemID: number;
   readonly typeID: number;
   /** AssetSafetySvc's wrap name, rather than the generic type name. */
@@ -337,7 +337,7 @@ export interface StorageOffer {
   readonly destinationID: number;
   readonly destinationTypeID: number;
   readonly ownerID: number;
-  readonly kind: "ship" | "array";
+  readonly kind: "ship" | "array" | "fleet";
 }
 
 /** One corporation hangar division, addressed by ordinal and shown by NAME. */

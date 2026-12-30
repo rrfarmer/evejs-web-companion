@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { decodeFlightStatus } from "../bridge/flight.ts";
 import { decodeSpaceSnapshot } from "../bridge/space.ts";
-import { canScoopVessel, readMaintenanceBay, storageCandidate, storageOffer, type StorageScene } from "./shipStorage.ts";
+import { canScoopVessel, readSharedBay, storageCandidate, storageOffer, type StorageScene } from "./shipStorage.ts";
 
 const pilot = { characterID: 140000001, corporationID: 98000000, allianceID: 99000000,
   characterName: "Pilot", stationID: null, structureID: null, solarSystemID: 30000142 };
@@ -33,6 +33,31 @@ test("scooping into a maintenance bay depends on the active service and a differ
 });
 const denied = async () => { throw new Error("unrelated pilot or own ship must not request grants"); };
 const resolve = (data: StorageScene) => storageOffer(() => data, host.itemID, attributes, denied);
+
+test("fleet hangars use attribute 911 and their own grants, and recheck membership after configuration arrives", async () => {
+  const fleet = scene({ ...host, position: position(18000) }, true);
+  const corp = scene({ ...host, corporationID: pilot.corporationID });
+  const own = scene({ ...host, ownerID: pilot.characterID });
+  const hasHangar = async (typeID: number, attribute: number) => {
+    assert.deepEqual([typeID, attribute], [host.typeID, 911]);
+    return 1;
+  };
+  const resolveFleet = (data: StorageScene, key: string) =>
+    storageOffer(() => data, host.itemID, hasHangar, async () => ({ [key]: true }), "fleet");
+  assert.equal((await resolveFleet(fleet, "FleetHangar_AllowFleetAccess"))?.kind, "fleet");
+  assert.equal((await resolveFleet(corp, "FleetHangar_AllowCorpAccess"))?.kind, "fleet");
+  assert.equal(await resolveFleet(corp, "SMB_AllowCorpAccess"), null);
+  assert.equal(await resolveFleet(fleet, "FleetHangar_AllowCorpAccess"), null);
+  assert.equal(await storageOffer(() => own, host.itemID, attributes, denied, "fleet"), null);
+  assert.equal((await storageOffer(() => own, host.itemID, hasHangar, denied, "fleet"))?.kind, "fleet");
+  assert.equal(storageCandidate(scene(array), array.itemID, "fleet"), null);
+  let live = fleet;
+  const lost = await storageOffer(() => live, host.itemID, hasHangar, async () => {
+    live = scene();
+    return { FleetHangar_AllowFleetAccess: true };
+  }, "fleet");
+  assert.equal(lost, null);
+});
 
 test("a different maintenance ship requires service access and a strict 5 km surface range", async () => {
   assert.equal(await resolve(scene()), null);
@@ -112,7 +137,7 @@ test("an array asks for flag None and discards unrelated cargo without requestin
   const offer = await resolve(scene(array));
   assert.ok(offer);
   const row = { itemID: 9111, locationID: array.itemID, flagID: 0, typeID: 601, categoryID: 6, quantity: -1 };
-  const container = await readMaintenanceBay(offer, async (...args) => {
+  const container = await readSharedBay(offer, async (...args) => {
     assert.deepEqual(args, ["invbroker", "List", [], { flag: 0 }, array.itemID]);
     return { type: "list", items: [row, { ...row, itemID: 9112, flagID: 90, typeID: 602 }] };
   }, async ids => {
@@ -121,5 +146,5 @@ test("an array asks for flag None and discards unrelated cargo without requestin
   }, async () => { throw new Error("unexpected dogma request"); });
   assert.deepEqual(container.rows.map(r => [r.itemID, r.volume]), [[9111, null]]);
   assert.equal(container.capacity, null);
-  await assert.rejects(readMaintenanceBay(offer, async () => null, async () => ({}), async () => 0), /could not be read/);
+  await assert.rejects(readSharedBay(offer, async () => null, async () => ({}), async () => 0), /could not be read/);
 });

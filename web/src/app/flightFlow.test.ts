@@ -277,32 +277,43 @@ test("Store Vessel prompts for the destination type and only sends an approved, 
     assert.deepEqual(warnings, outcome === "refusal" ? ["sending", "restore"] : sent ? ["sending"] : []);
     assert.deepEqual(calls(requests).filter(c => c.method === "StoreVessel").map(c => [c.service, c.args]), sent ? [["ship", [9003]]] : []);
   }
+});
 
-function bayFixture() {
+function bayFixture(aboard = false) {
   const store = createClientStore();
   const pilot = { characterID: 140000001, characterName: "Pilot", stationID: null, structureID: null,
     solarSystemID: IN_SPACE.solarSystemID, corporationID: 98000000 };
-  const status = { ...IN_SPACE, shipMode: "STOP", shipTypeID: 670, shipGroupID: 29, shipIsCapsule: true };
+  const status = { ...IN_SPACE, shipMode: "STOP", shipTypeID: aboard ? 601 : 670, shipGroupID: aboard ? 237 : 29, shipIsCapsule: !aboard };
   const position = { x: 0, y: 0, z: 0 };
   const snapshot = decodeSpaceSnapshot({ ...status, entities: [
-    { itemID: 9001, typeID: 670, groupID: 29, categoryID: 6, isSelf: true, position, radius: 1 },
+    { itemID: 9001, typeID: status.shipTypeID, groupID: status.shipGroupID, categoryID: 6, isSelf: true, position, radius: 1 },
     { itemID: 9002, typeID: 28606, groupID: 941, categoryID: 6, position, radius: 500, ownerID: 140000002, corporationID: 98000000 },
   ] });
   store.apply({ type: "character/online", station: null, character: pilot });
   store.apply({ type: "flight/status", status });
   store.apply({ type: "space/snapshot", snapshot, gateLinks: [] });
   const vessel = { itemID: 9003, locationID: 9002, ownerID: pilot.characterID, typeID: 601, flagID: 90, categoryID: 6, groupID: 237, quantity: -1 };
-  const access = { allowed: true, far: false, onList: () => {} };
+  const access = { allowed: true, fleet: false, far: false, onList: () => {} };
   const { fetch, requests } = makeFakeFetch((path, _method, body) => {
     let result: unknown = null;
-    if (path === "/api/types/dogma") return { status: 200, body: { ok: true, attributes: { 28606: { 907: 1, 908: 400000 } } } };
-    if (path.startsWith("/api/types/volumes?")) return { status: 200, body: { ok: true, volumes: { 601: 15000 } } };
-    if (body.method === "GetShipConfiguration") result = { type: "dict", entries: [["SMB_AllowCorpAccess", access.allowed]] };
+    if (path === "/api/types/dogma") return { status: 200, body: { ok: true, attributes: {
+      28606: { 907: 1, 908: 400000, 911: 1, 912: 40000 } } } };
+    if (path.startsWith("/api/types/volumes?")) return { status: 200, body: { ok: true,
+      volumes: { 601: 15000, 34: 0.25 }, packaged: { 601: 2500 } } };
+    if (path === "/api/bridge/inventory") return { status: 200, body: { ok: true, activeShipID: 9001, stationID: null,
+      hangar: { list: { type: "list", items: [] } },
+      cargo: { shipID: 9001, list: { type: "list", items: [{ itemID: 9020, typeID: 34, quantity: 30, locationID: 9001, flagID: 5 }] } } } };
+    if (body.service === "itemLocking") result = { type: "dict", entries: [] };
+    if (body.method === "GetSelfInvItem") result = { type: "packedrow", fields: { itemID: body.of, typeID: body.of === 9002 ? 28606 : 601 } };
+    if (body.method === "GetShipConfiguration") result = { type: "dict", entries: [
+      ["SMB_AllowCorpAccess", access.allowed], ["FleetHangar_AllowCorpAccess", access.fleet]] };
     if (body.method === "List") {
       access.onList();
       if (access.far) return { status: 409, body: { ok: false, error: "CALL_REFUSED", message: "NotCloseEnoughToOpen",
         refusal: { key: "NotCloseEnoughToOpen", values: { type: "dict", entries: [["maxdist", 2500]] } } } };
-      result = { type: "list", items: [vessel, { ...vessel, itemID: 9004, flagID: 155 }, { ...vessel, itemID: 9005, locationID: 9009 },
+      result = { type: "list", items: [vessel, { ...vessel, itemID: 9004, flagID: 87 }, { ...vessel, itemID: 9005, locationID: 9009 },
+        { ...vessel, itemID: 9010, typeID: 34, categoryID: 4, flagID: 155, quantity: 12 },
+        { ...vessel, itemID: 9011, flagID: 155, quantity: 2 },
         { ...vessel, itemID: 9006, quantity: 1 }, { ...vessel, itemID: 9007, categoryID: 8 }] };
     }
     return { status: 200, body: { ok: true, service: body.service, method: body.method, result, notifications: [] } };
@@ -312,12 +323,94 @@ function bayFixture() {
   return { store, flow, status, access, sent, requests };
 }
 
+test("maintenance and fleet sharing on one ship are independent, with one configuration read per menu", async () => {
+  const { flow, access, store, requests, sent } = bayFixture(true);
+  access.allowed = false;
+  access.fleet = true;
+  const menu = await flow.storageMenu(9002);
+  assert.ok(menu?.fleetHangar);
+  assert.equal(menu.open || menu.store, false);
+  assert.equal(calls(requests).filter(row => row.method === "GetShipConfiguration").length, 1);
+  await flow.openSharedBay(menu.fleetHangar, "activeShip");
+  const container = store.inventory.get().container;
+  assert.equal(container?.sharedBay?.kind, "fleet");
+  assert.deepEqual(container?.rows.map(row => [row.itemID, row.quantity]), [[9010, 12], [9011, 2]]);
+  assert.deepEqual(container?.capacity, { capacity: 40000, used: 5003 });
+  const list = calls(requests).find(row => row.method === "List");
+  assert.deepEqual([list?.of, list?.kwargs], [9002, { flag: 155 }]);
+  assert.equal(flow.cargoShown.get()?.window, "activeShip");
+  await flow.storeVessel(menu.fleetHangar);
+  await flow.takeStoredShip("LaunchFromContainer", 9002, 9011, 9001);
+  assert.equal(sent().length, 0);
+  access.allowed = true;
+  const both = await flow.storageMenu(9002);
+  assert.ok(both?.open && both.store && both.fleetHangar);
+  await flow.openSharedBay(both.offer);
+  assert.deepEqual(store.inventory.get().container?.rows.map(r => r.itemID), [9003]);
+  access.fleet = false;
+  await assert.rejects(flow.openSharedBay(both.fleetHangar), /no longer available/);
+  assert.equal(store.inventory.get().container?.sharedBay?.kind, "ship");
+  assert.deepEqual(calls(requests).filter(row => row.method === "List").map(row => row.kwargs), [{ flag: 155 }, { flag: 90 }]);
+});
+
+test("moving to a shared fleet hangar binds the host and flag, while a HUD cargo drop binds our ship", async () => {
+  const { flow, access, store, requests } = bayFixture(true);
+  access.fleet = true;
+  await flow.loadInventory();
+  const menu = await flow.storageMenu(9002);
+  assert.ok(menu?.fleetHangar);
+  const cargo = { kind: "cargo" } as const;
+  const fleet = { kind: "container", itemID: 9002, sharedBay: menu.fleetHangar } as const;
+  const hud = { kind: "container", itemID: 9002 } as const;
+  const moves = () => calls(requests).filter(c => c.method === "Add" || c.method === "MultiAdd")
+    .map(c => [c.of, c.method, c.args, c.kwargs]);
+  await flow.openSharedBay(menu.offer);
+  await flow.transferItems([9003], hud, cargo);
+  assert.match(store.inventory.get().actionError ?? "", /vessel actions/);
+  assert.deepEqual(moves(), []);
+  // A drop on the fleet hangar tree node must not target the maintenance bay that's on screen.
+  await flow.transferItems([9020], cargo, fleet, 4);
+  assert.deepEqual(moves(), [[9002, "Add", [9020, 9001], { qty: 4, flag: 155 }]], store.inventory.get().actionError ?? "");
+  await flow.openSharedBay(menu.fleetHangar);
+  await flow.transferItems([9010], hud, cargo, 3);
+  assert.deepEqual(moves()[1], [9001, "Add", [9010, 9002], { qty: 3, flag: 5 }], store.inventory.get().actionError ?? "");
+  await flow.transferItems([9010, 9011], fleet, cargo);
+  assert.deepEqual(moves()[2], [9001, "MultiAdd", [[9010, 9011], 9002], { flag: 5 }], store.inventory.get().actionError ?? "");
+});
+
+test("cancel, changed stacks and loss of access during a fleet hangar quantity request prevent writes", async () => {
+  const { flow, access, store, requests } = bayFixture(true);
+  access.fleet = true;
+  await flow.loadInventory();
+  const menu = await flow.storageMenu(9002);
+  assert.ok(menu?.fleetHangar);
+  await flow.openSharedBay(menu.fleetHangar);
+  const cargo = { kind: "cargo" } as const;
+  const remote = { kind: "container", itemID: 9002 } as const;
+  const first = flow.askMoveQuantity(9010, remote, cargo);
+  const ask = flow.quantityAsked.get();
+  assert.equal(ask?.max, 12);
+  flow.answerQuantity(ask!.n, null);
+  assert.equal(await first, null);
+  await flow.transferItems([9010, 9012], remote, cargo);
+  assert.match(store.inventory.get().actionError ?? "", /items changed/);
+  const second = flow.askMoveQuantity(9010, remote, cargo);
+  access.fleet = false;
+  flow.answerQuantity(flow.quantityAsked.get()!.n, 7);
+  await flow.transferItems([9010], remote, cargo, await second);
+  assert.match(store.inventory.get().actionError ?? "", /no longer available/);
+  assert.equal(store.inventory.get().container, null);
+  await flow.transferItems([9020], cargo, { ...remote, sharedBay: menu.fleetHangar });
+  assert.match(store.inventory.get().actionError ?? "", /no longer available/);
+  assert.deepEqual(calls(requests).filter(c => c.method === "Add" || c.method === "MultiAdd"), []);
+});
+
 test("a capsule can open another maintenance bay and board an assembled ship, without ever storing the capsule", async () => {
   const { store, flow, requests, sent } = bayFixture();
   const menu = await flow.storageMenu(9002);
   assert.ok(menu?.open);
   assert.equal(menu.store, false);
-  await flow.openMaintenance(menu.offer);
+  await flow.openSharedBay(menu.offer);
   const container = store.inventory.get().container;
   assert.deepEqual(container?.rows.map(row => row.itemID), [9003]);
   assert.deepEqual(container?.capacity, { capacity: 400000, used: 15000 });
@@ -342,7 +435,7 @@ test("changing ship, closing the window or losing the grant retires maintenance 
       if (action === "switch") store.apply({ type: "flight/status", status: { ...status, shipID: 9012 } });
       if (action === "close") void flow.openContainer(null);
     };
-    await flow.openMaintenance(menu.offer);
+    await flow.openSharedBay(menu.offer);
     if (action === "revoke") {
       assert.ok(store.inventory.get().container);
       access.allowed = false;
@@ -359,7 +452,7 @@ test("a bay refused at range shows the server's distance without publishing an e
   const menu = await flow.storageMenu(9002);
   assert.ok(menu?.open);
   access.far = true;
-  await flow.openMaintenance(menu.offer);
+  await flow.openSharedBay(menu.offer);
   const [notice] = flow.dialogsSaid.get();
   assert.equal(notice?.dialog, "NotCloseEnoughToOpen");
   assert.deepEqual(notice?.values, { type: "dict", entries: [["maxdist", 2500]] });
@@ -371,7 +464,7 @@ test("launching from another bay checks warp, then addresses the bay and vessel 
   const { store, flow, status, sent } = bayFixture();
   const menu = await flow.storageMenu(9002);
   assert.ok(menu?.open);
-  await flow.openMaintenance(menu.offer);
+  await flow.openSharedBay(menu.offer);
   store.apply({ type: "flight/status", status: { ...status, shipMode: "WARP" } });
   await flow.takeStoredShip("LaunchFromContainer", 9002, 9003, 9001);
   assert.equal(flow.dialogsSaid.get()[0]?.dialog, "ShipInWarp");
@@ -379,7 +472,6 @@ test("launching from another bay checks warp, then addresses the bay and vessel 
   store.apply({ type: "flight/status", status });
   await flow.takeStoredShip("LaunchFromContainer", 9002, 9003, 9001);
   assert.deepEqual(sent().map(c => [c.service, c.method, c.args]), [["ship", "LaunchFromContainer", [9002, 9003]]]);
-});
 });
 
 function recoveryFlight(change: "none" | "no-bay" | "session" | "gone" | "pod" | "failed-grid" | "station" | "system" | "fit" | "approach" | "switch") {

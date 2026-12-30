@@ -489,7 +489,7 @@ import { ACADEMY_TRAVEL_DECLINED, ACADEMY_UNDOCK_DIALOG, academyShipDeclineDialo
 import { EXORDIUM_REGION, academyFit, academyPlanRequirements, academyStandardType, academyStandardTypes, academyStateOf, academyTutorialLocked, type AcademyCatalogue, type AcademyOffer, type AcademyShipState } from "../bridge/academyShips.ts";
 import { readCloneGrade } from "../bridge/cloneGradeReads.ts";
 import { configureShip as configureShipCall, readShipConfig, type ShipConfig, type ShipConfigKey } from "../bridge/shipConfig.ts";
-import { canScoopVessel, readMaintenanceBay, sameStorageOffer, storageCandidate, storageOffer, type StorageMenu, type StorageOffer, type StorageScene } from "./shipStorage.ts";
+import { canScoopVessel, readSharedBay, sameStorageOffer, storageCandidate, storageOffer, type StoragePurpose, type StorageMenu, type StorageOffer, type StorageScene } from "./shipStorage.ts";
 import { crimewatchCharacterIDs, decodeClientStates, decodeSecurityStatus } from "../bridge/boundCrimewatch.ts";
 import {
   classifyStandingKind,
@@ -2549,7 +2549,7 @@ export interface AppFlow {
   /** menuFunctions.Eject: ConfirmEject (yes / no), then ship.Eject - the pilot in a capsule beside the ship. */
   ejectFromShip(shipID: number, onSend?: () => () => void): Promise<void>;
   storageMenu(destinationID: number): Promise<StorageMenu | null>;
-  openMaintenance(offer: StorageOffer): Promise<void>;
+  openSharedBay(offer: StorageOffer, window?: CargoShown["window"]): Promise<void>;
   takeStoredShip(method: "BoardStoredShip" | "LaunchFromContainer", hostID: number, itemID: number, activeShipID: number): Promise<void>;
   storeVessel(offer: StorageOffer, onSend?: () => () => void): Promise<void>;
   /** menuFunctions.SelfDestructShip: ConfirmSelfDestruct (ConfirmSelfDestructCapsule in a capsule), then ship.SelfDestruct. */
@@ -10688,7 +10688,8 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       case "cargo":
         return inventory.cargo.capacity;
       case "container":
-        return inventory.container && inventory.container.itemID === place.itemID ? inventory.container.capacity : null;
+        return inventory.container?.itemID === place.itemID &&
+          (!place.sharedBay || sameStorageOffer(place.sharedBay, inventory.container.sharedBay ?? null)) ? inventory.container.capacity : null;
       case "shipBay": {
         const ship = inventory.openShip;
         if (!ship || ship.itemID !== inventory.activeShipID) return null;
@@ -10836,7 +10837,8 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       case "cargo":
         return inventory.cargo.rows;
       case "container":
-        return inventory.container && inventory.container.itemID === place.itemID ? inventory.container.rows : null;
+        return inventory.container?.itemID === place.itemID &&
+          (!place.sharedBay || sameStorageOffer(place.sharedBay, inventory.container.sharedBay ?? null)) ? inventory.container.rows : null;
       case "shipBay": {
         const ship = inventory.openShip;
         if (!ship || ship.itemID !== inventory.activeShipID) return null;
@@ -11393,23 +11395,24 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     const inSpace = store.space.get().snapshot?.entities.find((entity) => entity.itemID === containerID) ?? null;
     // A temporary ship bay can be selected again after another inventory has
     // replaced it. Never reopen it with the unfiltered container List.
-    const previousBay = current.container?.itemID === containerID ? current.container.maintenance : undefined;
+    const previousBay = current.container?.itemID === containerID ? current.container.sharedBay : undefined;
     const targetBay = expectedBay ?? previousBay;
     if (targetBay || (fromSpace && inSpace && !inSpace.isSelf && (inSpace.categoryID === 6 || inSpace.groupID === 363))) {
       const close = () => {
-        if (generation === containerReadGeneration && previousBay && store.inventory.get().container?.maintenance === previousBay)
+        if (generation === containerReadGeneration && previousBay && targetBay?.kind === previousBay.kind && store.inventory.get().container?.sharedBay === previousBay)
           store.apply({ type: "inventory/container", container: null });
       };
       try {
-        const offer = await vesselOffer(containerID, "open");
+        const purpose = targetBay?.kind === "fleet" ? "fleet" : "open";
+        const offer = await vesselOffer(containerID, purpose);
         if (generation !== containerReadGeneration) return;
         if (!offer || (targetBay && !sameStorageOffer(targetBay, offer))) {
-          throw new Error("This ship maintenance bay is no longer available.");
+          throw new Error(purpose === "fleet" ? "This fleet hangar is no longer available." : "This ship maintenance bay is no longer available.");
         }
-        const container = await readMaintenanceBay(offer, bridgeAsk, volumesOfTypes,
-          async id => (await attributesOfTypes([id], [908]))[id]?.[908]);
+        const container = await readSharedBay(offer, bridgeAsk, volumesOfTypes,
+          async (id, key) => (await attributesOfTypes([id], [key]))[id]?.[key]);
         if (generation !== containerReadGeneration) return;
-        if (!sameStorageOffer(offer, storageCandidate(storageScene(), containerID, "open")?.offer ?? null)) {
+        if (!sameStorageOffer(offer, storageCandidate(storageScene(), containerID, purpose)?.offer ?? null)) {
           close();
           return;
         }
@@ -19170,19 +19173,60 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     };
   }
 
-  function vesselOffer(destinationID: number, purpose: "open" | "store" = "store"): Promise<StorageOffer | null> {
+  function vesselOffer(destinationID: number, purpose: StoragePurpose = "store",
+    config = (id: number) => readShipConfig(bridgeAsk, id)): Promise<StorageOffer | null> {
     return storageOffer(storageScene, destinationID,
-      async (typeID, key) => (await attributesOfTypes([typeID], [key]))[typeID]?.[key],
-      shipID => readShipConfig(bridgeAsk, shipID), purpose);
+      async (typeID, key) => (await attributesOfTypes([typeID], key === 907 || key === 911 ? [907, 911] : [key]))[typeID]?.[key],
+      config, purpose);
   }
 
   async function storageMenu(destinationID: number): Promise<StorageMenu | null> {
-    const open = await vesselOffer(destinationID, "open");
+    // One ship configuration read per menu. The two permissions are independent.
+    let request: Promise<ShipConfig | null> | undefined;
+    const config = (id: number) => request ??= readShipConfig(bridgeAsk, id);
+    const open = await vesselOffer(destinationID, "open", config);
+    const fleet = await vesselOffer(destinationID, "fleet", config);
     const candidate = storageCandidate(storageScene(), destinationID);
-    if (open) return { offer: open, open: true, store: sameStorageOffer(open, candidate?.offer ?? null) };
+    const offer = open ?? fleet;
+    if (offer) return { offer, open: !!open, store: !!open && sameStorageOffer(open, candidate?.offer ?? null),
+      ...(fleet ? { fleetHangar: fleet } : {}) };
     // AccessPOSVessels requires the tower shield. A nearby anchored array
     // still accepts Store Vessel even outside that shield.
     return candidate?.offer.kind === "array" && !candidate.tower ? { offer: candidate.offer, open: false, store: true } : null;
+  }
+
+  // A fleet hangar is a flagged inventory on the other hull. The HUD drop
+  // carries only an item ID, so resolve the active window's exact bay here.
+  function sharedMove(from: InventoryPlace, to: InventoryPlace) {
+    const route = (place: InventoryPlace) => {
+      if (place.kind !== "container") return null;
+      const open = store.inventory.get().container;
+      const shown = open?.itemID === place.itemID ? open.sharedBay : undefined;
+      const bay = place.sharedBay ?? shown;
+      if (!bay) {
+        const target = store.space.get().snapshot?.entities.find(e => e.itemID === place.itemID);
+        if (target && (target.categoryID === 6 || target.groupID === 363)) throw new Error("Select the bay on this ship first.");
+        return null;
+      }
+      if (bay.kind !== "fleet" || bay.destinationID !== place.itemID) throw new Error("Use the vessel actions on the ship maintenance bay.");
+      return bay;
+    };
+    const source = route(from), destination = route(to);
+    const bay = source ?? destination;
+    if (!bay) return null;
+    const own = source ? to : from;
+    if (own.kind !== "cargo" && own.kind !== "shipBay") throw new Error("Move these items between the fleet hangar and your ship.");
+    return { bay, deposit: !!destination };
+  }
+
+  async function requireSharedMove(bay: StorageOffer, deposit: boolean) {
+    const confirmed = await vesselOffer(bay.destinationID, "fleet");
+    const open = store.inventory.get().container?.sharedBay;
+    if (!sameStorageOffer(bay, confirmed)) {
+      if (sameStorageOffer(bay, open ?? null)) await openContainer(null);
+      throw new Error("This fleet hangar is no longer available.");
+    }
+    if (!deposit && !sameStorageOffer(bay, open ?? null)) throw new Error("The selected fleet hangar changed.");
   }
 
   async function leaveForCapsule(send: () => Promise<void>, onSend?: () => () => void): Promise<void> {
@@ -44478,16 +44522,16 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
 
     storageMenu,
 
-    openMaintenance: offer => openContainer(offer.destinationID, true, shiftHeld() ? "secondary" : true, offer),
+    openSharedBay: (offer, window) => openContainer(offer.destinationID, true, window ?? (shiftHeld() ? "secondary" : true), offer),
 
     async takeStoredShip(method, hostID, itemID, activeShipID) {
       const pilot = store.station.get().online?.characterID;
       const own = hostID === activeShipID;
       const board = method === "BoardStoredShip";
       const bay = store.inventory.get().container;
-      const inside = () => flyingShip(activeShipID, pilot) && (own || (!!bay?.maintenance &&
+      const inside = () => flyingShip(activeShipID, pilot) && (own || (!!bay?.sharedBay &&
         store.inventory.get().container === bay && bay.itemID === hostID &&
-        sameStorageOffer(bay.maintenance, storageCandidate(storageScene(), hostID, "open")?.offer ?? null) &&
+        sameStorageOffer(bay.sharedBay, storageCandidate(storageScene(), hostID, "open")?.offer ?? null) &&
         bay.rows.some(row => row.itemID === itemID && row.locationID === hostID && row.categoryID === 6 && row.singleton)));
       if ((board && own) || !inside()) return;
       let sent = false;
@@ -44496,7 +44540,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
           const holds = decodeShipBays((await api.getShipBays(hostID, callOptions, ["shipMaintenance"])).bays);
           if (!holds.some(h => h.key === "shipMaintenance" && h.present &&
               h.items?.some(row => row.itemID === itemID && row.categoryID === 6 && row.singleton))) return false;
-        } else if (!bay?.maintenance || !sameStorageOffer(bay.maintenance, await vesselOffer(hostID, "open"))) {
+        } else if (!bay?.sharedBay || !sameStorageOffer(bay.sharedBay, await vesselOffer(hostID, "open"))) {
           if (store.inventory.get().container === bay) await openContainer(null);
           throw new Error("This ship maintenance bay is no longer available.");
         }
@@ -44773,6 +44817,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
           place.kind === "corp";
         if (pilotsOwn(from) && pilotsOwn(to)) {
           const current = cargoQuantitySession();
+          const shared = sharedMove(from, to);
           const present = (rowsAt(from) ?? []).filter((row) => itemIDs.includes(row.itemID));
           if (present.length === 0) {
             throw new Error("Those items are no longer where the panel last saw them; refresh and try again.");
@@ -44797,7 +44842,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
           const [destination, source] = [await inventoryOfPlace(to), await inventoryOfPlace(from)];
           const container = to.kind === "container"
             ? store.space.get().snapshot?.entities.find(entity => entity.itemID === to.itemID) : undefined;
-          const destinationPlace: MovePlace = to.kind === "container"
+          const destinationPlace: MovePlace = shared?.deposit ? { kind: "shipBay", bay: "fleet" } : to.kind === "container"
             ? { ...to, customsOffice: container?.groupID === CUSTOMS_OFFICE_GROUP_ID, cargoBay: await hasSpaceCargoBay(container?.typeID) }
             : to as MovePlace;
           // invControllers._AddItem's two tries: a single stack's want of room answered as the client answers it,
@@ -44805,6 +44850,15 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
           let quantity = qty ?? null;
           for (let attempt = 0; ; attempt += 1) {
             try {
+              if (shared) {
+                await requireSharedMove(shared.bay, shared.deposit);
+                if (!current() || (shared.deposit ? source : destination).inventory !== shared.bay.shipID) return null;
+                const live = rowsAt(from);
+                if (!live || present.length !== itemIDs.length || present.some(row =>
+                  !live.some(r => r.itemID === row.itemID && r.typeID === row.typeID && r.quantity >= (quantity ?? row.quantity)))) {
+                  throw new Error("The selected items changed. Select them again.");
+                }
+              }
               await moveItemsCall(inventoryMoves.act, destination.inventory, destinationPlace, source.liesIn, present, quantity);
               break;
             } catch (error) {

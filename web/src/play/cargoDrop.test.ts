@@ -47,6 +47,29 @@ test("ordinary drops move the selection and never ask for a quantity on one unit
   }
 });
 
+test("a shared bay drop uses the open fleet binding and retires if the service or host changes", async () => {
+  const sharedBay = { kind: "fleet", pilotID: 11, shipID: 88, destinationID: 900,
+    destinationTypeID: 28606, systemID: 30000142, ownerID: 12 } as const;
+  const container = { itemID: 900, typeID: 28606, rows: [{ ...ozone, flagID: 155 }], capacity: null, error: null, sharedBay };
+  for (const reason of ["stable", "owner", "service", "closed", "maintenance"]) {
+    const { log, change, actions, drop } = setup();
+    change({ container: reason === "maintenance" ? { ...container, sharedBay: { ...sharedBay, kind: "ship" } } : container });
+    actions.askMoveQuantity = async (id, source) => {
+      assert.equal(id, 101);
+      assert.deepEqual(source, { ...depot, sharedBay });
+      log.push("ask");
+      if (reason === "closed") change({ container: null });
+      else change({ container: { ...container, sharedBay: { ...sharedBay,
+        ownerID: reason === "owner" ? 13 : 12, kind: reason === "service" ? "ship" : "fleet" } } });
+      return 7;
+    };
+    await drop({ ...depot, sharedBay: { ...sharedBay, ownerID: 14 } });
+    assert.deepEqual(log, reason === "stable"
+      ? ["inventory", "ask", ["move", [101], { ...depot, sharedBay }, cargo, 7], "holds"]
+      : reason === "maintenance" ? [] : ["inventory", "ask"], reason);
+  }
+});
+
 test("a depot supplies cargo but cannot be a rack charge source", async () => {
   const { log, drop } = setup();
   assert.equal(rackInventoryDrop(JSON.stringify([ozone]), JSON.stringify(depot)), null);

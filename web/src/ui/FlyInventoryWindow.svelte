@@ -47,7 +47,7 @@
   import { shipHoldTarget } from "./shipHold.ts";
   import { deliveryAccess } from "../play/dockedInventory.ts";
   import { get as getStore } from "svelte/store";
-  import { tempInvLocations, treeShownContainer, removeTempInvLocation } from "./invTemp.ts";
+  import { BAY_LOCATION_LABEL, sharedBayName, tempKey, tempInvLocations, treeShownContainer, removeTempInvLocation } from "./invTemp.ts";
   import { fmtDist, surfaceDistanceMeters } from "../space/overview.ts";
   import { bracketIcon } from "../play/brackets.ts";
   import { resolvedName, nameKey, type NameRef } from "../store/names.ts";
@@ -94,7 +94,7 @@
   import { addType } from "../bridge/marketQuickbar.ts";
   import { compressItemsInSpace } from "./compressInSpace.ts";
   import { DRAG_MIME, encodeDrag, MARKET_ITEM_DRAG_MIME } from "./dragDrop.ts";
-  import type { ShipBay } from "../store/types.ts";
+  import type { InventoryPlace, ShipBay } from "../store/types.ts";
 
   /**
    * containerMode: the secondary inventory window a thing in space opens (Inventory.OpenOrShow on its invID: a can, a
@@ -193,7 +193,7 @@
   const WORDS = [...Object.values(MENU), ...Object.values(COURIER_PACKAGE_WORDS), ...HEADERS, ...SORT_OPTIONS.flatMap((o) => [o[0], o[1]]), ...VIEW_MODES.map((v) => v[1]), "UI/Inventory/ViewModeWithCurrent", "UI/Inventory/ShortcutBrackets", "UI/Inventory/SlotRigs", "UI/Inventory/SlotHigh", "UI/Inventory/SlotMedium", "UI/Inventory/SlotLow", "UI/Inventory/QuantityAndName", "UI/Inventory/ItemStackEstimatedPrice", "UI/Inventory/ItemEstimatedPrice", "UI/Inventory/ItemStackVolume", "UI/Util/VolumeWithUnit", "UI/Inventory/NumItems2", "UI/Inventory/NumItemsAndSelected2", "UI/Inventory/NumFiltered", "UI/Inventory/EstIskPrice2", "UI/Inventory/StackAll", "UI/Inventory/LootAll", "UI/Common/SelectAll", "UI/Inventory/NothingFoundFiltered", "UI/Common/NothingFound", "UI/Inventory/DisableAccessToFleetMembers", "UI/Inventory/EnableAccessToFleetMembers", "UI/Inventory/DisableAccessToCorpMembers", "UI/Inventory/EnableAccessToCorpMembers", "UI/Fitting/FittingWindow/SimulateShipFitting", "UI/Inventory/InvertSelection", "UI/Common/SortBy", "UI/Inventory/ViewMode", "UI/Inventory/Clear",
     "UI/Inventory/Filters/MyFilters", "UI/Inventory/CreateFilter", "UI/Commands/Remove", "UI/Inventory/Filters/Edit", ...DEFAULT_INVENTORY_FILTERS.map(([key]) => key), "UI/Common/NothingFound", "UI/Inventory/OpenInNewWindow", "UI/Inventory/ItemHangar", "UI/Inventory/ShipHangar", "UI/Inflight/BoardShip", "UI/Inventory/ItemActions/StripFitting", "UI/Fitting/FittingWindow/SimulateShipFitting", "UI/Industry/UseBlueprint", "UI/Industry/UseFormula", "UI/Inventory/ItemActions/FitToActiveShip", "UI/Inventory/ItemActions/TrashIt", "UI/Commands/OpenDroneBay", "UI/Commands/OpenFighterBay", "UI/Commands/OpenShipMaintenanceBay", "UI/Commands/OpenFleetHangar", "UI/Commands/OpenFuelBay", "UI/Commands/OpenGeneralMiningHold", "UI/Commands/OpenGasHold", "UI/Commands/OpenMineralHold", "UI/Commands/OpenSalvageHold", "UI/Commands/OpenShipHold", "UI/Commands/OpenSmallShipHold", "UI/Commands/OpenMediumShipHold", "UI/Commands/OpenLargeShipHold", "UI/Commands/OpenIndustrialShipHold", "UI/Commands/OpenAmmoHold", "UI/Commands/OpenCommandCenterHold", "UI/PI/Common/OpenPlanetaryCommoditiesHold", "UI/Commands/OpenQuafeBay", "UI/Commands/OpenCorpseBay", "UI/Commands/OpenBoosterBay", "UI/Commands/OpenSubsystemBay", "UI/Commands/OpenMobileDepotHold", "UI/Commands/OpenInfrastructureHold", "UI/Commands/OpenExpeditionHold", "UI/Inventory/ItemActions/Reprocess", "UI/Inventory/ItemActions/SellThisItem", "UI/Inventory/ItemActions/MultiSell", "UI/Inventory/ItemActions/CreateContract", "UI/Inventory/ItemActions/Repackage", "UI/Inventory/ItemActions/GetRepairQuote", "UI/Insurance/InsuranceWindow/Commands/Insure", "UI/Inventory/ItemActions/ViewContents", "UI/Commands/OpenCargoHold", "UI/Commands/ChangeName", "UI/Inventory/NoAdditionalBays", "UI/Inventory/CorporationHangars", "UI/PlexVault/PlexVault", "UI/Inventory/DeliveriesHangar", "UI/Inventory/CorpDeliveries", "UI/Corporations/DeliverItem/CapsuleerDeliveries", "UI/Inventory/AssetSafety/AssetSafetyDeliveries", "UI/Common/Buttons/Close", "/Carbon/UI/Common/Hide", "/Carbon/UI/Common/Show", ...SHIP_HOLDS.map((h) => h.label), CARGO_HOLD.label];
   flow.requestWords(WORDS);
-  flow.requestWords(["UI/Inventory/GoalDeliveriesHangar", PVP_FILAMENT_ACTIVATE_LABEL]);
+  flow.requestWords([BAY_LOCATION_LABEL, "UI/Inventory/GoalDeliveriesHangar", PVP_FILAMENT_ACTIVATE_LABEL]);
   const word = (label: string, own: string, args: Record<string, string | number> = {}) => {
     const t = $words.templates[label];
     return typeof t === "string" && t !== "" ? plainText(formatTemplate(t, args, { nameOf: () => "" })).trim() : own;
@@ -374,7 +374,7 @@
     }
     // a temporary location selected in the tree: the opened container's items (store.inventory.container)
     const tc = $inventoryState.container;
-    if (current.startsWith("temp:") && tc && `temp:${tc.itemID}` === current)
+    if (current.startsWith("temp:") && tc && tempKey(tc.itemID, tc.sharedBay) === current)
       out.push({ key: current, label: "", items: tc.rows.map((i) => ({ itemID: i.itemID, typeID: i.typeID, quantity: i.quantity < 0 ? 1 : i.quantity, singleton: i.singleton, categoryID: i.categoryID, groupID: i.groupID, blueprintCopy: i.blueprintCopy === true })),
         capacity: tc.capacity?.capacity ?? null, used: tc.capacity?.used ?? null });
     for (const h of $mining.holds) {
@@ -597,13 +597,13 @@
       if (!invRoot?.closest(".win.focused")) return;
       let to = historyAt + by;
       while (history[to] && (history[to]!.startsWith("temp:")
-        ? !locations.some(t => t.inRange && `temp:${t.id}` === history[to])
+        ? !locations.some(t => t.inRange && t.key === history[to])
         : tree?.window === "activeShip" && !tree.full && history[to] !== "cargo" && !shipBays.some(b => b.key === history[to]))) to += by;
       if (to < 0 || to >= history.length) return;
       historyAt = to;
       stepping = history[to] !== current;
       const key = history[to]!;
-      if (key.startsWith("temp:")) showLocation(Number(key.slice(5)), false);
+      if (key.startsWith("temp:")) showLocation(key, false);
       else current = key;
     };
     const back = step(-1), forward = step(1);
@@ -632,7 +632,8 @@
   onMount(() => {
     if (!docked && tree) void spaceComponents().then(data => { components = data; });
   });
-  const rangeTypes = $derived(!tree || docked ? "" : arrayRangeTypes($space.snapshot?.entities ?? [], $tempInvLocations));
+  const tempIDs = $derived($tempInvLocations.map(entry => entry.itemID));
+  const rangeTypes = $derived(!tree || docked ? "" : arrayRangeTypes($space.snapshot?.entities ?? [], tempIDs));
   let arrayRanges = $state.raw<ArrayRanges>({});
   $effect(() => {
     const ids = rangeTypes;
@@ -645,33 +646,39 @@
     return () => { current = false; };
   });
   const locations = $derived(!tree || docked ? [] :
-    gridInventory($space.snapshot?.entities ?? [], components ?? spaceComponentsNow(), $stationState.online?.characterID ?? null, $tempInvLocations, arrayRanges)
+    gridInventory($space.snapshot?.entities ?? [], components ?? spaceComponentsNow(), $stationState.online?.characterID ?? null, tempIDs, arrayRanges)
       .filter(entry => tree?.full || entry.removable)
-      .map(({ entity: e, surface, inRange, removable }) => {
-        const icon = e.categoryID === 6 || e.groupID === 363 ? clientTexture("res:/ui/Texture/WindowIcons/settings.png")
-          : !removable ? clientTexture("res:/UI/Texture/WindowIcons/itemHangar.png")
-          : e.kind === "container" ? clientTexture("res:/UI/Texture/Shared/Brackets/containerCargo_20x20.png")
-          : bracketIcon({ typeID: e.typeID, groupID: e.groupID, categoryID: e.categoryID }) ?? clientTexture("res:/UI/Texture/WindowIcons/cargo.png");
+      .flatMap(({ entity: e, surface, inRange, removable }) => {
+        const id = e.itemID;
         const name = e.name || typeName(e.typeID ?? 0) || "";
-        const maintenance = e.categoryID === 6 || e.groupID === 363;
-        return { id: e.itemID, typeID: e.typeID ?? 0, maintenance, name: maintenance
-          ? `${typeName(e.typeID ?? 0) || name} – ${word("UI/Ship/ShipMaintenanceBay", "Ship Maintenance Bay")}` : name,
-          dist: surface === null ? "" : fmtDist(surface, 1), icon, inRange, removable };
+        const entries = removable ? $tempInvLocations.filter(t => t.itemID === id) : [{ itemID: id, key: tempKey(id), sharedBay: undefined }];
+        return entries.map(({ key, sharedBay }) => {
+          const fleet = sharedBay?.kind === "fleet";
+          const icon = fleet ? clientTexture("res:/ui/Texture/WindowIcons/fleet.png")
+            : sharedBay ? clientTexture("res:/ui/Texture/WindowIcons/settings.png")
+            : !removable ? clientTexture("res:/UI/Texture/WindowIcons/itemHangar.png")
+            : e.kind === "container" ? clientTexture("res:/UI/Texture/Shared/Brackets/containerCargo_20x20.png")
+            : bracketIcon({ typeID: e.typeID, groupID: e.groupID, categoryID: e.categoryID }) ?? clientTexture("res:/UI/Texture/WindowIcons/cargo.png");
+          const label = sharedBay && sharedBayName(sharedBay, typeName(e.typeID ?? 0) || name, $words.templates);
+          return { id, key, typeID: e.typeID ?? 0, sharedBay, label, name: label?.title ?? name,
+            dist: surface === null ? "" : fmtDist(surface, 1), icon, inRange, removable };
+        });
       }));
-  function showLocation(id: number, separate: boolean): void {
-    if (!tree || !locations.some(t => t.id === id && t.inRange)) return;
+  function showLocation(key: string, separate: boolean): void {
+    const entry = locations.find(t => t.key === key);
+    if (!tree || !entry?.inRange) return;
     moveError = "";
-    void flow.showInventoryContainer(id, separate ? "secondary" : tree.window).catch(cause => {
-      moveError = cause instanceof Error ? cause.message : String(cause);
-    });
+    const target = separate ? "secondary" : tree.window;
+    const shown = entry.sharedBay ? flow.openSharedBay(entry.sharedBay, target) : flow.showInventoryContainer(entry.id, target);
+    void shown.catch(cause => { moveError = cause instanceof Error ? cause.message : String(cause); });
   }
   /** TreeViewEntry.GetMenu adds Open in new window in range. Only temporary locations offer Close. */
-  function locationMenu(t: { id: number; inRange: boolean; removable: boolean }, e: MouseEvent): void {
+  function locationMenu(t: { id: number; key: string; inRange: boolean; removable: boolean }, e: MouseEvent): void {
     e.preventDefault();
     e.stopPropagation();
     const tail: ({ label: string; run: () => void } | null)[] = [];
-    if (t.inRange) tail.push({ label: word("UI/Inventory/OpenInNewWindow", "Open in new window (SHIFT+Click)"), run: () => showLocation(t.id, true) });
-    if (t.removable) tail.push(null, { label: word("UI/Common/Buttons/Close", "Close"), run: () => removeTemp(t.id) });
+    if (t.inRange) tail.push({ label: word("UI/Inventory/OpenInNewWindow", "Open in new window (SHIFT+Click)"), run: () => showLocation(t.key, true) });
+    if (t.removable) tail.push(null, { label: word("UI/Common/Buttons/Close", "Close"), run: () => removeTemp(t.key) });
     dispatchEvent(new CustomEvent("companion:open-space-menu", { detail: { itemID: t.id, x: e.clientX, y: e.clientY, tail } }));
   }
   /**
@@ -723,9 +730,9 @@
     if (bayMode === key) { current = key; return; }
     dispatchEvent(new CustomEvent("companion:open-bay-window", { detail: { key, title: label } }));
   }
-  function removeTemp(id: number): void {
-    removeTempInvLocation(id);
-    if (current === `temp:${id}`) current = "cargo";
+  function removeTemp(key: string): void {
+    removeTempInvLocation(key);
+    if (current === key) current = "cargo";
   }
   // Each tree owns its selection, but the store holds one opened grid inventory.
   // A read handed off to another window is closed only by its new owner.
@@ -733,17 +740,18 @@
     const shown = getStore(treeShownContainer);
     if (!shown || shown.window !== tree?.window) return;
     treeShownContainer.set(null);
-    if (getStore(inventoryState).container?.itemID === shown.itemID) void flow.openContainer(null).catch(() => {});
+    const open = getStore(inventoryState).container;
+    if (open && tempKey(open.itemID, open.sharedBay) === shown.key) void flow.openContainer(null).catch(() => {});
   }
   $effect(() => {
     if (tree?.window === "activeShip" && $treeShownContainer?.window === "activeShip")
-      current = `temp:${$treeShownContainer.itemID}`;
+      current = $treeShownContainer.key;
   });
   $effect(() => {
     if (!tree || docked) return;
     if (!current.startsWith("temp:")) { untrack(releaseTree); return; }
-    if ($treeShownContainer?.window !== tree.window || `temp:${$treeShownContainer.itemID}` !== current ||
-        !locations.some(t => `temp:${t.id}` === current)) current = "cargo";
+    if ($treeShownContainer?.window !== tree.window || $treeShownContainer.key !== current ||
+        !locations.some(t => t.key === current)) current = "cargo";
   });
   onMount(() => () => {
     if (!docked && current.startsWith("temp:")) releaseTree();
@@ -1056,7 +1064,23 @@
     });
   }
   const lootable = $derived.by(() => { const id = $inventoryState.container?.itemID; const e = id ? $space.snapshot?.entities.find((x) => x.itemID === id) : null; return e?.kind === "wreck" || e?.kind === "container"; });
-  const placeOf = (key: string) => (key.startsWith("hship:") ? { kind: "hangarShip" as const, shipID: Number(key.split(":")[1]), ...(key.split(":")[2] ? { bay: key.split(":")[2] } : {}) } : key.startsWith("wrap:") ? { kind: "container" as const, itemID: Number(key.split(":")[1]) } : key === "deliveries" ? { kind: "deliveries" as const } : key.startsWith("corp:") ? { kind: "corp" as const, division: Number(key.slice(5)) } : key === "itemHangar" || key === "shipHangar" ? { kind: "hangar" as const } : key === "cargo" ? { kind: "cargo" as const } : key === "container" || key.startsWith("temp:") ? { kind: "container" as const, itemID: key.startsWith("temp:") ? Number(key.slice(5)) : store.inventory.get().container?.itemID ?? 0 } : { kind: "shipBay" as const, bay: key });
+  function placeOf(key: string): InventoryPlace {
+    if (key.startsWith("hship:")) {
+      const [, id, bay] = key.split(":");
+      return { kind: "hangarShip", shipID: Number(id), ...(bay ? { bay } : {}) };
+    }
+    if (key.startsWith("wrap:")) return { kind: "container", itemID: Number(key.split(":")[1]) };
+    if (key === "deliveries") return { kind: "deliveries" };
+    if (key.startsWith("corp:")) return { kind: "corp", division: Number(key.slice(5)) };
+    if (key === "itemHangar" || key === "shipHangar") return { kind: "hangar" };
+    if (key === "cargo") return { kind: "cargo" };
+    if (key === "container" || key.startsWith("temp:")) {
+      const entry = key === "container" ? store.inventory.get().container : locations.find(t => t.key === key);
+      return { kind: "container", itemID: key === "container" ? store.inventory.get().container?.itemID ?? 0 : Number(key.split(":")[1]),
+        ...(entry?.sharedBay ? { sharedBay: entry.sharedBay } : {}) };
+    }
+    return { kind: "shipBay", bay: key };
+  }
   /**
    * The drag (InvItem.GetDragData: the selected items where the dragged one is among them) and its drop on a bay in the
    * tree (TreeViewEntryInventory.OnDropData: the items moved into that bay's inventory, invCtrl.AddItems).
@@ -1211,7 +1235,8 @@
     // A pilot can board a vessel only from another bay. Launch is available
     // from both the pilot's own bay and a maintenance inventory in space.
     const open = $inventoryState.container;
-    const external = fromBay === "container" || fromBay === `temp:${open?.itemID}` ? open?.maintenance : undefined;
+    const shared = open && (fromBay === "container" || fromBay === tempKey(open.itemID, open.sharedBay)) ? open.sharedBay : undefined;
+    const external = shared?.kind === "fleet" ? undefined : shared;
     const active = $flightState.status?.shipID;
     const host = fromBay === "shipMaintenance" ? active : external?.destinationID;
     if (!docked && !multi && first.categoryID === 6 && first.singleton && active && host) {
@@ -1527,19 +1552,19 @@
     // (the corporation's deliveries take no drops: acceptsDrops False, oneWay)
     if (key === "safety" || d.from === "safety" || key.startsWith("wrap:") || key === "corpDeliveries" || key === "capsuleerDeliveries") return;
     const source = d.source, destination = placeOf(key);
-    // Generic cargo transfers have no ship maintenance flag.
-    if ((source.kind === "container" && store.inventory.get().container?.maintenance) ||
-        (destination.kind === "container" && (locations.some(t => t.maintenance && t.id === destination.itemID) ||
-          store.inventory.get().container?.maintenance?.destinationID === destination.itemID))) return;
+    // A maintenance bay has explicit vessel actions, never a cargo drop.
+    if ([source, destination].some(p => p.kind === "container" && p.sharedBay && p.sharedBay.kind !== "fleet")) return;
     if (source.kind === "container" && destination.kind === "container" && source.itemID === destination.itemID) return;
     const shipID = store.flight.get().status?.shipID;
     // A drop on a tree node addresses that node even if another inventory
     // is displayed. Check access again after any quantity dialog.
     const stillHere = () => shipID === store.flight.get().status?.shipID &&
-      (source.kind !== "container" || source.itemID === store.inventory.get().container?.itemID) &&
+      (source.kind !== "container" || (source.itemID === store.inventory.get().container?.itemID &&
+        source.sharedBay?.kind === store.inventory.get().container?.sharedBay?.kind)) &&
       (destination.kind !== "container" || (key.startsWith("temp:")
-        ? locations.some(t => t.inRange && t.id === destination.itemID)
-        : destination.itemID === store.inventory.get().container?.itemID));
+        ? locations.some(t => t.inRange && t.key === key)
+        : destination.itemID === store.inventory.get().container?.itemID &&
+          destination.sharedBay?.kind === store.inventory.get().container?.sharedBay?.kind));
     moveError = "";
     try {
       // the moves judge by the inventory's own rows (the cargo's and the open ship's bays), read first
@@ -1749,20 +1774,27 @@
           <span class="tlabel">{word("UI/PlexVault/PlexVault", "PLEX Vault")}</span>
         </div>
       {/if}
-      {#each locations as t (t.id)}
+      {#each locations as t (t.key)}
         <!-- SpaceComponentInventory is a root entry. A can or wreck also has a remove sprite. -->
-        <div onmouseenter={() => { void playUiEvent("ui_button_soft2_play"); spaceHover(t.id, true); }} onmouseleave={() => spaceHover(t.id, false)} class="node temp" title={t.dist ? `${t.name} ${t.dist}` : t.name} data-tree-node={`temp:${t.id}`} class:far={!t.inRange} class:sel={current === `temp:${t.id}`} role="treeitem" aria-selected={current === `temp:${t.id}`} tabindex="-1"
-          class:drop={dropKey === `temp:${t.id}`} onclick={(e) => { void playUiEvent("msg_ListEntryClick_play"); spaceSelect(t.id); showLocation(t.id, e.shiftKey); }}
-          ondblclick={() => { if (invAlwaysSeparate.get() && t.inRange) showLocation(t.id, true); }} onkeydown={() => {}} oncontextmenu={(e) => locationMenu(t, e)}
-          ondragover={t.inRange ? dragOver(`temp:${t.id}`) : undefined} ondragleave={() => (dropKey = null)}
-          ondrop={t.inRange ? (e) => void dropOn(`temp:${t.id}`, e) : undefined}>
+        <div onmouseenter={() => { void playUiEvent("ui_button_soft2_play"); spaceHover(t.id, true); }} onmouseleave={() => spaceHover(t.id, false)} class="node temp" class:shared={!!t.label && treeWidth < 290} aria-label={t.name} title={t.dist ? `${t.name} ${t.dist}` : t.name} data-tree-node={t.key} class:far={!t.inRange} class:sel={current === t.key} role="treeitem" aria-selected={current === t.key} tabindex="-1"
+          class:drop={dropKey === t.key} onclick={(e) => { void playUiEvent("msg_ListEntryClick_play"); spaceSelect(t.id); showLocation(t.key, e.shiftKey); }}
+          ondblclick={() => { if (invAlwaysSeparate.get() && t.inRange) showLocation(t.key, true); }} onkeydown={() => {}} oncontextmenu={(e) => locationMenu(t, e)}
+          ondragover={t.inRange ? dragOver(t.key) : undefined} ondragleave={() => (dropKey = null)}
+          ondrop={t.inRange ? (e) => void dropOn(t.key, e) : undefined}>
           {#if t.removable}
             <!-- (a plain Sprite in the client, its OnClick Remove: no button sounds) -->
             <button type="button" class="tremove" data-own-sound title={word("UI/Common/Buttons/Close", "Close")} aria-label={word("UI/Common/Buttons/Close", "Close")}
-              style:background-image={`url(${clientTexture("res:/UI/Texture/icons/73_16_210.png")})`} onclick={(e) => { e.stopPropagation(); removeTemp(t.id); }}></button>
+              style:background-image={`url(${clientTexture("res:/UI/Texture/icons/73_16_210.png")})`} onclick={(e) => { e.stopPropagation(); removeTemp(t.key); }}></button>
           {/if}
           <span class="ticon"><img src={t.icon} alt=""></span>
-          <span class="tlabel">{t.name}{#if t.dist}{" "}<span class="tdist">{t.dist}</span>{/if}</span>
+          {#if t.label && treeWidth < 290}
+            <span class="bay-label">
+              <span class="tlabel">{t.label.service}</span>
+              <span class="bay-host"><span class="tlabel">{t.label.host}</span>{#if t.dist}<span class="tdist">{t.dist}</span>{/if}</span>
+            </span>
+          {:else}
+            <span class="tlabel">{t.name}{#if t.dist}{" "}<span class="tdist">{t.dist}</span>{/if}</span>
+          {/if}
         </div>
       {/each}
       {/if}
@@ -1953,6 +1985,17 @@
   /* a temporary location (read through gridcheck on a can in ActiveShipCargo): a root entry 8 below the one before, the
      remove sprite 16 x 16 at 24, the icon at 44, the label at 70, its distance <color=#66FFFFFF> */
   .node.temp { margin-top: 8px; padding-left: 24px; }
+  /* Keep both service names readable in the default tree, even on the same hull. */
+  .node.temp.shared { height: 38px; padding-left: 8px; padding-right: 1px; }
+  .node.shared .tremove { margin-right: 2px; }
+  .node.shared .ticon { width: 16px; height: 16px; margin-right: 2px; }
+  .node.shared .ticon img { width: 16px; height: 16px; }
+  .node.shared::before { height: 37px; }
+  .node.shared.sel::after { height: 30px; }
+  .bay-label { display: grid; min-width: 0; flex: 1; font-size: 12px; line-height: 15px; }
+  .bay-host { display: flex; align-items: center; gap: 5px; min-width: 0; color: rgba(255, 255, 255, 0.62); }
+  .bay-host .tdist { white-space: nowrap; flex: none; color: inherit; }
+  .node.far .bay-host { color: inherit; }
   .tremove { flex: none; width: 16px; height: 16px; min-height: 0; margin-right: 4px; padding: 0; border: 0; background: center / 16px 16px no-repeat; cursor: pointer; }
   .tdist { color: rgba(255, 255, 255, 0.4); }
   /* TreeViewEntry.SetAccessability (invWindow.UpdateCelestialEntryStatus every 500 ms): out of range the icon and the

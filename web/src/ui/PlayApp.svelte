@@ -87,7 +87,7 @@
   import { invAlwaysSeparate, invSidebar, inventoryControls } from "./inventoryWindowSettings.ts";
   import { primaryInventory } from "../play/containerInteraction.ts";
   import { standingWithSkillBonus } from "../bridge/agencyAgents.ts";
-  import { addTempInvLocation, removeTempInvLocation, tempInvLocations, treeShownContainer } from "./invTemp.ts";
+  import { BAY_LOCATION_LABEL, sharedBayName, reconcileTreeRead, tempKey, addTempInvLocation, removeTempInvLocation, tempInvLocations, treeShownContainer } from "./invTemp.ts";
   import { markWreckViewed } from "../play/viewedWrecks.ts";
   import { installClientHints, showLabelShortcutTooltip, hideLabelShortcutTooltip, tooltipDue } from "../play/labelShortcutTooltip.ts";
   import { CLIENT_SHORTCUTS } from "../play/clientShortcuts.ts";
@@ -4438,6 +4438,7 @@
       const sync = (shown: ReturnType<typeof cargoShown.get> = null) => {
         const c = s.store.inventory.get().container;
         if (spaceContainer && spaceContainer.itemID !== c?.itemID) spaceContainer = null;
+        reconcileTreeRead(c);
         if (!c || (shown && c.itemID !== shown.itemID)) return;
         const e = s.store.space.get().snapshot?.entities.find(x => x.itemID === c.itemID && !x.isMoribund);
         if (!e) {
@@ -4446,25 +4447,26 @@
           return;
         }
         const component = spaceComponentsNow().cargoBay.has(c.typeID);
-        const temporary = !!c.maintenance || (!component && (e.kind === "container" || e.kind === "wreck"));
+        const key = tempKey(c.itemID, c.sharedBay);
+        const temporary = !!c.sharedBay || (!component && (e.kind === "container" || e.kind === "wreck"));
         if (shown) {
           if (temporary) {
-            addTempInvLocation(c.itemID);
-            if (!c.maintenance) markWreckViewed(c.itemID, true, e.kind === "wreck");
+            addTempInvLocation(c.itemID, c.sharedBay);
+            if (!c.sharedBay) markWreckViewed(c.itemID, true, e.kind === "wreck");
           }
           if (shown.window === "activeShip") {
             const active = bayWindows.find(b => b.key === "cargo");
             if (active) {
               spaceContainer = null;
-              treeShownContainer.set({ itemID: c.itemID, window: "activeShip" });
+              treeShownContainer.set({ key, itemID: c.itemID, window: "activeShip" });
               focusBay(active);
             }
             return;
           }
           if ((temporary || component) && primaryInventory(invSidebar.get(), invAlwaysSeparate.get(), shown.window)) {
             spaceContainer = null;
-            treeShownContainer.set({ itemID: c.itemID, window: "primary" });
-            shipHoldTarget.ask(`temp:${c.itemID}`);
+            treeShownContainer.set({ key, itemID: c.itemID, window: "primary" });
+            shipHoldTarget.ask(key);
             inventoryPrimary = true;
             return;
           }
@@ -4474,11 +4476,11 @@
         const typeName = resolvedName(s.store.names.get().resolved, "type", c.typeID, "");
         if (!typeName && !e.name) s.flow.requestNames([{ kind: "type", id: c.typeID }]);
         const name = view?.slimItemName(c.itemID) || e.name || typeName || "Container";
-        const bay = plainText(s.store.words.get().templates["UI/Ship/ShipMaintenanceBay"] ?? "") || "Ship Maintenance Bay";
-        const title = c.maintenance ? `${typeName || name} – ${bay}` : name;
-        const windowID = c.maintenance ? (c.maintenance.kind === "ship" ? "ShipMaintenanceBay" : "POSShipMaintenanceArray")
+        const fleet = c.sharedBay?.kind === "fleet";
+        const title = c.sharedBay ? sharedBayName(c.sharedBay, typeName || name, s.store.words.get().templates).title : name;
+        const windowID = fleet ? "ShipFleetHangar" : c.sharedBay ? (c.sharedBay.kind === "ship" ? "ShipMaintenanceBay" : "POSShipMaintenanceArray")
           : component ? "SpaceComponentInventory" : e.kind === "wreck" ? "ItemWreck" : "ItemFloatingCargo";
-        if (spaceContainer?.itemID !== c.itemID) {
+        if (spaceContainer?.itemID !== c.itemID || spaceContainer.windowID !== windowID) {
           const kept = keptPlace(windowID);
           if (kept) Object.assign(containerWin, kept);
         }
@@ -4495,11 +4497,14 @@
         s.store.inventory.subscribe(() => sync()),
         s.store.names.subscribe(() => { if (spaceContainer) sync(); }),
         s.store.space.subscribe(space => {
-          const ids = storeGet(tempInvLocations);
-          if (!spaceContainer && !ids.length) return;
+          const temporary = storeGet(tempInvLocations);
+          if (!spaceContainer && !temporary.length) return;
           const entities = space.snapshot?.entities ?? [];
           const present = new Set(entities.filter(e => !e.isMoribund).map(e => e.itemID));
-          for (const id of ids) if (!present.has(id)) removeTempInvLocation(id);
+          for (const { itemID, key, sharedBay } of temporary) {
+            if (!present.has(itemID) || (sharedBay && (space.snapshot?.shipID !== sharedBay.shipID ||
+                space.snapshot?.solarSystemID !== sharedBay.systemID))) removeTempInvLocation(key);
+          }
           if (spaceContainer && !present.has(spaceContainer.itemID)) spaceContainer = null;
         }),
       ];
@@ -6509,7 +6514,7 @@
     const attributeLook = new Map<number, { readonly icon: string | null; readonly nameID: number | null }>();
     void s.flow.attributeDisplay(TIP_ATTRIBUTES).then((found) => {
       for (const [id, d] of found ?? []) attributeLook.set(id, { icon: d.iconFile ? `/client-res/${d.iconFile.replace(/^res:\//i, "").toLowerCase()}` : null, nameID: d.displayNameID });
-      s.flow.requestWords(["UI/Neocom/SkillInTraining", "UI/Neocom/TrackedSkillPlanProgress", "UI/SkillPlan/Completed", ...INTERVAL_WORD_LABELS, "UI/Neocom/Blink/NewMailReceived", "UI/CharacterSheet/CharacterSheetWindow/SkillTabs/SkillTrainingComplete", "UI/SkillQueue/Skills/SkillNameAndLevel", "UI/SkillQueue/Skills/NumberOfSkills", "UI/SkillQueue/NoSkillsInQueue", "UI/Neocom/Blink/NewCalendarEvent", "UI/Neocom/Blink/CalendarEventModified", "UI/Neocom/UnclaimedRewards", "UI/Neocom/UnseenItemsHint", ...MODULE_TOOLTIP_LABELS, ...NewShipHud.MENU_LABELS, ...LEGACY_HUD_WORDS, ...DISTANCE_MENU_WORDS, ...CYNO_WORDS, "UI/Inflight/DronesEngaging", "UI/Mining/CriticalHit", "UI/Commands/DronesReturningToDroneBay", "UI/Commands/DronesReturningAndOrbiting", "UI/Commands/ShowInfo", "UI/Inflight/StopMyShip", "UI/Inflight/StopMyCapsule", "UI/Inflight/Submenus/WarpToWithin", "UI/Inflight/WarpToWithin", "UI/Inflight/Submenus/SetDefaultWarpRange", "UI/Inflight/ApproachObject", "UI/Inflight/OrbitObject", "UI/Inflight/OrbitAtCurrentRange", "UI/Inflight/Submenus/KeepAtRange", "UI/Inflight/KeepAtCurrentRange", "UI/Inflight/AlignTo", "UI/Inflight/DockInStation", "UI/Inflight/Jump", "UI/Inflight/LookAtObject", "UI/Inflight/SetAsCameraInterest", "UI/Inflight/ResetCamera", "UI/PeopleAndPlaces/SpotInSolarSystem", "UI/PeopleAndPlaces/AgentMissions", "UI/Neocom/MissionNameSubmenu", "UI/Inflight/EditBookmark", "UI/Inflight/RemoveBookmark", "UI/Inflight/RemoveWaypoint", "UI/PeopleAndPlaces/NewBookmarkLocationLabel", "UI/PeopleAndPlaces/Locations", "UI/PeopleAndPlaces/PersonalLocations", "UI/PeopleAndPlaces/SharedLocations", "UI/Inflight/ApproachLocationActionGroup", "UI/Inflight/WarpToWithinDistance", "UI/Inflight/Scanner/AnomalySiteFilterLabel", ...["OreSite", "GasSite", "RelicSite", "DataSite", "Wormhole", "CombatSite"].map((t) => `UI/Inflight/Scanner/${t}`), "UI/Locations/LocationMoonLong", "UI/Locations/LocationMoonShort", "UI/Inflight/ShowSystemInMapBrowser", "UI/Common/LocationTypes/AsteroidBelts", "UI/Common/LocationTypes/Planets", "UI/Common/LocationTypes/Stargates", "UI/Common/LocationTypes/Stations", "UI/Common/LocationTypes/Structures", ...["Barren", "Storm", "Lava", "Scorched", "Shattered", "Temperate", "Ice", "Gas", "Oceanic", "Plasma"].map((t) => `UI/PI/PlanetType/${t}`), "UI/Menusvc/MenuHints/NoReasonGiven", "UI/Menusvc/MenuHints/ShipAlreadyPiloted", "UI/Menusvc/MenuHints/BadGroupForAction", "UI/Menusvc/MenuHints/CannotKeepInRange", "UI/Menusvc/MenuHints/SelectedItemActionWithDist", "UI/Menusvc/MenuHints/NotInTargetRange", "UI/Control/EveWindow/Minimize", "UI/Generic/Copy", "UI/Drones/EngageTarget", "UI/Drones/MineWithDrone", "UI/Drones/Salvage", "UI/Drones/ReturnDroneAndOrbit", "UI/Drones/ReturnDroneToBay", "UI/Drones/ScoopDroneToBay", "UI/Drones/AbandonDrone", "UI/Messages/ReconnectFoundDrones", "UI/Messages/ReconnectFoundNoDrones", "UI/Inflight/UnlockTarget", "UI/Inflight/LockTarget", "UI/Inflight/CancelLockTarget", "UI/Inflight/MarkWreckViewed", "UI/Inflight/MarkWreckNotViewed", "UI/Inflight/AbandonWreack", "UI/Inflight/AbandonAllWrecks", "UI/Inflight/AbandonCargo", "UI/Inflight/AbandonAllCargo", "UI/Inflight/AddFirstWaypoint", "UI/Inflight/SetDestination", "UI/Inflight/AddWaypoint", "UI/Inflight/BookmarkLocation", "UI/PI/Common/ViewInPlanetMode", "UI/Menusvc/MoonsMenuOption", "UI/Common/Pilot", "UI/Inflight/BoardShip", "UI/Inflight/POS/EnterStarbasePassword", "UI/Inflight/POS/ShipShieldHarmonic", "UI/Inflight/POS/EnterHarmonicPassword", "UI/Commands/GiveMoney", "UI/PeopleAndPlaces/BlockContact", "UI/EVEMail/SendPilotEVEMail", "UI/Fleet/FormFleetWith", "UI/Crimewatch/Duel/DuelMenuEntry", "UI/PeopleAndPlaces/AddContact", "UI/PeopleAndPlaces/EditContact", "UI/Commands/CapturePortrait", "UI/Station/BountyOffice/PlaceBounty", "UI/Chat/StartConversation", "UI/Chat/InviteToChat", "UI/Compression/FailureToCompressAny", "UI/Compression/FailureToCompressSome", "UI/Inflight/Submenus/MoonX", "UI/Menusvc/PlanetHasNoMoons", "UI/PI/Common/CustomsOffice", "UI/OrbitalSkyhook/OrbitalSkyhook", "UI/Overview/AddGroupToOverview", "UI/Overview/RemoveGroupFromOverview", CARGO_HOLD.label, ...SHIP_HOLDS.map((h) => h.label), ...[...attributeLook.values()].flatMap((a) => (a.nameID ? [`#${a.nameID}`] : []))]);
+      s.flow.requestWords([BAY_LOCATION_LABEL, "UI/Neocom/SkillInTraining", "UI/Neocom/TrackedSkillPlanProgress", "UI/SkillPlan/Completed", ...INTERVAL_WORD_LABELS, "UI/Neocom/Blink/NewMailReceived", "UI/CharacterSheet/CharacterSheetWindow/SkillTabs/SkillTrainingComplete", "UI/SkillQueue/Skills/SkillNameAndLevel", "UI/SkillQueue/Skills/NumberOfSkills", "UI/SkillQueue/NoSkillsInQueue", "UI/Neocom/Blink/NewCalendarEvent", "UI/Neocom/Blink/CalendarEventModified", "UI/Neocom/UnclaimedRewards", "UI/Neocom/UnseenItemsHint", ...MODULE_TOOLTIP_LABELS, ...NewShipHud.MENU_LABELS, ...LEGACY_HUD_WORDS, ...DISTANCE_MENU_WORDS, ...CYNO_WORDS, "UI/Inflight/DronesEngaging", "UI/Mining/CriticalHit", "UI/Commands/DronesReturningToDroneBay", "UI/Commands/DronesReturningAndOrbiting", "UI/Commands/ShowInfo", "UI/Inflight/StopMyShip", "UI/Inflight/StopMyCapsule", "UI/Inflight/Submenus/WarpToWithin", "UI/Inflight/WarpToWithin", "UI/Inflight/Submenus/SetDefaultWarpRange", "UI/Inflight/ApproachObject", "UI/Inflight/OrbitObject", "UI/Inflight/OrbitAtCurrentRange", "UI/Inflight/Submenus/KeepAtRange", "UI/Inflight/KeepAtCurrentRange", "UI/Inflight/AlignTo", "UI/Inflight/DockInStation", "UI/Inflight/Jump", "UI/Inflight/LookAtObject", "UI/Inflight/SetAsCameraInterest", "UI/Inflight/ResetCamera", "UI/PeopleAndPlaces/SpotInSolarSystem", "UI/PeopleAndPlaces/AgentMissions", "UI/Neocom/MissionNameSubmenu", "UI/Inflight/EditBookmark", "UI/Inflight/RemoveBookmark", "UI/Inflight/RemoveWaypoint", "UI/PeopleAndPlaces/NewBookmarkLocationLabel", "UI/PeopleAndPlaces/Locations", "UI/PeopleAndPlaces/PersonalLocations", "UI/PeopleAndPlaces/SharedLocations", "UI/Inflight/ApproachLocationActionGroup", "UI/Inflight/WarpToWithinDistance", "UI/Inflight/Scanner/AnomalySiteFilterLabel", ...["OreSite", "GasSite", "RelicSite", "DataSite", "Wormhole", "CombatSite"].map((t) => `UI/Inflight/Scanner/${t}`), "UI/Locations/LocationMoonLong", "UI/Locations/LocationMoonShort", "UI/Inflight/ShowSystemInMapBrowser", "UI/Common/LocationTypes/AsteroidBelts", "UI/Common/LocationTypes/Planets", "UI/Common/LocationTypes/Stargates", "UI/Common/LocationTypes/Stations", "UI/Common/LocationTypes/Structures", ...["Barren", "Storm", "Lava", "Scorched", "Shattered", "Temperate", "Ice", "Gas", "Oceanic", "Plasma"].map((t) => `UI/PI/PlanetType/${t}`), "UI/Menusvc/MenuHints/NoReasonGiven", "UI/Menusvc/MenuHints/ShipAlreadyPiloted", "UI/Menusvc/MenuHints/BadGroupForAction", "UI/Menusvc/MenuHints/CannotKeepInRange", "UI/Menusvc/MenuHints/SelectedItemActionWithDist", "UI/Menusvc/MenuHints/NotInTargetRange", "UI/Control/EveWindow/Minimize", "UI/Generic/Copy", "UI/Drones/EngageTarget", "UI/Drones/MineWithDrone", "UI/Drones/Salvage", "UI/Drones/ReturnDroneAndOrbit", "UI/Drones/ReturnDroneToBay", "UI/Drones/ScoopDroneToBay", "UI/Drones/AbandonDrone", "UI/Messages/ReconnectFoundDrones", "UI/Messages/ReconnectFoundNoDrones", "UI/Inflight/UnlockTarget", "UI/Inflight/LockTarget", "UI/Inflight/CancelLockTarget", "UI/Inflight/MarkWreckViewed", "UI/Inflight/MarkWreckNotViewed", "UI/Inflight/AbandonWreack", "UI/Inflight/AbandonAllWrecks", "UI/Inflight/AbandonCargo", "UI/Inflight/AbandonAllCargo", "UI/Inflight/AddFirstWaypoint", "UI/Inflight/SetDestination", "UI/Inflight/AddWaypoint", "UI/Inflight/BookmarkLocation", "UI/PI/Common/ViewInPlanetMode", "UI/Menusvc/MoonsMenuOption", "UI/Common/Pilot", "UI/Inflight/BoardShip", "UI/Inflight/POS/EnterStarbasePassword", "UI/Inflight/POS/ShipShieldHarmonic", "UI/Inflight/POS/EnterHarmonicPassword", "UI/Commands/GiveMoney", "UI/PeopleAndPlaces/BlockContact", "UI/EVEMail/SendPilotEVEMail", "UI/Fleet/FormFleetWith", "UI/Crimewatch/Duel/DuelMenuEntry", "UI/PeopleAndPlaces/AddContact", "UI/PeopleAndPlaces/EditContact", "UI/Commands/CapturePortrait", "UI/Station/BountyOffice/PlaceBounty", "UI/Chat/StartConversation", "UI/Chat/InviteToChat", "UI/Compression/FailureToCompressAny", "UI/Compression/FailureToCompressSome", "UI/Inflight/Submenus/MoonX", "UI/Menusvc/PlanetHasNoMoons", "UI/PI/Common/CustomsOffice", "UI/OrbitalSkyhook/OrbitalSkyhook", "UI/Overview/AddGroupToOverview", "UI/Overview/RemoveGroupFromOverview", CARGO_HOLD.label, ...SHIP_HOLDS.map((h) => h.label), ...[...attributeLook.values()].flatMap((a) => (a.nameID ? [`#${a.nameID}`] : []))]);
     }).catch(() => {});
     const stopAskedAt = new Map<number, number>();
     const tipWord = (label: string, args: Readonly<Record<string, unknown>>): string | null => {
@@ -6835,7 +6840,7 @@
       enterShipPassword: () => { shipPasswordAsk = true; },
       ejectFromShip: (shipID, onSend) => { void s.flow.ejectFromShip(shipID, onSend).catch(() => {}); },
       storageMenu: id => s.flow.storageMenu(id),
-      openMaintenance: offer => s.flow.openMaintenance(offer),
+      openSharedBay: offer => s.flow.openSharedBay(offer),
       storeVessel: (offer, onSend) => { void s.flow.storeVessel(offer, onSend).catch(() => {}); },
       moduleMenu: (moduleID, typeID, x, y) => void openModuleMenu(s, moduleID, typeID, x, y, id => attributeLook.get(id)?.icon ?? null),
       safeLogoff: () => startSafeLogoff(s),

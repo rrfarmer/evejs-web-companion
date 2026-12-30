@@ -456,7 +456,7 @@ export interface SpaceActions {
   /** menuFunctions.Eject: out of the active ship into a capsule beside it (ConfirmEject first). */
   ejectFromShip?(shipID: number, onSend: () => () => void): void;
   storageMenu?(destinationID: number): Promise<StorageMenu | null>;
-  openMaintenance?(offer: StorageOffer): Promise<void>;
+  openSharedBay?(offer: StorageOffer): Promise<void>;
   storeVessel?(offer: StorageOffer, onSend: () => () => void): void;
   /** menusvc.EnterPOSPassword (playerOwned.EnterShipPassword): the shield harmonic password asked for and set. */
   enterShipPassword?(): void;
@@ -5299,12 +5299,18 @@ export class SpaceView {
       if (this.snapshot?.ship?.itemID !== offer.shipID ||
           !this.snapshot.entities.some(host => host.itemID === offer.destinationID && !host.isMoribund)) return;
       const added: ContextEntry[] = [];
-      const open = this.actions.openMaintenance;
+      const open = this.actions.openSharedBay;
       if (menu.open && open) {
         const array = offer.kind === "array";
         const path = array ? "UI/Inflight/POS/AccessPOSVessels" : "UI/Commands/OpenShipMaintenanceBay";
         const label = this.actions.word?.(path) ?? (array ? "Access Vessels" : "Open Ship Maintenance Bay");
         added.push({ path, label, run: () => void this.act(label, () => open(offer)) });
+      }
+      const fleet = menu.fleetHangar;
+      if (fleet && open) {
+        const path = "UI/Commands/OpenFleetHangar";
+        const label = this.actions.word?.(path) ?? "Open Fleet Hangar";
+        added.push({ path, label, run: () => void this.act(label, () => open(fleet)) });
       }
       if (menu.store && this.actions.storeVessel) added.push({
         path: STORE_VESSEL_LABEL, label: this.actions.word?.(STORE_VESSEL_LABEL) ?? "Store Vessel in Ship Maintenance Bay",

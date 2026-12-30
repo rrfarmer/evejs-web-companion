@@ -1,5 +1,5 @@
 import type { Ask } from "../bridge/ask.ts";
-import { decodeInventoryRowsChecked, type VolumeMap } from "../bridge/inventoryShip.ts";
+import { decodeInventoryRowsChecked, volumeFor, type VolumeMap } from "../bridge/inventoryShip.ts";
 import type { ShipConfig } from "../bridge/shipConfig.ts";
 import { isNpcCorporation } from "../bridge/standingsReads.ts";
 import { distanceMeters, surfaceDistanceMeters } from "../space/overview.ts";
@@ -22,26 +22,34 @@ export function canScoopVessel(
 const CONFIGURE_DISTANCE = 5000;
 const MAINTENANCE_ARRAY = 363;
 
+export type StoragePurpose = "open" | "store" | "fleet";
+
 export interface StorageMenu {
   readonly offer: StorageOffer;
   readonly open: boolean;
   readonly store: boolean;
+  readonly fleetHangar?: StorageOffer;
 }
 
-/** ShipMaintenanceBay and POSShipMaintenanceArray list different flags.
- * Only actual assembled ships in this hold are eligible for handoff. */
-export async function readMaintenanceBay(offer: StorageOffer, ask: Ask,
-  volumes: (types: number[]) => Promise<VolumeMap>, size: (typeID: number) => Promise<number | undefined>): Promise<OpenContainerState> {
+/** A single ship may expose both inventories. The List flag, membership
+ * filter and capacity must all refer to the bay chosen in the menu. */
+export async function readSharedBay(offer: StorageOffer, ask: Ask,
+  volumes: (types: number[], packaged: boolean) => Promise<VolumeMap>,
+  size: (typeID: number, attributeID: number) => Promise<number | undefined>): Promise<OpenContainerState> {
   const { destinationID: itemID, destinationTypeID: typeID } = offer;
-  const flag = offer.kind === "ship" ? 90 : 0;
+  const fleet = offer.kind === "fleet";
+  const flag = fleet ? 155 : offer.kind === "ship" ? 90 : 0;
   const listed = decodeInventoryRowsChecked(await ask("invbroker", "List", [], { flag }, itemID));
-  if (!listed) throw new Error("The ship maintenance bay could not be read.");
-  const vessels = listed.filter(row => row.flagID === flag && row.locationID === itemID && row.categoryID === 6 && row.singleton);
-  const [known, capacity] = await Promise.all([volumes(vessels.map(row => row.typeID)), offer.kind === "ship" ? size(typeID) : null]);
-  const rows = vessels.map(row => ({ ...row, volume: known[row.typeID] ?? null }));
-  const used = rows.reduce<number | null>((sum, row) => sum == null || row.volume == null ? null : sum + row.volume, 0);
+  if (!listed) throw new Error(fleet ? "The fleet hangar could not be read." : "The ship maintenance bay could not be read.");
+  const contents = listed.filter(row => row.flagID === flag && row.locationID === itemID &&
+    (fleet || (row.categoryID === 6 && row.singleton)));
+  const [known, capacity] = await Promise.all([volumes(contents.map(row => row.typeID), fleet),
+    offer.kind === "array" ? null : size(typeID, fleet ? 912 : 908)]);
+  const rows = contents.map(row => ({ ...row, volume: row.volume ?? volumeFor(row.typeID, known, !row.singleton) }));
+  const used = rows.reduce<number | null>((sum, row) =>
+    sum == null || row.volume == null ? null : sum + row.volume * row.quantity, 0);
   return {
-    itemID, typeID, rows, maintenance: offer, error: null, hasCapacity: capacity != null,
+    itemID, typeID, rows, sharedBay: offer, error: null, hasCapacity: capacity != null,
     capacity: capacity != null && used != null ? { capacity, used } : null,
   };
 }
@@ -61,7 +69,7 @@ export function sameStorageOffer(a: StorageOffer, b: StorageOffer | null): boole
 
 /** CelestialChecker.OfferStoreVessel and OfferStoreVesselInSMA. Only read
  * another hull's service settings for a possible fleet or corporate user. */
-export function storageCandidate({ pilot, flight, snapshot, inFleetWith }: StorageScene, destinationID: number, purpose: "open" | "store" = "store") {
+export function storageCandidate({ pilot, flight, snapshot, inFleetWith }: StorageScene, destinationID: number, purpose: StoragePurpose = "store") {
   if (!pilot || !flight?.inSpace || flight.docked || flight.structureID === flight.shipID || !flight.shipID ||
       !flight.solarSystemID || !snapshot?.inSpace || snapshot.stateValid === false ||
       snapshot.shipID !== flight.shipID || snapshot.solarSystemID !== flight.solarSystemID ||
@@ -84,10 +92,11 @@ export function storageCandidate({ pilot, flight, snapshot, inFleetWith }: Stora
     const corp = !!pilot.corporationID && !isNpcCorporation(pilot.corporationID) && pilot.corporationID === host.corporationID;
     const fleet = inFleetWith(host.ownerID);
     if (!own && (!(corp || fleet) || (purpose === "store" && !nearby))) return null;
-    return { offer: { ...base, kind: "ship" as const }, own, fleet, corp, tower: null };
+    const kind = purpose === "fleet" ? "fleet" as const : "ship" as const;
+    return { offer: { ...base, kind }, own, fleet, corp, tower: null };
   }
 
-  if (host.groupID !== MAINTENANCE_ARRAY || host.isFree) return null;
+  if (purpose === "fleet" || host.groupID !== MAINTENANCE_ARRAY || host.isFree) return null;
   const alliance = pilot.allianceID;
   if (!own && host.ownerID !== pilot.corporationID &&
       !(alliance && (host.ownerID === alliance || host.allianceID === alliance))) return null;
@@ -102,7 +111,7 @@ export function storageCandidate({ pilot, flight, snapshot, inFleetWith }: Stora
 /** A menu or confirmation may outlive the originating ship, grid or grant. */
 export async function storageOffer(read: () => StorageScene, destinationID: number,
   attribute: (typeID: number, attributeID: number) => Promise<number | undefined>,
-  config: (shipID: number) => Promise<ShipConfig | null>, purpose: "open" | "store" = "store"): Promise<StorageOffer | null> {
+  config: (shipID: number) => Promise<ShipConfig | null>, purpose: StoragePurpose = "store"): Promise<StorageOffer | null> {
   const current = () => storageCandidate(read(), destinationID, purpose);
   const first = current();
   if (!first) return null;
@@ -115,12 +124,14 @@ export async function storageOffer(read: () => StorageScene, destinationID: numb
     return !now.tower || (now.tower.itemID === first.tower.itemID && now.tower.typeID === first.tower.typeID &&
       radius != null && now.tower.distance < radius) ? offer : null;
   }
-  if (!((await attribute(offer.destinationTypeID, 907) ?? 0) > 0)) return null;
+  if (!((await attribute(offer.destinationTypeID, offer.kind === "fleet" ? 911 : 907) ?? 0) > 0)) return null;
   const candidate = current();
   if (!candidate || !sameStorageOffer(offer, candidate.offer)) return null;
   if (candidate.own) return offer;
   const access = await config(destinationID);
   const now = current();
   if (!access || !now || !sameStorageOffer(offer, now.offer)) return null;
+  if (offer.kind === "fleet")
+    return (now.fleet && access.FleetHangar_AllowFleetAccess) || (now.corp && access.FleetHangar_AllowCorpAccess) ? offer : null;
   return (now.fleet && access.SMB_AllowFleetAccess) || (now.corp && access.SMB_AllowCorpAccess) ? offer : null;
 }

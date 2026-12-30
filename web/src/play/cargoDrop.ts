@@ -1,4 +1,5 @@
 import type { AppFlow } from "../app/flow.ts";
+import { sameStorageOffer } from "../app/shipStorage.ts";
 import { inventoryDrag } from "../bridge/inventoryDrag.ts";
 import type { InventoryState } from "../store/types.ts";
 
@@ -9,9 +10,14 @@ export async function dropOnShipCargo(flow: CargoActions, shipID: number, curren
   rawItems: string, rawSource: string, shift: boolean) {
   const drag = inventoryDrag(rawItems, rawSource);
   if (!drag || !current()) return;
-  const { items, source } = drag;
-  if (source.kind !== "container" && source.kind !== "shipBay") return;
-  if (source.kind === "shipBay" && source.bay === "cargo") return;
+  const { items, source: origin } = drag;
+  if (origin.kind !== "container" && origin.kind !== "shipBay") return;
+  if (origin.kind === "shipBay" && origin.bay === "cargo") return;
+  // Trust the open inventory for the service, never the drag payload.
+  const shown = current()?.container;
+  const sharedBay = origin.kind === "container" && origin.itemID === shown?.itemID ? shown.sharedBay : undefined;
+  if (sharedBay && (sharedBay.kind !== "fleet" || sharedBay.shipID !== shipID)) return;
+  const source = sharedBay ? { ...origin, sharedBay } : origin;
   await flow.loadInventory();
   if (current()?.activeShipID !== shipID) return;
   if (source.kind === "shipBay") await flow.openShipBays(shipID);
@@ -19,6 +25,7 @@ export async function dropOnShipCargo(flow: CargoActions, shipID: number, curren
     const inventory = current();
     if (inventory?.activeShipID !== shipID) return null;
     const { openShip, container } = inventory;
+    if (source.kind === "container" && (sharedBay ? !sameStorageOffer(sharedBay, container?.sharedBay ?? null) : container?.sharedBay)) return null;
     const rows = source.kind === "shipBay"
       ? openShip?.itemID === shipID && openShip.bays.find(b => b.key === source.bay && b.present)?.items
       : container && container.itemID === source.itemID && container.rows;
