@@ -12,6 +12,8 @@ Run these from the Web Companion root in PowerShell.
 | `.\ThreeJS.cmd login` | Show the local account name and password in this terminal. Keep the output private. |
 | `.\ThreeJS.cmd wing` | Add the optional second Operator and its own Ibis to a stopped development world. |
 | `.\ThreeJS.cmd login -Wing` | Show the second login in this terminal. Keep the output private. |
+| `.\ThreeJS.cmd scout` | Add a third Operator to the stopped test world for fleet travel with a field, bridge and passenger. |
+| `.\ThreeJS.cmd login -Scout` | Show the third login privately. |
 | `.\ThreeJS.cmd status` | Check the database, loopback listeners, game port and built page. |
 | `.\ThreeJS.cmd doctor` | Check the resource folder, generated indexes, export version and game port greeting. |
 | `.\ThreeJS.cmd test` | Run the flight, station, industry, transport, clock and offline profile tests. |
@@ -81,6 +83,8 @@ New browser profiles start with the classic round ship HUD. A saved preview choi
 ## Test identity
 
 `init` grants the local account EveSharper’s in-game Operator role. This is a personal test world. Leave the operator account and its Windows-protected credential on this machine. The grant does not change Windows permissions.
+
+For a three-pilot test run `.\ThreeJS.cmd scout` while the world is stopped. This adds `local-scout` and **Local Scout** in Amarr. Use a separate browser profile for each pilot. The three login files are stored under the local Windows account and reused when creating a replacement development world.
 
 For two-pilot tests, close the flight pages, run `.\ThreeJS.cmd down`, then `.\ThreeJS.cmd wing` and `.\ThreeJS.cmd up`. This provisions `local-wing` with **Local Wing** in Amarr. Open two independent browser profiles to keep the accounts' cookies and the pilots' sessions separate. Both should connect only to the local companion. The second credential lives in `_local\threejs\wing-login.xml` beside `login.xml` in EveSharper. After replacing a disposable world, run `wing` after `init` to reuse it.
 

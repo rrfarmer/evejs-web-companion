@@ -2,11 +2,12 @@
 # Windows development world. All generated state and credentials stay outside Git.
 [CmdletBinding()]
 param(
-    [ValidateSet('init', 'wing', 'up', 'status', 'login', 'down', 'dev', 'build', 'doctor', 'prepare', 'assets', 'test', 'audit')]
+    [ValidateSet('init', 'wing', 'scout', 'up', 'status', 'login', 'down', 'dev', 'build', 'doctor', 'prepare', 'assets', 'test', 'audit')]
     [string] $Action = 'up',
     [string] $ServerRoot = $env:EVESHARPER_ROOT,
     [string] $ClientSource = $env:EVE_CLIENT_SOURCE,
-    [switch] $Wing
+    [switch] $Wing,
+    [switch] $Scout
 )
 $ErrorActionPreference = 'Stop'
 if (!$IsWindows) { throw 'This script uses Windows credential protection. Run it in PowerShell 7 on Windows.' }
@@ -28,8 +29,11 @@ $local = "$root\_local\threejs"
 $cache = "$root\_local\cached-static-3724492\static.evescache"
 $sde = "$root\_local\sde\eve-online-static-data-3720952-jsonl"
 $world = "$local\player.store"
-if ($Wing -and $Action -ne 'login') { throw 'Use wing to add the second pilot or login -Wing to see that login.' }
-$login = if ($Wing -or $Action -eq 'wing') { "$local\wing-login.xml" } else { "$local\login.xml" }
+if ($Wing -and $Scout) { throw 'Choose one pilot for this login.' }
+if (($Wing -or $Scout) -and $Action -ne 'login') { throw 'Use wing or scout to create a pilot. Use login -Wing or login -Scout to see a login.' }
+$login = if ($Wing -or $Action -eq 'wing') { "$local\wing-login.xml" }
+         elseif ($Scout -or $Action -eq 'scout') { "$local\scout-login.xml" }
+         else { "$local\login.xml" }
 $hostDll = 'src\EveSharper.Host\bin\Debug\net10.0\EveSharper.Host.dll'
 $toolDll = 'src\EveSharper.Tools\bin\Debug\net10.0\EveSharper.Tools.dll'
 $site = 'http://127.0.0.1:26500'
@@ -131,7 +135,7 @@ try {
         return
     }
     if ($Action -eq 'login') {
-        if (!(Test-Path $login)) { throw 'No local credential yet. Create the primary pilot with init or the second pilot with wing.' }
+        if (!(Test-Path $login)) { throw 'No local credential yet. Create the corresponding pilot with init, wing or scout.' }
         $credential = Import-Clixml $login
         Write-Host $credential.UserName
         Write-Host $credential.GetNetworkCredential().Password
@@ -191,12 +195,14 @@ try {
         return
     }
     if (!(Test-Path $world)) { throw 'Create a development world with init first.' }
-    if ($Action -eq 'wing') {
-        if (Get-ManagedService 'world') { throw 'Use down before adding a second pilot.' }
+    if ($Action -in 'wing', 'scout') {
+        if (Get-ManagedService 'world') { throw 'Use down before adding another pilot.' }
         $roster = @(Invoke-WorldTool list-world-roster $world | ConvertFrom-Json)
         if ('local-pilot' -cnotin $roster.Username) { throw 'Expected the local-pilot development world.' }
-        if ('local-wing' -cin $roster.Username) { throw 'The second account already exists. Use login -Wing.' }
-        New-DevelopmentPilot 'local-wing' 'wing@example.invalid' 'Local Wing'
+        $role = if ($Action -eq 'scout') { 'Scout' } else { 'Wing' }
+        $suffix = $role.ToLowerInvariant()
+        if ("local-$suffix" -cin $roster.Username) { throw "The $suffix account already exists. Use login -$role." }
+        New-DevelopmentPilot "local-$suffix" "$suffix@example.invalid" "Local $role"
         return
     }
     if (!(Test-Path "$web\public\dist\index.html")) { throw 'Run build first.' }
