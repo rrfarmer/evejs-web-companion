@@ -61,7 +61,10 @@ type Update = { schedule: MoonSchedule; error: null } | { schedule: null; error:
 
 // The HUD and scheduler both follow the controlled structure. Keep the
 // fallback poll alive only while there is a view on that seat.
-export function createMoonScheduleWatch(revision: ReadableSignal<number>, read: (id: number) => Promise<MoonSchedule>) {
+export function createMoonScheduleWatch(
+  revision: ReadableSignal<number>, read: (id: number) => Promise<MoonSchedule>,
+  hasControl: (id: number) => boolean = () => true,
+) {
   const feeds = new Map<number, ReturnType<typeof start>>();
 
   function start(id: number) {
@@ -70,6 +73,7 @@ export function createMoonScheduleWatch(revision: ReadableSignal<number>, read: 
     let changed = false;
     let closed = false;
     async function refresh(notified: boolean): Promise<void> {
+      if (closed || !hasControl(id)) return;
       if (reading) {
         if (notified) changed = true;
         return;
@@ -85,8 +89,9 @@ export function createMoonScheduleWatch(revision: ReadableSignal<number>, read: 
             value = { schedule: null, error: error instanceof Error ? error.message : String(error) };
           }
           // A push during the read makes the reply obsolete.
-          if (!closed && !changed) latest.set({ value, at: Date.now() });
-        } while (!closed && changed);
+          if (closed || !hasControl(id)) return;
+          if (!changed) latest.set({ value, at: Date.now() });
+        } while (changed);
       } finally {
         reading = false;
       }

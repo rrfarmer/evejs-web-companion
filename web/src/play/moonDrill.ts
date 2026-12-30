@@ -20,18 +20,21 @@ const icons = { idle: "stopped", pulling: "transit", ready: "ready", fracturing:
 export function moonDrillState(
   id: number, schedule: MoonSchedule | null, now: number,
   cycle: { structureID: number; pull: MoonPull; endsAtMs: number } | null,
+  inStasis: number | null = null,
 ) {
   const pull = schedule?.pull ?? null;
   const firing = cycle?.structureID === id && sameMoonPull(cycle.pull, pull);
   const stage = moonPullStage(pull, now, firing);
   const expired = !!pull && !firing && now >= pull.automaticAtMs;
+  const checking = !schedule || expired || (stage === "ready" && inStasis !== id);
   const progress = firing ? 1 - (cycle.endsAtMs - now) / MOON_FRACTURE_MS :
     pull && stage === "pulling" ? (now - pull.startedAtMs) / (pull.readyAtMs - pull.startedAtMs) : 0;
   return {
     stage,
     icon: "/client-res/ui/texture/classes/moonmining/icon" + icons[stage] + ".png",
     progress: Math.max(0, Math.min(1, progress)),
-    action: !schedule || expired ? null : stage === "idle" ? "schedule" : stage === "ready" ? "fracture" : null,
+    checking,
+    action: checking ? null : stage === "idle" ? "schedule" : stage === "ready" ? "fracture" : null,
     expired,
   } as const;
 }

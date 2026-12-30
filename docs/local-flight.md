@@ -100,6 +100,7 @@ New browser profiles start with the classic round ship HUD. A saved preview choi
 2. Take control. Click the stopped drill or the smaller scheduling button. Choose the chunk's ready time in UTC, review projected ore and choose whether to **Add to Calendar**, then select **Start Extraction**. The orange marker shows the estimated fuel expiry. **Start Extraction** checks the fuel bay again. If the selected date exceeds the supply, choose **No** to keep editing.
 3. The main button stays inactive while the chunk is moving. The smaller button still opens the schedule. A Station Manager in the owning corporation can stop a pull before it is ready. When the corporation calendar confirms the entry, the planner shows **Event scheduled**. Stopping the drill cancels that entry.
 4. When the tooltip says **Ready to Fire**, click the drill once. The window's **Fire Laser** button issues the same order. Watch the green progress ring during the 30-second cycle. The drill returns to stopped when the server clears the extraction.
+5. If you take over while a laser is firing, the dial resumes the remaining cycle. In the last five seconds the chunk disappears. A new controller may see **Checking extraction** briefly until the server clears the schedule. Both controls wait for a chunk held by this refinery before offering another shot.
 
 ## Check a portrait
 

@@ -4,6 +4,7 @@ import { createMoonLaser, createMoonScheduleWatch } from "../app/moonSchedule.ts
 import { decodeMoonDrillEffect, fractureDeadline } from "../bridge/moonDrillFx.ts";
 import type { MoonSchedule } from "../bridge/moonMining.ts";
 import { createSignal } from "../store/signals.ts";
+import { MoonDrillGrid } from "../three/moonDrillGrid.ts";
 import { drillTimeLeft, moonDrillState, onlineMoonDrill } from "./moonDrill.ts";
 
 test("the original pilot retains an acknowledged order through the five seconds after the chunk disappears", () => {
@@ -109,6 +110,34 @@ test("the legacy Moon Drill follows online service changes on the controlled hul
   }
 });
 
+test("the grid confirms only a present chunk belonging to the controlled refinery", () => {
+  const grid = new MoonDrillGrid();
+  const balls = new Map<number | bigint, unknown>([[9, {}], [123n, {}], [124, {}]]);
+  const effect = (id: number, chunk: number, phase: string) => [
+    id, 41, 45009, chunk, null, "effects.MultiEffect", false, true, 1, -1, null, null,
+    116444736050000000n, { type: "dict", entries: [
+      ["sequence", "moon_mining"], ["phase", phase], ["moonID", 40143237],
+    ] },
+  ];
+  grid.onEffect(effect(9, 123, "stasis_phase"));
+  grid.onEffect(effect(10, 124, "tractor_phase"));
+  assert.equal(grid.controlled.get(), null);
+  grid.sync(9, balls);
+  assert.equal(grid.controlled.get()?.phase, "stasis_phase");
+  grid.onEffect(effect(9, 123, "fracture_phase"));
+  grid.sync(9, balls);
+  assert.equal(grid.controlled.get()?.phase, "fracture_phase");
+  balls.delete(123n);
+  grid.sync(9, balls);
+  assert.equal(grid.controlled.get(), null);
+  assert.equal(grid.effects.size, 1);
+  grid.sync(10, balls);
+  assert.equal(grid.controlled.get()?.phase, "tractor_phase");
+  grid.reset();
+  assert.equal(grid.controlled.get(), null);
+  assert.equal(grid.effects.size, 0);
+});
+
 test("the dial opens the scheduler only when stopped and fires only during the ready window", () => {
   assert.equal(moonDrillState(9, null, 0, null).action, null);
   assert.equal(moonDrillState(9, idle, 0, null).action, "schedule");
@@ -117,8 +146,10 @@ test("the dial opens the scheduler only when stopped and fires only during the r
   assert.equal(mid.stage, "pulling");
   assert.equal(mid.action, null);
   assert.equal(moonDrillState(9, running, 8999, null).action, null);
-  assert.equal(moonDrillState(9, running, 9000, null).action, "fracture");
-  assert.equal(moonDrillState(9, running, 22000, null).action, null);
+  assert.equal(moonDrillState(9, running, 9000, null).action, null);
+  assert.equal(moonDrillState(9, running, 9000, null, 7).checking, true);
+  assert.equal(moonDrillState(9, running, 9000, null, 9).action, "fracture");
+  assert.equal(moonDrillState(9, running, 22000, null, 9).action, null);
   assert.equal(drillTimeLeft(90_120_000), "1d 1h 2m");
 });
 
@@ -132,6 +163,32 @@ test("a local fracture ramp belongs to the same structure and pull until the ser
   assert.equal(moonDrillState(9, idle, 25_000, cycle).stage, "idle");
   assert.equal(moonDrillState(4, running, 11_000, cycle).stage, "ready");
   assert.equal(moonDrillState(9, running, 11_000, { ...cycle, pull: { ...pull, readyAtMs: 100 } }).stage, "ready");
+});
+
+test("release suppresses a pending reply, notifications and polls until the seat is usable again", async t => {
+  t.mock.timers.enable({ apis: ["setInterval"] });
+  let held = true;
+  const revision = createSignal(0), seen: unknown[] = [];
+  const reads: Array<(value: MoonSchedule) => void> = [];
+  const watch = createMoonScheduleWatch(revision, () => new Promise(resolve => reads.push(resolve)), id => id === 9 && held);
+  const stop = watch(9, value => seen.push(value));
+  assert.equal(reads.length, 1);
+  revision.set(1);
+  held = false;
+  reads[0]!(running);
+  await Promise.resolve();
+  revision.set(2);
+  t.mock.timers.tick(10_000);
+  assert.equal(reads.length, 1);
+  assert.deepEqual(seen, []);
+  // A refused release leaves the pilot in control.
+  held = true;
+  t.mock.timers.tick(5000);
+  assert.equal(reads.length, 2);
+  reads[1]!(idle);
+  await Promise.resolve();
+  assert.equal(seen.length, 1);
+  stop();
 });
 
 test("a dial and window share one poll, adjust cached time and coalesce notifications during reads", async t => {

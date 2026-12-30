@@ -2,8 +2,9 @@
   import { onMount, untrack } from "svelte";
   import type { AppFlow } from "../app/flow.ts";
   import { filetimeToUnixMs } from "../bridge/activity.ts";
-  import { canManageMoonPull, estimateMoonOutput, moonPlanMinimum, moonPlanRange, moonPullDuration, moonPullStage, sameMoonPull, snapMoonPlanTime,
+  import { canManageMoonPull, estimateMoonOutput, moonPlanMinimum, moonPlanRange, moonPullDuration, sameMoonPull, snapMoonPlanTime,
     type MoonOrePricing, type MoonPlanRange, type MoonRefinery, type MoonResource, type MoonSchedule } from "../bridge/moonMining.ts";
+  import { moonDrillState } from "../play/moonDrill.ts";
   import type { ClientStore } from "../store/clientStore.ts";
   import { resolvedName } from "../store/names.ts";
   import MoonPlanningTimeline from "./MoonPlanningTimeline.svelte";
@@ -12,6 +13,7 @@
   const names = $derived(store.names);
   const station = $derived(store.station);
   const fracturing = $derived(flow.moonFracturing);
+  const inStasis = $derived(flow.moonDrillInStasis);
   const calendarUpdated = $derived(flow.calendarUpdated);
   const canStop = $derived(canManageMoonPull(refinery.ownerID, $station.online?.corporationID ?? null, $station.online?.corpRole ?? null));
   let resources = $state.raw<readonly MoonResource[] | null>(null);
@@ -40,9 +42,10 @@
   const calendarEventID = $derived(schedule?.calendarEventID ?? null);
   const readyAtMs = $derived(pull?.readyAtMs ?? null);
   const fracture = $derived($fracturing?.structureID === refinery.id && sameMoonPull($fracturing.pull, pull) ? $fracturing : null);
-  const stage = $derived(moonPullStage(pull, now, fracture !== null));
+  const drill = $derived(moonDrillState(refinery.id, schedule, now, $fracturing, $inStasis));
+  const stage = $derived(drill.stage);
   const progress = $derived(pull ? Math.max(0, Math.min(1, (now - pull.startedAtMs) / (pull.readyAtMs - pull.startedAtMs))) : 0);
-  const announce = $derived(({ idle: "Drill idle", pulling: "Extraction in progress", ready: "Ready to fracture", fracturing: "Fracturing" })[stage]);
+  const announce = $derived(drill.checking ? "Checking extraction" : ({ idle: "Drill idle", pulling: "Extraction in progress", ready: "Ready to fracture", fracturing: "Fracturing" })[stage]);
   const validPlan = $derived(plannedAtMs !== null && moonPullDuration(plannedAtMs, now) !== null);
   const canStart = $derived(validPlan && !!resources?.length && !scheduleError);
   // The native planner samples the clock when the selected date changes.
@@ -180,7 +183,7 @@
 <section class="moon-schedule" aria-label="Moon mining at {refinery.name}">
   <header>
     <h2>{refinery.name}</h2>
-    {#if schedule}<span class="stage" class:ready={stage === "ready"} role="status">{announce}</span>{/if}
+    {#if schedule}<span class="stage" class:ready={drill.action === "fracture"} role="status">{announce}</span>{/if}
   </header>
 
   {#if scheduleError}<p class="error" role="alert">{scheduleError}</p>{/if}
@@ -201,7 +204,7 @@
         <dt>Automatic fracture</dt><dd>{utc(pull.automaticAtMs)}</dd>
         {#if calendarEventID}<dt>Calendar</dt><dd>{calendarPublished ? "Event scheduled" : "Event requested"}</dd>{/if}
       </dl>
-      {#if stage === "ready"}
+      {#if drill.action === "fracture"}
         <button class="primary" disabled={pending || !!scheduleError} onclick={() => run(() => flow.controlMoonPull(refinery.id, pull, "fracture"))}>Fire Laser</button>
       {:else if stage === "pulling"}
         <button disabled={pending || !canStop || !!scheduleError} onclick={() => run(() => flow.controlMoonPull(refinery.id, pull, "cancel"))}>Stop Drill</button>

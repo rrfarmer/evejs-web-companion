@@ -24,6 +24,7 @@
   const words = $derived(store.words);
   const names = $derived(store.names);
   const cycle = $derived(flow.moonFracturing);
+  const inStasis = $derived(flow.moonDrillInStasis);
   const hudTop = hudSetting("shipuialigntop");
   const labels = {
     idle: ["ExtrationStoppedStatus", "Stopped"], pulling: ["ExtractionInProgress", "Extraction in progress"],
@@ -42,8 +43,8 @@
   let offset = 0;
   let busy = $state(false);
   let mounted = false;
-  const drill = $derived(moonDrillState(structureID, schedule, now, $cycle));
-  const status = $derived(error || (!schedule || drill.expired ? "Checking extraction" : say(drill.stage)));
+  const drill = $derived(moonDrillState(structureID, schedule, now, $cycle, $inStasis));
+  const status = $derived(error || (drill.checking ? "Checking extraction" : say(drill.stage)));
   const ready = $derived(!busy && drill.action !== null);
   const fast = $derived(drill.stage === "fracturing");
   $effect(() => {

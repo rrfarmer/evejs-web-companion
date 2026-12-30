@@ -2427,10 +2427,8 @@
       live = feed;
       // SetState can deliver an in-progress drill before the space view mounts.
       const pilot = session;
-      feed.fxListeners.add((name, args) => {
-        if (name !== "OnSpecialFX" || session !== pilot) return;
-        const now = feed.effectSimNow();
-        if (now !== undefined) pilot.flow.observeMoonDrillEffect(args, now);
+      feed.moonDrills.controlled.subscribe(effect => {
+        if (session === pilot) pilot.flow.observeMoonDrillEffect(effect, feed.effectSimNow() ?? feed.simNow());
       });
       live.connect(withTokenQuery("/api/play/destiny", token));
       (window as unknown as { __session: unknown }).__session = session;

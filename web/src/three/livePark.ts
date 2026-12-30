@@ -4,12 +4,14 @@
 // The code is the BFF's own (virtual:destiny), so the BFF's park and this one agree tick for tick.
 
 import { createSignal } from "../store/signals.ts";
+import { MoonDrillGrid } from "./moonDrillGrid.ts";
 import { Park, Ballpark, marshalDecode, readFeedItem, applyToPark, type Ball, type FeedItem } from "virtual:destiny";
 
 interface ClockSample { simTime: number; simDilation?: number }
 export interface FeedHello extends ClockSample { solarSystemID: number | null; shipID: number | null; characterID: number; timeAdjusted?: number; reset?: boolean }
 
 export class LivePark {
+  readonly moonDrills = new MoonDrillGrid();
   park = this.wire(new Park({ ballpark: new Ballpark() }));
   /** The hull whose SetState, including replayed effects, has been applied. */
   readonly readyHull = createSignal<number | null>(null);
@@ -39,6 +41,7 @@ export class LivePark {
       // The pilot's ballpark let go or made anew (docked, undocked, a new system): michelle.UpdateBallpark releases the
       // old park and makes a new one, which the new system's SetState fills.
       if (this.hello.reset) {
+        this.moonDrills.reset();
         this.park = this.wire(new Park({ ballpark: new Ballpark() }));
         this.items = 0;
         this.resets++;
@@ -75,6 +78,7 @@ export class LivePark {
   /** A park whose special effects go to the listeners (Park.onEvent, as the BFF's own park hands them on). */
   private wire(park: Park): Park {
     (park as unknown as { onEvent: (name: string, args: readonly unknown[]) => void }).onEvent = (name, args) => {
+      if (name === "OnSpecialFX") this.moonDrills.onEffect(args);
       for (const fn of this.fxListeners) { try { fn(name, args); } catch { /* a listener's failure is its own */ } }
     };
     return park;
@@ -84,6 +88,7 @@ export class LivePark {
     this.source?.close();
     this.source = null;
     this.effectClock = null;
+    this.moonDrills.reset();
     this.readyHull.set(null);
   }
 
@@ -94,7 +99,9 @@ export class LivePark {
 
   private syncReadyHull(): void {
     const { validState, ego } = this.park;
-    this.readyHull.set(this.status === "live" && validState && ego != null && this.park.ballpark.balls.has(ego) ? Number(ego) : null);
+    const hull = this.status === "live" && validState && ego != null && this.park.ballpark.balls.has(ego) ? Number(ego) : null;
+    this.moonDrills.sync(hull, this.park.ballpark.balls);
+    this.readyHull.set(hull);
   }
 
   private changed(): void {

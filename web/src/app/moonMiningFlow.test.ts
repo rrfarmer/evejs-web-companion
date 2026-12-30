@@ -164,6 +164,10 @@ function drillFixture() {
     return Response.json({ ok: true, service: call.service, method: call.method, result, notifications: [] });
   };
   const flow = createAppFlow(store, { fetch: fetcher });
+  flow.observeMoonDrillEffect({
+    structureID: refineryID, moduleID: 41, chunkID: 123, moonID: 40143237,
+    phase: "stasis_phase", startedAtSimMs: state.ready,
+  }, wall);
   const release = () => store.apply({ type: "flight/status", status: { ...seat, shipID: 300 } });
   const read = () => flow.loadMoonSchedule(refineryID);
   return { flow, store, release, read, state, calls };
@@ -242,17 +246,42 @@ test("the dial and scheduler fire once using no synthetic extraction or structur
   assert.equal(flow.moonFracturing.get(), null);
 });
 
+test("release stops new reads at the RPC boundary and a refused release keeps the controls usable", async () => {
+  const { flow, read, state, calls } = drillFixture();
+  state.fail = true;
+  let during: Promise<void> | undefined;
+  state.beforeAnswer = method => {
+    if (method === "ReleaseControl") during = assert.rejects(read(), /Take control/);
+  };
+  await assert.rejects(flow.changeStructureControl(refineryID, false));
+  assert.ok(during);
+  await during;
+  assert.deepEqual(calls.map(c => c.method), ["ReleaseControl"]);
+  state.fail = false;
+  assert.ok((await read()).pull);
+});
+
+test("a chunk removed during preflight leaves both the schedule and the server untouched", async () => {
+  const { flow, read, state, calls } = drillFixture();
+  const { pull } = await read();
+  assert.ok(pull);
+  assert.equal(flow.moonDrillInStasis.get(), refineryID);
+  state.beforeAnswer = () => flow.observeMoonDrillEffect(null, Date.now());
+  await assert.rejects(flow.controlMoonPull(refineryID, pull, "fracture"), /no moon chunk in stasis/);
+  assert.equal(flow.moonDrillInStasis.get(), null);
+  assert.equal(flow.moonFracturing.get(), null);
+  assert.deepEqual(calls.map(c => c.method), [scheduleRead, scheduleRead]);
+});
+
 test("a fracture that reaches the seat during the last schedule check suppresses a second fire", async () => {
   const { flow, read, state, calls, store } = drillFixture();
   const { pull } = await read();
   assert.ok(pull);
   const sim = Date.now();
-  const replay = (id: number) => flow.observeMoonDrillEffect([
-    id, 41, 45009, 123, null, "effects.MultiEffect", false, true, 1, -1, null, null,
-    unixMsToFiletime(sim - 5000), { type: "dict", entries: [
-      ["sequence", "moon_mining"], ["phase", "fracture_phase"], ["moonID", 40143237],
-    ] },
-  ], sim);
+  const replay = (structureID: number) => flow.observeMoonDrillEffect({
+    structureID, moduleID: 41, chunkID: 123, moonID: 40143237,
+    phase: "fracture_phase", startedAtSimMs: sim - 5000,
+  }, sim);
   replay(refineryID + 1);
   assert.equal(flow.moonFracturing.get(), null);
   state.beforeAnswer = method => {
