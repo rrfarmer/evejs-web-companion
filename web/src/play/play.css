@@ -99,32 +99,36 @@ button { font: inherit; color: inherit; }
 .bracket { position: absolute; width: 16px; height: 16px; margin: -8px 0 0 -8px; pointer-events: auto; cursor: pointer; }
 .bracket .glyph { width: 100%; height: 100%; }
 /* InSpaceBracket's state flag (9 x 9 at left 9, top 8) and its background (bracketBackground.png tinted) */
-.bracket .bracket-flag .state-flag { right: auto; bottom: auto; left: 9px; top: 8px; width: 9px; height: 9px; pointer-events: none; }
+:is(.bracket, .bo-symbol) .bracket-flag .state-flag { right: auto; bottom: auto; left: 9px; top: 8px; width: 9px; height: 9px; pointer-events: none; }
 /* FlagIcon's 8 px flagIcon CENTER in the 9 x 9 flag lands at 1, 1 in the client (g386: flagIcon at icon + 10, 9), not
    centred on the half pixel */
-.bracket .bracket-flag .state-flag { align-items: flex-start; justify-content: flex-start; }
-.bracket .bracket-flag .state-flag > span { margin: 1px 0 0 1px; }
-.bracket .bracket-bg { position: absolute; inset: 0; z-index: -1; pointer-events: none;
+:is(.bracket, .bo-symbol) .bracket-flag .state-flag { align-items: flex-start; justify-content: flex-start; }
+:is(.bracket, .bo-symbol) .bracket-flag .state-flag > span { margin: 1px 0 0 1px; }
+:is(.bracket, .bo-symbol) .bracket-bg { position: absolute; inset: 0; z-index: -1; pointer-events: none;
   -webkit-mask: url(/client-res/ui/texture/classes/bracket/bracketbackground.png) center / 100% 100% no-repeat;
   mask: url(/client-res/ui/texture/classes/bracket/bracketbackground.png) center / 100% 100% no-repeat; }
 /* PersistentInSpaceBracketTooltip (compact): the panel (background_04's frame at 0.8) with the icons' column, rows 26
    high; the side panel's names beside it (EveLabelSmall with its blurred shadow); a row lit 0.2 on hover */
 .brackets .bracket-overlap { position: absolute; display: flex; pointer-events: auto; z-index: 3; }
-.bracket-overlap .bo-icons { position: relative; padding: 4px 0; }
-.bracket-overlap .bo-icons::before { content: ""; position: absolute; inset: 0; opacity: 0.8; border-style: solid; border-width: 0;
+.bracket-overlap .bo-icons { position: relative; isolation: isolate; padding: 4px 0; }
+.bracket-overlap .bo-icons::before { content: ""; position: absolute; z-index: -1; pointer-events: none; inset: 0; opacity: 0.8; border-style: solid; border-width: 0;
   border-image-source: url(/client-res/ui/texture/classes/framewithpointer/background_04.png); border-image-slice: 19 fill; border-image-width: 19px; border-image-outset: 4px; }
 .bracket-overlap .bo-row { position: relative; width: 26px; height: 26px; display: grid; place-items: center; cursor: pointer; }
 .bracket-overlap .bo-row .glyph { width: 16px; height: 16px; }
+.bracket-overlap .bo-symbol { position: relative; isolation: isolate; width: 16px; height: 16px; pointer-events: none; }
 .bracket-overlap .bo-row.bo-selected::after { content: ""; position: absolute; left: -2px; top: -2px; width: 30px; height: 30px; opacity: 0.5; pointer-events: none;
   background: url(/client-res/ui/texture/classes/bracket/selectioncircle.png) center / 100% 100% no-repeat; }
 .bracket-overlap .bo-side { padding: 4px 3px; }
-.bracket-overlap .bo-label { min-height: 26px; display: flex; flex-direction: column; justify-content: center; padding: 0 2px; font-size: 10px; line-height: 1.2;
+.bracket-overlap .bo-label { min-height: 26px; display: flex; align-items: center; gap: 2px; padding: 0 2px; font-size: 10px; line-height: 1.2;
   white-space: nowrap; color: rgba(255, 255, 255, 0.8); text-shadow: 0 0 2px #000, 0 0 2px #000; cursor: pointer; }
 .bracket-overlap .bo-hilite { background: rgba(255, 255, 255, 0.2); color: #fff; }
 .bracket.overlap-lit .glyph { filter: brightness(2); }
-.bracket-overlap { align-items: flex-start; }
-.bracket-overlap.side-left { flex-direction: row-reverse; }
-.bracket-overlap.side-left .bo-label { align-items: flex-end; }
+.bracket-overlap { align-items: flex-start; width: max-content; }
+.bracket-overlap .bo-text { display: flex; flex-direction: column; }
+.bracket-overlap .bo-broadcast { width: 16px; height: 16px; flex: none; }
+.bracket-overlap.side-left { flex-direction: row-reverse; transform: translateX(-100%); }
+.bracket-overlap.side-left .bo-label { flex-direction: row-reverse; text-align: right; }
+.bracket-overlap.wide { transform: translateX(-50%); }
 .bracket-overlap .bo-pointer { position: absolute; left: calc(50% - 12px); bottom: -16px; width: 24px; height: 24px; opacity: 0.8; pointer-events: none; }
 .bracket-overlap .bo-pointer.up { bottom: auto; top: -16px; }
 /* InSpaceBracket's fleetBroadcastIcon (16 x 16, 2 px left of the bracket, centred on it) */
@@ -133,7 +137,7 @@ button { font: inherit; color: inherit; }
 .bracket .bracket-fleet-tag { position: absolute; left: 22px; bottom: 100%; white-space: nowrap; font-size: 12px; font-weight: bold; line-height: 1.25;
   color: var(--text); text-shadow: 0 0 3px #000, 0 0 2px #000; pointer-events: none; }
 /* InSpaceBracket.UpdateFlagAndBackground: FadeTo(bgColor, 0 -> a, duration 0.75, ANIM_REPEAT, ANIM_WAVE) - one wave every 0.75 s */
-.bracket .bracket-bg.blink { animation: state-flag-blink 0.75s cubic-bezier(0.3333, 0, 0.6667, 1) infinite; }
+:is(.bracket, .bo-symbol) .bracket-bg.blink { animation: state-flag-blink 0.75s cubic-bezier(0.3333, 0, 0.6667, 1) infinite; }
 /* centred on the 16 px bracket as _UpdateLabelOffsets: (height - textheight) / 2 + 1 - one line at 1, a ship's two at -6 */
 .bracket .label { line-height: 16px; position: absolute; left: 22px; top: 1px; white-space: nowrap; font-size: 12px; color: #fff; /* BracketShadowLabel LabelCore white (g352) */
   /* STYLE_SMALLTEXT is EveSansNeue-Expanded (fontconst), shadowOffset (1, 1) in (0, 0, 0, 0.5) (g392) */
@@ -879,7 +883,7 @@ select.client-combo option { background: #0a0c0e; color: rgba(255, 255, 255, 0.7
 /* GetEntryHeight: small text 17 high, compact or not */
 .ov.ov-small-font .ov-table td, .pw.ov-compact .ov.ov-small-font .ov-table td { height: 17px; }
 .ov-small-tags .ov-table .state-flag { width: 6px; height: 6px; }
-.ov-small-tags .bracket .bracket-flag .state-flag { width: 5px; height: 5px; left: 10px; top: 10px; }
+.ov-small-tags :is(.bracket, .bo-symbol) .bracket-flag .state-flag { width: 5px; height: 5px; left: 10px; top: 10px; }
 .ov-small-tags .ov-table .state-flag > span, .ov-small-tags .bracket .state-flag > span { display: none; }
 .ov .ov-table th.sorted button::after { content: ""; position: absolute; right: 3px; top: 3px; width: 16px; height: 16px; opacity: .75;
   background: url(/client-res/ui/texture/eveicon/system_icons/caret_up_16px.png) center / 16px no-repeat; }
@@ -1328,15 +1332,15 @@ body.companion-ui-hidden .fly-space .space > *:not(canvas):not(.jump-flash) { vi
 @keyframes ss-spin { to { transform: rotate(360deg); } }
 @keyframes ss-spin-rev { to { transform: rotate(-360deg); } }
 /* SensorOverlaySiteTooltipRow: its bracket's outer colour at 0.25 behind it, its inner icon at 16 px */
-.bracket-overlap .bo-row.bo-site, .bracket-overlap .bo-label.bo-site, .bracket-overlap .bo-dist.bo-site { position: relative; }
+.bracket-overlap .bo-row.bo-site, .bracket-overlap .bo-label.bo-site, .bracket-overlap .bo-dist.bo-site { position: relative; isolation: isolate; }
 /* the list not compact: icon | name (150 at most, faded at its end) | distance */
 .bracket-overlap.wide .bo-icons { display: grid; grid-template-columns: 26px auto auto; }
 .bracket-overlap.wide .bo-label { max-width: 150px; padding: 2px 6px 2px 2px; white-space: nowrap; overflow: hidden; }
 .bracket-overlap.wide .bo-label.cut {
   -webkit-mask-image: linear-gradient(to left, transparent 0, #000 20px); mask-image: linear-gradient(to left, transparent 0, #000 20px); }
 .bracket-overlap.wide .bo-dist { display: flex; align-items: center; justify-content: flex-end; padding: 0 4px; font-size: 10px; cursor: pointer; }
-.bracket-overlap.wide .bo-dist.bo-site::before { content: ""; position: absolute; inset: 0; background: var(--site); opacity: 0.25; pointer-events: none; }
-.bracket-overlap .bo-row.bo-site::before, .bracket-overlap .bo-label.bo-site::before { content: ""; position: absolute; inset: 0; background: var(--site); opacity: 0.25; pointer-events: none; }
+.bracket-overlap.wide .bo-dist.bo-site::before { content: ""; position: absolute; z-index: -1; inset: 0; background: var(--site); opacity: 0.25; pointer-events: none; }
+.bracket-overlap .bo-row.bo-site::before, .bracket-overlap .bo-label.bo-site::before { content: ""; position: absolute; z-index: -1; inset: 0; background: var(--site); opacity: 0.25; pointer-events: none; }
 .bracket-overlap .bo-row.bo-site img { width: 16px; height: 16px; }
 /* the tactical overlay's range labels (_COLOR_LABEL white 0.5) */
 .tactical-labels { position: absolute; inset: 0; pointer-events: none; }
@@ -1385,10 +1389,10 @@ body.companion-ui-hidden .fly-space .space > *:not(canvas):not(.jump-flash) { vi
 
 /* SpaceObjectIcon's target indicators (spaceObjectIcon.py SetTargetedByMeState / SetActiveTargetState / SetTargetingState) */
 .ov .ov-icon-wrap { position: relative; }
-.ov .ov-tgt { position: absolute; left: -1px; top: -1px; width: 18px; height: 18px; pointer-events: none; opacity: 0.5;
+:is(.ov, .bo-symbol) .ov-tgt { position: absolute; left: -1px; top: -1px; width: 18px; height: 18px; pointer-events: none; opacity: 0.5;
   background: url(/client-res/ui/texture/classes/bracket/activetarget.png) center / 18px 18px no-repeat; }
-.ov .ov-tgt.active { opacity: 1; }
-.ov .ov-tgt-locking { position: absolute; left: 50%; top: 50%; transform: translate(calc(-50% - 1px), -50%); width: 28px; height: 28px; pointer-events: none;
+:is(.ov, .bo-symbol) .ov-tgt.active { opacity: 1; }
+:is(.ov, .bo-symbol) .ov-tgt-locking { position: absolute; left: 50%; top: 50%; transform: translate(calc(-50% - 1px), -50%); width: 28px; height: 28px; pointer-events: none;
   animation: ov-tgt-locking 350ms steps(7, end) infinite;
   background: linear-gradient(rgba(255, 255, 255, 0.5), rgba(255, 255, 255, 0.5)) left 0 top 3px / 5px 2px, linear-gradient(rgba(255, 255, 255, 0.5), rgba(255, 255, 255, 0.5)) right 0 top 3px / 5px 2px, linear-gradient(rgba(255, 255, 255, 0.5), rgba(255, 255, 255, 0.5)) left 0 bottom 3px / 5px 2px, linear-gradient(rgba(255, 255, 255, 0.5), rgba(255, 255, 255, 0.5)) right 0 bottom 3px / 5px 2px,
     linear-gradient(rgba(255, 255, 255, 0.5), rgba(255, 255, 255, 0.5)) left 3px top 0 / 2px 3px, linear-gradient(rgba(255, 255, 255, 0.5), rgba(255, 255, 255, 0.5)) right 3px top 0 / 2px 3px, linear-gradient(rgba(255, 255, 255, 0.5), rgba(255, 255, 255, 0.5)) left 3px bottom 0 / 2px 3px, linear-gradient(rgba(255, 255, 255, 0.5), rgba(255, 255, 255, 0.5)) right 3px bottom 0 / 2px 3px; background-repeat: no-repeat; }
@@ -1396,12 +1400,12 @@ body.companion-ui-hidden .fly-space .space > *:not(canvas):not(.jump-flash) { vi
 @keyframes ov-tgt-locking { from { width: 26px; height: 26px; } to { width: 12px; height: 12px; } }
 /* SetHostileState (threatTargetsMe): hostileBracket.png 18 at (-1, -1) in (1, 0.8, 0); BlinkingSpriteOnSharedCurve binds its
    opacity to the sharedHostileCurveSet, 0.3 to 0.6 and back over 0.5 s, cycling */
-.ov .ov-tgt-hostile { position: absolute; left: -1px; top: -1px; width: 18px; height: 18px; pointer-events: none; background: rgb(255, 204, 0);
+:is(.ov, .bo-symbol) .ov-tgt-hostile { position: absolute; left: -1px; top: -1px; width: 18px; height: 18px; pointer-events: none; background: rgb(255, 204, 0);
   -webkit-mask: url(/client-res/ui/texture/classes/bracket/hostilebracket.png) center / 18px 18px no-repeat; mask: url(/client-res/ui/texture/classes/bracket/hostilebracket.png) center / 18px 18px no-repeat;
   animation: ov-hostile-blink 0.5s linear infinite; }
 @keyframes ov-hostile-blink { 0% { opacity: 0.3; } 50% { opacity: 0.6; } 100% { opacity: 0.3; } }
-.ov .ov-tgt-hostile.fleet { background: rgb(153, 38, 230); }
-.ov .ov-tgt-hostile.attacking { background: rgb(204, 0, 0); }
+:is(.ov, .bo-symbol) .ov-tgt-hostile.fleet { background: rgb(153, 38, 230); }
+:is(.ov, .bo-symbol) .ov-tgt-hostile.attacking { background: rgb(204, 0, 0); }
 .mining-details .eb-line .eb-crit.eb-crit { display: inline-flex; align-items: center; gap: 4px; color: rgb(240, 255, 69); animation: eb-crit 2.6s linear forwards; }
 .mining-details .eb-crit-icon { width: 16px; height: 16px; background: rgb(240, 255, 69);
   -webkit-mask: url(/client-res/ui/texture/eveicon/category_icons/crit_success_16px.png) center / 16px no-repeat; mask: url(/client-res/ui/texture/eveicon/category_icons/crit_success_16px.png) center / 16px no-repeat; }

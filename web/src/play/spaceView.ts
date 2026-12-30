@@ -99,7 +99,7 @@ import { ECM_TIME_LEFT, targetWeapons, type TargetWeapon } from "./targetWeapons
 import type { ActiveJamCycle } from "../bridge/buffBar.ts";
 import { TARGET_LOCKED_LABEL, targetLockDurationMs, type TargetLockRadii } from "./targetLock.ts";
 import { loadDds } from "../three/ddsTexture.ts";
-import { Overview, flagMarkup, typeNames, type OverviewAffiliation } from "./overview.ts";
+import { Overview, flagMarkup, targetMarkup, typeNames, type OverviewAffiliation } from "./overview.ts";
 import { ContextMenu, type ContextEntry } from "./contextMenu.ts";
 import { shipLabelMarkup } from "./shipLabels.ts";
 import { securityStatusColor, shownSecurity } from "../bridge/systemSecurity.ts";
@@ -109,6 +109,7 @@ import { DScanWindow } from "./dscan.ts";
 import { SolarSystemMapWindow, MARKER_GROUPS, type MapScanResult } from "./solarSystemMap.ts";
 import { Neocom, NEOCOM_POSITION_CHANGED, neocomSideOffset, type ChatRailEntry, type NeocomSkillState } from "./neocom.ts";
 import { bracketIcon, bracketLabelsLeft, hasBracketData, loadBrackets } from "./brackets.ts";
+import { BracketUpdates, bracketRow } from "./bracketRows.ts";
 import { sensorOrders, sensorWarpTarget, siteCorners, siteDisplay, visibleSensorLocations, waitsForSweep, type SensorLocation, type SensorMark } from "./sensorSites.ts";
 import { sensorPreferences, type SensorPreferences } from "./sensorPreferences.ts";
 import { PROXIMITY_TRAP_RANGES } from "./proximityTraps.ts";
@@ -987,9 +988,18 @@ export class SpaceView {
     text.textContent = dt > lockTimeMs ? lockedText : ((lockTimeMs - dt) / 1000).toLocaleString("en-US", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
   }
 
+  private targetIconState(id: number) {
+    const locked = this.locked.has(id);
+    return {
+      locked, active: id === this.activeTarget, hostile: this.targeters.has(id), attacking: this.attackers.has(id),
+      fleet: this.isFleetMemberShip(id), locking: !locked && (this.lockingIDs.has(id) || this.acquiringTargets.has(id)),
+    };
+  }
+
   // PersistentInSpaceBracketTooltip, as a floating bracket's (navigation.PrepareTooltipLoad)
   private overlapTip: HTMLDivElement | null = null;
   private overlapIDs = new Set<number>();
+  private overlapUpdates: BracketUpdates<Entity> | null = null;
   private overlapOpenTimer: ReturnType<typeof setTimeout> | null = null;
   private overlapCloseTimer: ReturnType<typeof setTimeout> | null = null;
   private overlapDown: ((ev: MouseEvent) => void) | null = null;
@@ -1008,9 +1018,11 @@ export class SpaceView {
     this.overlapCloseTimer = setTimeout(() => this.closeOverlapTooltip(), 250);
   }
   private closeOverlapTooltip(): void {
+    if (this.overlapOpenTimer) { clearTimeout(this.overlapOpenTimer); this.overlapOpenTimer = null; }
+    this.overlapUpdates = null;
     if (this.overlapCloseTimer) { clearTimeout(this.overlapCloseTimer); this.overlapCloseTimer = null; }
     for (const id of this.overlapIDs) this.bracketEls.get(id)?.classList.remove("overlap-lit");
-    if (this.overlapTip) for (const site of this.sensorEls.values()) site.classList.remove("overlap-lit");
+    for (const site of this.sensorEls.values()) site.classList.remove("overlap-lit");
     this.overlapIDs.clear();
     this.overlapTip?.remove();
     this.overlapTip = null;
@@ -1035,7 +1047,7 @@ export class SpaceView {
     const entities = new Map((this.snapshot?.entities ?? []).map((e) => [e.itemID, e]));
     const self = id !== null ? entities.get(id) : undefined;
     if (id !== null && !self) return;
-    const list: { id: number; el: HTMLElement; e: Entity; name: string }[] = id !== null && self ? [{ id, el, e: self, name: this.nameOf(self) }] : [];
+    const list: { id: number; el: HTMLElement; name: string }[] = id !== null && self ? [{ id, el, name: this.nameOf(self) }] : [];
     // sensorSuite.GetOverlappingSites: the overlay's sites under the cursor (within BRACKET_OVERLAP_DISTANCE 8 px of it)
     const at = this.pointerAt;
     const sites = at ? [...this.sensorEls.values()].filter((s) => {
@@ -1051,7 +1063,7 @@ export class SpaceView {
       if (!name) continue;
       const b = oel.getBoundingClientRect();
       if (b.right <= box.left || b.left >= box.right || b.bottom <= box.top || b.top >= box.bottom) continue;
-      list.push({ id: other, el: oel, e, name });
+      list.push({ id: other, el: oel, name });
       if (list.length === 15) break;
     }
     // a floating bracket alone (with no site) has none
@@ -1069,39 +1081,43 @@ export class SpaceView {
     icons.className = "bo-icons";
     const side = document.createElement("div");
     side.className = "bo-side";
+    const updates = new BracketUpdates<Entity>();
     for (const one of list) {
-      const icon = document.createElement("div");
-      icon.className = "bo-row";
-      icon.dataset.id = String(one.id);
-      const glyphEl = one.el.querySelector(".glyph")?.cloneNode(true) as HTMLElement | null;
-      if (glyphEl) icon.append(glyphEl);
-      if (this.selected === one.id) icon.classList.add("bo-selected");
-      const label = document.createElement("div");
-      label.className = "bo-label";
-      label.dataset.id = String(one.id);
-      const dist = this.distanceTo(one.e);
-      const tag = this.actions.fleetTagAndTarget?.(one.id) ?? "";
-      const main = document.createElement("span");
-      main.textContent = dist && compact ? `${one.name} ${fmtDistance(dist)}` : one.name;
-      label.append(main);
-      const distEl = document.createElement("div");
-      distEl.className = "bo-dist";
-      distEl.dataset.id = String(one.id);
-      distEl.textContent = dist ? fmtDistance(dist) : "";
-      if (tag) {
-        const b = document.createElement("b");
-        b.textContent = tag;
-        label.append(document.createElement("br"), b);
-      }
-      const parts = compact ? [icon, label] : [icon, label, distEl];
+      const { icon, label, distance: distEl, parts, update } = bracketRow(compact);
+      const symbol = document.createElement("div");
+      symbol.className = "bo-symbol";
+      const targets = document.createElement("span");
+      symbol.append(targets);
+      icon.append(symbol);
+      let glyph: Element | null = null;
+      let previous = "";
+      updates.objects.set(one.id, entity => {
+        const source = one.el.querySelector(".glyph");
+        if (source !== glyph) {
+          glyph = source;
+          symbol.querySelector(".glyph")?.remove();
+          if (source) symbol.prepend(source.cloneNode(true));
+        }
+        const state = targetMarkup(this.targetIconState(one.id));
+        if (previous !== state) {
+          previous = state;
+          targets.innerHTML = state;
+        }
+        this.updateBracketFlags(symbol, entity, this.overview.groupOf(entity), this.lastRelations);
+        for (const part of parts) part.classList.toggle("bo-hilite", this.hoveredID === one.id);
+        update({
+          name: this.nameOf(entity), metres: this.distanceTo(entity), selected: one.id === this.selected,
+          tag: this.actions.fleetTagAndTarget?.(one.id), broadcast: this.actions.currentBroadcastOn?.(one.id),
+        });
+      });
       for (const part of parts) {
+        part.dataset.id = String(one.id);
         part.addEventListener("mouseenter", () => { for (const p of parts) p.classList.add("bo-hilite"); void playUiEvent("ui_button_soft2_play"); this.setHovered(one.id); });
         part.addEventListener("mouseleave", () => { for (const p of parts) p.classList.remove("bo-hilite"); if (this.hoveredID === one.id) this.setHovered(null); });
         part.addEventListener("click", (ev) => {
           ev.stopPropagation();
           void playUiEvent("msg_ListEntryClick_play");
           this.select(one.id);
-          for (const r of icons.children) r.classList.toggle("bo-selected", (r as HTMLElement).dataset.id === String(one.id));
         });
         part.addEventListener("dblclick", (ev) => { ev.stopPropagation(); this.activateSpaceTarget(one.id); });
       }
@@ -1113,26 +1129,25 @@ export class SpaceView {
     // (GetBracketLabelText) with its distance (FmtDist, compact); its menu, click and press are the bracket's
     for (const s of sites) {
       s.classList.add("overlap-lit");
-      const icon = document.createElement("div");
-      icon.className = "bo-row bo-site";
+      const { icon, label, distance: distEl, parts, update } = bracketRow(compact);
       const colour = getComputedStyle(s.querySelector(".ss-outer")!).backgroundColor;
-      icon.style.setProperty("--site", colour);
       const img = document.createElement("img");
-      img.src = (s.querySelector(".ss-inner") as HTMLImageElement).src;
       img.alt = "";
       icon.append(img);
-      const label = document.createElement("div");
-      label.className = "bo-label bo-site";
-      label.style.setProperty("--site", colour);
-      const code = s.querySelector(".ss-code b")?.textContent ?? "";
-      const dist = s.querySelector(".ss-code span")?.textContent ?? "";
-      label.textContent = dist && compact ? `${code} ${dist}` : code;
-      const distEl = document.createElement("div");
-      distEl.className = "bo-dist bo-site";
-      distEl.style.setProperty("--site", colour);
-      distEl.textContent = dist;
-      const parts = compact ? [icon, label] : [icon, label, distEl];
+      updates.sites.push(() => {
+        const site = this.currentSite(s);
+        const ship = this.snapshot?.ship;
+        if (!site?.position || !ship) return false;
+        const [x, y, z] = site.position;
+        const metres = Math.hypot(x - ship.position.x, y - ship.position.y, z - ship.position.z);
+        const source = (s.querySelector(".ss-inner") as HTMLImageElement).src;
+        if (img.src !== source) img.src = source;
+        update({ name: site.code ?? site.targetID, metres });
+        return true;
+      });
       for (const part of parts) {
+        part.classList.add("bo-site");
+        part.style.setProperty("--site", colour);
         part.addEventListener("mouseenter", () => { for (const p of parts) p.classList.add("bo-hilite"); void playUiEvent("ui_button_soft2_play"); });
         part.addEventListener("mouseleave", () => { for (const p of parts) p.classList.remove("bo-hilite"); });
         part.dataset.site = s.dataset.site!;
@@ -1140,6 +1155,8 @@ export class SpaceView {
       }
       if (compact) { icons.append(icon); side.append(label); } else icons.append(icon, label, distEl);
     }
+    if (!updates.refresh(performance.now(), this.snapshot?.entities ?? [])) { this.closeOverlapTooltip(); return; }
+    this.overlapUpdates = updates;
     if (compact) tip.append(icons, side); else tip.append(icons);
     tip.addEventListener("mouseenter", () => { if (this.overlapCloseTimer) { clearTimeout(this.overlapCloseTimer); this.overlapCloseTimer = null; } });
     tip.addEventListener("mouseleave", () => this.overlapLeft());
@@ -1166,7 +1183,9 @@ export class SpaceView {
       sw, host, [...this.layer.querySelectorAll(".pw, .win")].map(panel => panel.getBoundingClientRect()),
     );
     tip.classList.toggle("side-left", sideLeft);
-    tip.style.left = `${Math.round(sideLeft ? left - sw : left)}px`;
+    // Keep the icon column at the pick even when the distance gains a digit.
+    if (compact) side.style.minWidth = `${sw}px`;
+    tip.style.left = `${Math.round(!compact ? cx : sideLeft ? left + iw : left)}px`;
     tip.style.top = `${Math.round(top)}px`;
     this.overlapTip = tip;
     this.overlapDown = (ev: MouseEvent) => {
@@ -1197,6 +1216,9 @@ export class SpaceView {
     if (this.hoveredID !== null) this.bracketEls.get(this.hoveredID)?.classList.remove("hovered");
     this.hoveredID = id;
     if (id !== null) this.bracketEls.get(id)?.classList.add("hovered");
+    this.overlapTip?.querySelectorAll<HTMLElement>("[data-id]").forEach(part => {
+      part.classList.toggle("bo-hilite", Number(part.dataset.id) === id);
+    });
     this.overview.setHovered(id);
     for (const o of this.extraOverviews) o.setHovered(id);
     // stateSvc's mouseOver flag goes to every listener (OnStateChange): the drone window's entries among them
@@ -1997,9 +2019,7 @@ export class SpaceView {
         }
         return { threat, icon, after: out };
       },
-      targetState: (id) => ({ locked: this.locked.has(id), active: id === this.activeTarget, hostile: this.targeters.has(id), attacking: this.attackers.has(id),
-        fleet: this.isFleetMemberShip(id),
-        locking: !this.locked.has(id) && (this.lockingIDs.has(id) || this.acquiringTargets.has(id)) }),
+      targetState: id => this.targetIconState(id),
       name: (e) => this.nameOf(e),
       pilotID: options.overviewPilotID,
       word: (label, args) => this.actions.word?.(label, args) ?? null,
@@ -2244,7 +2264,7 @@ export class SpaceView {
     // the overview windows the tabs were moved to before, opened again (OverviewWindow per windowInstanceID)
     for (const id of this.overview.storedWindowIDs()) this.addOverviewWindow(this.makeOverview!, id);
     // Brackets drawn before the client's tables are here are drawn again with the client's icons.
-    void loadBrackets().then(() => { for (const el of this.bracketEls.values()) el.remove(); this.bracketEls.clear(); });
+    void loadBrackets().then(() => { this.closeOverlapTooltip(); for (const el of this.bracketEls.values()) el.remove(); this.bracketEls.clear(); });
     this.neocom = this.options.createNeocom?.() ?? new Neocom((id) => (this.options.onNeocom ? this.options.onNeocom(id) : this.toast(`${id[0]!.toUpperCase()}${id.slice(1)} is not on the play page yet.`)), this.options.chatRailEntries);
     this.root.appendChild(this.neocom.root);
     this.renderer.domElement.addEventListener("dblclick", (e) => this.doubleClick(e));
@@ -2368,6 +2388,7 @@ export class SpaceView {
   private offHudTop: (() => void) | null = null;
 
   dispose(): void {
+    this.closeOverlapTooltip();
     this.selectedSize.disconnect();
     hideTooltipWithin(this.selectedWin.body);
     this.offHudTop?.();
@@ -2801,6 +2822,9 @@ export class SpaceView {
       this.trackObject(itemID);
     }
     this.selected = itemID;
+    this.overlapTip?.querySelectorAll<HTMLElement>(".bo-row[data-id]").forEach(row => {
+      row.classList.toggle("bo-selected", Number(row.dataset.id) === itemID);
+    });
     this.options.onSelectionChange?.(itemID, this.clickMods.ctrl && performance.now() - this.clickMods.at <= 1000);
     // overviewWindow.OnScrollSelectionChange and inSpaceBracket.OnClick:
     // a selected object becomes the active target when it is already locked.
@@ -5354,6 +5378,7 @@ export class SpaceView {
         el.addEventListener("mouseenter", () => {
           el!.classList.add("hover");
           if (this.overlapCloseTimer) { clearTimeout(this.overlapCloseTimer); this.overlapCloseTimer = null; }
+          if (this.overlapTip && el!.classList.contains("overlap-lit")) return;
           if (this.overlapOpenTimer) clearTimeout(this.overlapOpenTimer);
           this.overlapOpenTimer = setTimeout(() => { this.overlapOpenTimer = null; this.openOverlapTooltip(null, el!); }, bracketListDelay());
         });
@@ -6913,7 +6938,10 @@ export class SpaceView {
         ?? this.options.flightSnapshot?.()?.ship?.warp?.destinationID ?? this.warpToItemID;
     }
     else if (this.miningInWarp && snap) { const id = this.warpToItemID; this.warpToItemID = null; void this.indicateArrival(snap, id); }
-    if (gridReset) this.locationBanner.clear();
+    if (gridReset) {
+      this.locationBanner.clear();
+      this.closeOverlapTooltip();
+    }
     this.miningInWarp = inMiningWarp;
     // A new park in another system marks the arrival. Observe it before using
     // a new ego position to rebase the old camera.
@@ -7147,8 +7175,13 @@ export class SpaceView {
       }
     }
     this.updateMiningHold(survey, ego, w, h);
-    for (const [id, el] of this.bracketEls) if (!seen.has(id)) { el.remove(); this.bracketEls.delete(id); }
+    for (const [id, el] of this.bracketEls) if (!seen.has(id)) {
+      if (this.overlapIDs.has(id)) this.closeOverlapTooltip();
+      el.remove();
+      this.bracketEls.delete(id);
+    }
     this.drawSensorOverlay(origin, w, h);
+    if (this.overlapUpdates && (!ego || !this.overlapUpdates.refresh(now, snap?.entities ?? []))) this.closeOverlapTooltip();
     this.drawTactical(w, h);
     this.drawMoveCommand(w, h);
     for (const id of this.polarization.keys()) if (!seen.has(id)) this.polarization.delete(id);
