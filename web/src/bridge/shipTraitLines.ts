@@ -31,6 +31,14 @@ export const SHIP_TRAIT_FALLBACKS: Readonly<Record<string, string>> = {
   "UI/InfoWindow/TraitWithoutNumber": "- {bonusText}",
 };
 
+/** Whole numbers retain their integer formatting in numeric localization tags.
+ * Fractions round to one decimal place, with halves away from zero. */
+export function traitBonusValue(amount: number): JsonValue {
+  return Number.isInteger(amount)
+    ? { type: "long", value: String(amount) }
+    : Math.sign(amount) * Math.round(Math.abs(amount) * 10) / 10;
+}
+
 /**
  * TraitsContainer (traits.py 34 to 125) as lines of a hint: a caption for each skill the bonuses go with, by the
  * skill's number (SkillNameCaption), then for the role's (RoleBonus) and the others (MiscBonus); under each its bonuses
@@ -51,11 +59,7 @@ export function shipTraitLines(traits: ShipTraits, held: ShipTraitsHeld, words: 
   const bonusLine = (bonus: ShipTraitBonus): string => {
     const bonusText = messageText(bonus.nameID);
     if (bonus.bonus === null) return traitWords("UI/InfoWindow/TraitWithoutNumber", { color: "", bonusText });
-    // round(bonus, 1), and an int where int(bonus) == bonus (Python 2 rounds a half away from nought): given as a long,
-    // which the numeric tag writes as an int ("5", where the float would be "5.0").
-    const value: JsonValue = Number.isInteger(bonus.bonus)
-      ? { type: "long", value: String(bonus.bonus) }
-      : (Math.sign(bonus.bonus) * Math.round(Math.abs(bonus.bonus) * 10)) / 10;
+    const value = traitBonusValue(bonus.bonus);
     const unit = messageText(bonus.unitID === null ? null : held.unitNameIDs.get(bonus.unitID) ?? null);
     return traitWords("UI/InfoWindow/TraitWithNumber", { color: "", value, unit, bonusText });
   };

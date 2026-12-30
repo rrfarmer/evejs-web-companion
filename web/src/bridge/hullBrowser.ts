@@ -38,6 +38,7 @@ export interface HullFacts {
 
 /** One of a ship's traits (infobubbles' bonuses): its number where it has one, its order, its words' message and its unit. */
 export interface ShipTraitBonus {
+  readonly isPositive?: boolean;
   readonly bonus: number | null;
   readonly importance: number;
   readonly nameID: number | null;
@@ -46,6 +47,7 @@ export interface ShipTraitBonus {
 
 /** A ship's traits (infobubbles.iter_ship_skill_bonuses, get_role_bonus, get_misc_bonus): per skill, its role's, others. */
 export interface ShipTraits {
+  readonly iconID?: number;
   readonly skills: readonly { readonly skillTypeID: number; readonly bonuses: readonly ShipTraitBonus[] }[];
   readonly role: readonly ShipTraitBonus[];
   readonly misc: readonly ShipTraitBonus[];

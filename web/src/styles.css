@@ -2895,7 +2895,8 @@
   .buff-tip {
     position: fixed;
     z-index: 60;
-    transform: translate(-50%, -100%);
+    box-sizing: border-box;
+    max-width: calc(100vw - 12px);
     display: grid;
     grid-template-columns: auto auto auto;
     column-gap: 10px;
@@ -2908,7 +2909,6 @@
     pointer-events: none;
     white-space: nowrap;
   }
-  .buff-tip.below { transform: translate(-50%, 0); }
   .buff-tip-caption { grid-column: 1 / -1; font-size: 0.9rem; }
   .buff-tip-value { text-align: right; }
   /* A row with no third column fills the row (FillRow); a text across the three, grey (the failed attempts' line). */

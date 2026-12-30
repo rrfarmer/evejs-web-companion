@@ -556,6 +556,7 @@ import { decodeKillRights, type KillRight } from "../bridge/killRights.ts";
 import { decodeCombatDamage } from "../bridge/combatDamage.ts";
 import { isListValue, readDictEntry, readDictPairs, readKeyVal, readPlainJsonField, readCRowset, readRowField, readRowsetRows, unwrapBool, unwrapLong, unwrapReal, unwrapText, type CallKwargs, type JsonValue } from "../bridge/wire.ts";
 import { createFlexControl } from "./flexControl.ts";
+import { createSystemWideEffects } from "./systemWideEffects.ts";
 import { createMoonLaser, createMoonScheduleWatch, type MoonFracture } from "./moonSchedule.ts";
 import { STANDUP_MOON_DRILL, type MoonDrillEffect } from "../bridge/moonDrillFx.ts";
 import { canManageMoonPull, decodeCorporationMoonPulls, decodeMoonResources, decodeMoonSchedule, hasMoonStationManagerRole, MOON_YIELD_ATTRIBUTE_ID, moonRefineryHull, moonRefineryYieldMultiplier,
@@ -8283,6 +8284,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
   /** Everything a flow does for a pilot it now holds, however it came to hold it. */
   function pilotSelected(characterID: number, result: Pick<api.SelectResult, "character" | "station"> & { readonly droneRecoveryCheckID: string | null }): void {
     locationRead = null;
+    systemEffects.observe(null);
     cameraTaskReporter.reset();
     resetExpeditionNotifications();
     expeditionJobsSnapshot = null;
@@ -9244,6 +9246,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       if (targeterEvent.locking) targetBack(targeterEvent.sourceID);
       return;
     }
+    if (systemEffects.notice(method, args)) return;
     // tactical.OnEwarStart and OnEwarEnd: another ship's module working on the pilot's, counted for the buff bar.
     const ewar = method === null ? null : decodeEwarNotice(method, args as readonly JsonValue[]);
     if (ewar !== null) {
@@ -10345,6 +10348,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
 
   function stopLiveStream(): void {
     academyTravelConversation.set(false);
+    systemEffects.observe(null);
     rackRefreshes.clear();
     resetDroneReads();
     jumpTimersRevision++;
@@ -12195,6 +12199,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
    */
   async function loadDogma(): Promise<void> {
     const generation = hullGeneration;
+    const primeEffects = systemEffects.beginPrime();
     let decoded: Awaited<ReturnType<typeof api.boundDogma>>;
     try {
       decoded = await api.boundDogma(callOptions);
@@ -12211,6 +12216,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     // The snapshot rides on GetAllInfo; carry that read's own error through so a
     // partial refusal is stated rather than shown as an empty ship.
     if (generation !== hullGeneration) return;
+    primeEffects(decoded.allInfo.value);
     store.apply({
       type: "dogma/loaded",
       allInfo: decoded.allInfo.value,
@@ -16148,6 +16154,14 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
   // The ship HUD's buff bar (bridge/buffBar.ts): the buffs the server said are on the pilot's ship, and the collections
   // and icons the bar shows them with, each read of the BFF once.
   const buffBarSignal = createSignal<BuffBarState>(NO_BUFFS);
+  let buffBarWanted = false;
+  const systemEffects = createSystemWideEffects(sources => {
+    buffBarSignal.set({ ...buffBarSignal.get(), systemEffects: sources });
+    if (sources.length) {
+      requestNames(sources.map(source => ({ kind: "type", id: source.typeID })));
+      void requestShipTraits(sources.map(source => source.typeID)).then(() => readBuffBarFacts([])).catch(() => {});
+    }
+  });
   // tactical.RemoveBallFromJammers (DoBallRemove): a ball that leaves space takes what it was doing to the ship with it.
   // Removed, not absent: a ball the page has not seen yet (one that came into space with its first cycle) keeps its
   // jammers, as tactical keeps them until the ball goes.
@@ -16166,13 +16180,18 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     const next = jammersWithout(state, present);
     if (next !== state) buffBarSignal.set(next);
   });
-  let buffBarIconsAsked = false;
+  const buffBarIconsAsked = new Set<number>();
   function readBuffBarFacts(collectionIDs: readonly number[]): void {
     const known = buffBarSignal.get();
     const collections = collectionIDs.filter((collectionID) => !known.facts.has(collectionID));
-    const icons = buffBarIconsAsked ? [] : [...new Set(BUFF_SLOTS.map((slot) => slot.iconID))];
+    const ids = new Set(BUFF_SLOTS.map(slot => slot.iconID));
+    for (const source of known.systemEffects) {
+      const icon = shipTraitsSignal.get().traits.get(source.typeID)?.iconID;
+      if (icon) ids.add(icon);
+    }
+    const icons = [...ids].filter(id => !buffBarIconsAsked.has(id));
     if (collections.length === 0 && icons.length === 0) return;
-    buffBarIconsAsked = true;
+    for (const id of icons) buffBarIconsAsked.add(id);
     void api.getDbuffCollections(collections, icons, callOptions).then((read) => {
       const now = buffBarSignal.get();
       buffBarSignal.set({
@@ -16182,7 +16201,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
         percentUnitName: read.percentUnitName || now.percentUnitName,
       });
     }).catch(() => {
-      if (icons.length > 0) buffBarIconsAsked = false;
+      for (const id of icons) buffBarIconsAsked.delete(id);
     });
   }
   let quantityAnswer: ((quantity: number | null) => void) | null = null;
@@ -32756,7 +32775,9 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       // Supersede any old-system request before the reducer clears its rows.
       scannerLoadGeneration += 1;
     }
+    const newEffectLocation = systemEffects.observe(status);
     store.apply({ type: "flight/status", status });
+    if (newEffectLocation && buffBarWanted && !refresh?.dogma) void loadDogma().catch(() => {});
     if (refresh) {
       if (refresh.inventory) void loadInventory().catch(() => {});
       if (refresh.fitting) void loadFitting().catch(() => {});
@@ -43747,6 +43768,9 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     loadJumpTimers,
     buffBar: readonlySignal(buffBarSignal),
     wantBuffBar() {
+      buffBarWanted = true;
+      systemEffects.observe(store.flight.get().status);
+      if (systemEffects.needsPrime()) void loadDogma().catch(() => {});
       readBuffBarFacts([...buffBarSignal.get().incoming.keys()]);
     },
     loadNpcStationInfo,

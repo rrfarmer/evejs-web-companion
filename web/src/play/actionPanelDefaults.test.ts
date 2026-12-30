@@ -21,6 +21,22 @@ test("the selected item and Overview start on one right edge and leave the fight
   }
 });
 
+test("the narrow desktop and a shifted or growing effects row keep both ends of the buff bar reachable", () => {
+  for (const [width, height, edge] of [[1024, 600, 24], [1024, 720, 5], [1440, 900, 144]] as const) {
+    const desktop = { width, height };
+    const above = actionPanelDefaults(desktop, true, false, edge);
+    const below = actionPanelDefaults(desktop, false, false, edge);
+    assert.ok(above.selected.top >= 244);
+    assert.ok(below.overview.top + below.overview.height <= height - 244);
+    assert.equal(above.selected.top + above.selected.height, above.overview.top);
+    assert.ok(above.overview.height >= 128);
+  }
+  const roomy = { width: 1440, height: 900 };
+  assert.equal(actionPanelDefaults(roomy, true, false).selected.top, 208);
+  assert.equal(actionPanelDefaults(roomy, true, false, 138).selected.top, 208);
+  assert.equal(actionPanelDefaults(roomy, true, false, 139).selected.top, 252);
+});
+
 test("roomy desktops retain the large Overview and shorter ones adapt to the ship and Neocom", () => {
   const panels = (height: number, carrier = false, right = 0) =>
     actionPanelDefaults({ width: 1920, height, right }, false, carrier);

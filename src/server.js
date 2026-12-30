@@ -15588,6 +15588,7 @@ app.get("/api/client-data/ship-traits", requireAuth, async (req, res, next) => {
     }
     const bonusOf = (value) => ({
       bonus: Number.isFinite(Number(value && value.bonus)) && value.bonus !== undefined && value.bonus !== null ? Number(value.bonus) : null,
+      ...(typeof value?.isPositive === "boolean" ? { isPositive: value.isPositive } : {}),
       importance: Number(value && value.importance) || 0,
       nameID: Number(value && value.nameID) || null,
       unitID: Number(value && value.unitID) || null,
@@ -15603,7 +15604,8 @@ app.get("/api/client-data/ship-traits", requireAuth, async (req, res, next) => {
       }
       const skills = Object.entries(entry.types && typeof entry.types === "object" ? entry.types : {})
         .map(([skillTypeID, list]) => ({ skillTypeID: Number(skillTypeID), bonuses: listOf(list) }));
-      traits[typeID] = { skills, role: listOf(entry.roleBonuses), misc: listOf(entry.miscBonuses) };
+      traits[typeID] = { ...(Number.isSafeInteger(entry.iconID) && entry.iconID > 0 ? { iconID: entry.iconID } : {}),
+        skills, role: listOf(entry.roleBonuses), misc: listOf(entry.miscBonuses) };
       for (const bonus of [...skills.flatMap((skill) => skill.bonuses), ...traits[typeID].role, ...traits[typeID].misc]) {
         if (bonus.unitID !== null) units.add(bonus.unitID);
       }

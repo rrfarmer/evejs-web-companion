@@ -8,9 +8,11 @@ export function withinModuleRange(metres: number, [optimal, falloff]: readonly [
     Number.isFinite(falloff) && metres <= optimal + Math.max(0, falloff);
 }
 
+export const LEGACY_HUD_WITH_BUFFS_HEIGHT = 200 + 44;
+
 /** Keep fullscreen view controls off the gauges, the buff bar and any attached fighter tubes. */
 export function legacyHudInsets(raised: boolean, alignTop: boolean, fightersAttached: boolean) {
-  const height = raised ? (fightersAttached ? FIGHTER_TRAY_HEIGHT + 10 : 200 + 44) : 0;
+  const height = raised ? (fightersAttached ? FIGHTER_TRAY_HEIGHT + 10 : LEGACY_HUD_WITH_BUFFS_HEIGHT) : 0;
   return { top: alignTop ? height : 0, bottom: alignTop ? 0 : height };
 }
 

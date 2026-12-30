@@ -80,10 +80,10 @@ function makeFakeEventSource(): {
   return { factory, sources };
 }
 
-/** One gateway frame, in the shape the BFF republishes over SSE. */
+/** One game-port frame, in the shape the BFF republishes over SSE. */
 function notificationFrame(method: string, args: readonly unknown[], sequence: number) {
   return {
-    source: "evejs-web-gateway",
+    source: "game-port",
     apiVersion: 1,
     type: "event",
     cursor: { epoch: "epoch-1", sequence },
@@ -204,11 +204,15 @@ function makeWorld() {
   return { state, fetch: fetchImpl };
 }
 
-async function onlineFlow() {
+async function onlineFlow(reply?: (path: string) => unknown) {
   const store = createClientStore();
   const world = makeWorld();
   const { factory, sources } = makeFakeEventSource();
-  const flow = createAppFlow(store, { fetch: world.fetch, eventSource: factory });
+  const fetch: typeof globalThis.fetch = async (input, init) => {
+    const response = reply?.(String(input));
+    return response === undefined ? world.fetch(input, init) : Response.json(response);
+  };
+  const flow = createAppFlow(store, { fetch, eventSource: factory });
   await flow.selectCharacter(CHARACTER_ID);
   const source = sources[0];
   assert.ok(source, "coming online must open the live event channel");
@@ -223,6 +227,47 @@ async function onlineFlow() {
 function settle(): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, 300));
 }
+
+test("the ship HUD combines GetAllInfo, local effect details and live changes without erasing other timers", async () => {
+  const itemID = 9941031000019, typeID = 30845, iconID = 24303;
+  const set = { type: "objectex1", header: [{ type: "token", value: "__builtin__.set" }, [{ type: "list", items: [3993] }]] };
+  const result = { type: "object", name: "util.KeyVal", args: { type: "dict", entries: [
+    ["activeShipID", SHIP_ID],
+    ["systemWideEffectsOnShip", { type: "dict", entries: [[[itemID, typeID], set]] }],
+  ] } };
+  const file = "res:/ui/texture/icons/StatusEffects/blackHole.png";
+  let loadedIcons = 0;
+  const { flow, store, source } = await onlineFlow(path => {
+    if (path === "/api/bridge/bound-dogma") return { ok: true, reads: { GetAllInfo: { result } } };
+    if (path === "/api/client-data/ship-traits?typeIDs=30845") {
+      return { ok: true, available: true, traits: { [typeID]: { iconID } } };
+    }
+    if (path.startsWith("/api/client-data/dbuff-collections?") && path.includes(String(iconID))) {
+      loadedIcons++;
+      return { ok: true, iconFiles: { [iconID]: file } };
+    }
+  });
+  await flow.loadFlightStatus();
+  flow.wantBuffBar();
+  await settle();
+  const bar = () => flow.buffBar.get();
+  assert.deepEqual(bar().systemEffects, [{ itemID, typeID, effectIDs: [3993] }]);
+  assert.equal(bar().iconFiles.get(iconID), file);
+  store.apply({ type: "space/snapshot", snapshot: {
+    inSpace: true, solarSystemID: IN_SPACE.solarSystemID, shipID: SHIP_ID, sampledAtMs: 1000, entities: [], ship: null,
+  } });
+  source.emit(notificationFrame("OnJamStart", [SHIP_ID, 9002, 90000001, "electronic", 0, 20_000], 1));
+  source.emit(notificationFrame("OnSystemWideEffectStart", [4002, itemID, typeID], 2));
+  source.emit(notificationFrame("OnSystemWideEffectStop", [3993, itemID, typeID], 3));
+  await settle();
+  assert.deepEqual(bar().systemEffects, [{ itemID, typeID, effectIDs: [4002] }]);
+  source.emit(notificationFrame("OnSystemWideEffectStop", [4002, itemID, typeID], 4));
+  await settle();
+  await flow.loadDogma();
+  assert.deepEqual(bar().systemEffects, []);
+  assert.equal(bar().activeJams.length, 1);
+  assert.equal(loadedIcons, 1);
+});
 
 // --- Slice C: cycle times ----------------------------------------------------
 

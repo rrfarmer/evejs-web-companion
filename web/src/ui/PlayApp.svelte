@@ -5701,7 +5701,10 @@
   });
   const hudOffset = $derived(view?.legacyHud?.placement.offset);
   $effect(() => view?.legacyHud?.placement.setPilot($station?.online?.characterID ?? null));
-  $effect(() => view?.layoutActionPanels(tubeCount > 0, $hudTop));
+  let buffBarWidth = $state(0);
+  // Leave space for the first effect even when the bar is empty, so the
+  // windows on narrow screens stay put as the first cycle starts and stops.
+  $effect(() => view?.layoutActionPanels(tubeCount > 0, $hudTop, ($hudOffset ?? 0) + Math.max(24, buffBarWidth / 2)));
   /** What is selected in space (the view's), for the drones window's entries. */
   let spaceSelected = $state<number | null>(null);
   const miningSurveyBusy = createSignal(false);
@@ -7623,7 +7626,7 @@
       </div>
     {/if}
     <!-- The buff bar follows the active gauge. -->
-    <div class="fly-buffs" class:new-hud={newHudOn} class:hud-top={$hudTop}
+    <div class="fly-buffs" bind:clientWidth={buffBarWidth} class:new-hud={newHudOn} class:hud-top={$hudTop}
       class:over-view={overlayHud} class:foreground={overlayHud && mapInFront}
       style:left={$hudOffset ? "calc(50% + " + $hudOffset + "px)" : undefined}><BuffBar store={session.store} flow={session.flow} effectSimNow={() => live?.effectSimNow()} /></div>
     {#if hudSafety && spaceViewActive}

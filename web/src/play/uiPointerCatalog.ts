@@ -148,6 +148,7 @@ const marketQuotePointers = ([
 ]);
 export const INTERFACE_POINTERS: readonly UiPointerTarget[] = [
   ...WALLET_POINTERS,
+  { name: "unique_UI_systemEffects", label: "System Effects" },
   { name: LOBBY_POINTERS.undock, label: "Undock Button", icon: buttonIcon },
   { name: LOBBY_POINTERS.corvette, label: "Board my Corvette", icon: buttonIcon },
   { name: LOBBY_POINTERS.services, label: "Station Services" },

@@ -2629,10 +2629,12 @@ export class SpaceView {
   }
 
   private panelsHaveTubes = false;
-  layoutActionPanels(carrier = this.panelsHaveTubes, top = hudSettingNow("shipuialigntop")) {
+  private effectEdge = 24;
+  layoutActionPanels(carrier = this.panelsHaveTubes, top = hudSettingNow("shipuialigntop"), effectEdge = this.effectEdge) {
     if (!this.legacyHud) return;
     this.panelsHaveTubes = carrier;
-    const bounds = actionPanelDefaults({ width: innerWidth, height: innerHeight, ...neocomSideOffset() }, top, carrier);
+    this.effectEdge = effectEdge;
+    const bounds = actionPanelDefaults({ width: innerWidth, height: innerHeight, ...neocomSideOffset() }, top, carrier, effectEdge);
     this.selectedWin.placeDefault(bounds.selected);
     this.overview.window.placeDefault(bounds.overview);
   }

@@ -24,9 +24,16 @@ export interface DbuffCollectionFacts {
   readonly showOutputValueInUI: string;
 }
 
+export interface SystemEffectSource {
+  readonly itemID: number;
+  readonly typeID: number;
+  readonly effectIDs: readonly number[];
+}
+
 /** What the HUD's buff bar shows the warfare buffs with. */
 export interface BuffBarState {
   readonly incoming: IncomingDbuffs;
+  readonly systemEffects: readonly SystemEffectSource[];
   /** The server's clock less the browser's when the buffs were last heard of. */
   readonly clockOffsetMs: number;
   /** The collections read so far, null for one the client's data has not. */
@@ -88,6 +95,7 @@ export function jamRemaining(run: JamRun, nowMs: number, simNowMs?: number): num
 /** The bar's state before anything is on the ship. */
 export const NO_BUFFS: BuffBarState = Object.freeze({
   incoming: new Map(),
+  systemEffects: [],
   clockOffsetMs: 0,
   facts: new Map(),
   iconFiles: new Map(),
@@ -232,7 +240,7 @@ export interface BuffBarLayout {
 }
 
 /** The system-wide effects' container's place among the children (SystemWideEffectsContainer, idx=0). */
-const SYSTEM_EFFECTS_CHILD = "";
+export const SYSTEM_EFFECTS_CHILD = "";
 
 export function newBuffBarLayout(): BuffBarLayout {
   return { children: [SYSTEM_EFFECTS_CHILD, ...BUFF_SLOT_CREATED_ORDER], showing: new Set() };
@@ -265,8 +273,8 @@ export function relaidBuffBar(layout: BuffBarLayout, state: BuffBarState, nowMs:
 }
 
 /** The slots showing, left to right. */
-export function shownBuffSlots(layout: BuffBarLayout): string[] {
-  return layout.children.filter((child) => layout.showing.has(child));
+export function shownBuffSlots(layout: BuffBarLayout, includeSystemEffects = false): string[] {
+  return layout.children.filter(child => child === SYSTEM_EFFECTS_CHILD ? includeSystemEffects : layout.showing.has(child));
 }
 
 export function buffSlotOf(name: string): BuffSlot | null {

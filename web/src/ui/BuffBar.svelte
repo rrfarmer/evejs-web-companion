@@ -10,6 +10,7 @@
   import { onMount, untrack } from "svelte";
   import type { ClientStore } from "../store/clientStore.ts";
   import type { AppFlow } from "../app/flow.ts";
+  import SystemWideEffects from "./SystemWideEffects.svelte";
   import { BUFF_SLOTS } from "../bridge/dbuffs.ts";
   import {
     buffHintRows,
@@ -18,6 +19,7 @@
     newBuffBarLayout,
     relaidBuffBar,
     shownBuffSlots,
+    SYSTEM_EFFECTS_CHILD,
     slotBuffEndMs,
     slotJamTimer,
     UNIT_MODIFIER_RELATIVE_PERCENT,
@@ -32,6 +34,7 @@
   import { resolvedName } from "../store/names.ts";
   import { clientTexture } from "./skillGroupIcons.ts";
   import { portal } from "./portal.ts";
+  import { placeBuffHint } from "./buffHint.ts";
   import { spaceSelection } from "../space/selection.ts";
   import { showInfo } from "./showInfo.ts";
   import { actionsForRow, type RowAction } from "../space/rowActions.ts";
@@ -79,7 +82,7 @@
     // (Read again as time goes: an effect's run ends with no notice, CheckForStopCandidates.)
     layout = relaidBuffBar(untrack(() => layout), state, nowMs);
   });
-  const order = $derived(shownBuffSlots(layout));
+  const order = $derived(shownBuffSlots(layout, $buffBar.systemEffects.length > 0));
 
   /**
    * Each slot's buff timer (UpdateDbuffTimer): started when the latest end of its buffs changes, and running down from
@@ -102,7 +105,7 @@
     buffTimers = next;
   });
 
-  let tip = $state<{ readonly slot: string; readonly left: number; readonly top: number; readonly below: boolean } | null>(null);
+  let tip = $state.raw<{ readonly slot: string; readonly anchor: HTMLElement } | null>(null);
   $effect(() => {
     if (order.length === 0 && tip === null) return;
     const handle = setInterval(() => { nowMs = Date.now(); }, 250);
@@ -245,10 +248,7 @@
   }
 
   function showTip(event: Event, name: string): void {
-    const box = (event.currentTarget as HTMLElement).getBoundingClientRect();
-    // Above the bar where there is room for it, as the client's tooltip stands off its button; below it otherwise.
-    const below = box.top < 160;
-    tip = { slot: name, left: box.left + box.width / 2, top: below ? box.bottom + 6 : box.top - 6, below };
+    tip = { slot: name, anchor: event.currentTarget as HTMLElement };
     // The attackers' names, asked for as the hint shows them.
     const refs = (($buffBar.jammers.get(name) ?? []).flatMap((jammer) => {
       const item = sourceOf(jammer.sourceID);
@@ -262,10 +262,14 @@
   <div class="buff-bar" role="group" aria-label="Effects on your ship">
     {#each order as name (name)}
       {@const slot = buffSlotOf(name)}
-      {#if slot !== null}
+      {#if name === SYSTEM_EFFECTS_CHILD}
+        <SystemWideEffects {store} {flow} />
+      {:else if slot !== null}
         {@const iconFile = $buffBar.iconFiles.get(slot.iconID) ?? null}
         {@const left = timerLeft(name)}
         <button type="button" class="buff-slot {slot.kind}" data-buff-slot={name}
+          aria-describedby={tip?.slot === name ? "buff-slot-hint" : undefined}
+          onkeydown={event => { if (event.key === "Escape" && tip?.slot === name) { event.stopPropagation(); tip = null; } }}
           onmouseenter={(event) => showTip(event, name)} onmouseleave={() => (tip = null)}
           onfocus={(event) => showTip(event, name)} onblur={() => (tip = null)}
           oncontextmenu={(event) => openMenu(event, name)} onclick={() => onSlotClick(name)}>
@@ -309,11 +313,11 @@
   </div>
 {/if}
 
-{#if tip !== null}
+{#if tip !== null && order.includes(tip.slot)}
   {@const slot = buffSlotOf(tip.slot)}
   {#if slot !== null}
     {@const rows = hintRows(tip.slot)}
-    <div class="buff-tip" class:below={tip.below} role="tooltip" use:portal style:left={`${tip.left}px`} style:top={`${tip.top}px`}>
+    <div class="buff-tip" id="buff-slot-hint" role="tooltip" use:portal use:placeBuffHint={tip.anchor}>
       <strong class="buff-tip-caption">{said(slot.hint) || "An effect on your ship"}</strong>
       {#each rows as row, index (index)}
         {#if row.fullRowText !== null}

@@ -4383,7 +4383,8 @@ export async function getShipTraits(
   const orNull = (value: JsonValue | undefined): number | null => (typeof value === "number" && Number.isFinite(value) ? value : null);
   const bonuses = (value: JsonValue | undefined): ShipTraitBonus[] => (Array.isArray(value) ? value : []).map((each) => {
     const bonus = record(each);
-    return { bonus: orNull(bonus.bonus), importance: orNull(bonus.importance) ?? 0, nameID: orNull(bonus.nameID), unitID: orNull(bonus.unitID) };
+    return { ...(typeof bonus.isPositive === "boolean" ? { isPositive: bonus.isPositive } : {}),
+      bonus: orNull(bonus.bonus), importance: orNull(bonus.importance) ?? 0, nameID: orNull(bonus.nameID), unitID: orNull(bonus.unitID) };
   });
   const traits: Record<number, ShipTraits | null> = {};
   for (const [key, value] of Object.entries(record(data.traits))) {
@@ -4398,7 +4399,8 @@ export async function getShipTraits(
       const skill = record(each);
       return { skillTypeID: Number(skill.skillTypeID), bonuses: bonuses(skill.bonuses) };
     }).filter((skill) => Number.isSafeInteger(skill.skillTypeID) && skill.skillTypeID > 0);
-    traits[typeID] = { skills, role: bonuses(entry.role), misc: bonuses(entry.misc) };
+    traits[typeID] = { ...(typeof entry.iconID === "number" && Number.isSafeInteger(entry.iconID) && entry.iconID > 0 ? { iconID: entry.iconID } : {}),
+      skills, role: bonuses(entry.role), misc: bonuses(entry.misc) };
   }
   const unitNameIDs: Record<number, number | null> = {};
   for (const [key, value] of Object.entries(record(data.unitNameIDs))) {
