@@ -494,6 +494,22 @@ test("launching from another bay checks warp, then addresses the bay and vessel 
   assert.deepEqual(sent().map(c => [c.service, c.method, c.args]), [["ship", "LaunchFromContainer", [9002, 9003]]]);
 });
 
+test("launch uses the active ship's current grid mode, including either side of a return warp", async () => {
+  for (const moving of [true, false]) {
+    const { store, flow, status, sent } = bayFixture();
+    const menu = await flow.storageMenu(9002);
+    assert.ok(menu?.open);
+    await flow.openSharedBay(menu.offer);
+    const before = store.space.get().snapshot!;
+    const ship = decodeSpaceSnapshot({ ship: { itemID: 9001, mode: moving ? "WARP" : "STOP" } }).ship;
+    store.apply({ type: "flight/status", status: { ...status, shipMode: moving ? "STOP" : "WARP" } });
+    store.apply({ type: "space/snapshot", snapshot: { ...before, ship }, gateLinks: [] });
+    await flow.takeStoredShip("LaunchFromContainer", 9002, 9003, 9001);
+    assert.equal(sent().length, moving ? 0 : 1);
+    assert.equal(flow.dialogsSaid.get().some(d => d.dialog === "ShipInWarp"), moving);
+  }
+});
+
 function recoveryFlight(change: "none" | "no-bay" | "session" | "gone" | "pod" | "failed-grid" | "station" | "system" | "fit" | "approach" | "switch") {
   const store = createClientStore();
   const pilot = { characterID: 140000001, characterName: "Pilot", stationID: null, structureID: null,

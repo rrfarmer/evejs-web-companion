@@ -490,7 +490,7 @@ import { EXORDIUM_REGION, academyFit, academyPlanRequirements, academyStandardTy
 import { readCloneGrade } from "../bridge/cloneGradeReads.ts";
 import { readShipConfig, type ShipConfig, type ShipConfigKey } from "../bridge/shipConfig.ts";
 import { createShipSharing, type ShipSharing } from "./shipSharing.ts";
-import { canScoopVessel, readSharedBay, sameStorageOffer, storageCandidate, storageOffer, type StoragePurpose, type StorageMenu, type StorageOffer, type StorageScene } from "./shipStorage.ts";
+import { canScoopVessel, readSharedBay, shipInWarp, sameStorageOffer, storageCandidate, storageOffer, type StoragePurpose, type StorageMenu, type StorageOffer, type StorageScene } from "./shipStorage.ts";
 import { crimewatchCharacterIDs, decodeClientStates, decodeSecurityStatus } from "../bridge/boundCrimewatch.ts";
 import {
   classifyStandingKind,
@@ -44572,7 +44572,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
           throw new Error("This ship maintenance bay is no longer available.");
         }
         if (!inside()) return false;
-        if (!board && store.flight.get().status?.shipMode === "WARP") {
+        if (!board && shipInWarp(store.flight.get().status, store.space.get().snapshot)) {
           sayDialog("ShipInWarp", null, "Your ship is in warp.");
           return false;
         }

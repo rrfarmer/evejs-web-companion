@@ -2,12 +2,28 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { decodeFlightStatus } from "../bridge/flight.ts";
 import { decodeSpaceSnapshot } from "../bridge/space.ts";
-import { canScoopVessel, readSharedBay, storageCandidate, storageOffer, type StorageScene } from "./shipStorage.ts";
+import { canScoopVessel, readSharedBay, shipInWarp, storageCandidate, storageOffer, type StorageScene } from "./shipStorage.ts";
 
 const pilot = { characterID: 140000001, corporationID: 98000000, allianceID: 99000000,
   characterName: "Pilot", stationID: null, structureID: null, solarSystemID: 30000142 };
 const location = { shipID: 9001, solarSystemID: pilot.solarSystemID, inSpace: true };
 const flight = decodeFlightStatus({ ...location, shipTypeID: 601, shipGroupID: 237 });
+
+test("a bay uses movement from the same active ship and system, with flight status for missing or blind grids", () => {
+  const status = { ...flight, shipMode: "WARP" };
+  const grid = decodeSpaceSnapshot({ ...location, ship: { itemID: flight.shipID, mode: "STOP" } });
+  assert.equal(shipInWarp(status, grid), false);
+  assert.equal(shipInWarp(null, grid), false);
+  assert.equal(shipInWarp({ ...status, docked: true }, grid), false);
+  for (const stale of [undefined, null, { ...grid, stateValid: false }, { ...grid, inSpace: false },
+    { ...grid, shipID: 21 }, { ...grid, solarSystemID: 30002187 }, { ...grid, ship: null },
+    { ...grid, ship: { ...grid.ship!, mode: null } }, { ...grid, ship: { ...grid.ship!, itemID: 21 } }]) {
+    assert.equal(shipInWarp(status, stale), true);
+  }
+  const now = { ...grid, ship: { ...grid.ship!, mode: "WARP" } };
+  assert.equal(shipInWarp(flight, now), true);
+  assert.equal(shipInWarp(flight, { ...now, stateValid: false }), false);
+});
 const position = (x: number) => ({ x, y: 0, z: 0 });
 const active = { itemID: 9001, isSelf: true, categoryID: 6, groupID: 237, ownerID: pilot.characterID,
   typeID: 601, radius: 10, position: position(0) };

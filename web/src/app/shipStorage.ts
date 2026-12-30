@@ -9,6 +9,16 @@ export type { StorageOffer } from "../store/types.ts";
 export const STORE_VESSEL_LABEL = "UI/Inflight/POS/StoreVesselInSMA";
 export const SCOOP_VESSEL_LABEL = "UI/Inflight/POS/ScoopToShipMaintenanceBay";
 
+/** LaunchSMAContents checks the active ball at dispatch. A return warp can
+ * begin and finish between two flight reports. Never borrow a previous grid. */
+export function shipInWarp(flight: FlightStatus | null, grid: SpaceSnapshot | null | undefined): boolean {
+  if (!flight?.inSpace || flight.docked || !flight.shipID) return false;
+  const live = grid?.inSpace && grid.stateValid !== false && flight.solarSystemID != null &&
+    grid.solarSystemID === flight.solarSystemID && grid.shipID === flight.shipID &&
+    grid.ship?.itemID === flight.shipID && grid.ship.mode;
+  return (live || flight.shipMode) === "WARP";
+}
+
 /** OfferScoopToShipMaintenanceBay uses the active hull's service attribute.
  * Occupancy, ownership and space in the bay are decided by the ship service. */
 export function canScoopVessel(

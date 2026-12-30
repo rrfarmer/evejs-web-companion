@@ -141,6 +141,7 @@
   import type { MoonRefinery } from "../bridge/moonMining.ts";
   import { METENOX_TYPE_ID, type AutoMoonMiner, type MoonMaterialBay } from "../bridge/autoMoonMining.ts";
   import type { FlexExit } from "../app/flexControl.ts";
+  import { shipInWarp } from "../app/shipStorage.ts";
   import PlayInfoPanels from "./PlayInfoPanels.svelte";
   import FlyDronesWindow from "./FlyDronesWindow.svelte";
   import FighterControlsWindow from "./FighterControls.svelte";
@@ -1708,6 +1709,7 @@
     return () => { current = false; };
   });
   const flight = $derived(session?.store.flight);
+  const flightGrid = $derived(session?.store.space);
   const station = $derived(session?.store.station);
   const repairShop = $derived(session?.flow.assetRepairShop);
   const visibleRepairShop = $derived.by(() => {
@@ -2090,11 +2092,11 @@
     && $flight.status.shipID !== null && $flight.status.shipID === $flight.status.structureID);
   $effect(() => {
     const status = $flight?.status;
-    if (metenoxTransfer && status && (!status.inSpace || status.shipID !== metenoxTransfer.shipID || status.shipMode === "WARP")) {
+    if (metenoxTransfer && status && (!status.inSpace || status.shipID !== metenoxTransfer.shipID || shipInWarp(status, $flightGrid?.snapshot))) {
       metenoxTransfer = null;
       wins = closeWindow(untrack(() => wins), "metenoxTransfer");
     }
-    if (moonMaterialBay && status && (!status.inSpace || status.shipID !== moonMaterialBay.shipID || status.shipMode === "WARP")) {
+    if (moonMaterialBay && status && (!status.inSpace || status.shipID !== moonMaterialBay.shipID || shipInWarp(status, $flightGrid?.snapshot))) {
       moonMaterialBay = null;
       wins = closeWindow(untrack(() => wins), "moonMaterialBay");
     }
