@@ -57,6 +57,7 @@ const allInfo = (rate: number | null, hp: number | null, grouped: boolean): unkn
 /** A flow in the fixture ship, one module damaged, over a BFF that answers a repair's beginning with `begins`. */
 async function harness(options: {
   readonly begins?: (itemID: number) => unknown;
+  readonly batch?: readonly [number[], number[], number[]];
   readonly rate?: number | null;
   readonly hp?: number | null;
   readonly damage?: number;
@@ -80,7 +81,15 @@ async function harness(options: {
     const body = init?.body ? JSON.parse(String(init.body)) : {};
     let result: unknown = { ok: true };
     if (path === "/api/bridge/fitting") result = fittingBody({ extraModules: options.bank ? guns : [] });
+    if (path === "/api/client-data/dogma-types") {
+      const module = { categoryID: 7, effects: [], attributes: [[9, 40]], computedBasePrice: 6500 };
+      result = { ok: true, available: true, types: { 527: module, 561: module, 28668: { basePrice: 6500 } },
+        effects: {}, attributes: { 1277: { defaultValue: 0.5 } } };
+    }
     if (path === "/api/names") result = namesBody(body);
+    if (path === "/api/names" && body.items?.some((r: { id: number }) => r.id === 28668)) {
+      result = { ok: true, names: { "type:28668": "Nanite Repair Paste" }, unresolved: [] };
+    }
     if (path === "/api/bridge/bound-dogma") result = allInfo(options.rate === undefined ? REPAIR_RATE : options.rate, options.hp === undefined ? WEB.hp : options.hp, !!options.bank);
     if (path === "/api/bridge/space/snapshot") {
       const space = spaceBody() as { space: { ship: Record<string, unknown> }; notifications?: unknown[] };
@@ -95,6 +104,9 @@ async function harness(options: {
       let answer: unknown = true;
       const id = Number(body.args[0]);
       if (body.method === "InitiateModuleRepair" && options.begins) answer = options.begins(id);
+      if (body.method === "InitiateModuleRepairMany" && options.batch) {
+        answer = options.batch.map(ids => ({ type: "list", items: ids }));
+      }
       if (body.method === "StopModuleRepair") {
         if (id === WEB.itemID) damage = 0;
         delete damaged[id];
@@ -265,4 +277,85 @@ test("an insufficient paste refusal on the master still lets its linked member s
   assert.equal(flow.moduleRepairOf(MASTER)?.durationMs, 30_000);
   await flow.cancelRackRepair(MASTER);
   assert.deepEqual(calls.slice(2), [call("StopModuleRepair", MEMBER)]);
+});
+
+test("Repair All keeps the selected module first and times only the repairs accepted by the server", async context => {
+  context.mock.timers.enable({ apis: ["setTimeout"] });
+  const ids = [WEB.itemID, MASTER, MEMBER];
+  const { store, flow, calls, routes, damage } = await harness({
+    bank: [0.25, 1], batch: [[WEB.itemID], [MASTER], [MEMBER]],
+  });
+  const menu = await flow.rackModuleMenu(WEB.itemID);
+  const all = menu?.find(e => e.kind === "repairAll");
+  assert.ok(all?.kind === "repairAll");
+  assert.deepEqual(all.moduleIDs, ids);
+  await flow.repairRackModules(all.moduleIDs);
+  assert.deepEqual(calls, [{ ...call("InitiateModuleRepairMany", WEB.itemID), args: [ids] }]);
+  assert.deepEqual(routes, []);
+  assert.equal(store.targeting.get().actionError, null);
+  assert.equal(flow.moduleRepairOf(WEB.itemID)?.durationMs, 60_000);
+  assert.equal(flow.moduleRepairOf(MASTER), null);
+  assert.equal(flow.moduleRepairOf(MEMBER), null);
+
+  const notices = flow.dialogsSaid.get();
+  assert.equal(notices.length, 1);
+  const notice = notices[0]!;
+  assert.equal(notice.dialog, "CustomNotify");
+  const messages = notice.fallback.split("\n\n");
+  assert.equal(messages.length, 3);
+  assert.match(messages[0]!, /begun on 1 module/i);
+  assert.match(messages[1]!, /Nanite Repair Paste for 1 module/);
+  assert.match(messages[2]!, /1 module could not begin/);
+  assert.deepEqual(notice.values, { type: "dict", entries: [["notify", messages.join("<br><br>")]] });
+
+  context.mock.timers.tick(THE_WAIT_MS);
+  await settle();
+  assert.deepEqual(calls.slice(1), [call("StopModuleRepair", WEB.itemID)]);
+  assert.equal(damage(), 0);
+  assert.deepEqual(store.space.get().snapshot?.ship?.moduleDamage, { [MASTER]: 0.25, [MEMBER]: 1 });
+});
+
+test("a batch entirely short of paste leaves no running repairs or late stops", async context => {
+  context.mock.timers.enable({ apis: ["setTimeout"] });
+  const { flow, calls } = await harness({ bank: [0.25, 0.125], batch: [[], [MEMBER, MASTER], []] });
+  await flow.repairRackModules([MEMBER, MASTER]);
+  assert.deepEqual(calls[0]?.args, [[MEMBER, MASTER]]);
+  assert.deepEqual(flow.dialogsSaid.get().map(d => d.fallback), ["Too little Nanite Repair Paste for 2 modules."]);
+  assert.equal(flow.moduleRepairOf(MASTER), null);
+  await flow.cancelRackRepairs([MEMBER, MASTER]);
+  context.mock.timers.tick(THE_WAIT_MS);
+  await settle();
+  assert.equal(calls.length, 1);
+});
+
+test("the group button cancels an active member and still offers the idle master in Repair All", async context => {
+  context.mock.timers.enable({ apis: ["setTimeout"] });
+  const { flow, calls } = await harness({ bank: [0.25, 0.125], batch: [[MEMBER], [MASTER, WEB.itemID], []] });
+  await flow.repairRackModules([MASTER, WEB.itemID, MEMBER]);
+  const menu = await flow.rackModuleMenu(MASTER);
+  assert.ok(menu?.some(e => e.kind === "cancelRepair"));
+  assert.equal(menu?.some(e => e.kind === "cancelAllRepairs"), false);
+  const all = menu?.find(e => e.kind === "repairAll");
+  assert.ok(all?.kind === "repairAll");
+  assert.deepEqual(all.moduleIDs, [MASTER, WEB.itemID]);
+  assert.match(all.text, /2 paste/);
+  await flow.cancelRackRepair(MASTER);
+  assert.deepEqual(calls.slice(1), [call("StopModuleRepair", MEMBER)]);
+});
+
+test("Repair All visits controllers by ID with each linked member beside its master, moving the clicked item first", async context => {
+  context.mock.timers.enable({ apis: ["setTimeout"] });
+  const { flow, calls } = await harness({ bank: [0.25, 0.125], batch: [[MEMBER, WEB.itemID], [MASTER], []] });
+  const before = await flow.rackModuleMenu(MASTER);
+  const all = before?.find(e => e.kind === "repairAll");
+  assert.ok(all?.kind === "repairAll");
+  assert.deepEqual(all.moduleIDs, [MASTER, WEB.itemID, MEMBER]);
+  await flow.repairRackModules(all.moduleIDs);
+  const menu = await flow.rackModuleMenu(MASTER);
+  const cancel = menu?.find(e => e.kind === "cancelAllRepairs");
+  assert.ok(cancel?.kind === "cancelAllRepairs");
+  assert.deepEqual(cancel.moduleIDs, [WEB.itemID, MEMBER]);
+  assert.equal(menu?.some(e => e.kind === "repairAll"), false);
+  await flow.cancelRackRepairs(cancel.moduleIDs);
+  assert.deepEqual(calls.slice(1), [call("StopModuleRepair", WEB.itemID), call("StopModuleRepair", MEMBER)]);
 });

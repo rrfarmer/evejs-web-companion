@@ -1383,7 +1383,7 @@ import { connectJob, decodeFacilityPlaces, disconnectJob, installJob, jobDump, j
 import { NO_OPTIONAL_MATERIAL } from "../bridge/industryReckonings.mjs";
 import { giveUpOffice, impoundReleaseCost, quoteOffice, rentOffice, type DockedIn } from "../bridge/officeWrites.ts";
 import { runSlashCommand } from "../bridge/gmWrites.ts";
-import { IntDict, hashedSetOrder, intDictOf, intDictOrder, strDictOrder, tupleHashOf, wholeHashOf } from "../bridge/py27DictOrder.ts";
+import { IntDict, intDictOf, intDictOrder, strDictOrder } from "../bridge/py27DictOrder.ts";
 import { hudSettingNow, setSlotOrder, slotOrderOf } from "../store/hudSettings.ts";
 import { abandonPlanet, changeColonyNetwork, deployCommandCenter, launchCommodities as launchCommoditiesCall, rerouteExtractorRoutes, routeEditCommands, transferPlanetCargo, type NewRoute } from "../bridge/planetWrites.ts";
 import { quoteExpeditedTransfer, type TransferCargo } from "../bridge/expeditedTransfer.ts";
@@ -7694,23 +7694,30 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
   const ATTRIBUTE_DAMAGE = 3;
   const ATTRIBUTE_REPAIR_COST_MULTIPLIER = 1277;
   const TYPE_NANITE_REPAIR_PASTE = 28668;
-  /**
-   * The active ship's fitted modules as activeShipController.GetModules has them (shipItem.modules, godma.py 1928 to
-   * 1937: of the ship's itemsByLocationID set, the items in a fitting slot), in that set's order. The set holds the
-   * ship's items godma was primed with, its pilot among them, added as they were primed (godma.py 1612 to 1617): here
-   * the fitted modules, as the page's priming lists them, then the pilot.
-   */
-  function godmaShipModules() {
-    const fitted = store.fitting.get().slots.flatMap((slot) => (slot.module ? [slot.module] : []));
-    const allInfo = store.dogma.get().allInfo;
-    const primed = (allInfo?.ships ?? []).map((item) => Number(item.itemID));
-    const ids = [
-      ...primed.filter((id) => fitted.some((module) => module.itemID === id)),
-      ...fitted.map((module) => module.itemID).filter((id) => !primed.includes(id)),
-    ];
-    const pilot = Number(allInfo?.characterID) || null;
-    return hashedSetOrder(pilot === null ? ids : [...ids, pilot], wholeHashOf, String)
-      .flatMap((id) => fitted.filter((module) => module.itemID === id));
+  /** Batch actions visit the visible buttons by item ID, followed by each button's linked guns.
+   * A single gun can be waiting for paste while a different one on the same button is repairing. */
+  function rackRepairBatch(staticData: DogmaStatic) {
+    const buttons = store.fitting.get().slots.flatMap(({ module }) => {
+      if (!module) return [];
+      const category = staticData.types[module.typeID]?.categoryID;
+      if (category !== 7 && category !== 66) return [];
+      return [{ id: module.itemID, typeID: module.typeID, members: rackMembers(module.itemID) }];
+    });
+    const linked = new Set(buttons.flatMap(button => button.members));
+    const damaged: number[] = [], repairing: number[] = [];
+    let units = 0;
+    for (const button of buttons.sort((a, b) => a.id - b.id)) {
+      if (linked.has(button.id)) continue;
+      for (const id of [button.id, ...button.members]) {
+        if (moduleRepairs.beingRepaired(id)) {
+          repairing.push(id);
+        } else if (moduleDamageHP(staticData, id, button.typeID) > 0) {
+          damaged.push(id);
+          units += unitsToRepairModule(staticData, id, button.typeID);
+        }
+      }
+    }
+    return { damaged, repairing, units };
   }
   /**
    * A fitted module's damage in hit points (GetAccurateAttributeValue(itemID, attributeDamage)): the ship's reading of
@@ -7757,9 +7764,6 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     return longest;
   }
 
-  function isBeingRepaired(moduleID: number): boolean {
-    return moduleRepairOf(moduleID) !== null;
-  }
   /** slotsContainer.GetModuleType (127 to 134): the module whose button is in the slot of this flag, a slave having none. */
   function rackButtonModule(flag: number) {
     const module = store.fitting.get().slots.find((slot) => slotFlagOf(slot.family, slot.index) === flag)?.module ?? null;
@@ -44923,36 +44927,23 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
         // takes (each of the bank's by the master's type), or with no figure where that is none.
         const bank = [moduleID, ...slaves];
         if (Math.max(...bank.map((id) => moduleDamageHP(staticData, id, module.typeID))) > 0) {
-          if (isBeingRepaired(moduleID)) {
+          if (moduleRepairOf(moduleID)) {
             entries.push({ kind: "cancelRepair", text: said("UI/Inflight/menuCancelRepair", "Stop the repair") });
           } else {
             const units = Math.trunc(bank.reduce((sum, id) => sum + unitsToRepairModule(staticData, id, module.typeID), 0));
             entries.push({ kind: "repair", text: units ? said("UI/Inflight/RepairWithQty", `Mend it (${units} paste)`, { qty: units }) : said("UI/Commands/Repair", "Mend it") });
           }
         }
-        // 507 to 515: GetDamagedModulesAndRepairCost (299 to 313), a set of (module, paste) of the ship's modules not
-        // being repaired that are damaged; for more than one, Repair All with the sum, its modules the set's, the one
-        // clicked first.
-        const modules = godmaShipModules();
-        const damaged = hashedSetOrder(
-          modules
-            .filter((each) => staticData.types[each.typeID]?.categoryID === 7 && !isBeingRepaired(each.itemID) && moduleDamageHP(staticData, each.itemID, each.typeID) > 0)
-            .map((each) => [each.itemID, unitsToRepairModule(staticData, each.itemID, each.typeID)] as const),
-          ([id, cost]) => tupleHashOf([wholeHashOf(id), wholeHashOf(cost)]),
-          ([id, cost]) => `${id},${cost}`,
-        );
-        if (damaged.length > 1) {
-          const units = damaged.reduce((sum, [, cost]) => sum + cost, 0);
-          const moduleIDs = damaged.map(([id]) => id);
-          if (moduleIDs.indexOf(moduleID) > 0) {
-            moduleIDs.splice(moduleIDs.indexOf(moduleID), 1);
+        // The selected module gets first use of the paste. Keep the rest in controller order.
+        const { damaged: moduleIDs, repairing, units } = rackRepairBatch(staticData);
+        if (moduleIDs.length > 1) {
+          const selected = moduleIDs.indexOf(moduleID);
+          if (selected > 0) {
+            moduleIDs.splice(selected, 1);
             moduleIDs.unshift(moduleID);
           }
           entries.push({ kind: "repairAll", moduleIDs, text: units ? said("UI/Inflight/RepairAllWithQty", `Mend every damaged module (${Math.trunc(units)} paste)`, { qty: Math.trunc(units) }) : said("UI/Commands/RepairAll", "Mend every damaged module") });
         }
-        // 516 to 518: GetAllRepairingModules (315 to 322), a set of the modules being repaired; for more than one,
-        // Cancel All Repairs.
-        const repairing = hashedSetOrder(modules.filter((each) => isBeingRepaired(each.itemID)).map((each) => each.itemID), wholeHashOf, String);
         if (repairing.length > 1) entries.push({ kind: "cancelAllRepairs", moduleIDs: repairing, text: said("UI/Inflight/menuCancelAllRepairs", "Stop every repair") });
       }
       // 519 to 523: Clear Group for a bank's master, then Show Info.
