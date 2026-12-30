@@ -1152,7 +1152,7 @@ export interface FleetRespawnPoint {
   readonly solarSystemID: number;
 }
 
-/** A member's cyno, as the fleet told it: its system, the beacon and its type. */
+/** Destination announced to a fleet by its portal or field. */
 export interface FleetPortal {
   readonly solarSystemID: number;
   readonly beaconID: number;
@@ -1160,6 +1160,10 @@ export interface FleetPortal {
 
 export interface FleetJumpBeacon extends FleetPortal {
   readonly typeID: number | null;
+}
+
+export interface FleetDeployableBeacon extends FleetPortal {
+  readonly ownerID: number;
 }
 
 export interface FleetCenterState {
@@ -1193,6 +1197,8 @@ export interface FleetCenterState {
    * the page as the client keeps it, and gone with the fleet.
    */
   readonly jumpBeacons?: Readonly<Record<string, FleetJumpBeacon>>;
+  /** Mobile fields belong to a device. A single pilot can have several. */
+  readonly deployableBeacons?: Readonly<Record<number, FleetDeployableBeacon>>;
   /** OnBridgeModeChange is keyed by the portal ship, not the cyno pilot. */
   readonly bridges?: Readonly<Record<number, FleetPortal>>;
   /** OnFleetRespawnPointsUpdate replaces the whole list, independent of GetInitState. */

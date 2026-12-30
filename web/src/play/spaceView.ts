@@ -412,7 +412,7 @@ export interface SpaceActions {
   droneFleetOrder?(kind: "assist" | "guard", charID: number, droneIDs: readonly number[]): void;
   /** Use Fitting Service: the fitting window (CmdOpenFitting). */
   openFitting?(): void;
-  jumpCapable?(shipID: number): boolean;
+  cynoMenu?(shipID: number): readonly ContextEntry[];
   cloneCapable?(shipID: number): boolean;
   /** ShipModuleButton.GetMenu of a fitted module: its ammunition, its own entries (auto reload / repeat, online,
    *  overload, repair), at the pointer. */
@@ -5996,9 +5996,10 @@ export class SpaceView {
         const path = "UI/Ship/ShipConfig/ShipConfig";
         holds.push({ path, label: word(path, "Ship Configuration"), run: () => this.actions.runCommand?.("OpenShipConfig") });
       }
-      if (this.actions.jumpCapable?.(id)) {
+      const cynos = this.actions.cynoMenu?.(id);
+      if (cynos?.length) {
         const path = "UI/CapitalNavigation/CapitalNavigationWindow/OpenJumpNavigation";
-        holds.push({ path, label: word(path, "Open Capital Navigation"), run: () => this.actions.runCommand?.("OpenCapitalNavigation") });
+        holds.push({ path, label: word(path, "Open Capital Navigation"), run: () => this.actions.runCommand?.("OpenCapitalNavigation") }, ...cynos);
       }
       const tail: (ContextEntry | null)[] = [];
       if (selfGroup !== null) tail.push(null, this.overviewToggleEntry(selfGroup));

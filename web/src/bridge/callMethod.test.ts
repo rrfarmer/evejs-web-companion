@@ -152,6 +152,23 @@ test("an unauthenticated BFF response surfaces AUTH_REQUIRED", async () => {
   );
 });
 
+test("an order cancelled before dispatch keeps the reason and never touches the transport", async () => {
+  const { fetch, requests } = stubFetch(() => jsonResponse(null));
+  const expired = new Error("The field changed.");
+  await assert.rejects(callMethod("beyonce", "CmdJumpToFleetBeacon", [], null, {
+    fetch, beforeDispatch() { throw expired; },
+  }), (error: unknown) => error === expired);
+  assert.deepEqual(requests, []);
+});
+
+test("transport failures after the order check still report a network failure", async () => {
+  const { fetch, requests } = stubFetch(() => { throw new Error("disconnected"); });
+  await assert.rejects(callMethod("map", "GetStationInfo", [], null, {
+    fetch, beforeDispatch: (signal) => signal,
+  }), { code: "BRIDGE_NETWORK_ERROR" });
+  assert.equal(requests.length, 1);
+});
+
 test("a network failure rejects with BRIDGE_NETWORK_ERROR and status 0", async () => {
   const failingFetch = (async () => {
     throw new TypeError("Failed to fetch");

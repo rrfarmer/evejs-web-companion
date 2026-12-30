@@ -18,6 +18,8 @@ export interface ContextEntry {
   readonly damageIcons?: readonly (string | null)[];
   readonly run?: (event?: MouseEvent) => void;
   readonly sub?: readonly (ContextEntry | null)[];
+  /** Dynamic submenus open with the provisional rows from sub and replace them only while still open. */
+  readonly loadSub?: () => Promise<readonly (ContextEntry | null)[]>;
   /** Why it cannot run, shown greyed with this hint (menuEntries.reasonsWhyNotAvailable). */
   readonly disabled?: string | null;
   /** A radio entry (MenuEntryDataRadioButton): true for the chosen one, false for the others. */
@@ -395,9 +397,22 @@ export class ContextMenu {
       }
       this.closeFrom(depth + 1);
       if (entry.sub && !disabled) {
-        const r = row.getBoundingClientRect();
-        const sub = this.panel(entry.sub, depth + 1);
-        this.place(sub, r.right + 8, r.top - 8, r.left - 8);
+        const show = (items: readonly (ContextEntry | null)[]) => {
+          const r = row.getBoundingClientRect();
+          const sub = this.panel(items, depth + 1);
+          this.place(sub, r.right + 8, r.top - 8, r.left - 8);
+          return sub;
+        };
+        const initial = show(entry.sub);
+        if (entry.loadSub) {
+          const replace = (items: readonly (ContextEntry | null)[]) => {
+            // A late directory response must never reopen or replace another menu.
+            if (this.panels[depth + 1] !== initial || !row.isConnected) return;
+            this.closeFrom(depth + 1);
+            show(items);
+          };
+          void entry.loadSub().then(replace, () => replace([{ label: "Unavailable", disabled: "Could not load this menu." }]));
+        }
       }
     });
     row.addEventListener("mouseleave", () => {

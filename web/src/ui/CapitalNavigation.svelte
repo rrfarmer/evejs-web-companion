@@ -48,9 +48,11 @@
   $effect(() => {
     if (!titan && page === "bridge") page = "jump";
   });
+  let consumedRefresh = 0;
   $effect(() => {
     const origin = source, hull = ship;
-    void refresh;
+    const force = refresh !== consumedRefresh;
+    consumedRefresh = refresh;
     void inSpace;
     let retired = false;
     failure = "";
@@ -64,7 +66,7 @@
     void Promise.all([flow.loadStarMap(), fitted]).then(([map]) => {
       if (!retired) stars = map;
     }).catch(e => { if (!retired) failure = e.message || "Could not read the ship or star map."; });
-    void flow.readCynoBeacons().then(beacons => {
+    void flow.readCynoBeacons(force).then(beacons => {
       if (retired) return;
       directory = beacons;
       const ids = new Set(beacons.map(b => b.typeID));
@@ -91,7 +93,7 @@
   async function travel(row: JumpTarget) {
     if (busy || !ship || !source || !inSpace || !row.withinRange || !row.beacon || page === "range" || (page === "bridge" && !titan)) return;
     busy = true;
-    try { await flow.travelToBeacon(ship, source, row.beacon, page === "bridge"); }
+    try { await flow.travelToCyno({ shipID: ship, source, how: page, destination: { kind: "structure", beacon: row.beacon } }); }
     catch (error) { failure = error instanceof Error ? error.message : "Travel was refused."; }
     finally { busy = false; }
   }

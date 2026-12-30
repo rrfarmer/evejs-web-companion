@@ -99,6 +99,7 @@ import type {
   CharacterIdentity,
   CloneSummary,
   FleetJumpBeacon,
+  FleetDeployableBeacon,
   FleetPortal,
   FleetRespawnPoint,
 } from "./types.ts";
@@ -474,6 +475,7 @@ export type FeedEvent =
   | { readonly type: "fleet/watch-damage"; readonly enabled: boolean }
   | { readonly type: "fleet/watch-icons-cleared" }
   | { readonly type: "fleet/jump-beacon"; readonly characterID: number; readonly beacon: FleetJumpBeacon | null }
+  | { readonly type: "fleet/deployable-beacon"; readonly deployableID: number; readonly beacon: FleetDeployableBeacon; readonly active: boolean }
   | { readonly type: "fleet/bridge"; readonly shipID: number; readonly portal: FleetPortal | null }
   | { readonly type: "fleet/respawn-points"; readonly points: readonly FleetRespawnPoint[] }
   | { readonly type: "fleet/broadcast-history-cleared" }

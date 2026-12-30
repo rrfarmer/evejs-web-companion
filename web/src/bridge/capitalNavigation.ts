@@ -75,15 +75,35 @@ export async function readCynoBeacons(ask: Ask): Promise<CynoBeaconStructure[]> 
   return rows;
 }
 
+/** The directory changes independently of the hull. Share reads for one minute per selected pilot. */
+export function cynoDirectory(ask: Ask, now: () => number = Date.now) {
+  let entry: { until: number; result: Promise<CynoBeaconStructure[]> } | null = null;
+  return {
+    clear() { entry = null; },
+    read(force = false): Promise<readonly CynoBeaconStructure[]> {
+      if (entry && (!force || entry.until === Infinity) && now() < entry.until) return entry.result;
+      const result = readCynoBeacons(ask);
+      entry = { until: Infinity, result };
+      void result.then(() => {
+        if (entry?.result === result) entry.until = now() + 60_000;
+      }, () => {
+        if (entry?.result === result) entry = null;
+      });
+      return result;
+    },
+  };
+}
+
+export type CynoMode = "jump" | "group" | "bridge";
 const validID = (value: number) => Number.isSafeInteger(value) && value > 0;
 export async function travelToBeacon(act: Ask, now: () => Promise<FlightNow>, shipID: number, source: number,
-  beacon: CynoBeaconStructure, bridge: boolean): Promise<void> {
+  beacon: CynoBeaconStructure, how: CynoMode): Promise<void> {
   if (!validID(beacon.structureID) || !validID(beacon.solarSystemID) || source === beacon.solarSystemID) {
     throw Error("Choose a beacon in another solar system.");
   }
   const flight = await now();
-  if (!flight.inSpace || !flight.shipID) throw Error("Undock to use a beacon.");
+  if (!flight.inSpace || !flight.shipID || flight.structureID) throw Error("Undock to use a beacon.");
   if (flight.shipID !== shipID || flight.solarSystemID !== source) throw Error("Your ship or system changed. Choose a beacon again.");
-  const method = bridge ? "CmdBridgeToStructureBeacon" : "CmdJumpToStructureBeacon";
+  const method = how === "bridge" ? "CmdBridgeToStructureBeacon" : how === "group" ? "CmdGroupJumpToStructureBeacon" : "CmdJumpToStructureBeacon";
   await act("structureCynoBeaconMgr", method, [beacon.structureID, beacon.solarSystemID]);
 }

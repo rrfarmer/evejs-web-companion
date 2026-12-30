@@ -49,14 +49,15 @@ test("structure travel is named, carries two IDs, and refuses stale ships, syste
   const calls: unknown[] = [];
   const act = async (...args: unknown[]) => { calls.push(args); return null; };
   const now = async () => ({ inSpace: true, shipID: 22, solarSystemID: source });
-  await assert.rejects(travelToBeacon(act, now, 44, source, beacon, false), /changed/);
-  await assert.rejects(travelToBeacon(act, now, 22, source + 2, beacon, false), /changed/);
-  await assert.rejects(travelToBeacon(act, now, 22, source, { ...beacon, solarSystemID: source }, false), /another/);
-  await assert.rejects(travelToBeacon(act, async () => ({ ...await now(), inSpace: false }), 22, source, beacon, true), /Undock/);
+  await assert.rejects(travelToBeacon(act, now, 44, source, beacon, "jump"), /changed/);
+  await assert.rejects(travelToBeacon(act, now, 22, source + 2, beacon, "jump"), /changed/);
+  await assert.rejects(travelToBeacon(act, now, 22, source, { ...beacon, solarSystemID: source }, "jump"), /another/);
+  await assert.rejects(travelToBeacon(act, async () => ({ ...await now(), inSpace: false }), 22, source, beacon, "bridge"), /Undock/);
   assert.deepEqual(calls, []);
-  for (const bridge of [true, false]) await travelToBeacon(act, now, 22, source, beacon, bridge);
+  for (const how of ["bridge", "jump", "group"] as const) await travelToBeacon(act, now, 22, source, beacon, how);
   assert.deepEqual(calls, [
     ["structureCynoBeaconMgr", "CmdBridgeToStructureBeacon", [beacon.structureID, beacon.solarSystemID]],
     ["structureCynoBeaconMgr", "CmdJumpToStructureBeacon", [beacon.structureID, beacon.solarSystemID]],
+    ["structureCynoBeaconMgr", "CmdGroupJumpToStructureBeacon", [beacon.structureID, beacon.solarSystemID]],
   ]);
 });

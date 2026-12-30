@@ -236,14 +236,17 @@ test("a portal and cyno can arrive before the roster, survive a failed read and 
   const store = createClientStore();
   const portal = { solarSystemID: 30002249, beaconID: 33 };
   const beacon = { ...portal, typeID: 21094 };
+  const mobile = { ...portal, ownerID: 44 };
   const ready = (id: number) => store.apply({ type: "fleet/loaded", ...readyFleet(id), readError: null, refreshedAtMs: 1 });
   const light = () => {
     store.apply({ type: "fleet/bridge", shipID: 22, portal });
     store.apply({ type: "fleet/jump-beacon", characterID: 44, beacon });
+    store.apply({ type: "fleet/deployable-beacon", deployableID: 77, beacon: mobile, active: true });
   };
   const check = (lit: boolean) => {
     assert.deepEqual(store.fleet.get().bridges?.[22], lit ? portal : undefined);
     assert.deepEqual(store.fleet.get().jumpBeacons?.["44"], lit ? beacon : undefined);
+    assert.deepEqual(store.fleet.get().deployableBeacons?.[77], lit ? mobile : undefined);
   };
   light();
   ready(8001);

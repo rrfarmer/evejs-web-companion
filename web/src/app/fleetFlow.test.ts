@@ -196,6 +196,59 @@ async function onlineFleetFlow(
   return { store, flow, source, state };
 }
 
+test("mobile cynos are keyed by device and may arrive before the first fleet snapshot", async () => {
+  const { store, flow, source } = await onlineFleetFlow(() => json(populatedFleet([140000005, 140000001, 140000002])));
+  let seq = 0;
+  const push = async (device: unknown, field: unknown, active: unknown, owner: unknown = 140000002) => {
+    source.emit(notificationFrame("OnFleetJumpBeaconDeployableChange", ++seq, [device, 30002249, field, owner, active]));
+    await new Promise<void>(r => setImmediate(r));
+  };
+  const row = (beaconID: number) => ({ solarSystemID: 30002249, beaconID, ownerID: 140000002 });
+  const rows = () => store.fleet.get().deployableBeacons;
+  await push({ type: "long", value: "1990019102" }, 42, true);
+  await push(1990019103, { type: "long", value: "43" }, 1);
+  await flow.loadFleet();
+  assert.deepEqual(rows(), { 1990019102: row(42), 1990019103: row(43) });
+  const previous = rows();
+  await push(1990019102, 42, true);
+  await push(1990019102, 42, "false");
+  await push(1990019102, null, true);
+  await push(1990019102, 43, true, -1);
+  await push(0, 42, true);
+  assert.equal(rows(), previous);
+  await push(1990019102, 45, true);
+  await push(1990019102, 42, false);
+  assert.deepEqual(rows()?.[1990019102], row(45));
+  await push(1990019102, 45, 0);
+  assert.deepEqual(rows(), { 1990019103: row(43) });
+  await push(1990019103, 43, false);
+  assert.deepEqual(rows(), {});
+});
+
+test("a late or malformed module update cannot extinguish a replacement field", async () => {
+  const { store, flow, source } = await onlineFleetFlow(() => json(populatedFleet([140000005, 140000002])));
+  let seq = 0;
+  const push = async (field: unknown, active: unknown, type: unknown = 21094, system = 30002249) => {
+    source.emit(notificationFrame("OnFleetJumpBeaconModuleChange", ++seq, [140000002, system, field, type, active]));
+    await new Promise<void>(r => setImmediate(r));
+  };
+  await flow.loadFleet();
+  await push(31, true);
+  await push({ type: "long", value: "33" }, 1);
+  const active = () => store.fleet.get().jumpBeacons?.[140000002];
+  assert.deepEqual(active(), { solarSystemID: 30002249, beaconID: 33, typeID: 21094 });
+  const previous = active();
+  await push(31, false);
+  await push(null, false);
+  await push(33, false, 28650);
+  await push(33, false, 21094, 30002246);
+  await push(33, "false");
+  await push(34, true, null);
+  assert.equal(active(), previous);
+  await push(33, 0);
+  assert.equal(active(), undefined);
+});
+
 test("bridge notifications carry the provider ship separately from the pilot lighting the field", async () => {
   const { store, flow, source } = await onlineFleetFlow(() => json(populatedFleet([140000005, 140000001, 140000002])));
   let seq = 0;

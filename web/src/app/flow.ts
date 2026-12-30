@@ -14,7 +14,8 @@ import { APPROACH_RANGE_M, KEEP_AT_RANGE_DEFAULT_M, ORBIT_DEFAULT_M } from "../b
 import type { FleetFormation } from "../bridge/fleetFormations.ts";
 import { fleetFormationSettings } from "./fleetFormationSettings.ts";
 import { fleetCommand, spaceWarpMember, type FleetWarpTarget } from "../bridge/fleetWarpMenu.ts";
-import { readCynoBeacons, travelToBeacon } from "../bridge/capitalNavigation.ts";
+import { cynoDirectory, type CynoMode } from "../bridge/capitalNavigation.ts";
+import { sendCynoOrder, requireCynoSource, currentCynoDestination, type CynoOrder } from "../bridge/cynoTravel.ts";
 import type { CynoBeaconStructure } from "../bridge/structures.ts";
 import { getCharacterSelectionData } from "../bridge/characterSelection.ts";
 import { SHIP_SKINR_GATEWAY, decodeShipSkinrCapacity, decodeShipSkinrDesign, decodeShipSkinrEntries, decodeShipSkinrEntry,
@@ -1361,7 +1362,7 @@ import {
   scoopDrones as scoopDronesCall,
   droneFleetOrder,
 } from "../bridge/boundEntityWrites.ts";
-import { alignTo as alignToCall, alignToPosition as alignToPositionCall, alignToBookmark as alignToBookmarkCall, approach as approachCall, approachBookmark as approachBookmarkCall, approachMissionLocation as approachMissionLocationCall, autopilotWarp as autopilotWarpCall, warpToFleetMember as warpToFleetMemberCall, warpFleetToMember as warpFleetToMemberCall, toMemberBeacon as toMemberBeaconCall, warpToItem as warpToItemCall, warpToMoonMiningPoint as warpToMoonMiningPointCall, goToPoint, keepAtRange as keepAtRangeCall, orbit as orbitCall, stopShip as stopShipCall, warpToBookmark as warpToBookmarkCall, warpToLaunch as warpToLaunchCall, warpToMissionLocation as warpToMissionLocationCall, warpToScanResult as warpToScanResultCall, type FlightNow, type SitesReadIn } from "../bridge/movementWrites.ts";
+import { alignTo as alignToCall, alignToPosition as alignToPositionCall, alignToBookmark as alignToBookmarkCall, approach as approachCall, approachBookmark as approachBookmarkCall, approachMissionLocation as approachMissionLocationCall, autopilotWarp as autopilotWarpCall, warpToFleetMember as warpToFleetMemberCall, warpFleetToMember as warpFleetToMemberCall, warpToItem as warpToItemCall, warpToMoonMiningPoint as warpToMoonMiningPointCall, goToPoint, keepAtRange as keepAtRangeCall, orbit as orbitCall, stopShip as stopShipCall, warpToBookmark as warpToBookmarkCall, warpToLaunch as warpToLaunchCall, warpToMissionLocation as warpToMissionLocationCall, warpToScanResult as warpToScanResultCall, type FlightNow, type SitesReadIn } from "../bridge/movementWrites.ts";
 import { warpToExpedition as warpToExpeditionCall, warpToMercenaryOperation as warpToMercenaryOperationCall } from "../bridge/movementWrites.ts";
 import { dock as dockCall, dockAtStructure as dockAtStructureCall, enterWormhole as enterWormholeCall, isStation, jump as jumpCall, jumpThroughJumpGate as jumpThroughJumpGateCall, undock as undockCall, WORMHOLE_ENTRY_RANGE_M } from "../bridge/placeChanges.ts";
 import { jumpBridgeZone, readJumpBridgeCharge } from "../bridge/jumpBridgePanel.ts";
@@ -3267,10 +3268,10 @@ export interface AppFlow {
    * The fleet menu's Jump To, Conduit Jump To and Bridge To a member's cyno (menusvc.JumpToMember, GroupJumpToMember,
    * BridgeToMember): by the member's cyno the fleet told of, nothing where it told of none.
    */
-  toFleetMemberBeacon(characterID: number, how: "jump" | "group" | "bridge"): Promise<void>;
+  toFleetMemberBeacon(characterID: number, how: CynoMode): Promise<void>;
   jumpThroughFleet(order: PortalOrder): Promise<void>;
-  readCynoBeacons(): Promise<readonly CynoBeaconStructure[]>;
-  travelToBeacon(shipID: number, source: number, beacon: CynoBeaconStructure, bridge: boolean): Promise<void>;
+  readCynoBeacons(force?: boolean): Promise<readonly CynoBeaconStructure[]>;
+  travelToCyno(order: CynoOrder): Promise<void>;
   /**
    * Broadcast Travel To Me, from the fleet's menu for the pilot's own: a TravelTo broadcast of the pilot's own solar
    * system to the whole fleet, after the client's checks. What came of it: sent, not sent (the client's wait between
@@ -9807,15 +9808,31 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       }
       return;
     }
+    if (method === "OnFleetJumpBeaconDeployableChange") {
+      const deployableID = wholeNumberOf(args[0]), solarSystemID = wholeNumberOf(args[1]);
+      const beaconID = wholeNumberOf(args[2]), ownerID = wholeNumberOf(args[3]);
+      const active = args[4];
+      if (args.length !== 5 || !deployableID || deployableID < 0 || !solarSystemID || solarSystemID < 0 ||
+          !beaconID || beaconID < 0 || !ownerID || ownerID < 0 ||
+          (active !== true && active !== false && active !== 1 && active !== 0)) return;
+      store.apply({ type: "fleet/deployable-beacon", deployableID, beacon: { solarSystemID, beaconID, ownerID },
+        active: active === true || active === 1 });
+      if (active === true || active === 1) requestNames([{ kind: "owner", id: ownerID }, { kind: "system", id: solarSystemID }]);
+      return;
+    }
     if (method === "OnFleetJumpBeaconModuleChange") {
-      // fleetSvc.OnFleetJumpBeaconModuleChange (209 to 216): a member's cyno lit, kept by the member, or put out.
-      const [charID, solarSystemID, beaconID, typeID, active] = args;
-      const characterID = wholeNumberOf(charID);
-      if (characterID !== null && characterID > 0) {
-        const beacon = active === true || active === 1
-          ? { solarSystemID: wholeNumberOf(solarSystemID) ?? 0, beaconID: wholeNumberOf(beaconID) ?? 0, typeID: wholeNumberOf(typeID) }
-          : null;
-        store.apply({ type: "fleet/jump-beacon", characterID, beacon });
+      const characterID = wholeNumberOf(args[0]), solarSystemID = wholeNumberOf(args[1]);
+      const beaconID = wholeNumberOf(args[2]), typeID = wholeNumberOf(args[3]), active = args[4];
+      if (args.length !== 5 || !characterID || characterID < 0 || !solarSystemID || solarSystemID < 0 ||
+          !beaconID || beaconID < 0 || !typeID || typeID < 0) return;
+      if (active === false || active === 0) {
+        const previous = store.fleet.get().jumpBeacons?.[characterID];
+        if (previous?.beaconID === beaconID && previous.solarSystemID === solarSystemID && previous.typeID === typeID) {
+          store.apply({ type: "fleet/jump-beacon", characterID, beacon: null });
+        }
+      } else if (active === true || active === 1) {
+        store.apply({ type: "fleet/jump-beacon", characterID, beacon: { solarSystemID, beaconID, typeID } });
+        requestNames([{ kind: "owner", id: characterID }, { kind: "system", id: solarSystemID }]);
       }
       return;
     }
@@ -10309,6 +10326,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     jumpTimers.set(null);
     boosterRevision++;
     activeBoosters.set(null);
+    beaconDirectory.clear();
     augmentationUsed.set(null);
     boosterRead = null;
     consumingBoosters = null;
@@ -21407,13 +21425,35 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     });
   }
 
-  // menusvc.JumpToMember, GroupJumpToMember and BridgeToMember (2614 to 2681): the member's cyno as fleetSvc keeps it
-  // (GetActiveBeaconForChar; none, nothing asked), then cynoTravelSvc's call on the park (bridge/movementWrites.ts).
-  async function toFleetMemberBeacon(characterID: number, how: "jump" | "group" | "bridge"): Promise<void> {
+  const beaconDirectory = cynoDirectory(bridgeAsk);
+
+  async function travelToCyno(order: CynoOrder) {
+    const { how, destination } = order;
     const current = callOptions.captureRequestGuard!();
-    const beacon = store.fleet.get().jumpBeacons?.[String(characterID)] ?? null;
-    if (beacon === null) return;
-    await runFlightStep(how === "bridge" ? "Bridge" : "Jump", () => orderedStep((flightNow) => toMemberBeaconCall(fencedDo(current), flightNow, characterID, beacon, how)));
+    const fleetID = store.fleet.get().authoritativeFleetID;
+    if (how !== "jump" && !fleetID) {
+      sayDialog("FleetNotInFleet", null, how === "group" ? "Join a fleet for a conduit jump." : "Join a fleet to open a jump bridge.");
+      return;
+    }
+    const verify = () => {
+      current();
+      requireCynoSource(order, store.flight.get().status);
+      const fleet = store.fleet.get();
+      if (!currentCynoDestination(fleet, destination) || (how !== "jump" && fleetID !== fleet.authoritativeFleetID)) {
+        throw Error("The fleet or field changed. Choose a beacon again.");
+      }
+    };
+    await runFlightStep(how === "bridge" ? "Bridge" : "Jump", () => orderedStep(now =>
+      sendCynoOrder(fencedDo(verify), now, order)));
+  }
+
+  async function toFleetMemberBeacon(characterID: number, how: CynoMode): Promise<void> {
+    const fleet = store.fleet.get();
+    const beacon = fleet.jumpBeacons?.[characterID];
+    const flight = store.flight.get().status;
+    if (!beacon || !fleet.authoritativeFleetID || !flight?.solarSystemID || !flight.shipID) return;
+    return travelToCyno({ how, source: flight.solarSystemID, shipID: flight.shipID,
+      destination: { kind: "member", fleetID: fleet.authoritativeFleetID, characterID, beacon } });
   }
 
   // fleetSvc.SendBroadcast_TravelTo (1034): SendGlobalBroadcast('TravelTo', session.solarsystemid2), from the fleet's
@@ -45554,16 +45594,8 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     detachFleetFormations: detach => setCharUiSetting("fleetFormationStandalone", String(detach)),
     toFleetMemberBeacon,
     jumpThroughFleet,
-    readCynoBeacons: () => readCynoBeacons(bridgeAsk),
-    async travelToBeacon(shipID, source, beacon, bridge) {
-      if (bridge && !store.fleet.get().authoritativeFleetID) {
-        sayDialog("FleetNotInFleet", null, "Join a fleet to open a jump bridge.");
-        return;
-      }
-      const current = callOptions.captureRequestGuard!();
-      await runFlightStep(bridge ? "Bridge" : "Jump", () => orderedStep(now =>
-        travelToBeacon(fencedDo(current), now, shipID, source, beacon, bridge)));
-    },
+    readCynoBeacons: beaconDirectory.read,
+    travelToCyno,
     broadcastTravelToMe,
     broadcastTravelToSystem: systemID => broadcastTravelToLocation(systemID, 5),
     broadcastExpeditionDestination,

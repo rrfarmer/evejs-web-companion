@@ -1730,6 +1730,7 @@ export function createClientStore(): ClientStore {
           memberHistory: switchedFleet && current.authoritativeFleetID !== null ? [] : current.memberHistory,
           respawnPoints: resetDestinations ? [] : current.respawnPoints,
           jumpBeacons: resetDestinations ? {} : current.jumpBeacons,
+          deployableBeacons: resetDestinations ? {} : current.deployableBeacons,
           bridges: resetDestinations ? {} : current.bridges,
           targetTags: switchedFleet ? null : current.targetTags,
           watchlist: switchedFleet || event.availability === "not-in-fleet" ? [] : current.watchlist,
@@ -1826,6 +1827,19 @@ export function createClientStore(): ClientStore {
         if (event.portal === null) delete bridges[event.shipID];
         else bridges[event.shipID] = event.portal;
         fleet.set({ ...fleet.get(), bridges });
+        break;
+      }
+      case "fleet/deployable-beacon": {
+        const state = fleet.get();
+        const previous = state.deployableBeacons?.[event.deployableID];
+        const same = previous?.beaconID === event.beacon.beaconID &&
+          previous.solarSystemID === event.beacon.solarSystemID && previous.ownerID === event.beacon.ownerID;
+        // A late stop for the previous field cannot extinguish its replacement.
+        if (event.active === same) break;
+        const deployableBeacons = { ...state.deployableBeacons };
+        if (event.active) deployableBeacons[event.deployableID] = event.beacon;
+        else delete deployableBeacons[event.deployableID];
+        fleet.set({ ...state, deployableBeacons });
         break;
       }
       case "fleet/jump-beacon": {

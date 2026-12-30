@@ -173,6 +173,7 @@ export async function callMethod<TResult = JsonValue>(
   let lane = bridgeLane;
   let response: Response;
   let sentSignal: AbortSignal | null = null;
+  let checkingOrder = false;
   try {
     // R92 — the SECOND fetch site in the client shares the one request lane, or
     // the cap would only bound half of what the tab does. See app/transport.ts.
@@ -198,7 +199,11 @@ export async function callMethod<TResult = JsonValue>(
       assertCurrent?.();
       const deadline = AbortSignal.timeout(65_000);
       const signal = options.signal ? AbortSignal.any([deadline, options.signal]) : deadline;
+      // A queued order can lose its ship, fleet or target before the first byte goes out.
+      // Preserve its own refusal for the pilot, including any session retirement.
+      checkingOrder = true;
       sentSignal = options.beforeDispatch?.(signal) ?? signal;
+      checkingOrder = false;
       const ready = { ...request, signal: sentSignal };
       return local ? local.send(url, ready, priority) : doFetch(url, ready);
     }, {
@@ -209,7 +214,7 @@ export async function callMethod<TResult = JsonValue>(
     });
   } catch (cause) {
     assertCurrent?.();
-    if (cause instanceof BridgeCallError && cause.code === "SESSION_REQUEST_RETIRED") throw cause;
+    if (checkingOrder || (cause instanceof BridgeCallError && cause.code === "SESSION_REQUEST_RETIRED")) throw cause;
     const diagnosis =
       cause instanceof TransportQueueError ? cause.diagnosis.verdict : lane.diagnose().verdict;
     throw new BridgeCallError(
