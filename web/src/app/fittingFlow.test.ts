@@ -169,6 +169,7 @@ async function rackFlow(groupID = 28) {
     { itemID: 112, typeID: 185, groupID: 83, categoryID: 8, quantity: 15 },
     { itemID: 113, typeID: 178, groupID: 83, categoryID: 8, quantity: 10 }];
   const hardware = { itemID: 114, typeID: 484, groupID: 55, categoryID: 7, quantity: 1 };
+  const fuel = { itemID: 115, typeID: 16273, groupID: 423, categoryID: 4, quantity: 250 };
   const { flow, store, requests } = await dockedFlow(respondOk((path, _, body) => {
     if (path.startsWith("/api/client-data/dogma-types")) return { status: 200, body: { ok: true, available: true, types: {
       484: { groupID: 55, categoryID: 7, effects: [12], attributes: [[604, 83], [128, 1], [38, 1]], requiredSkills: [] },
@@ -179,7 +180,7 @@ async function rackFlow(groupID = 28) {
     }) };
     if (path.startsWith("/api/bridge/ship/9001/bays?keys=")) {
       const key = path.split("=")[1];
-      return { status: 200, body: { ok: true, shipID: 9001, bays: [{ key, present: true, items: key === "ammo" ? ammo : [hardware] }] } };
+      return { status: 200, body: { ok: true, shipID: 9001, bays: [{ key, present: true, items: key === "ammo" ? ammo : [hardware, fuel] }] } };
     }
     if (body.method === "GetSelfInvItem") return { status: 200, body: {
       ok: true, service: body.service, method: body.method, result: packedRow({ itemID: 9001, typeID: 651 }), notifications: [],
@@ -197,7 +198,7 @@ async function rackFlow(groupID = 28) {
     return prompt.n;
   };
   const writes = () => requests.filter(r => ["Add", "LoadAmmo", "UnloadAmmo"].includes(String(r.body.method))).map(r => r.body);
-  return { flow, store, flight, ammo, hardware, drop, ask, writes };
+  return { flow, store, flight, ammo, hardware, fuel, drop, ask, writes };
 }
 
 test("Load Charges takes one stack from the selected Ammo Hold, even when cargo lacks it", async () => {
@@ -251,9 +252,12 @@ test("cancelling, entering zero or changing ships in a quantity prompt cannot sp
   assert.deepEqual(writes(), []);
 });
 
-test("a vacant physical slot fits cargo by its real flag", async () => {
-  const { flow, hardware, writes } = await rackFlow();
-  await flow.dropInventoryOnRack(28, null, { items: [hardware], source: { kind: "cargo" } }, false);
+test("a vacant physical slot fits the first inventory row by its real flag and never searches past fuel", async () => {
+  const { flow, hardware, fuel, writes } = await rackFlow();
+  const source = { kind: "cargo" } as const;
+  await flow.dropInventoryOnRack(28, null, { items: [fuel, hardware], source }, false);
+  assert.deepEqual(writes(), []);
+  await flow.dropInventoryOnRack(28, null, { items: [hardware, fuel], source }, false);
   assert.deepEqual(writes(), [
     { service: "invbroker", method: "Add", args: [114, 9001], kwargs: { qty: null, flag: 28 }, pilot: true, confirm: true, of: 9001 },
   ]);

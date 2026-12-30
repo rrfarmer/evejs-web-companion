@@ -26,15 +26,15 @@ export function rackOrigin(source: RackInventoryDrop["source"], shipID: number, 
   return key && Object.hasOwn(BAY_FLAGS, key) ? { key, flag: BAY_FLAGS[key]! } : null;
 }
 
-/** ShipSlot.OnDropData fits only hardware from cargo. */
+/** ShipSlot.OnDropData stops at the first inventory row. A non-module in
+ * front of a module must not unexpectedly fit the later item. */
 export function cargoModule(items: readonly Identity[], rows: readonly InventoryItemRow[], shipID: number) {
-  for (const item of items) {
-    const row = rows.find(r => r.itemID === item.itemID);
-    if (!row || row.typeID !== item.typeID || row.locationID != null && row.locationID !== shipID ||
-        row.flagID != null && row.flagID !== 5) return null;
-    if (row.categoryID === 7 || row.categoryID === 66) return row.itemID;
-  }
-  return null;
+  const first = items[0];
+  if (!first) return null;
+  const row = rows.find(r => r.itemID === first.itemID);
+  if (!row || row.typeID !== first.typeID || row.locationID != null && row.locationID !== shipID ||
+      row.flagID != null && row.flagID !== BAY_FLAGS.cargo || !row.singleton && !itemNumber(row.quantity)) return null;
+  return row.categoryID === 7 || row.categoryID === 66 ? row.itemID : null;
 }
 
 /** ShipModuleButton.OnDropData picks the first charge type among the selected rows.

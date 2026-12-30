@@ -44,12 +44,18 @@ test("the rack takes an inventory selection and a known hold, never a free-stand
   }
 });
 
-test("an empty rack slot accepts the first fitted hardware category only from the current hull's cargo", () => {
-  const rows = [row(1, 185, 7, 8, 5), row(2, 484, 1, 7, 5)];
-  assert.equal(cargoModule(rows, rows, shipID), 2);
-  assert.equal(cargoModule(rows, rows, shipID + 1), null);
-  assert.equal(cargoModule(rows, [rows[0]!, row(2, 484, 1, 7, 143)], shipID), null);
-  assert.equal(cargoModule(rows, [rows[0]!, row(2, 485, 1, 7, 5)], shipID), null);
+test("an empty slot considers only the leading cargo row and validates it against the active ship", () => {
+  const ammo = row(1, 185, 7, 8, 5), module = row(2, 484, 1, 7, 5);
+  const selection = [module, ammo], hold = [ammo, module];
+  assert.equal(cargoModule(selection, hold, shipID), 2);
+  assert.equal(cargoModule(hold, hold, shipID), null);
+  assert.equal(cargoModule([], hold, shipID), null);
+  assert.equal(cargoModule(selection, hold, shipID + 1), null);
+  assert.equal(cargoModule(selection, [{ ...module, flagID: 143 }], shipID), null);
+  assert.equal(cargoModule(selection, [{ ...module, typeID: 485 }], shipID), null);
+  assert.equal(cargoModule(selection, [{ ...module, quantity: 0 }], shipID), null);
+  const structureModule = row(3, 47323, -1, 66, 5);
+  assert.equal(cargoModule([structureModule], [structureModule], shipID), 3);
 });
 
 test("a ship cannot load from the station in space and gunners cannot use a previous control seat", () => {

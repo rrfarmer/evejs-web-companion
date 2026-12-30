@@ -1,7 +1,6 @@
 <script lang="ts" module>
-  import type { InventoryPlace } from "../store/types.ts";
-  // one drag for every inventory window: a stack dragged out of a container drops on the ship's tree, and back
-  let dragging: { from: string; source: InventoryPlace; ids: number[]; stacks: { typeID: number; quantity: number }[] } | null = null;
+  import { inventoryWindowDrag, visibleSelection } from "./inventoryWindowDrag.ts";
+  const windowDrag = inventoryWindowDrag();
 </script>
 
 <script lang="ts">
@@ -94,7 +93,6 @@
   import { changeQuickbar } from "./marketQuickbar.ts";
   import { addType } from "../bridge/marketQuickbar.ts";
   import { compressItemsInSpace } from "./compressInSpace.ts";
-  import { INV_FROM_DRAG_TYPE, INV_ITEMS_DRAG_TYPE } from "./droneGroups.ts";
   import { DRAG_MIME, encodeDrag, MARKET_ITEM_DRAG_MIME } from "./dragDrop.ts";
   import type { ShipBay } from "../store/types.ts";
 
@@ -510,8 +508,11 @@
       destroy: dismiss,
     };
   }
+  // When a drop empties a stack Chromium can enter the row that slides
+  // under the old drag origin. Wait for the pointer to actually move here.
   function itemTip(i: { typeID: number; quantity: number }, e: MouseEvent): void {
     const anchor = e.currentTarget as HTMLElement;
+    if (e.buttons || itemTipAt === anchor) return;
     itemTipAt = anchor;
     const name = typeName(i.typeID);
     const q = i.quantity;
@@ -953,7 +954,7 @@
   }
   // invWindow._UpdateSelectedItems: with a selection, the price label the selected items' (UpdateIskPriceLabel(items)) and the
   // gauge's secondary fill and "(<volume>) " their volume (SetSecondaryVolume); else every item's price
-  const selectedItems = $derived((bay?.items ?? []).filter((i) => selected.includes(i.itemID)));
+  const selectedItems = $derived(visibleSelection(shown, selected));
   const isk = $derived((selectedItems.length ? selectedItems : shown).reduce((n, i) => n + (prices?.get(i.typeID) ?? 0) * i.quantity, 0));
   $effect(() => {
     const ids = [...new Set(selectedItems.map((i) => i.typeID))].filter((t) => volumes[String(t)] === undefined);
@@ -974,6 +975,10 @@
   let selected = $state<number[]>([]);
   let lastClicked: number | null = null;
   $effect(() => { void current; selected = []; lastClicked = null; });
+  $effect(() => {
+    if (selectedItems.length !== selected.length) selected = selectedItems.map(i => i.itemID);
+    if (lastClicked !== null && !shown.some(i => i.itemID === lastClicked)) lastClicked = null;
+  });
   // Inventory.IsOpenByWindowClass (no new item badged while one is open); OnInventoryContainerShown(current, previous) /
   // OnInventoryClosed: the cargo marked seen once the window shows another place after it, or closes on it
   onMount(() => { inventoryWindowsOpen.update((n) => n + 1); return () => { inventoryWindowsOpen.update((n) => n - 1); if (untrack(() => current) === "cargo" && !containerMode) markCargoSeen(); }; });
@@ -1042,32 +1047,38 @@
   let dropKey = $state<string | null>(null);
   let moveError = $state("");
   function dragStart(id: number, e: DragEvent): void {
-    hideLabelShortcutTooltip();
-    const picked = selected.includes(id) ? [...selected] : [id];
-    dragging = { from: current, source: placeOf(current), ids: picked, stacks: shown.filter((i) => picked.includes(i.itemID)).map((i) => ({ typeID: i.typeID, quantity: i.quantity })) };
-    const types = [...new Set(dragging.stacks.map((x) => x.typeID))].filter((t) => volumes[String(t)] === undefined);
-    if (types.length) void flow.typeVolumes(types).then((v) => { volumes = { ...volumes, ...v }; }).catch(() => {});
-    e.dataTransfer?.setData("text/plain", dragging.ids.join(","));
-    // the items for a drop on space (navigation.OnDropData deploys the deployable ones)
-    const ids = dragging.ids;
-    e.dataTransfer?.setData(INV_ITEMS_DRAG_TYPE, JSON.stringify(shown.filter((i) => ids.includes(i.itemID)).map((i) => ({ itemID: i.itemID, typeID: i.typeID }))));
-    e.dataTransfer?.setData(MARKET_ITEM_DRAG_MIME, JSON.stringify(dragging.stacks.map(({ typeID }) => ({ typeID }))));
-    e.dataTransfer?.setData(INV_FROM_DRAG_TYPE, JSON.stringify(dragging.source));
-    // and the item the page's windows take (the fitting window's slots and holds, the industry window, a trade)
-    const item = shown.find((i) => i.itemID === id);
+    if (!e.dataTransfer) return;
+    itemTipOff();
+    const item = shown.find(i => i.itemID === id);
+    if (!item) { e.preventDefault(); return; }
+    const rows = selected.includes(id) ? selectedItems : [item];
+    const { ids, source, stacks } = windowDrag.start(e.dataTransfer, current, placeOf(current), rows);
+    const types = [...new Set(stacks.map(x => x.typeID))].filter(t => volumes[String(t)] === undefined);
+    if (types.length) void flow.typeVolumes(types).then(v => { volumes = { ...volumes, ...v }; }).catch(() => {});
+    e.dataTransfer.setData("text/plain", ids.join(","));
+    e.dataTransfer.setData(MARKET_ITEM_DRAG_MIME, JSON.stringify(stacks.map(({ typeID }) => ({ typeID }))));
     void activeShipOpened(current).catch(() => {});
-    if (item) e.dataTransfer?.setData(DRAG_MIME, encodeDrag({ kind: "inventoryItem", itemID: id, typeID: item.typeID, itemIDs: ids, from: placeOf(current) }));
+    e.dataTransfer.setData(DRAG_MIME, encodeDrag({ kind: "inventoryItem", itemID: id, typeID: item.typeID, itemIDs: ids, from: source }));
   }
-  const dragOver = (key: string) => (e: DragEvent) => { if (dragging && dragging.from !== key) { e.preventDefault(); dropKey = key; } };
+  const dragOver = (key: string) => (e: DragEvent) => {
+    const drag = windowDrag.preview(e.dataTransfer);
+    if (drag && drag.from !== key) { e.preventDefault(); dropKey = key; }
+  };
   /**
    * The shown container takes a drop as the client's invCont does (OnDropData), and while items from elsewhere are over
    * it, invWindow.OnInvContDragEnter puts their volume on the gauge (InvContCapacityGauge.SetAdditionalVolume: a fill
    * after the used share in THEME_FOCUS 0.6, WARNING_ORANGE where they would not fit, and the label's quantity with
    * them); OnInvContDragExit takes it off.
    */
-  let addStacks = $state<{ typeID: number; quantity: number }[] | null>(null);
+  let addStacks = $state.raw<{ typeID: number; quantity: number }[] | null>(null);
+  onMount(() => windowDrag.listen(window, () => {
+    dropKey = null;
+    addStacks = null;
+    if (itemTipAt) itemTipOff();
+  }));
   const areaKey = $derived(containerMode ? "container" : current);
   function areaDragOver(e: DragEvent): void {
+    const dragging = windowDrag.preview(e.dataTransfer);
     if (!dragging || dragging.from === areaKey) return;
     e.preventDefault();
     if (addStacks !== dragging.stacks) {
@@ -1137,7 +1148,8 @@
     e.stopPropagation();
     itemTipOff();
     if (!selected.includes(id)) { selected = [id]; lastClicked = id; }
-    const items = shown.filter((i) => selected.includes(i.itemID));
+    const items = selectedItems;
+    if (!items.length) return;
     const ids = items.map((i) => i.itemID);
     const types = [...new Set(items.map((i) => i.typeID))];
     const one = types.length === 1 ? items[0]! : null;
@@ -1467,11 +1479,10 @@
     await refreshPlaces();
   }
   async function dropOn(key: string, e: DragEvent): Promise<void> {
-    e.preventDefault();
     dropKey = null;
-    const d = dragging;
-    dragging = null;
+    const d = windowDrag.take(e.dataTransfer);
     if (!d || d.from === key) return;
+    e.preventDefault();
     // (AssetSafetyDeliveries.acceptsDrops False; a wrap takes nothing in - invControllers._AddItem refuses an add to it)
     // (the corporation's deliveries take no drops: acceptsDrops False, oneWay)
     if (key === "safety" || d.from === "safety" || key.startsWith("wrap:") || key === "corpDeliveries" || key === "capsuleerDeliveries") return;
@@ -1780,7 +1791,7 @@
     {/if}
     <div class="items" role="list" tabindex="-1" onclick={(e) => { selected = []; (e.currentTarget as HTMLElement).focus({ preventScroll: true }); }} onkeydown={(e) => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "a") { e.preventDefault(); e.stopPropagation(); selected = shown.map((i) => i.itemID); } else if (!e.ctrlKey && !e.altKey && (e.key === "ArrowUp" || e.key === "ArrowDown")) { if (viewMode !== "icons") { e.preventDefault(); e.stopPropagation(); browseItems(e.key === "ArrowUp", e.shiftKey, e.currentTarget as HTMLElement); } } else if (!e.ctrlKey && !e.altKey && (e.key === "Home" || e.key === "End")) { e.preventDefault(); e.stopPropagation(); scrollListHomeEnd(e.currentTarget.firstElementChild as HTMLElement ?? e.currentTarget, e.key === "End"); } }} oncontextmenu={(e) => { e.preventDefault(); menu.open(e.clientX, e.clientY, containerMenu()); }}
       ondragover={areaDragOver} ondragleave={areaDragLeave}
-      ondrop={(e) => { addStacks = null; if (dragging && dragging.from !== areaKey) void dropOn(areaKey, e); }}>
+      ondrop={(e) => { addStacks = null; void dropOn(areaKey, e); }}>
       {#if !bay && bayMode && !dockedLoading && !activeBaysPending && (docked || spaceBays)}
         <p role="status" class="none">{bayMode !== "corpHangar" ? "This inventory location is unavailable." :
           $inventoryState.corp.reason === "NO_CORP_OFFICE" ? "Your corporation has no office here." :
@@ -1798,7 +1809,7 @@
           <tbody>
             {#each shown as i (i.itemID)}
               {@const fa = facts[i.typeID]}
-              <tr use:itemTipOwner={i.quantity} class:selected={selected.includes(i.itemID)} class:unseen={viewMode !== "details" && current === "cargo" && $unseenCargo.includes(i.itemID)} draggable="true" onmouseenter={(e) => { hoverSound(e); itemTip(i, e); }} onmouseleave={itemTipOff} onclick={(e) => clickItem(i.itemID, e)} ondblclick={() => activateItem(i.itemID, current)} ondragstart={(e) => dragStart(i.itemID, e)} oncontextmenu={(e) => itemMenu(i.itemID, e)}>
+              <tr use:itemTipOwner={i.quantity} class:selected={selected.includes(i.itemID)} class:unseen={viewMode !== "details" && current === "cargo" && $unseenCargo.includes(i.itemID)} draggable="true" onmouseenter={hoverSound} onpointermove={(e) => itemTip(i, e)} onmouseleave={itemTipOff} onclick={(e) => clickItem(i.itemID, e)} ondblclick={() => activateItem(i.itemID, current)} ondragstart={(e) => dragStart(i.itemID, e)} oncontextmenu={(e) => itemMenu(i.itemID, e)}>
                 <td class="nm" class:hid={hiddenCols.includes(0)}>{#if viewMode === "details"}<span class="ricon">{#if blueprintIconStyle(i.categoryID, i.groupID, i.blueprintCopy === true)}<BlueprintIcon typeID={i.typeID} name={typeName(i.typeID)} size="md" style={blueprintIconStyle(i.categoryID, i.groupID, i.blueprintCopy === true) ?? "original"} />{:else}<TypeIcon typeID={i.typeID} name={typeName(i.typeID)} size="md" />{/if}{@render techBadge(i.typeID)}{#if current === "cargo" && $unseenCargo.includes(i.itemID)}<span class="newtag" aria-hidden="true"></span>{/if}</span>{:else}<span class="ltl">{@render techBadge(i.typeID)}</span>{/if}{typeName(i.typeID)}</td>
                 <!-- uix columns (read through gridcheck): QUANTITY GetItemQty - none for a singleton; META_LEVEL FmtAmt where the
                      type has one (0 blank); TECH_LEVEL FmtAmt, and where evetypes has none the client prints None -->
@@ -1817,7 +1828,7 @@
         </table>
       {:else}
         {#each shown as i (i.itemID)}
-          <div class="item" use:itemTipOwner={i.quantity} class:selected={selected.includes(i.itemID)} onmouseenter={(e) => { hoverSound(e); itemTip(i, e); }} onmouseleave={itemTipOff} role="listitem" draggable="true"
+          <div class="item" use:itemTipOwner={i.quantity} class:selected={selected.includes(i.itemID)} onmouseenter={hoverSound} onpointermove={(e) => itemTip(i, e)} onmouseleave={itemTipOff} role="listitem" draggable="true"
             onclick={(e) => clickItem(i.itemID, e)} ondblclick={() => activateItem(i.itemID, current)} onkeydown={() => {}} ondragstart={(e) => dragStart(i.itemID, e)} oncontextmenu={(e) => itemMenu(i.itemID, e)}>
             <span class="icon">{#if blueprintIconStyle(i.categoryID, i.groupID, i.blueprintCopy === true)}<BlueprintIcon typeID={i.typeID} name={typeName(i.typeID)} size="lg" style={blueprintIconStyle(i.categoryID, i.groupID, i.blueprintCopy === true) ?? "original"} />{:else}<TypeIcon typeID={i.typeID} name={typeName(i.typeID)} size="lg" />{/if}
               <!-- InvItem.AddTag: newItemTagLine, 2 px TOTOP_NOPUSH over the icon in the important colour -->
@@ -1830,8 +1841,8 @@
       {/if}
     </div>
     <div class="foot">
-      <span class="count" class:filtered={filtered > 0}>{selected.length
-        ? word("UI/Inventory/NumItemsAndSelected2", `${shown.length} Items (${selected.length} selected)`, { numItems: shown.length, numSelected: selected.length, numFilteredTxt: filtered > 0 ? word("UI/Inventory/NumFiltered", `(${filtered} filtered)`, { numFiltered: filtered }) : "" })
+      <span class="count" class:filtered={filtered > 0}>{selectedItems.length
+        ? word("UI/Inventory/NumItemsAndSelected2", `${shown.length} Items (${selectedItems.length} selected)`, { numItems: shown.length, numSelected: selectedItems.length, numFilteredTxt: filtered > 0 ? word("UI/Inventory/NumFiltered", `(${filtered} filtered)`, { numFiltered: filtered }) : "" })
         : word("UI/Inventory/NumItems2", `${shown.length} Items`, { numItems: shown.length, numFilteredTxt: filtered > 0 ? word("UI/Inventory/NumFiltered", `(${filtered} filtered)`, { numFiltered: filtered }) : "" })}</span>
       {#if moveError}<span class="err">{moveError}</span>{/if}
       <!-- UpdateIskPriceLabel: FmtISKAndRound(total, False) - three figures (2,468 -> 2,470 ISK, read through gridcheck) -->
