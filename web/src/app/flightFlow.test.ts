@@ -97,6 +97,9 @@ test("taking and releasing docked control retires ship state, refreshes the new 
     assert.equal(store.fitting.get().activeShipID, place);
     assert.equal(store.inventory.get().activeShipID, place);
     store.apply({ type: "targeting/targets", targetIDs: [100201] });
+    store.apply({ type: "targeting/acquiring", targetID: 100202 });
+    await flow.loadFlightStatus();
+    assert.deepEqual(store.targeting.get().acquiringTargetIDs, [100202], "a docked gunner still has a space view");
     current = berthed;
     await flow.loadFlightStatus();
     await waitFor(() => store.fitting.get().activeShipID === berthed.shipID);
@@ -104,6 +107,7 @@ test("taking and releasing docked control retires ship state, refreshes the new 
     assert.equal(store.inventory.get().activeShipID, berthed.shipID);
     assert.equal(store.space.get().snapshot, null);
     assert.deepEqual(store.targeting.get().lockedTargetIDs, []);
+    assert.deepEqual(store.targeting.get().acquiringTargetIDs, [], "leaving the seat retires its pending locks");
     const snapshots = () => requests.filter(r => r.path === "/api/bridge/space/snapshot").length;
     assert.equal(snapshots(), 1);
     t.mock.timers.tick(2000);

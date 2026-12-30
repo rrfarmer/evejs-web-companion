@@ -25,6 +25,7 @@ import assert from "node:assert/strict";
 
 import { createAppFlow } from "./flow.ts";
 import { createClientStore } from "../store/clientStore.ts";
+import { decodeSpaceSnapshot } from "../bridge/space.ts";
 
 interface Recorded {
   readonly path: string;
@@ -150,6 +151,140 @@ const added = (pending: number, locked: readonly number[]) => ({ status: 200, bo
 const pageCall = (method: string, targetID: number) => ({ service: "dogmaIM", method, args: [targetID], kwargs: null, pilot: true, confirm: true });
 const calls = (requests: readonly Recorded[]) => requests.filter((each) => each.path === "/api/bridge/call").map((each) => each.body);
 
+/** Hold one response while the pilot or the live stream acts on the target. */
+function delayFirst(fetch: typeof globalThis.fetch, match: (path: string) => boolean) {
+  let first = true;
+  let resume!: () => void;
+  let reached!: () => void;
+  const hold = new Promise<void>((resolve) => { resume = resolve; });
+  const started = new Promise<void>((resolve) => { reached = resolve; });
+  const delayed: typeof globalThis.fetch = async (input, init) => {
+    const response = await fetch(input, init);
+    if (first && match(String(input))) {
+      first = false;
+      reached();
+      await hold;
+    }
+    return response;
+  };
+  return { fetch: delayed, resume, started };
+}
+
+test("the survey row and HUD start targeting before AddTarget replies and repeated clicks share the request", async () => {
+  const store = createClientStore();
+  const bff = targetingBff({ add: () => added(1, []), locked: () => [ROCK_ID] });
+  const gate = delayFirst(bff.fetch, path => path.endsWith("/call"));
+  const flow = createAppFlow(store, { fetch: gate.fetch });
+  const first = flow.lockTarget(ROCK_ID);
+  await gate.started;
+  try {
+    assert.deepEqual(store.targeting.get().acquiringTargetIDs, [ROCK_ID]);
+    assert.deepEqual(store.targeting.get().lockedTargetIDs, []);
+    await flow.lockTarget(ROCK_ID);
+    assert.deepEqual(calls(bff.requests), [pageCall("AddTarget", ROCK_ID)]);
+    assert.deepEqual(store.targeting.get().lockedTargetIDs, []);
+  } finally { gate.resume(); await first; }
+  assert.deepEqual(store.targeting.get().acquiringTargetIDs, []);
+  assert.deepEqual(store.targeting.get().lockedTargetIDs, [ROCK_ID]);
+});
+
+test("cancelling while AddTarget is in flight retires the timer even if the old reply still says pending", async () => {
+  const store = createClientStore();
+  const bff = targetingBff({ add: () => added(1, []), locked: () => [] });
+  const gate = delayFirst(bff.fetch, path => path.endsWith("/call"));
+  const flow = createAppFlow(store, { fetch: gate.fetch });
+  const first = flow.lockTarget(ROCK_ID);
+  await gate.started;
+  try {
+    const cancel = flow.unlockTarget(ROCK_ID);
+    assert.deepEqual(store.targeting.get().acquiringTargetIDs, []);
+    await cancel;
+  } finally { gate.resume(); await first; }
+  assert.deepEqual(calls(bff.requests), [pageCall("AddTarget", ROCK_ID), pageCall("CancelAddTarget", ROCK_ID)]);
+  assert.deepEqual(store.targeting.get().acquiringTargetIDs, []);
+  assert.equal(store.targeting.get().lastAction, "Unlock");
+  assert.equal(store.targeting.get().actionError, null);
+});
+
+test("the read after an old lock cannot restore it after a cancellation", async () => {
+  const store = createClientStore();
+  let locked: readonly number[] = [ROCK_ID];
+  const bff = targetingBff({ add: () => added(1, []), locked: () => locked });
+  const gate = delayFirst(bff.fetch, path => path.endsWith("/targets"));
+  const flow = createAppFlow(store, { fetch: gate.fetch });
+  const first = flow.lockTarget(ROCK_ID);
+  await gate.started;
+  locked = [];
+  try { await flow.unlockTarget(ROCK_ID); } finally { gate.resume(); await first; }
+  assert.deepEqual(store.targeting.get().lockedTargetIDs, []);
+  assert.deepEqual(store.targeting.get().acquiringTargetIDs, []);
+});
+
+test("a late refusal of a cancelled attempt leaves the next attempt alone", async () => {
+  const store = createClientStore();
+  let count = 0;
+  const bff = targetingBff({
+    add: () => ++count === 1 ? { status: 409, body: { ok: false, error: "CALL_REFUSED", message: "TargetTooFar" } } : added(1, []),
+    locked: () => [],
+  });
+  const gate = delayFirst(bff.fetch, path => path.endsWith("/call"));
+  const flow = createAppFlow(store, { fetch: gate.fetch });
+  const first = flow.lockTarget(ROCK_ID);
+  await gate.started;
+  try {
+    await flow.unlockTarget(ROCK_ID);
+    await flow.lockTarget(ROCK_ID);
+  } finally { gate.resume(); await first; }
+  assert.deepEqual(store.targeting.get().acquiringTargetIDs, [ROCK_ID]);
+  assert.equal(store.targeting.get().actionError, null);
+  assert.equal(count, 2);
+});
+
+test("a late CancelAddTarget read cannot remove a newly acquired target", async () => {
+  const store = createClientStore();
+  const bff = targetingBff({ add: () => added(1, []), locked: () => [ROCK_ID] });
+  const gate = delayFirst(bff.fetch, path => path.endsWith("/targets"));
+  const flow = createAppFlow(store, { fetch: gate.fetch });
+  store.apply({ type: "targeting/acquiring", targetID: ROCK_ID });
+  const cancel = flow.unlockTarget(ROCK_ID);
+  await gate.started;
+  try { await flow.lockTarget(ROCK_ID); } finally { gate.resume(); await cancel; }
+  assert.deepEqual(calls(bff.requests), [pageCall("CancelAddTarget", ROCK_ID), pageCall("AddTarget", ROCK_ID)]);
+  assert.deepEqual(store.targeting.get().lockedTargetIDs, [ROCK_ID]);
+  assert.equal(store.targeting.get().lastAction, "Lock");
+});
+
+test("clearing the park retires the previous grid's in-flight lock read", async () => {
+  const store = createClientStore();
+  const bff = targetingBff({ add: () => added(1, []), locked: () => [ROCK_ID] });
+  const gate = delayFirst(bff.fetch, path => path.endsWith("/targets"));
+  const flow = createAppFlow(store, { fetch: gate.fetch });
+  store.apply({ type: "space/snapshot", snapshot: decodeSpaceSnapshot({
+    inSpace: true, shipID: 9001, ship: { itemID: 9001, typeID: 606 }, entities: [{ itemID: ROCK_ID, typeID: 1230 }],
+  }) });
+  const first = flow.lockTarget(ROCK_ID);
+  await gate.started;
+  store.apply({ type: "space/cleared" });
+  gate.resume();
+  await first;
+  assert.deepEqual(store.targeting.get().lockedTargetIDs, []);
+  assert.deepEqual(store.targeting.get().acquiringTargetIDs, []);
+  assert.equal(store.targeting.get().lastAction, null);
+});
+
+test("a failed lock notice beats a late pending reply", async () => {
+  const store = createClientStore();
+  const bff = targetingBff({ add: () => added(1, []), locked: () => [] });
+  const gate = delayFirst(bff.fetch, path => path.endsWith("/call"));
+  const flow = createAppFlow(store, { fetch: gate.fetch });
+  const first = flow.lockTarget(ROCK_ID);
+  await gate.started;
+  store.apply({ type: "targeting/lock-failed", targetID: ROCK_ID });
+  gate.resume();
+  await first;
+  assert.deepEqual(store.targeting.get().acquiringTargetIDs, []);
+});
+
 test("lockTarget makes the page's own call, and lands the server's re-read", async () => {
   const store = createClientStore();
   const { fetch, requests } = targetingBff({ add: () => added(0, [ROCK_ID]), locked: () => [ROCK_ID] });
@@ -204,6 +339,7 @@ test("a lock the server REFUSES surfaces the server's own reason", async () => {
 
   await flow.lockTarget(ROCK_ID);
   const state = store.targeting.get();
+  assert.deepEqual(state.acquiringTargetIDs, []);
   // R31 — the server's reason still reaches the player, now as its meaning
   // rather than its name. `TargetTooFar` is dogma's TARGET_OUT_OF_RANGE arm.
   assert.equal(state.actionError, "Lock refused: That is too far away. Get closer and try again.");
@@ -221,6 +357,7 @@ test("a lock the server SILENTLY declines is reported as such, with no invented 
 
   await flow.lockTarget(ROCK_ID);
   const state = store.targeting.get();
+  assert.deepEqual(state.acquiringTargetIDs, []);
   assert.equal(state.actionError, null, "nothing was refused, so there is no refusal to show");
   assert.match(state.silentDecline ?? "", /gave no reason/i);
   // The message must not speculate about WHY.

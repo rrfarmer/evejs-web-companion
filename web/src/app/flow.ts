@@ -7222,9 +7222,11 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
   // The scanner's four orders, as the client's scan service makes them (bridge/scannerWrites.ts).
   const scannerWrites = createScannerWrites(bridgeDo);
   const moduleRepairs = createModuleRepairs(bridgeDo, { ended: () => { void loadSpaceSnapshot().catch(() => {}); } });
+  const targetOrders = new Map<number, { action: "Lock" | "Unlock" }>();
   const pendingOverloads = new PendingOverloads();
   store.space.subscribe(() => {
     const snapshot = store.space.get().snapshot;
+    if (!snapshot?.inSpace) targetOrders.clear();
     if (snapshot?.ship && !isSceneBlind(snapshot.inSpace, snapshot)) pendingOverloads.observe(snapshot.ship);
   });
   // The ship's weapons linked and unlinked all at once, with the wait the client's button keeps between two of a kind.
@@ -32715,6 +32717,10 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       previousSystemID !== null &&
       status.solarSystemID !== null &&
       previousSystemID !== status.solarSystemID;
+    if (changedHull || flightSystemChanged || !hasSpaceView(status)) {
+      targetOrders.clear();
+      for (const targetID of store.targeting.get().acquiringTargetIDs) store.apply({ type: "targeting/lock-failed", targetID });
+    }
     const scannerSystemChanged =
       scannerBefore.solarSystemID !== null &&
       status.solarSystemID !== null &&
@@ -33111,6 +33117,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     verify: (result: T) => boolean,
     declineMessage: string,
     silent: ReadonlySet<string> = NONE_SILENT,
+    current: () => boolean = () => true,
   ): Promise<void> {
     let result: T;
     try {
@@ -33121,20 +33128,24 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
         store.apply({ type: "character/offline" });
         throw error;
       }
+      if (!current()) return;
       const message = `${label} refused: ${flightRefusalWords(error)}`;
       store.apply({ type: "targeting/action-error", message, said: sayRefusalDialog(error, message, silent) });
       return;
     }
+    if (!current()) return;
     store.apply({ type: "targeting/action", action: label });
     await apply(result);
-    if (!verify(result)) {
+    if (current() && !verify(result)) {
       store.apply({ type: "targeting/silent-decline", message: declineMessage });
     }
   }
 
   /** What is locked, read now: the only authority on it (the page's read of dogmaIM.GetTargets). */
   async function readLockedTargetIDs(): Promise<readonly number[]> {
-    return decodeTargetIDs((await api.getTargets(callOptions)).targetIDs);
+    const revision = targetNoticeRevision;
+    const ids = decodeTargetIDs((await api.getTargets(callOptions)).targetIDs);
+    return revision === targetNoticeRevision ? ids : store.targeting.get().lockedTargetIDs;
   }
 
   /**
@@ -33142,57 +33153,84 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
    * (bridge/targetWrites.ts), and reads what is locked after. A lock the page took to be still being made, and
    * the read shows made, is let go of as the lock it is: one asking does for either.
    */
-  async function releaseTarget(targetID: number): Promise<{ released: boolean; targetIDs: readonly number[] }> {
+  async function releaseTarget(targetID: number, current = () => true): Promise<{ released: boolean; targetIDs: readonly number[] }> {
     const locked = store.targeting.get().lockedTargetIDs.includes(targetID);
     await unlockTargetCall(bridgeDo, targetID, locked ? "locked" : "acquiring");
     let targetIDs = await readLockedTargetIDs();
-    if (!locked && targetIDs.includes(targetID)) {
+    if (!locked && current() && targetIDs.includes(targetID)) {
       await unlockTargetCall(bridgeDo, targetID, "locked");
       targetIDs = await readLockedTargetIDs();
     }
     return { released: !targetIDs.includes(targetID), targetIDs };
   }
 
+  // CancelAddTarget may overtake AddTarget, and a new click may overtake the
+  // cancellation. Only the latest order for this object may settle its HUD state.
+  async function targetOrder(targetID: number, action: "Lock" | "Unlock", run: (current: () => boolean) => Promise<void>) {
+    if (targetOrders.get(targetID)?.action === action) return;
+    const order = { action };
+    targetOrders.set(targetID, order);
+    const current = () => targetOrders.get(targetID) === order;
+    try {
+      await run(current);
+    } finally {
+      if (current()) targetOrders.delete(targetID);
+    }
+  }
+
   async function lockTarget(targetID: number): Promise<void> {
-    await runTargetingAction(
-      "Lock",
-      // The page's own call (bridge/targetWrites.ts): none for a thing the page has locked or is locking. And then
-      // what is locked, read: a lock asked is not a lock made.
-      async () => {
-        const { pending } = await lockTargetCall(bridgeDo, targetID, store.targeting.get());
-        const targetIDs = await readLockedTargetIDs();
-        // (A lock the call said was still being made and the read shows made: the store takes no note of a
-        // thing being locked that it has locked.)
-        return { locked: targetIDs.includes(targetID), acquiring: pending, targetIDs };
-      },
-      (result) => {
-        store.apply({ type: "targeting/targets", targetIDs: result.targetIDs });
-        if (result.acquiring) {
-          store.apply({ type: "targeting/acquiring", targetID });
-        }
-      },
-      // Accepted-and-acquiring is a SUCCESS: a lock takes time, and reporting
-      // "nothing happened" while the server is mid-acquisition would be wrong.
-      (result) => result.locked || result.acquiring,
-      "The server accepted that lock and then did not lock anything, and gave no reason.",
-      LOCK_SILENT,
-    );
+    await targetOrder(targetID, "Lock", async current => {
+      // targetMgr._LockTarget starts the timer before calling AddTarget. Pass
+      // the original snapshot so our own timer cannot suppress the request.
+      const known = store.targeting.get();
+      const started = !known.lockedTargetIDs.includes(targetID) && !known.acquiringTargetIDs.includes(targetID);
+      if (started) store.apply({ type: "targeting/acquiring", targetID });
+      let pending = false;
+      try {
+        await runTargetingAction(
+          "Lock",
+          async () => {
+            const answer = await lockTargetCall(bridgeDo, targetID, known);
+            const targetIDs = current() ? await readLockedTargetIDs() : [];
+            return { locked: targetIDs.includes(targetID), acquiring: answer.pending, targetIDs };
+          },
+          (result) => {
+            // The target list retires confirmed locks. Never reinsert a timer
+            // removed by a failure, cancellation or grid change during the call.
+            pending = result.acquiring;
+            store.apply({ type: "targeting/targets", targetIDs: result.targetIDs });
+          },
+          (result) => result.locked || result.acquiring,
+          "The server accepted that lock and then did not lock anything, and gave no reason.",
+          LOCK_SILENT,
+          current,
+        );
+      } finally {
+        if (current() && started && !pending) store.apply({ type: "targeting/lock-failed", targetID });
+      }
+    });
   }
 
   async function unlockTarget(targetID: number): Promise<void> {
-    await runTargetingAction(
-      "Unlock",
-      () => releaseTarget(targetID),
-      (result) => {
-        store.apply({ type: "targeting/targets", targetIDs: result.targetIDs });
-        // The client's own mark of a thing being locked goes when it lets go (targetMgr.py 1299): so does the page's.
-        if (result.released) {
-          store.apply({ type: "targeting/lock-event", event: { kind: "lost", targetID, reason: null } });
-        }
-      },
-      (result) => result.released,
-      "The server did not release that lock, and gave no reason.",
-    );
+    await targetOrder(targetID, "Unlock", async current => {
+      // CancelAddTarget stops the lock indication on click. A confirmed
+      // target remains locked until RemoveTarget is reflected by the server.
+      store.apply({ type: "targeting/lock-failed", targetID });
+      await runTargetingAction(
+        "Unlock",
+        () => releaseTarget(targetID, current),
+        (result) => {
+          store.apply({ type: "targeting/targets", targetIDs: result.targetIDs });
+          if (result.released) {
+            store.apply({ type: "targeting/lock-event", event: { kind: "lost", targetID, reason: null } });
+          }
+        },
+        (result) => result.released,
+        "The server did not release that lock, and gave no reason.",
+        NONE_SILENT,
+        current,
+      );
+    });
   }
 
   async function activateModule(

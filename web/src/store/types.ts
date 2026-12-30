@@ -2566,10 +2566,8 @@ export interface LockedTarget {
  * ONLY authority on what is locked — a 200 from a lock call is not proof, so
  * every mutation re-reads and lands here.
  *
- * `acquiringTargetIDs` is the browser's short-lived note of locks the server
- * ACCEPTED but has not finished acquiring. It is not a claim about server
- * state: an entry is dropped the moment the target appears in
- * `lockedTargetIDs`, and cleared outright when the ship leaves space.
+ * `acquiringTargetIDs` shows the time between asking for a lock and
+ * confirmation, failure or cancellation. Cleared when the ship leaves space.
  */
 export interface TargetingState {
   readonly lockedTargetIDs: readonly number[];

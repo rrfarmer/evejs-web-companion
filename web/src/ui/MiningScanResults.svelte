@@ -232,7 +232,7 @@
                 <td>
                   <span class="tgt-icon">{#if locked}<img src={clientTexture("res:/UI/Texture/classes/Bracket/activeTarget.png")} alt="" />{:else if acquiring}<span class="tgt-frame" style:border-image-source={`url(${clientTexture("res:/UI/Texture/classes/Bracket/targetFrame.png")})`}></span>{/if}</span>
                   {#if flightView}
-                    <button type="button" class="rock" aria-label={`Select ${group.name}${locked ? ", locked target" : ""}`}>
+                    <button type="button" class="rock" aria-label={`Select ${group.name}${locked ? ", locked target" : acquiring ? ", locking" : ""}`}>
                       {group.name}
                     </button>
                   {:else}{group.name}{/if}
@@ -269,7 +269,8 @@
   thead th .dir.down { border-bottom-color: transparent; border-top-color: currentColor; vertical-align: -2px; }
   .tgt-icon { display: inline-flex; width: 16px; height: 16px; margin: 0 4px 0 2px; vertical-align: middle; align-items: center; justify-content: center; }
   .tgt-icon img { width: 16px; height: 16px; }
-  .tgt-frame { width: 22px; height: 22px; opacity: 0.75; border-style: solid; border-width: 4px; border-image-slice: 4; animation: tgt-shrink 0.4s linear infinite; }
+  /* Let the frame extend past the 16 px slot without stretching the row. */
+  .tgt-frame { flex: none; box-sizing: border-box; width: 22px; height: 22px; opacity: 0.75; border-style: solid; border-width: 4px; border-image-slice: 4; animation: tgt-shrink 0.4s cubic-bezier(0.3333, 0, 0.6667, 1) infinite; }
   @keyframes tgt-shrink { from { width: 22px; height: 22px; } to { width: 12px; height: 12px; } }
   .scan-bottom { margin: 0 -0.65rem -0.65rem; padding: 4px 0.65rem 0.65rem; background: rgba(255, 255, 255, 0.04); }
   .scan-buttons { display: flex; justify-content: center; padding-top: 4px; }

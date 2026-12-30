@@ -1915,7 +1915,7 @@ export class SpaceView {
     // Weapon.ClickWeapon: the module clicked, as its slot would be (switched off)
     this.targetBar.onWeaponClick = (moduleID) => { const m = this.options.rack?.modules().find((each) => each.itemID === moduleID); if (m) void this.useRackModule(m); };
     this.targetBar.onFighterClick = (fighter, slot, target) => this.actions.stopFighterWeapon?.(fighter, slot, target);
-    this.targetBar.onUnlock = (id) => void this.act("Unlock Target", () => this.actions.unlock(id)).then(() => this.refreshTargets());
+    this.targetBar.onUnlock = (id) => void this.act("Unlock Target", () => this.unlockTracked(id)).then(() => this.refreshTargets());
     this.selectedEl.classList.add("space-only-window");
     this.layer.appendChild(this.selectedEl);
     this.pollTargets();
@@ -3204,7 +3204,7 @@ export class SpaceView {
     );
     // ACTIONS_ALWAYS_VISIBLE: Lock Target (Unlock Target, its toggle) always shown, greyed where the menu has neither
     out.push(this.locked.has(id)
-      ? { key: "unlock", title: "Unlock Target", icon: icon("target"), run: () => this.actions.unlock(id) }
+      ? { key: "unlock", title: "Unlock Target", icon: icon("target"), run: () => this.unlockTracked(id) }
       : { key: "lock", title: "Lock Target", icon: icon("target"), run: () => this.lockTracked(id) });
     out.push({ key: "look", title: "Look At", icon: icon("look_at"), run: async () => this.focusOn(id) });
     // UI/Inflight/SetAsCameraInterest: the camera tracks it (actionConst: camera_track)
@@ -4411,7 +4411,7 @@ export class SpaceView {
     // CmdUnlockTargetItems: targetMgr.UnlockTargets - every locked target unlocked
     if (cmd === "CmdUnlockTargetItems") {
       e.preventDefault();
-      for (const id of [...this.locked]) void this.act("Unlock Target", () => this.actions.unlock(id)).then(() => this.refreshTargets());
+      for (const id of [...this.locked]) void this.act("Unlock Target", () => this.unlockTracked(id)).then(() => this.refreshTargets());
       return;
     }
     // CmdCreateBookmark: addressbook.BookmarkCurrentLocation - in space the pilot's ship's spot (BookmarkLocationPopup on
@@ -4726,7 +4726,7 @@ export class SpaceView {
       case "CmdWarpToItem": run("Warp To", () => this.actions.warpTo(id, this.warpRange())); break;
       case "CmdAlignToItem": run("Align To", () => this.actions.alignTo(id)); break;
       case "CmdLockTargetItem": run("Lock Target", () => this.lockTracked(id)); break;
-      case "CmdUnlockTargetItem": run("Unlock Target", () => this.actions.unlock(id)); break;
+      case "CmdUnlockTargetItem": run("Unlock Target", () => this.unlockTracked(id)); break;
       // CmdOpenSelectedCargoContainer: menusvc.OpenCargo on the thing clicked
       case "CmdOpenSelectedCargoContainer": run("Open Cargo", () => this.actions.openCargo?.(id) ?? Promise.resolve()); break;
       // CmdGetLocationMenuForNavigation is a right-click's (navigation.GetMenu); a left click does nothing with it
@@ -4735,7 +4735,7 @@ export class SpaceView {
       case "CmdOpenRadialMenu": break;
       case "CmdOpenBroadcastRadialMenu": break;
       // targetMgr.ToggleLockTarget: unlocked where it is a target, else locked
-      case "CmdToggleTargetItem": if (this.locked.has(id)) run("Unlock Target", () => this.actions.unlock(id)); else run("Lock Target", () => this.lockTracked(id)); break;
+      case "CmdToggleTargetItem": if (this.locked.has(id)) run("Unlock Target", () => this.unlockTracked(id)); else run("Lock Target", () => this.lockTracked(id)); break;
       case "CmdDockOrJumpOrActivateGate": {
         const order = e && this.travelFor(e);
         if (e && order) {
@@ -6234,7 +6234,7 @@ export class SpaceView {
     out.push({ path: "UI/Inflight/SetAsCameraInterest", label: word("UI/Inflight/SetAsCameraInterest", "Track"), run: () => this.trackObject(id) });
     // (OfferCancelLockTarget: a lock being made offers no Lock Target here, its Cancel Locking Attempt at the menu's end)
     const lockingNow = !this.locked.has(id) && (this.lockingIDs.has(id) || this.acquiringTargets.has(id));
-    if (this.locked.has(id)) out.push({ path: "UI/Inflight/UnlockTarget", label: word("UI/Inflight/UnlockTarget", "Unlock Target"), icon: I("target"), run: run("Unlock Target", () => this.actions.unlock(id)) });
+    if (this.locked.has(id)) out.push({ path: "UI/Inflight/UnlockTarget", label: word("UI/Inflight/UnlockTarget", "Unlock Target"), icon: I("target"), run: run("Unlock Target", () => this.unlockTracked(id)) });
     else if (!lockingNow && !planetMoonBelt && this.snapshot?.ship?.groupID !== 29 && this.snapshot?.ship?.typeID !== 670) {
       const lockRange = this.actions.shipAttribute?.(76) ?? null;
       if (lockRange === null || dist < lockRange) out.push({ path: "UI/Inflight/LockTarget", label: word("UI/Inflight/LockTarget", "Lock Target"), icon: I("target"), run: run("Lock Target", () => this.lockTracked(id)) });
@@ -6367,7 +6367,7 @@ export class SpaceView {
         { path: wreck ? "UI/Inflight/AbandonAllWrecks" : "UI/Inflight/AbandonAllCargo", label: word(wreck ? "UI/Inflight/AbandonAllWrecks" : "UI/Inflight/AbandonAllCargo", wreck ? "Abandon All Nearby Wrecks" : "Abandon All Nearby Cargo"), run: () => this.actions.abandonLoot?.(id, true) });
     }
     // _CelestialMenu: menuEntries += [None], then CancelLockTarget (targetSvc.CancelAddTarget) while the lock is being made
-    if (lockingNow) out.push(null, { path: "UI/Inflight/CancelLockTarget", label: word("UI/Inflight/CancelLockTarget", "Cancel Locking Attempt"), run: run("Cancel Locking Attempt", () => this.actions.unlock(id)) });
+    if (lockingNow) out.push(null, { path: "UI/Inflight/CancelLockTarget", label: word("UI/Inflight/CancelLockTarget", "Cancel Locking Attempt"), run: run("Cancel Locking Attempt", () => this.unlockTracked(id)) });
     // an empty group draws no line: no two lines together, none first or last
     return out.filter((x, i, all) => x !== null || (i > 0 && i < all.length - 1 && all[i - 1] !== null));
   }
@@ -7408,6 +7408,13 @@ export class SpaceView {
         : undefined;
       this.bloom.render(environment, crossing.body === null ? sun : null, clouds);
     });
+  }
+
+  private unlockTracked(id: number): Promise<void> {
+    // Stop the local bracket and radial timer in the same click as the survey row.
+    this.lockingIDs.delete(id);
+    this.acquiringTargets.delete(id);
+    return this.actions.unlock(id);
   }
 
   /** Show acquisition from the request through confirmation, refusal or cancellation. */

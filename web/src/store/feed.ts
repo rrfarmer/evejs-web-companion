@@ -824,9 +824,8 @@ export type FeedEvent =
       /** The ships that have the pilot's locked (GetTargeters), read with it; absent or null leaves the list as it is. */
       readonly targeterIDs?: readonly number[] | null;
     }
-  // The server ACCEPTED a lock attempt and is still acquiring it. Not a claim
-  // about server state — the entry disappears as soon as the target shows up in
-  // targeting/targets, or when the lock is abandoned.
+  // A lock has been requested. Keep its timer through a pending reply until
+  // the lock lands, fails, is cancelled or leaves the grid.
   | { readonly type: "targeting/acquiring"; readonly targetID: number }
   // A lock still being made has ended without being made. Locks already made are untouched.
   | { readonly type: "targeting/lock-failed"; readonly targetID: number }
