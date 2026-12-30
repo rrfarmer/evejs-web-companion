@@ -50,6 +50,16 @@ test("shared player prompts have a visible host on the flight page, beyond the m
   ).missingInFlight, ["DuelInvitations"]);
 });
 
+test("the per-target desktop scanner needs an active session, result and window visibility", () => {
+  const shared = "<ScannerWindows {session} inFront={active}/>";
+  const panel = "<FlightScanResult {scan} {session} minimized={popup.minimized} />";
+  assert.deepEqual(sessionWindows(shared, panel).missingInFlight, []);
+  for (const absent of ["", `<!-- ${panel} -->`, panel.replace("{scan}", ""), panel.replace("{session}", ""),
+    panel.replace("minimized={popup.minimized}", "minimized={true}")]) {
+    assert.deepEqual(sessionWindows(shared, absent).missingInFlight, ["ScannerWindows"]);
+  }
+});
+
 test("a pilot gets an independent, explicit policy, without implicit transport calls", () => {
   const calls = pilotCallSet();
   assert.equal(BASE_PILOT_CALLS.length, new Set(BASE_PILOT_CALLS).size);

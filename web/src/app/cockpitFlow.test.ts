@@ -228,6 +228,47 @@ function settle(): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, 300));
 }
 
+test("scanner windows are independent by target and kind, and refreshing hardware keeps the same reading", async () => {
+  const { flow, source } = await onlineFlow(path => {
+    if (path.startsWith("/api/client-data/dogma-types?")) return { ok: true, available: true, types: {
+      561: { categoryID: 7, effects: [12] }, 222: { categoryID: 8, effects: [] },
+    } };
+  });
+  await flow.loadSpaceSnapshot();
+  const other = RAT_ID + 1;
+  const cargo = (target: number, items: unknown[], sequence: number) =>
+    source.emit(notificationFrame("OnCargoScanComplete", [target, { type: "list", items }], sequence));
+  cargo(RAT_ID, [[222, 80], [222, 68]], 1);
+  cargo(other, [], 2);
+  const ship = (items: unknown[], sequence: number) =>
+    source.emit(notificationFrame("OnShipScanCompleted", [RAT_ID, 40.25, 100, { type: "list", items }], sequence));
+  ship([[561, 1], [561, 1], [222, 200], [222, 200]], 3);
+  const initial = flow.shipScans.get()[0]!;
+  assert.equal(initial.targetName, "Guristas Invader");
+  assert.equal(initial.targetTypeID, 3841);
+  await new Promise(resolve => setImmediate(resolve));
+  const scan = flow.shipScans.get()[0]!;
+  assert.strictEqual(scan.rows, initial.rows);
+  assert.deepEqual(scan.groups, [
+    { name: "High slots", rows: [{ typeID: 561, quantity: 2 }] },
+    { name: "Charges", rows: [{ typeID: 222, quantity: null }] },
+  ]);
+  assert.deepEqual(flow.cargoScans.get().map(s => [s.targetID, s.rows.length]), [[RAT_ID, 2], [other, 0]]);
+  cargo(RAT_ID, [[222, 50]], 4);
+  assert.deepEqual(flow.cargoScans.get().map(s => [s.targetID, s.rows.length]), [[other, 0], [RAT_ID, 1]]);
+  flow.closeCargoScan(RAT_ID);
+  assert.equal(flow.cargoScans.get()[0]?.targetID, other);
+  assert.strictEqual(flow.shipScans.get()[0], scan);
+  ship([], 5);
+  assert.equal(flow.shipScans.get().length, 1);
+  assert.notStrictEqual(flow.shipScans.get()[0]?.rows, initial.rows);
+  assert.deepEqual(flow.shipScans.get()[0]?.groups, []);
+  flow.closeShipScan(RAT_ID);
+  assert.deepEqual(flow.shipScans.get(), []);
+  await flow.releaseSession();
+  assert.deepEqual(flow.cargoScans.get(), []);
+});
+
 test("safe logoff uses ship calls and stream events, then releases the completed timer with the pilot", async () => {
   const calls: unknown[] = [];
   const { flow, store, source } = await onlineFlow((path, init) => {

@@ -185,7 +185,8 @@
   import { structureHasCapability } from "../nav/dockableLocation.ts";
   import { cloneBayAvailable } from "../bridge/jumpClones.ts";
   import { requestSheetPanel, sheetActivePanel } from "./characterSheetPanels.ts";
-  import ScannerWindows from "./ScannerWindows.svelte";
+  import FlightScanResult from "./FlightScanResult.svelte";
+  import { scanGroup, scanID, scanPlacement, scanTexture, scanTitle, scanWords, type FlightScan } from "../play/flightScan.ts";
   import { miningScannerTier, miningScanInWarp } from "../bridge/miningScanResults.ts";
   import MiningScanWindowActions from "./MiningScanWindowActions.svelte";
   import FleetInvitation from "./FleetInvitation.svelte";
@@ -571,6 +572,50 @@
     closeSecurityStatusDetails();
     mapBrowserRequest = null;
   });
+  const cargoScans = $derived(session?.flow.cargoScans);
+  const shipScans = $derived(session?.flow.shipScans);
+  const scanResults = $derived.by(() => {
+    const current = new Map<string, FlightScan>();
+    for (const scan of [...($shipScans ?? []), ...($cargoScans ?? [])]) current.set(scanID(scan), scan);
+    return current;
+  });
+  let scanFrames = $state<JobDetailsWindow[]>([]);
+  const openedScans = new WeakSet<FlightScan["rows"]>();
+  // A new scan of the same ship raises its window. A late lookup of slot
+  // types only changes the groups, keeping the original rows and focus.
+  $effect(() => {
+    const current = scanResults;
+    untrack(() => {
+      const frames = scanFrames.filter(frame => current.has(frame.id));
+      if (frames.length !== scanFrames.length) {
+        if (scanFrames.some(f => f.id === activeWinKey && !current.has(f.id))) activeWinKey = null;
+        scanFrames = frames;
+      }
+      let top = topZ();
+      for (const [id, scan] of current) {
+        if (openedScans.has(scan.rows)) continue;
+        openedScans.add(scan.rows);
+        const frame = scanFrames.find(f => f.id === id);
+        if (frame) {
+          frame.minimized = false;
+          frame.z = ++top;
+        } else {
+          const rect = scanPlacement(keptPlace(id), flightDesktopSize(), scanFrames.length);
+          scanFrames.push({ id, ...rect, z: ++top, minimized: false });
+        }
+        activeWinKey = id;
+      }
+    });
+  });
+  function scanCaption(scan: FlightScan): string {
+    const name = (id: number) => resolvedName($journalNames?.resolved ?? {}, "type", id, `Type ${id}`);
+    return scanTitle(scan, name, scanWords($journalWords?.templates ?? {}, name));
+  }
+  function closeScan(scan: FlightScan) {
+    if ("groups" in scan) session?.flow.closeShipScan(scan.targetID);
+    else session?.flow.closeCargoScan(scan.targetID);
+  }
+
   function focusJournal(w: JobDetailsWindow): void {
     w.z = topZ() + 1;
     activeWinKey = w.id;
@@ -2929,6 +2974,8 @@
     opportunityDetails: { label: "Opportunity Details", icon: "jobBoard" },
     fittingRestrictions: { label: "Fitting Restrictions", icon: "fitting" },
     securityDetails: { label: "Security Status", icon: "characterSheet" },
+    shipscan: { label: "Ship Scan", texture: scanTexture("shipscan") },
+    cargoscanner: { label: "Cargo Scan", texture: scanTexture("cargoscanner") },
   } as const;
   type PopupGroup = keyof typeof popupGroups;
   interface FlightPopup {
@@ -2953,6 +3000,10 @@
     add("opportunityDetails", corporationGoalPopups, corporationGoalCaption, closeCorporationGoalPopup);
     add("opportunityDetails", freelanceJobPopups, freelanceJobCaption, closeFreelanceJobPopup);
     if (securityStatusDetails) add("securityDetails", [securityStatusDetails], p => p.title, closeSecurityStatusDetails);
+    for (const frame of scanFrames) {
+      const scan = scanResults.get(frame.id);
+      if (scan) add(scanGroup(scan), [frame], () => scanCaption(scan), () => closeScan(scan));
+    }
     if (fittedRestrictions) add("fittingRestrictions", [fittedRestrictions],
       () => plainText($journalWords?.templates[FITTED_RESTRICTIONS_CAPTION] ?? "Fitting Restrictions"), closeFittedRestrictions);
     return rows;
@@ -2989,7 +3040,7 @@
           }),
           label: caption(),
         }));
-        return { label, icon: windowIcon(group.icon), windows };
+        return { label, icon: "texture" in group ? clientTexture(group.texture) : windowIcon(group.icon), windows };
       }
       if (id === "killReport") {
         const windows = s.flow.combatReportWindows.get().map(report => {
@@ -7983,6 +8034,23 @@
       onFocus={() => { marketActionZ = topZ() + 1; activeWinKey = marketActionID; }} onPlaced={(placed) => keepPlace({ id: marketActionID, ...placed })} onMinimize={() => (activeWinKey = null)} />
     <SellItemsWindow store={session.store} flow={session.flow} focused={activeWinKey === sellItemsID} z={sellItemsZ} desktop={flightDesktopSize} place={() => keptPlace(sellItemsID)}
       onFocus={() => { sellItemsZ = topZ() + 1; activeWinKey = sellItemsID; }} onPlaced={(placed) => keepPlace({ id: sellItemsID, ...placed })} onMinimize={() => (activeWinKey = null)} />
+    {#each scanFrames as popup (popup.id)}
+      {@const scan = scanResults.get(popup.id)}
+      {#if scan}
+        {@const caption = scanCaption(scan)}
+        <DesktopWindow win={popup} title={caption} titleHint={popup.w < 400 ? caption : null} icon={clientTexture(scanTexture(scanGroup(scan)))}
+          focused={activeWinKey === popup.id} onFocus={() => focusJournal(popup)} onClose={() => closeScan(scan)}
+          onToggleMinimize={() => toggleJournalMinimize(popup)}
+          onMove={(x, y) => Object.assign(popup, { x, y })} onResizeRect={rect => Object.assign(popup, rect)}
+          onGeometryCommit={() => keepPlace(popup)} minWidth={200} minHeight={200}>
+          {#key scan.rows}
+            <ErrorBoundary name="Scanner results">
+              <FlightScanResult {scan} {session} minimized={popup.minimized} onClose={() => closeScan(scan)} />
+            </ErrorBoundary>
+          {/key}
+        </DesktopWindow>
+      {/if}
+    {/each}
     {#if securityStatusDetails}
       {@const popup = securityStatusDetails}
       <DesktopWindow win={popup} title={popup.title} focused={activeWinKey === popup.id}
@@ -8199,7 +8267,6 @@
       <div class="trade-window-layer fly-trades"><DirectTradeWindows {session} inFront={true} onOpenIndustry={() => open("industry")} /></div>
     </ErrorBoundary>
   {/key}
-  <ErrorBoundary name="Scanner results"><ScannerWindows {session} inFront={true} /></ErrorBoundary>
   <ErrorBoundary name="Info windows"><InfoWindows {session} inFront={true} host={windowsEl ? infoHost : null}
     onOpenIndustry={() => open("industry")} onViewPlanet={showPlanetInMode} /></ErrorBoundary>
   <ErrorBoundary name="Access List information"><AccessGroupInfoWindows {session} inFront={true} host={windowsEl ? infoHost : null} /></ErrorBoundary>

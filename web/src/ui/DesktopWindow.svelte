@@ -170,7 +170,7 @@
   -->
   <header class="win-bar" onpointerdown={startDrag} ondblclick={onToggleMinimize}
     title={onStackDrag ? "Drag onto another title bar to stack windows" : undefined}>
-    {#if icon}<img class="win-icon" src={icon} alt="" />{/if}<span class="win-title" class:beside-actions={!!titleActions} data-title={caption ?? title} title={titleHint ?? undefined}>{#if showTitle}{title}{/if}</span>
+    {#if icon}<img class="win-icon" draggable="false" src={icon} alt="" />{/if}<span class="win-title" class:beside-actions={!!titleActions} data-title={caption ?? title} title={titleHint ?? undefined}>{#if showTitle}{title}{/if}</span>
     {#if titleActions}{@render titleActions()}{/if}
     {#if headerActions}{@render headerActions()}{/if}
     <span class="win-actions">

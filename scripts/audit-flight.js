@@ -116,7 +116,12 @@ function sessionWindows(app = source("ui/App.svelte"), flight = source("ui/PlayA
     const markup = svelte.replace(/<!--[\s\S]*?-->|<script\b[^>]*>[\s\S]*?<\/script>/g, "");
     const names = new Set();
     for (const [, component, attributes] of markup.matchAll(/<([A-Z]\w+)\s+([^>]+)/g)) {
-      if (/\{session\}/.test(attributes) && /\binFront\s*=/.test(attributes)) names.add(component);
+      if (!/\{session\}/.test(attributes)) continue;
+      if (/\binFront\s*=/.test(attributes)) names.add(component);
+      // ThreeJS mounts a result for each target inside its own desktop
+      // window. Visibility follows that window's minimized state.
+      if (component === "FlightScanResult" && /\{scan\}/.test(attributes)
+        && /\bminimized\s*=\s*\{\w+\.minimized\}/.test(attributes)) names.add("ScannerWindows");
     }
     return names;
   }
