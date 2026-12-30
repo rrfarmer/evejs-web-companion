@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { activeHoldCommand, holdAccess, additionalSpaceBays } from "./activeHolds.ts";
+import { activeHoldCommand, holdAccess, additionalSpaceBays, treeRank } from "./activeHolds.ts";
 import { CLIENT_SHORTCUTS } from "./clientShortcuts.ts";
 import { BAY_FLAGS } from "../bridge/inventoryWrites.ts";
 import { CARGO_HOLD, SHIP_HOLDS } from "../bridge/shipHolds.ts";
@@ -37,5 +37,11 @@ test("extra bay reads in space skip the cargo, drone and mining feeds", () => {
   assert.deepEqual(additionalSpaceBays(null, "frigateEscape"), ["frigateEscape"]);
   assert.deepEqual(additionalSpaceBays(attributes, "itemHangar"), []);
   assert.deepEqual(additionalSpaceBays(attributes, "ore"), []);
-  assert.deepEqual(additionalSpaceBays(attributes, "cargo"), []);
+  assert.deepEqual(additionalSpaceBays(attributes, "cargo").sort(), ["fighter", "frigateEscape"]);
+});
+
+test("ship children place the escape bay between maintenance and fleet regardless of item order", () => {
+  const keys = ["fleet", "frigateEscape", "fuel", "shipMaintenance", "drone", "fighter", "cargo"];
+  assert.deepEqual(keys.sort((a, b) => treeRank(a) - treeRank(b)),
+    ["cargo", "drone", "fighter", "shipMaintenance", "frigateEscape", "fleet", "fuel"]);
 });

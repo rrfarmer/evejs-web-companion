@@ -37,7 +37,18 @@ export function holdAccess(hold: HoldTarget, attributes: Attributes | null | und
 
 // These already arrive in loadMiningHolds and loadDrones in space.
 const separateReads = new Set(["cargo", "ore", "gas", "ice", "asteroid", "drone"]);
-export function additionalSpaceBays(attributes: Attributes | null | undefined, only: string | null) {
+// TreeDataShip.GetChildren applies a fixed order independent of label or cargo flag.
+const treeOrder = ["cargo", "drone", "fighter", "shipMaintenance", "frigateEscape", "fleet", "fuel", "ore", "asteroid", "ice", "gas", "mineral",
+  "salvage", "ship", "smallShip", "mediumShip", "largeShip", "industrialShip", "ammo", "commandCenter", "planetary", "quafe", "corpse",
+  "booster", "subsystem", "mobileDepot", "colony", "expedition"];
+export function treeRank(key: string): number {
+  const index = treeOrder.indexOf(key);
+  return index < 0 ? treeOrder.length : index;
+}
+
+export function additionalSpaceBays(attributes: Attributes | null | undefined, windowBay: string | null) {
+  // The cargo button opens the ship tree, which includes every fitted hold.
+  const only = windowBay === "cargo" ? null : windowBay;
   return SHIP_HOLDS.flatMap(hold => {
     const key = hold.bayKey;
     if (!key || separateReads.has(key) || (only && key !== only)) return [];

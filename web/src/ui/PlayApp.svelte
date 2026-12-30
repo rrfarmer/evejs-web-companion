@@ -81,7 +81,7 @@
   import { fittingWindowTarget } from "./fittingWindowTarget.ts";
   import { shipHoldTarget } from "./shipHold.ts";
   import { spaceComponentsNow } from "../space/deployables.ts";
-  import { invAlwaysSeparate, invSidebar } from "./inventoryWindowSettings.ts";
+  import { invAlwaysSeparate, invSidebar, inventoryControls } from "./inventoryWindowSettings.ts";
   import { primaryInventory } from "../play/containerInteraction.ts";
   import { standingWithSkillBonus } from "../bridge/agencyAgents.ts";
   import { addTempInvLocation, removeTempInvLocation, tempInvLocations, treeShownContainer } from "./invTemp.ts";
@@ -1320,7 +1320,7 @@
     fittedRestrictions = null;
     if (activeWinKey === FITTED_RESTRICTIONS_WINDOW) activeWinKey = null;
   }
-  type BayWindow = { key: string; title: string; icon: string; win: JobDetailsWindow };
+  type BayWindow = { key: string; title: string; icon: string; controls: ReturnType<typeof inventoryControls>; win: JobDetailsWindow };
   let bayWindows = $state<BayWindow[]>([]);
 
   function closeBay(key: string) {
@@ -1348,7 +1348,7 @@
       x: Math.max(0, Math.min(260 + 24 * n, w - 600)), y: Math.max(0, Math.min(180 + 24 * n, h - 450)),
       w: Math.min(w, 600), h: Math.min(h, 450),
     };
-    bayWindows = [...bayWindows, { key, title, icon, win: { id, ...rect, z: topZ() + 1, minimized: false } }];
+    bayWindows = [...bayWindows, { key, title, icon, controls: inventoryControls(id), win: { id, ...rect, z: topZ() + 1, minimized: false } }];
     activeWinKey = id;
   }
 
@@ -1400,7 +1400,10 @@
   $effect(() => {
     const show = (e: Event) => {
       const d = (e as CustomEvent<{ key: string; title: string }>).detail;
-      if (d && stage === "game") toggleBay(d.key, d.title);
+      if (!d || stage !== "game") return;
+      const existing = bayWindows.find(b => b.key === d.key);
+      if (existing) focusBay(existing);
+      else toggleBay(d.key, d.title);
     };
     window.addEventListener("companion:open-bay-window", show);
     return () => window.removeEventListener("companion:open-bay-window", show);
@@ -1869,9 +1872,9 @@
   $effect(() => {
     void bayHull;
     untrack(() => {
-      // Station locations stay open while boarding. A ship hold belongs to the old hull.
+      // ActiveShipCargo follows the new hull. Close individual holds bound to the previous one.
       for (const b of bayWindows) {
-        if (b.key === "structure" || b.key === "structureFighters" || b.key === "cargo" || SHIP_HOLDS.some(h => h.bayKey === b.key)) closeBay(b.key);
+        if (b.key === "structure" || b.key === "structureFighters" || SHIP_HOLDS.some(h => h.bayKey === b.key)) closeBay(b.key);
       }
     });
   });
@@ -4312,9 +4315,18 @@
             addTempInvLocation(c.itemID);
             markWreckViewed(c.itemID, true, e.kind === "wreck");
           }
+          if (shown.window === "activeShip") {
+            const active = bayWindows.find(b => b.key === "cargo");
+            if (active) {
+              spaceContainer = null;
+              treeShownContainer.set({ itemID: c.itemID, window: "activeShip" });
+              focusBay(active);
+            }
+            return;
+          }
           if ((temporary || component) && primaryInventory(invSidebar.get(), invAlwaysSeparate.get(), shown.window)) {
             spaceContainer = null;
-            treeShownContainer.set(c.itemID);
+            treeShownContainer.set({ itemID: c.itemID, window: "primary" });
             shipHoldTarget.ask(`temp:${c.itemID}`);
             inventoryPrimary = true;
             return;
@@ -8057,17 +8069,23 @@
       </DesktopWindow>
     {/if}
     {#each bayWindows as b (b.key)}
-      <DesktopWindow win={b.win} title={b.title} icon={clientTexture(`res:/UI/Texture/WindowIcons/${b.icon}.png`)} focused={activeWinKey === b.win.id} onFocus={() => focusBay(b)}
+      <DesktopWindow win={b.win} title={b.key === "cargo" ? activeShipCaption : b.title} icon={clientTexture(`res:/UI/Texture/WindowIcons/${b.icon}.png`)} focused={activeWinKey === b.win.id} onFocus={() => focusBay(b)}
         onClose={() => closeBay(b.key)} onMove={(x, y) => { b.win.x = x; b.win.y = y; keepPlace(b.win); }}
+        onToggleMinimize={() => { b.win.minimized = true; if (activeWinKey === b.win.id) activeWinKey = null; }}
         minWidth={300} minHeight={200} onResizeRect={(rect) => Object.assign(b.win, rect)}
         onGeometryCommit={() => keepPlace(b.win)}>
+          {#snippet headerActions()}
+            {#if b.key === "cargo"}
+              <InventoryWindowActions store={session.store} flow={session.flow} controls={b.controls} windowID={b.win.id} />
+            {/if}
+          {/snippet}
         {#if b.key === "structure" || b.key === "structureFighters"}
           {#if controllingStructure && dockedStructureID !== null}
             <StructureCargoWindow store={session.store} flow={session.flow} structureID={dockedStructureID}
               fightersOnly={b.key === "structureFighters"} onClose={() => closeBay(b.key)} />
           {/if}
         {:else}
-          <FlyInventoryWindow store={session.store} flow={session.flow} bayMode={b.key} {docked} />
+          <FlyInventoryWindow store={session.store} flow={session.flow} bayMode={b.key} controls={b.controls} {docked} />
         {/if}
       </DesktopWindow>
     {/each}

@@ -6,18 +6,17 @@
   import type { AppFlow } from "../app/flow.ts";
   import type { ClientStore } from "../store/clientStore.ts";
   import { formatTemplate, plainText } from "../bridge/clientWords.ts";
-  import { onMount } from "svelte";
+  import { onMount, untrack } from "svelte";
   import WindowActionItems from "./WindowActionItems.svelte";
   import { applyWindowFlags, WINDOW_ACTION_WORDS } from "./windowFlags.ts";
-  import { invAlwaysSeparate, invCompact, invFilter, invFullTree, invKeepFilter, invSidebar, invTrainingDetails, invViewMode, setInvAlwaysSeparate, setInvCompact, setInvFullTree, setInvKeepFilter, setInvSidebar, setInvTrainingDetails } from "./inventoryWindowSettings.ts";
+  import { invAlwaysSeparate, invFullTree, invKeepFilter, invTrainingDetails, primaryControls, setInvAlwaysSeparate, setInvFullTree, setInvKeepFilter, setInvTrainingDetails } from "./inventoryWindowSettings.ts";
 
-  let { store, flow }: { store: ClientStore; flow: AppFlow } = $props();
+  let { store, flow, controls = primaryControls, windowID = "inventory" }: {
+    store: ClientStore; flow: AppFlow; controls?: typeof primaryControls; windowID?: string;
+  } = $props();
   // svelte-ignore state_referenced_locally
   const words = store.words;
-  const compact = invCompact;
-  const sidebar = invSidebar;
-  const filter = invFilter;
-  const viewMode = invViewMode;
+  const { compact, sidebar, filter, viewMode } = untrack(() => controls);
   const keepFilter = invKeepFilter;
   const alwaysSeparate = invAlwaysSeparate;
   const fullTree = invFullTree;
@@ -25,7 +24,7 @@
   // svelte-ignore state_referenced_locally
   const station = store.station;
   const MODES = [["icons", "UI/Inventory/Icons", "Icons"], ["details", "UI/Inventory/Details", "Details"], ["list", "UI/Inventory/List", "List"]] as const;
-  onMount(() => applyWindowFlags("inventory"));
+  onMount(() => applyWindowFlags(windowID));
   $effect(() => { flow.requestWords(["UI/Common/More", ...WINDOW_ACTION_WORDS, "UI/Inventory/ShowSidebar", "UI/Inventory/AlwaysOpenSeparate", "UI/Inventory/KeepQuickFilterValue", "UI/Inventory/AlwaysShowFullTree", "UI/Inventory/ShowTrainingDetails", "UI/Inventory/ViewMode", "UI/Inventory/Icons", "UI/Inventory/Details", "UI/Inventory/List",
     "/Carbon/UI/Controls/Window/EnableCompactMode", "/Carbon/UI/Controls/Window/DisableCompactMode", "UI/Common/Search"]); });
 
@@ -46,13 +45,13 @@
     <input class="inv-head-search" placeholder={word("UI/Common/Search", "Search")} value={$filter}
       oninput={(event) => filter.set((event.target as HTMLInputElement).value)} onpointerdown={(event) => event.stopPropagation()} />
   {/if}
-  <button type="button" class="win-btn" title={word("UI/Common/More", "More")} aria-label={word("UI/Common/More", "More")} aria-expanded={open}
+  <button type="button" class="win-btn win-more" title={word("UI/Common/More", "More")} aria-label={word("UI/Common/More", "More")} aria-expanded={open}
     onpointerdown={(event) => event.stopPropagation()} onclick={() => (open = !open)}>⋯</button>
   {#if open}
     <div class="log-menu" role="menu" aria-label="Options">
-      <WindowActionItems id="inventory" lightByDefault={false} {word} compact={{ on: $compact, toggle: () => setInvCompact(!$compact) }} onDone={() => (open = false)} />
+      <WindowActionItems id={windowID} lightByDefault={false} {word} compact={{ on: $compact, toggle: () => controls.setCompact(!$compact) }} onDone={() => (open = false)} />
       <button type="button" role="menuitemcheckbox" aria-checked={$sidebar} onpointerdown={(event) => event.stopPropagation()}
-        onclick={() => setInvSidebar(!$sidebar)}>{word("UI/Inventory/ShowSidebar", "Show sidebar")}</button>
+        onclick={() => controls.setSidebar(!$sidebar)}>{word("UI/Inventory/ShowSidebar", "Show sidebar")}</button>
       <button type="button" role="menuitemcheckbox" aria-checked={$alwaysSeparate} onpointerdown={(event) => event.stopPropagation()}
         onclick={() => setInvAlwaysSeparate(!$alwaysSeparate)}>{word("UI/Inventory/AlwaysOpenSeparate", "Always open in separate window")}</button>
       <button type="button" role="menuitemcheckbox" aria-checked={$keepFilter} onpointerdown={(event) => event.stopPropagation()}

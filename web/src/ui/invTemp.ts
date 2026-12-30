@@ -6,8 +6,9 @@ import { writable } from "svelte/store";
 
 export const tempInvLocations = writable<readonly number[]>([]);
 
-/** The temporary location the Active ship cargo window's tree is showing: its read opens no window of its own. */
-export const treeShownContainer = writable<number | null>(null);
+/** The most recent grid read belongs to just one tree. Closing another window
+ * or following its selection must never discard the grid read. */
+export const treeShownContainer = writable<{ itemID: number; window: "primary" | "activeShip" } | null>(null);
 
 export function addTempInvLocation(itemID: number): void {
   tempInvLocations.update((ids) => (ids.includes(itemID) ? ids : [...ids, itemID]));

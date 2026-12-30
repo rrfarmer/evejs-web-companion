@@ -12,15 +12,33 @@ const keep = (key: string, on: boolean): void => {
   try { globalThis.localStorage?.setItem(key, on ? "1" : "0"); } catch { /* lasts the page */ }
 };
 
-export const invSidebar = createSignal<boolean>(read("companion.ui.inventory.sidebar", true));
-export const invCompact = createSignal<boolean>(read("companion.ui.inventory.compact", false));
-/** The quick filter (the search field), wherever compact mode puts it. */
-export const invFilter = createSignal<string>("");
-/** The view mode the compact menu's radios set (the window keeps its own copy in step). */
-export const invViewMode = createSignal<"icons" | "details" | "list" | null>(null);
+/** Each inventory header acts on its own window. The primary inventory keeps
+ * the existing preferences. A separate ActiveShipCargo window owns a different
+ * sidebar, compact setting, current search and view selector. */
+export function inventoryControls(id: string) {
+  const prefix = "companion.ui.inventory." + (id ? id + "." : "");
+  const sidebar = createSignal(read(prefix + "sidebar", true));
+  const compact = createSignal(read(prefix + "compact", false));
+  const filter = createSignal("");
+  const viewMode = createSignal<"icons" | "details" | "list" | null>(null);
+  return {
+    sidebar, compact, filter, viewMode,
+    setSidebar(on: boolean) { keep(prefix + "sidebar", on); sidebar.set(on); },
+    setCompact(on: boolean) { keep(prefix + "compact", on); compact.set(on); },
+  };
+}
+export const primaryControls = inventoryControls("");
+export const invSidebar = primaryControls.sidebar;
 
-export function setInvSidebar(on: boolean): void { keep("companion.ui.inventory.sidebar", on); invSidebar.set(on); }
-export function setInvCompact(on: boolean): void { keep("companion.ui.inventory.compact", on); invCompact.set(on); }
+/** InventorySecondary.ActiveShipCargo has the ship as its root. Temporary
+ * locations (opened wrecks and cans) also appear in the reduced tree. */
+export function inventoryTree(bay: string | null, container: boolean, alwaysFull: boolean) {
+  if (container || (bay && bay !== "cargo")) return null;
+  return {
+    window: bay === "cargo" ? "activeShip" as const : "primary" as const,
+    full: !bay || alwaysFull,
+  };
+}
 
 /** invSettings.keep_inv_quick_filter_setting (UserSettingBool keepInvQuickFilterInput, False): the quick filter kept when
  * another container is shown (else Container.SetInvCont clears it). */
@@ -33,9 +51,7 @@ export function setInvKeepFilter(on: boolean): void { keep("companion.ui.invento
 export const invAlwaysSeparate = createSignal<boolean>(read("companion.ui.inventory.openSecondary", false));
 export function setInvAlwaysSeparate(on: boolean): void { keep("companion.ui.inventory.openSecondary", on); invAlwaysSeparate.set(on); }
 
-/** invSettings.always_show_full_tree_setting (UserSettingBool alwaysShowFullInvTree, False). In the client's ship cargo
- * window in space (g382) it makes the tree's top level the full location tree (the ship and the PLEX Vault) in place of
- * the ship as the root; the page's tree has no PLEX Vault entry, so here it is the setting and its menu entry. */
+/** When enabled, the active ship window includes station or grid roots and the PLEX Vault. */
 export const invFullTree = createSignal<boolean>(read("companion.ui.inventory.alwaysShowFullTree", false));
 export function setInvFullTree(on: boolean): void { keep("companion.ui.inventory.alwaysShowFullTree", on); invFullTree.set(on); }
 

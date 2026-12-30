@@ -2480,7 +2480,7 @@ export interface SeparateMissionDetails {
 interface CargoShown {
   readonly n: number;
   readonly itemID: number;
-  readonly window?: "primary" | "secondary";
+  readonly window?: "primary" | "activeShip" | "secondary";
 }
 
 export interface AppFlow {

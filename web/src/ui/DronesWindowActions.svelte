@@ -44,7 +44,7 @@
   onkeydown={(event) => { if (open && event.key === "Escape") { event.stopPropagation(); open = false; } }} />
 
 <div class="drones-actions" bind:this={root}>
-  <button type="button" class="win-btn" title={word("UI/Common/More", "More")} aria-label={word("UI/Common/More", "More")} aria-expanded={open}
+  <button type="button" class="win-btn win-more" title={word("UI/Common/More", "More")} aria-label={word("UI/Common/More", "More")} aria-expanded={open}
     onpointerdown={(event) => event.stopPropagation()} onclick={() => (open = !open)}>⋯</button>
   {#if open}
     <div class="log-menu" role="menu" aria-label="Options">
