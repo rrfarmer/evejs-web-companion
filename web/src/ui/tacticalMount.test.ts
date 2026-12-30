@@ -20,17 +20,14 @@ const { render } = await import("svelte/server");
 const { createClientStore } = await import("../store/clientStore.ts");
 const Desktop = (await import("./Desktop.svelte")).default;
 
-/** A flow stub — the server generator never runs effects or handlers. */
-function fakeFlow(): unknown {
-  return new Proxy({}, { get: () => async () => {} });
-}
+const { renderFlow } = await import("./renderFlow.fixture.ts");
 
 function renderDesktop(isDocked: boolean): string {
   const store = createClientStore();
   return render(Desktop as never, {
     props: {
       store: store as never,
-      flow: fakeFlow() as never,
+      flow: renderFlow(store) as never,
       wins: [],
       focused: null,
       isDocked,

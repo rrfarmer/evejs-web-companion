@@ -14,7 +14,7 @@
   <header>
     <img src={icon} alt="" />
     <div>
-      <h2>{grade === "Omega" ? "Omega benefits" : "Upgrade to Omega"}</h2>
+      <h2 class:panel-title={grade !== "Omega"}>{grade === "Omega" ? "Omega benefits" : "Upgrade to Omega"}</h2>
       {#if grade}<p class="clone-grade">Current clone state <strong>{grade}</strong></p>{/if}
     </div>
   </header>

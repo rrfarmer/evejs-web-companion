@@ -56,25 +56,7 @@ const CSS = readFileSync(path.join(UI_DIR, "..", "styles.css"), "utf8").replace(
  */
 const CSS_NO_COMMENTS = CSS.replace(/\/\*[\s\S]*?\*\//g, "");
 
-/** A flow stub — the server generator never runs onMount / handlers. */
-function fakeFlow(): unknown {
-  // The journal the wallet's Transactions tab reads as it is shown (flow.walletJournal), not read yet.
-  const unread = { year: null, month: null, loaded: false, lines: [], kinds: new Map(), journalMessageIDs: null, error: null };
-  const walletJournal = { get: () => unread, subscribe: (listener: (value: typeof unread) => void) => (listener(unread), () => {}) };
-  // And what the wallet's Overview tab, which it opens on, reads: the overview and the trades, not read yet.
-  const overviewUnread = { loaded: false, lines: [], kinds: new Map(), error: null };
-  const walletOverview = { get: () => overviewUnread, subscribe: (listener: (value: typeof overviewUnread) => void) => (listener(overviewUnread), () => {}) };
-  const tradesUnread = { loaded: false, transactions: [], error: null };
-  const marketTransactions = { get: () => tradesUnread, subscribe: (listener: (value: typeof tradesUnread) => void) => (listener(tradesUnread), () => {}) };
-  // The HUD's autopilot button (HudButtons) follows whether the autopilot is on: off.
-  const autopilotOn = { get: () => false, subscribe: (listener: (value: boolean) => void) => (listener(false), () => {}) };
-  // And the HUD's buff bar (BuffBar) the buffs on the ship: none.
-  const noBuffs = { incoming: new Map(), clockOffsetMs: 0, facts: new Map(), iconFiles: new Map(), percentUnitName: "", jammers: new Map(), activeJams: [], jamTimers: new Map(), shipEffects: [] };
-  const buffBar = { get: () => noBuffs, subscribe: (listener: (value: typeof noBuffs) => void) => (listener(noBuffs), () => {}) };
-  const corporate = { ...unread, accountKey: 1000, corporationID: null };
-  const corpWalletJournal = { get: () => corporate, subscribe: (listener: (value: typeof corporate) => void) => (listener(corporate), () => {}) };
-  return new Proxy({ walletJournal, corpWalletJournal, walletOverview, marketTransactions, autopilotOn, buffBar } as Record<string, unknown>, { get: (held, key) => (typeof key === "string" && key in held ? held[key] : async () => {}) });
-}
+const { renderFlow } = await import("./renderFlow.fixture.ts");
 
 const SHIP_ID = 9001;
 const SHIP_TYPE_ID = 622;
@@ -182,13 +164,13 @@ function inSpaceStore(): unknown {
 
 function renderHud(store: unknown): string {
   return render(HudBar as never, {
-    props: { store, flow: fakeFlow() },
+    props: { store, flow: renderFlow(store as ReturnType<typeof createClientStore>) },
   } as never).body;
 }
 
 function renderHeader(store: unknown, isDocked: boolean): string {
   return render(WorkspaceHeader as never, {
-    props: { store, flow: fakeFlow(), isDocked },
+    props: { store, flow: renderFlow(store as ReturnType<typeof createClientStore>), isDocked },
   } as never).body;
 }
 
@@ -557,7 +539,7 @@ test("the neocom launches every openable panel for the current state", () => {
   assert.match(space, /Flight/, "the in-space Flight tab is missing");
   assert.doesNotMatch(docked, /Flight/, "an in-space-only tab leaked into the docked rail");
   assert.match(docked, /Fitting/, "the docked Fitting tab is missing");
-  assert.doesNotMatch(space, /Fitting/, "a docked-only tab leaked into the in-space rail");
+  assert.match(space, /Fitting/, "the fitting simulator must be available in space");
   // ⚠ "Around Your Ship" IS GONE, and this assertion is its headstone.
   //
   // It was fixed chrome, then briefly a window while the cockpit was taken
@@ -575,14 +557,16 @@ test("the neocom launches every openable panel for the current state", () => {
 });
 
 test("the panel host renders the real panel for a selected tab", () => {
+  const store = createClientStore();
+  const flow = renderFlow(store);
   const wallet = render(PanelHost as never, {
-    props: { store: createClientStore(), flow: fakeFlow(), tab: "wallet" },
+    props: { store, flow, tab: "wallet" },
   } as never).body;
   const market = render(PanelHost as never, {
-    props: { store: createClientStore(), flow: fakeFlow(), tab: "market" },
+    props: { store, flow, tab: "market" },
   } as never).body;
   const fitting = render(PanelHost as never, {
-    props: { store: createClientStore(), flow: fakeFlow(), tab: "fitting" },
+    props: { store, flow, tab: "fitting" },
   } as never).body;
   assert.match(visibleText(wallet), /Wallet/);
   assert.match(visibleText(market), /Market/);

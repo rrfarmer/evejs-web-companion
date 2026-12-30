@@ -41,23 +41,13 @@ const Workspace = (await import("./Workspace.svelte")).default;
 const UI_DIR = path.dirname(fileURLToPath(import.meta.url));
 const source = (file: string): string => readFileSync(path.join(UI_DIR, file), "utf8");
 
-/** No panel may call the flow during a server render — every read no-ops. */
-function fakeFlow(): unknown {
-  // Its stores: the drone-recovery gate reads ready (the flow default unless the
-  // pilot opts in to browser recovery), and the image server (the Neocom's
-  // portrait) none.
-  const droneRecovery = { subscribe: (run: (value: unknown) => void) => (run({ phase: "ready", reason: null }), () => {}) };
-  const imageServer = { subscribe: (run: (value: unknown) => void) => (run(null), () => {}) };
-  // Native defaultRangeUtils: no character-specific WarpTo override in this scene.
-  const warpDistance = { get: () => 0, subscribe: (run: (value: number) => void) => { run(0); return () => {}; } };
-  return new Proxy({}, { get: (_target, key) => key === "warpDistance" ? warpDistance : key === "droneRecovery" ? droneRecovery : key === "imageServer" ? imageServer : async () => {} });
-}
+const { renderFlow } = await import("./renderFlow.fixture.ts");
 
 const STATION_ID = 60003760;
 const SYSTEM_ID = 30000142;
 
 /** A live pilot, docked at a station or out in space. */
-function onlineStore(docked: boolean): unknown {
+function onlineStore(docked: boolean) {
   const store = createClientStore();
   store.apply({ type: "session/logged-in", accountID: 1, username: "rrfarmer" } as never);
   store.apply({
@@ -76,8 +66,9 @@ function onlineStore(docked: boolean): unknown {
 }
 
 function workspace(docked: boolean): string {
+  const store = onlineStore(docked);
   return render(Workspace as never, {
-    props: { store: onlineStore(docked), flow: fakeFlow() },
+    props: { store, flow: renderFlow(store) },
   } as never).body;
 }
 
@@ -87,7 +78,7 @@ test("docked, the workspace is the rail, the desktop and the station panel", () 
   const body = workspace(true);
   assert.match(body, /class="workspace"/);
   assert.match(body, /class="desktop"/, "the window surface is the docked workspace too");
-  assert.match(body, /class="stn-panel"/, "the dock frame holds the station panel");
+  assert.match(body, /class="stn-panel(?:\s[^"]*)?"/, "the dock frame holds the station panel");
 });
 
 test("⚠ none of the in-space chrome reaches a docked pilot", () => {
@@ -110,7 +101,7 @@ test("in space the same workspace is the radar, the HUD and the overview", () =>
   assert.match(body, /class="tactical"/);
   assert.match(body, /class="hud-bar"/);
   assert.match(body, /class="spc-panel"/);
-  assert.doesNotMatch(body, /class="stn-panel"/, "the station panel leaked into space");
+  assert.doesNotMatch(body, /class="stn-panel(?:\s[^"]*)?"/, "the station panel leaked into space");
 });
 
 /**
@@ -373,19 +364,13 @@ test("the panel names the distances it flies at, and stores them in one place", 
 
 // --- the window chrome ------------------------------------------------------
 
-test("⚠ A WINDOW HAS TWO CHROME BUTTONS, NOT THREE — and no shade", () => {
-  // ⚠ THE SHADE IS GONE AT THE OPERATOR'S CALL. `collapsed` shaded a window to
-  // its title bar; `minimized` puts it away into the strip. Both shipped for a
-  // while because they are genuinely different acts — but two ways to get a
-  // window out of the way is one too many, and the shade is the weaker: it goes
-  // on occupying the desktop, goes on overlapping what is under it, and leaves
-  // a stub the player has to find again. A chip in the strip is a better handle.
+test("the shared desktop window offers minimize and close", () => {
   const win = source("DesktopWindow.svelte");
-  assert.equal(/collapsed/.test(win), false, "the shade came back");
-  assert.equal(/onToggleCollapse/.test(win), false, "the shade's handler came back");
-  // `—` is the put-away now: the glyph a player already reads as "minimize".
-  assert.match(win, /aria-label="Put away"[\s\S]{0,200}>—<\/button>/);
-  assert.match(win, /aria-label="Close"/);
+  const actions = win.slice(win.indexOf('<span class="win-actions">'), win.indexOf("</header>"));
+  assert.equal(actions.match(/<button\b/g)?.length, 2);
+  assert.doesNotMatch(win, /onToggleCollapse/);
+  assert.match(actions, /aria-label="Minimize"[\s\S]{0,200}onclick=\{onToggleMinimize\}\s*>—<\/button>/);
+  assert.match(actions, /aria-label="Close"[\s\S]{0,200}onclick=\{onClose\}/);
   // And the model has one hide, not two.
   const model = source("desktop.ts");
   assert.equal(/export function toggleCollapse/.test(model), false);

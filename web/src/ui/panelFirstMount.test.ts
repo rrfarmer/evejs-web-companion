@@ -17,7 +17,7 @@
 //   1. render every panel against the store's INITIAL state, and the Fitting
 //      panel against the RAW BFF read shapes decoded through the real flow —
 //      this is the first-mount reproduction;
-//   2. a static sweep asserting no `$derived` binding is ever invoked as a
+//   2. a static sweep for a derived value accidentally invoked as a
 //      function — this also covers template branches a render does not reach.
 //
 // `$effect` and `onMount` do not run under the server generator, so this pins
@@ -27,6 +27,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { register } from "node:module";
 import { readFileSync, readdirSync } from "node:fs";
+import { parse } from "svelte/compiler";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 
@@ -93,21 +94,7 @@ const PANELS = [
   "CharacterSheet",
 ] as const;
 
-/**
- * A flow stub: the server generator never runs `onMount` or an event handler,
- * so no panel should call anything on it during a render. Any property reads
- * back as a no-op async function.
- */
-function fakeFlow(): unknown {
-  // Its stores: the drone-recovery gate, which reads ready (the flow default
-  // unless the pilot opts in to browser recovery), and the pilot's waypoints,
-  // none on a cold start (nav/waypoints.ts); and the image server, the owners' logos and the NPC corporations'
-  // factions (the Neocom's portrait, the Standings rows' pictures and skill bonus), none.
-  const droneRecovery = { subscribe: (run: (value: unknown) => void) => (run({ phase: "ready", reason: null }), () => {}) };
-  const waypoints = { subscribe: (run: (value: unknown) => void) => (run([]), () => {}) };
-  const none = { subscribe: (run: (value: unknown) => void) => (run(null), () => {}) };
-  return new Proxy({}, { get: (_target, key) => key === "droneRecovery" ? droneRecovery : key === "waypoints" ? waypoints : key === "imageServer" || key === "ownerLogos" || key === "corporationFactions" ? none : async () => {} });
-}
+const { renderFlow } = await import("./renderFlow.fixture.ts");
 
 async function loadPanel(name: string): Promise<unknown> {
   const module = (await import(`./${name}.svelte`)) as { default: unknown };
@@ -123,7 +110,7 @@ for (const name of PANELS) {
     // Any throw here is the R18 failure mode: the component dies during
     // creation and the page silently refuses to change.
     const output = render(Panel as never, {
-      props: { store, flow: fakeFlow() },
+      props: { store, flow: renderFlow(store) },
     } as never);
     assert.equal(typeof output.body, "string");
   });
@@ -235,53 +222,74 @@ test("Fitting renders the loaded ship after the raw BFF read is decoded", async 
   assert.equal(output.body.includes("9988400029047"), false);
 });
 
-// --- 3. static sweep: a $derived is a VALUE, never a function ---------------
+// --- 3. Catch a derived value called from a branch the renderer did not reach.
 
-/**
- * Blank out comments, keeping every byte offset and line break intact.
- *
- * ⚠ THE SWEEP BELOW MUST NOT READ PROSE. It looks for `name(` anywhere in the
- * file, and a comment is the easiest place in a codebase to write a word
- * followed by a bracket — "the ship readout (goal R71)" tripped it against a
- * `$derived` called `readout`, reporting a call that did not exist and could
- * not. A false positive in a guard is worse than a gap: it teaches whoever hits
- * it that the guard is noise, and the next real offence gets waved through with
- * the same shrug.
- *
- * Replacing with spaces rather than deleting keeps `hit.index` pointing at the
- * true source position, so the reported line numbers stay honest.
- */
-function withoutComments(source: string): string {
-  return source
-    .replace(/\/\*[\s\S]*?\*\//g, (match) => match.replace(/[^\n]/g, " "))
-    .replace(/<!--[\s\S]*?-->/g, (match) => match.replace(/[^\n]/g, " "))
-    .replace(/(^|[^:])\/\/[^\n]*/g, (match, lead: string) => lead + " ".repeat(match.length - lead.length));
-}
+type NodeShape = {
+  type?: string;
+  start?: number;
+  name?: string;
+  id?: NodeShape;
+  init?: NodeShape;
+  callee?: NodeShape;
+  object?: NodeShape;
+  property?: NodeShape;
+  arguments?: NodeShape[];
+};
 
-test("no component invokes a $derived binding as a function", () => {
-  const offences: string[] = [];
-  const files = readdirSync(UI_DIR).filter((name) => name.endsWith(".svelte"));
-  assert.ok(files.length > 0, "expected .svelte components to sweep");
-
-  for (const file of files) {
-    const source = withoutComments(readFileSync(path.join(UI_DIR, file), "utf8"));
-    const declarations = source.matchAll(
-      /(?:const|let)\s+([A-Za-z_$][\w$]*)\s*(?::[^=]*?)?=\s*\$derived\b/g,
-    );
-    for (const declaration of declarations) {
-      const name = declaration[1]!;
-      const called = new RegExp(String.raw`\b${name}\s*\(`, "g");
-      for (const hit of source.matchAll(called)) {
-        // Skip the declaration itself (`const x = $derived.by(...)`).
-        if (hit.index === declaration.index! + declaration[0].indexOf(name)) {
-          continue;
-        }
-        const line = source.slice(0, hit.index).split("\n").length;
-        offences.push(`${file}:${line} calls the $derived '${name}' as a function`);
-      }
+function calledValues(source: string): string[] {
+  // Avoid compiling every panel a second time. The parser below decides
+  // whether a possible match is a direct call, including optional calls.
+  if (!source.includes("$derived")) return [];
+  const invoked = new Set(Array.from(source.matchAll(/(?<![.\w$])([A-Za-z_$][\w$]*)\s*(?:\?\.\s*)?\(/g), match => match[1]));
+  const possible = Array.from(source.matchAll(/\b(?:let|const)\s+([A-Za-z_$][\w$]*)\s*(?::[^=]*?)?=\s*\$derived\b/g), match => match[1]);
+  if (!possible.some(name => invoked.has(name))) return [];
+  const values = new Set<string>();
+  const calls: { name: string; start: number }[] = [];
+  // Use the parser for both scripts and templates. Array.filter(), keyed
+  // each blocks, CSS and text can all contain the same spelling as a binding.
+  function visit(node: NodeShape) {
+    if (node.type === "VariableDeclarator" && node.id?.type === "Identifier" && node.init?.type === "CallExpression") {
+      const factory = node.init.callee;
+      const arg = node.init.arguments?.[0];
+      const plain = factory?.name === "$derived";
+      const by = factory?.object?.name === "$derived" && factory.property?.name === "by";
+      // shortIntervalWriter returns a formatter, so its derived result is callable.
+      const callable = plain && (arg?.type === "ArrowFunctionExpression" || arg?.type === "FunctionExpression" ||
+        arg?.callee?.name === "shortIntervalWriter");
+      if ((plain || by) && !callable && node.id.name) values.add(node.id.name);
+    }
+    if (node.type === "CallExpression" && node.callee?.type === "Identifier" && node.callee.name) {
+      calls.push({ name: node.callee.name, start: node.start ?? 0 });
+    }
+    for (const child of Object.values(node)) {
+      if (Array.isArray(child)) {
+        for (const item of child) if (item && typeof item.type === "string") visit(item);
+      } else if (child && typeof child === "object" && child.type) visit(child);
     }
   }
+  const root = parse(source, { modern: true });
+  if (root.instance) visit(root.instance.content);
+  visit(root.fragment);
+  return calls.filter(call => values.has(call.name)).map(call => `${source.slice(0, call.start).split("\n").length} calls the $derived '${call.name}' as a function`);
+}
 
+test("the sweep catches a derived call even in a hidden branch and ignores methods and each keys", () => {
+  const code = `<script>
+    const ship = $derived.by(() => "Ibis");
+    const filter = $derived(false);
+    const rows = [1].filter(Boolean);
+  </script>
+  {#each rows as filter (filter)}{filter}{/each}
+  {#if false}{ship()}{/if}`;
+  assert.deepEqual(calledValues(code), ["7 calls the $derived 'ship' as a function"]);
+  assert.deepEqual(calledValues(`<script>const label = $derived("text"); label?.();</script>`),
+    ["1 calls the $derived 'label' as a function"]);
+});
+
+test("no component invokes a non-callable derived value", () => {
+  const files = readdirSync(UI_DIR).filter(name => name.endsWith(".svelte"));
+  assert.ok(files.length > 0, "expected .svelte components to sweep");
+  const offences = files.flatMap(file => calledValues(readFileSync(path.join(UI_DIR, file), "utf8")).map(hit => file + ":" + hit));
   assert.deepEqual(offences, []);
 });
 
@@ -300,7 +308,7 @@ test("no component invokes a $derived binding as a function", () => {
 // in-space only) and which tabs the rail offers. The live chrome's own contents
 // are covered by `chromeRender.test.ts`.
 
-function onlineStore(over: Partial<Record<string, unknown>>): unknown {
+function onlineStore(over: Partial<Record<string, unknown>>) {
   const store = createClientStore();
   store.apply({ type: "session/logged-in", accountID: 1, username: "rrfarmer" });
   store.apply({
@@ -337,7 +345,7 @@ function onlineStore(over: Partial<Record<string, unknown>>): unknown {
 test("the workspace's first paint on a DOCKED character renders the station shell, not the space HUD", async () => {
   const store = onlineStore({ docked: true, inSpace: false, stationID: 60003760 });
   const Workspace = await loadPanel("Workspace");
-  const body = render(Workspace as never, { props: { store, flow: fakeFlow() } } as never).body;
+  const body = render(Workspace as never, { props: { store, flow: renderFlow(store) } } as never).body;
 
   // The docked workspace: the docked badge, the docked-only Undock action, the
   // online pilot. (Post-windowing, the docked chrome is the header + station dock
@@ -353,7 +361,7 @@ test("the workspace's first paint on a DOCKED character renders the station shel
 test("the workspace's first paint on an IN-SPACE character renders the space HUD, not the station shell", async () => {
   const store = onlineStore({ docked: false, inSpace: true, stationID: null });
   const Workspace = await loadPanel("Workspace");
-  const body = render(Workspace as never, { props: { store, flow: fakeFlow() } } as never).body;
+  const body = render(Workspace as never, { props: { store, flow: renderFlow(store) } } as never).body;
 
   // The flight HUD: the in-space badge and the ship gauges.
   assert.match(body, /In Space/, "no in-space state badge");
