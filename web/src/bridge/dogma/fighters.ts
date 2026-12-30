@@ -124,6 +124,38 @@ function damageFromFighter(location: DogmaLocation, fighter: DogmaItem, abilityI
   return { damage, dps: dps * 1000 };
 }
 
+export interface FighterFigures {
+  readonly attacks: readonly {
+    readonly slot: number;
+    readonly abilityID: number;
+    readonly dps: number;
+    readonly optimal: number;
+    readonly falloff: number;
+  }[];
+  readonly targeting: number;
+  readonly resolution: number;
+  readonly signature: number;
+}
+
+/** The hover card uses current survivors, even between two fitting updates. Slot 1 is the propulsion or utility slot.
+ * A range can be useful by itself on a support fighter with no damage. */
+export function fighterFigures(location: DogmaLocation, fighter: DogmaItem, count: number, abilities: FighterAbilities,
+  accurate: (item: DogmaItem, attributeID: number) => number): FighterFigures {
+  const slots = abilities(fighter.typeID);
+  const value = (attributeID?: number | null) => attributeID ? accurate(fighter, attributeID) : 0;
+  const attacks = [ABILITY_SLOT_PRIMARY, ABILITY_SLOT_SECONDARY].flatMap(slot => {
+    const abilityID = slots?.[slot]?.abilityID;
+    if (!abilityID || count <= 0) return [];
+    const effectID = EFFECT_BY_ABILITY[abilityID];
+    const effect = effectID === undefined ? null : location.static.effects[effectID];
+    const dps = count * damageFromFighter(location, fighter, abilityID, accurate).dps;
+    const optimal = value(effect?.rangeAttributeID);
+    const falloff = value(effect?.falloffAttributeID);
+    return dps > 0 || optimal > 0 ? [{ slot, abilityID, dps, optimal, falloff }] : [];
+  });
+  return { attacks, targeting: value(76), resolution: value(564), signature: value(552) };
+}
+
 /**
  * GetFighterDamage and GetTotalFighterDps (fittingDogmaLocationUtil.py 170 to 173, 480 to 531): each squadron in the
  * tubes, its primary and secondary abilities' damage a second (GetDamageForAbilitySlot), each times its squadron size,

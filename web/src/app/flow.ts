@@ -74,7 +74,7 @@ import { capacitorSimulator, capSimulatorValues, isOnlineModule } from "../bridg
 import { offense } from "../bridge/dogma/offense.ts";
 import { defense } from "../bridge/dogma/defense.ts";
 import { activeDroneDps, ownShipDrones, type DroneReading } from "../bridge/dogma/drones.ts";
-import { fighterClass, FIGHTER_TUBE_FLAGS, FLAG_FIGHTER_BAY, fullAndPartialSquadrons, maxSquadronSize, totalFighterDps, type FighterAbilitySlot } from "../bridge/dogma/fighters.ts";
+import { fighterClass, fighterFigures, type FighterFigures, FIGHTER_TUBE_FLAGS, FLAG_FIGHTER_BAY, fullAndPartialSquadrons, maxSquadronSize, totalFighterDps, type FighterAbilitySlot } from "../bridge/dogma/fighters.ts";
 import {
   fitToOneSlot,
   fitToSimulation,
@@ -2715,6 +2715,8 @@ export interface AppFlow {
   droneAttribute(typeID: number, attributeID: number): number | null;
   /** DroneTooltip's figures for a drone type (its attributes, default effect's range attribute, one drone's damage a second). */
   droneTooltipFigures(typeID: number): { attr(attributeID: number): number; readonly rangeAttributeID: number | null; readonly dps: number } | null;
+  /** A live assignment on the active ship. Request fresh fitting data once if the first hover finds no match. */
+  fighterTooltipFigures(itemID: number, refresh?: boolean): FighterFigures | null;
   /**
    * Fit a module from the station hangar or the ship's cargo. `slot` picks a
    * specific slot by family + index, or "auto" to let the SERVER choose one.
@@ -12510,6 +12512,32 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       rangeAttributeID,
       dps: activeDroneDps(ship, { accurate: value, value }, new Map([[item, 1]]), 1),
     };
+  }
+
+  // Read the same fitted item and pilot effects as the current fitting window. The live roster
+  // supplies the new count after a loss. A newly loaded squadron can arrive after that fitting.
+  let fighterReckonFor: number | null = null;
+  function fighterTooltipFigures(itemID: number, refresh = false): FighterFigures | null {
+    const panel = fighters.state.get();
+    const { shipID } = panel;
+    const squad = panel.tubes.find(t => t.squadron?.itemID === itemID)?.squadron;
+    if (!shipID || !squad || !panel.inSpace || panel.error || shipID !== store.fitting.get().activeShipID) return null;
+    const current = attributeModifierRead;
+    const ship = current?.items.get(String(shipID));
+    const item = ship?.fighters.get(String(itemID));
+    if (!current || current.shipID !== shipID || current.allInfo !== store.dogma.get().allInfo ||
+        !item || item.typeID !== squad.typeID || item.flagID !== squad.tubeFlagID) {
+      if (refresh && fighterReckonFor !== shipID && store.dogma.get().allInfo) {
+        fighterReckonFor = shipID;
+        void reckonActiveShip().catch(() => {}).finally(() => {
+          if (fighterReckonFor === shipID) fighterReckonFor = null;
+        });
+      }
+      return null;
+    }
+    const live = current.godmaRows.get(item.key);
+    return fighterFigures(current.location, item, squad.squadronSize, fighterAbilitiesOf,
+      (it, id) => live?.get(id) ?? current.location.value(it, id));
   }
 
   function fittingAttributeModifiers(itemID: number, typeID: number, attributeIDs: readonly number[]): ReadonlyMap<number, AttributeModification> {
@@ -45108,6 +45136,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     fittingAttributeModifiers,
     droneAttribute,
     droneTooltipFigures,
+    fighterTooltipFigures,
 
     // A module fitted and unfitted: the page's own calls on an inventory's own object (bridge/fitModule.ts), as
     // the client's dogma location and its fitting slot make them, judged by the page's own read of the slots.

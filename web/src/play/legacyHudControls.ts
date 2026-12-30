@@ -588,6 +588,7 @@ export class LegacyHudControls {
         return;
       }
       const contents = read();
+      if (!contents.length) { this.clearModuleTip(); return; }
       const key = JSON.stringify(contents);
       const fresh = this.modulePanel === null;
       const panel = this.modulePanel ??= document.createElement("div");

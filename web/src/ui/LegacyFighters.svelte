@@ -9,6 +9,8 @@
   import { fighterDashes, fighterGeometry, fighterInSpace, fighterPosition, sameTube, tubeProgress, type FighterPosition } from "../play/legacyFighters.ts";
   import type { SpaceView } from "../play/spaceView.ts";
   import type { ModuleTooltipRow } from "../play/moduleTooltip.ts";
+  import { fighterTooltipRows, FIGHTER_TIP_LABELS, FIGHTER_TIP_ATTRIBUTES } from "../play/fighterTooltip.ts";
+  import { fmtDist } from "../space/overview.ts";
   import { ContextMenu, type ContextEntry } from "../play/contextMenu.ts";
   import { hideLabelShortcutTooltip, showLabelShortcutTooltip, tooltipDue } from "../play/labelShortcutTooltip.ts";
   import { shortcutOf } from "../play/shortcutKeys.ts";
@@ -167,6 +169,61 @@
     tooltipDue(button, () => showLabelShortcutTooltip(button, text, cmd ? shortcutOf(cmd) : "",
       lines, $alignTop && !$detached ? "top" : "bottom", "wrap"));
   }
+  const buttonTips = {
+    launch: ["Tooltips/Hud/LaunchAll", "Launch all fighters", "CmdLaunchAllFighters"],
+    bay: ["Tooltips/Hud/FighterBay", "Fighter Bay", "OpenFighterBayOfActiveShip"],
+    recall: ["Tooltips/Hud/RecallAll", "Recall all fighters", "CmdRecallAllFightersToTubes"],
+  } as const;
+  let attributeLooks = $state.raw<ReadonlyMap<number, { displayNameID: number | null; iconFile: string | null }>>(new Map());
+  $effect(() => {
+    if (!visible || !host) return;
+    flow.requestWords([...FIGHTER_TIP_LABELS, ...Object.values(buttonTips).flatMap(([path]) => [path, path + "_description"])]);
+    let keep = true;
+    void flow.attributeDisplay(FIGHTER_TIP_ATTRIBUTES).then(looks => {
+      if (!keep || !looks) return;
+      attributeLooks = looks;
+      flow.requestWords([...looks.values()].flatMap(v => v.displayNameID ? ["#" + v.displayNameID] : []));
+    }).catch(() => {});
+    return () => { keep = false; };
+  });
+
+  function buttonTip(event: MouseEvent, key: keyof typeof buttonTips) {
+    const [path, fallback, command] = buttonTips[key];
+    const detail = hud?.word?.(path + "_description");
+    const cmd = key === "recall" && !shortcutOf(command) ? "CmdDronesReturnToBay" : command;
+    tip(event, hud?.word?.(path) || fallback, cmd, detail ? [detail] : []);
+  }
+
+  function squadronTip(event: MouseEvent, tube: FighterTube, index: number, hint: readonly string[]) {
+    const owner = hud, shipID = host, { flag, squadron } = tube;
+    const cmd = "CmdToggleTubeSelection_" + index;
+    if (!squadron || !owner) return tip(event, "Tube " + (index + 1), cmd, hint);
+    const { itemID, typeID } = squadron;
+    let first = true;
+    owner.showRackTip(event.currentTarget as HTMLButtonElement, () => {
+      const panel = controls.state.get();
+      const current = panel.tubes.find(t => t.flag === flag);
+      if (!visible || shipID !== panel.shipID || panel.error || current?.squadron?.itemID !== itemID ||
+          current.squadron.typeID !== typeID) return [];
+      const space = view();
+      const figures = flow.fighterTooltipFigures(itemID, first);
+      first = false;
+      return fighterTooltipRows({
+        name: typeName(typeID), icon: typeIconUrl(typeID), count: current.squadron.squadronSize, shortcut: shortcutOf(cmd),
+        status: taskText[current.task], figures,
+        telemetry: space?.squadronOnGrid(shipID, current) ? space.fighterTelemetry(itemID) : null,
+        abilityName: (slot, abilityID) => {
+          const spec = panel.slots.get(typeID)?.[slot];
+          return spec?.abilityID === abilityID ? label(spec.displayNameID) : null;
+        },
+        attribute: id => {
+          const attr = attributeLooks.get(id);
+          return attr ? { name: label(attr.displayNameID), icon: attr.iconFile ? clientTexture(attr.iconFile) : null } : null;
+        },
+      }, (path, args) => owner.wordWith?.(path, args) ?? null, fmtDist);
+    }, () => $alignTop && !$detached);
+  }
+
   let risk = $state<{ key: string; level: "criminal" | "suspect" } | null>(null);
 
   function abilityTip(event: MouseEvent, id: number, slot: number, spec: FighterAbilitySlot,
@@ -214,6 +271,7 @@
 
   function select(event: MouseEvent, tube: FighterTube) {
     hideLabelShortcutTooltip();
+    hud?.clearModuleTip();
     if (!tube.squadron) { tubeMenu(event, tube); return; }
     if (!event.ctrlKey && !event.shiftKey && view()?.combatOnSquadron(host, tube)) return;
     if (!event.shiftKey || lastFlag !== null) controls.selectTube(tube.flag, event.ctrlKey, event.shiftKey ? lastFlag : null);
@@ -239,6 +297,7 @@
     const { flag, squadron: squad, task } = tube;
     const entries: (ContextEntry | null)[] = [];
     const disabled = locked ? "Waiting for fighter assignments" : null;
+    hud?.clearModuleTip();
     if (task === "EMPTY" || task === "READY" && squad && squad.squadronSize < (sizes[squad.typeID]?.[MAX_SIZE] ?? 0)) {
       const stacks = ($panel.stock ?? []).filter(s => !squad || squad.typeID === s.typeID)
         .sort((a,b) => stackClass(a.typeID) - stackClass(b.typeID) || typeName(a.typeID).localeCompare(typeName(b.typeID)));
@@ -304,16 +363,16 @@
       <div class="commands">
         <button class="tray-control launch" type="button" aria-label="Launch all fighters"
           disabled={locked || !$panel.tubes.some(t => t.task === "READY")} onclick={() => all(true)}
-          onmouseenter={e => tip(e, "Launch all fighters", "CmdLaunchAllFighters")} onmouseleave={hideLabelShortcutTooltip}>
+          onmouseenter={e => buttonTip(e, "launch")} onmouseleave={hideLabelShortcutTooltip}>
           <img src={clientTexture("res:/UI/Texture/classes/ShipUI/Fighters/iconScrambleSquads-.png")} alt="" />
         </button>
         <button class="tray-control" type="button" aria-label="Open fighter bay" onclick={() => { hideLabelShortcutTooltip(); onBay(); }}
-          onmouseenter={e => tip(e, "Fighter Bay", "OpenFighterBayOfActiveShip")} onmouseleave={hideLabelShortcutTooltip}>
+          onmouseenter={e => buttonTip(e, "bay")} onmouseleave={hideLabelShortcutTooltip}>
           <img src={clientTexture("res:/UI/Texture/classes/ShipUI/Fighters/iconFighterBay.png")} alt="" />
         </button>
         <button class="tray-control recall" type="button" aria-label="Recall all fighters"
           disabled={locked || !$panel.tubes.some(t => t.task === "INSPACE")} onclick={() => all(false)}
-          onmouseenter={e => tip(e, "Recall all fighters", "CmdRecallAllFightersToTubes")} onmouseleave={hideLabelShortcutTooltip}>
+          onmouseenter={e => buttonTip(e, "recall")} onmouseleave={hideLabelShortcutTooltip}>
           <img src={clientTexture("res:/UI/Texture/classes/ShipUI/Fighters/iconRecallSquads.png")} alt="" />
         </button>
         <button class="handle" type="button" aria-label={$detached ? "Attach fighter controls" : "Detach fighter controls"}
@@ -342,7 +401,7 @@
         <div class="tube" data-tube={tube.flag} data-task={tube.task} class:picked={!!picked}>
           <button class="squad" type="button" aria-pressed={!!picked} class:empty={!squad}
             aria-label={"Tube " + (i + 1) + ", " + name} aria-describedby={"squad-hint-" + tube.flag}
-            onmouseenter={e => tip(e, "Tube " + (i + 1), "CmdToggleTubeSelection_" + i, hint)} onmouseleave={hideLabelShortcutTooltip}
+            onmouseenter={e => squadronTip(e, tube, i, hint)} onmouseleave={() => { hideLabelShortcutTooltip(); hud?.clearModuleTip(true); }}
             oncontextmenu={e => tubeMenu(e, tube)} onclick={e => select(e, tube)}
             ondragover={e => allow(e, tube)} ondrop={e => drop(e, tube)}>
             <span hidden id={"squad-hint-" + tube.flag}>{hint.join(" · ")}</span>
