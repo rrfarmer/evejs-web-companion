@@ -7780,6 +7780,13 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     return heldWeaponBanks().get(moduleID) ?? [];
   }
 
+  function rackSlave(moduleID: number): boolean {
+    const ship = store.space.get().snapshot?.ship;
+    const groups = ship?.weaponBanks && ship.itemID === store.fitting.get().activeShipID
+      ? Object.values(ship.weaponBanks) : [...heldWeaponBanks().values()];
+    return groups.some(members => members.includes(moduleID));
+  }
+
   /** GetModuleGroupDamage and ShowRepairLeft display the most damaged member on the single button. */
   function moduleRepairOf(moduleID: number) {
     let longest = moduleRepairs.repairOf(moduleID);
@@ -45360,19 +45367,19 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       // module's AutoReload(force) (727 to 738): one reloading or with no room left alone, else LoadAmmoTypeToModule (973
       // to 978: every cargo stack of the type, to LoadChargesToModule). The stack OnReloadAmmo picks for each
       // (bestItemID) AutoReload does not use.
-      const banks = heldWeaponBanks();
-      const isSlave = (moduleID: number): boolean => [...banks.values()].some((slaves) => slaves.includes(moduleID));
       const modules = store.fitting.get().slots.flatMap((slot) => (slot.module ? [slot.module] : []))
-        .filter((module) => !isSlave(module.itemID) && CHARGEABLE_GROUP_IDS.has(module.groupID ?? -1));
+        .filter((module) => !rackSlave(module.itemID) && CHARGEABLE_GROUP_IDS.has(module.groupID ?? -1));
       const byCharge = new Map<number, FittedModule[]>();
       for (const module of modules) {
         const chargeTypeID = module.charge && module.charge.quantity !== 0 ? module.charge.typeID : usedChargeTypes.get(module.itemID) ?? null;
         if (chargeTypeID === null) continue;
         byCharge.set(chargeTypeID, [...(byCharge.get(chargeTypeID) ?? []), module]);
       }
-      if (byCharge.size === 0) return [];
-      const current = hullSession();
-      const cargo = (await rackCargo(controlledRack())).filter(row => row.categoryID === 8);
+      const shipID = store.fitting.get().activeShipID;
+      if (byCharge.size === 0 || shipID === null) return [];
+      const sameHull = hullSession();
+      const current = () => sameHull() && shipID === store.fitting.get().activeShipID;
+      const structureID = controlledRack();
       const chargeTypes = [...byCharge.keys()];
       const staticData = await dogmaStaticFor([...new Set([...modules.map((module) => module.typeID), ...chargeTypes])], AMMO_MENU_ATTRIBUTES);
       if (staticData === null) return [];
@@ -45381,17 +45388,33 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       const mine = needing.length > 0 ? skillLevelsOf(await bridgeAsk("skillHandler", "GetSkills", [])) : null;
       const usable = (typeID: number): boolean => !needs.available || mine === null || missingSkills(typeID, needs.order, mine).size === 0;
       const outcomes: { readonly moduleID: number; readonly outcome: AmmoOutcome }[] = [];
+      // A single load may fill a bank even before its link is visible here.
+      // Recheck each magazine after the last load, including after the cargo read.
+      const needsRounds = (moduleID: number, typeID: number): boolean => {
+        const gun = store.fitting.get().slots.find(s => s.module?.itemID === moduleID)?.module;
+        if (!gun || reloading.has(moduleID) || moduleReloading(moduleID) || rackSlave(moduleID)) return false;
+        const loaded = gun.charge?.quantity ? gun.charge.typeID : usedChargeTypes.get(moduleID);
+        return loaded === typeID && roomForReload(staticData, gun.typeID, typeID, gun.charge?.quantity ?? 0) > 0;
+      };
+      let stock: readonly InventoryItemRow[] | null = null;
       for (const [chargeTypeID, group] of byCharge) {
-        const matching = cargo.filter((row) => row.typeID === chargeTypeID && usable(chargeTypeID)
-          && isChargeCompatibleWithLauncher(staticData, row.typeID, row.groupID, group[0]!.typeID));
-        if (matching.length === 0) continue;
-        for (const module of group) {
-          if (reloading.has(module.itemID) || moduleReloading(module.itemID)) continue;
-          const room = roomForReload(staticData, module.typeID, chargeTypeID, module.charge && module.charge.typeID === chargeTypeID ? module.charge.quantity : 0);
-          if (room <= 0) continue;
-          const stacks = cargo.filter((row) => row.typeID === chargeTypeID).map((row) => row.itemID);
+        if (!usable(chargeTypeID)) continue;
+        for (const { itemID, typeID } of group) {
           if (!current()) return outcomes;
-          outcomes.push({ moduleID: module.itemID, outcome: await loadAmmoNow([module.itemID], stacks, "cargo") });
+          if (!needsRounds(itemID, chargeTypeID)) continue;
+          // Ctrl+R works before the inventory window has opened. A successful
+          // load can exhaust one or more of these stacks, or split the last one.
+          if (!stock) {
+            stock = structureID === null ? await readShipHold(shipID, "cargo") : await rackCargo(structureID);
+            if (!current()) return outcomes;
+            if (!needsRounds(itemID, chargeTypeID)) continue;
+          }
+          const stacks = stock.filter(row => row.categoryID === 8 && row.typeID === chargeTypeID && row.quantity > 0
+            && isChargeCompatibleWithLauncher(staticData, row.typeID, row.groupID, typeID)).map(row => row.itemID);
+          if (!stacks.length) continue;
+          const outcome = await loadVerifiedAmmo([itemID], stacks, "cargo");
+          outcomes.push({ moduleID: itemID, outcome });
+          stock = null;
         }
       }
       return outcomes;

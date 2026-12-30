@@ -40,8 +40,8 @@ interface Recorded {
 
 type Charge = { typeID: number; quantity: number } | null;
 
-/** A fitting read whose one high slot holds `charge` (or nothing), in the ship the pilot is flying. */
-function fittingBody(charge: Charge) {
+/** The guns and their loaded charges on the active ship. */
+function fittingBody(charge: Charge, other?: Charge) {
   const rows: unknown[] = [
     { type: "packedrow", fields: { itemID: MODULE_ID, typeID: 485, groupID: 55, categoryID: 7, flagID: 27, quantity: -1 } },
   ];
@@ -50,6 +50,12 @@ function fittingBody(charge: Charge) {
       type: "packedrow",
       fields: { itemID: 777, typeID: charge.typeID, groupID: 83, categoryID: 8, flagID: 27, quantity: charge.quantity },
     });
+  }
+  if (other) {
+    rows.push(
+      { type: "packedrow", fields: { itemID: OTHER_MODULE_ID, typeID: 485, groupID: 55, categoryID: 7, flagID: 28, quantity: -1 } },
+      { type: "packedrow", fields: { itemID: 778, ...other, groupID: 83, categoryID: 8, flagID: 28 } },
+    );
   }
   return {
     ok: true,
@@ -68,7 +74,7 @@ function fittingBody(charge: Charge) {
         ],
       ],
     },
-    online: { type: "list", items: [MODULE_ID] },
+    online: { type: "list", items: other ? [MODULE_ID, OTHER_MODULE_ID] : [MODULE_ID] },
     errors: {},
   };
 }
@@ -89,6 +95,9 @@ function harness(options: {
   /** No pilot is online: nothing has been chosen yet. */
   readonly nobody?: boolean;
   readonly states?: readonly Charge[];
+  readonly other?: readonly Charge[];
+  readonly stock?: readonly (readonly unknown[])[];
+  readonly bank?: boolean;
   readonly notifications?: readonly unknown[];
   readonly refusal?: string;
 } = {}) {
@@ -128,9 +137,22 @@ function harness(options: {
     if (path.startsWith("/api/bridge/fitting")) {
       const state = states[Math.min(read, states.length - 1)] ?? null;
       read += 1;
-      return respond(200, fittingBody(state));
+      return respond(200, fittingBody(state, options.other?.[read - 1]));
     }
-    if (path === "/api/bridge/space/snapshot") return respond(200, spaceBody());
+    if (path === "/api/bridge/space/snapshot") {
+      const snapshot = spaceBody() as { space: { ship: Record<string, unknown> } };
+      if (options.bank) snapshot.space.ship.weaponBanks = { [MODULE_ID]: [OTHER_MODULE_ID] };
+      return respond(200, snapshot);
+    }
+    if (options.stock && path === `/api/bridge/ship/${SHIP_ID}/bays`) {
+      const items = options.stock[read - 1] ?? [];
+      return respond(200, { ok: true, shipID: SHIP_ID, bays: [{ key: "cargo", present: true, items }] });
+    }
+    if (options.stock && path === "/api/client-data/dogma-types") {
+      const gun = { categoryID: 7, effects: [], attributes: [[604, 83], [38, 1]] };
+      const round = { categoryID: 8, effects: [], attributes: [[161, 0.1]] };
+      return respond(200, { ok: true, available: true, types: { 485: gun, 185: round }, effects: {}, attributes: {} });
+    }
     return respond(200, { ok: true });
   }) as unknown as typeof fetch;
   const flow = createAppFlow(store, { fetch: fakeFetch });
@@ -142,6 +164,57 @@ function harness(options: {
 }
 
 const call = (method: string, args: unknown[]) => ({ service: "dogmaIM", method, args, kwargs: null, pilot: true, confirm: true });
+
+// A fresh rack can be visible before either inventory or bound dogma has loaded.
+async function pairedRack(mode: "linked" | "separate" | "linkPending" | "exhausted", online: boolean) {
+  const round = (quantity: number) => ({ typeID: 185, quantity });
+  const stack = (itemID: number, quantity: number) => ({
+    itemID, ...round(quantity), groupID: 83, categoryID: 8, flagID: FLAG_CARGO, singleton: false,
+  });
+  const first = stack(CHARGE_ID, 6);
+  const second = stack(OTHER_CHARGE_ID, mode === "exhausted" ? 2 : mode === "separate" ? 8 : 16);
+  const h = harness({
+    where: online ? { stationID: null } : { stationID: STATION_ID },
+    states: [round(2), round(10), round(10)],
+    // While linked, leave the second count stale to exercise the HUD's bank check.
+    other: [round(2), round(mode === "linkPending" ? 10 : 2), round(8)],
+    bank: mode === "linked",
+    stock: [[first, second], mode === "exhausted" ? [] : [stack(OTHER_CHARGE_ID, 6)]],
+  });
+  await h.flow.loadFitting();
+  if (online) await h.flow.loadSpaceSnapshot();
+  return h;
+}
+
+test("reload all sees a linked pair in space before opening inventory or priming dogma", async () => {
+  const h = await pairedRack("linked", true);
+  assert.deepEqual(await h.flow.reloadAll(), [{ moduleID: MODULE_ID, outcome: "changed" }]);
+  assert.deepEqual(h.calls(), [call("LoadAmmo", [SHIP_ID, MODULE_ID, [CHARGE_ID, OTHER_CHARGE_ID], SHIP_ID])]);
+});
+
+test("reload all skips a second gun that filled on the first load before the station showed its link", async () => {
+  const h = await pairedRack("linkPending", false);
+  assert.deepEqual(await h.flow.reloadAll(), [{ moduleID: MODULE_ID, outcome: "changed" }]);
+  assert.deepEqual(h.calls(), [call("LoadAmmo", [SHIP_ID, MODULE_ID, [CHARGE_ID, OTHER_CHARGE_ID], SHIP_ID])]);
+  assert.equal(h.store.fitting.get().actionError, null);
+});
+
+test("separate guns reload in order without resubmitting a stack consumed by the first", async () => {
+  const h = await pairedRack("separate", true);
+  assert.deepEqual(await h.flow.reloadAll(), [
+    { moduleID: MODULE_ID, outcome: "changed" }, { moduleID: OTHER_MODULE_ID, outcome: "changed" },
+  ]);
+  assert.deepEqual(h.calls(), [
+    call("LoadAmmo", [SHIP_ID, MODULE_ID, [CHARGE_ID, OTHER_CHARGE_ID], SHIP_ID]),
+    call("LoadAmmo", [SHIP_ID, OTHER_MODULE_ID, [OTHER_CHARGE_ID], SHIP_ID]),
+  ]);
+});
+
+test("reload all stops quietly when a preceding load emptied the hold", async () => {
+  const h = await pairedRack("exhausted", false);
+  assert.deepEqual(await h.flow.reloadAll(), [{ moduleID: MODULE_ID, outcome: "changed" }]);
+  assert.equal(h.calls().length, 1);
+});
 
 test("ammunition is loaded by the page's own call: the ship, the one module, the stacks, and the ship as where they lie", async () => {
   const { flow, calls, routes } = harness();

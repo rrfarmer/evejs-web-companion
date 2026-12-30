@@ -93,6 +93,7 @@ New browser profiles start with the classic round ship HUD. A saved preview choi
 * Hover over a module for its shortcut, ammunition and attributes. The panel opens after 700 ms by default. Move to the next slot to get a shorter delay, or turn off **Display Module Tooltips** in HUD options.
 * Hover over the outer arcs for shield, armor and structure, the inner strip for low, medium and high heat, or the center for capacitor.
 * Drag charges from cargo or the Ammo Hold onto a weapon. **Shift-drag** asks for the quantity. For more than one stack, the smallest stacks are used first. Select a single stack and choose **Load Charges** in its menu to supply compatible modules. The button's reload sweep and the tooltip use the game's reload timer. The quantity prompt closes if you leave the ship or the launcher is removed.
+* Press **Ctrl+R** to reload all eligible weapons from the current ship’s cargo. A linked pair needs one order. Independent guns check which stacks remain after each load. There is no need to open Inventory first.
 * Right-click a loaded weapon to unload. A flag cruiser uses its Ammo Hold, a structure uses the owning corporation’s Ammo Hold, and other ships unload to cargo. The weapon menu draws matching ammunition from cargo. To use the ship’s separate Ammo Hold, drag from it or use **Load Charges**.
 * When operating an Astrahus, the release arrow replaces the speed arc. Structure weapons use the same shortcuts as the ship rack. Ship navigation is unavailable from that seat. Selected deployed fighters keep their own orders.
 
