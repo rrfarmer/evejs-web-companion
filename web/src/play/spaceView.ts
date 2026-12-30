@@ -6413,6 +6413,29 @@ export class SpaceView {
     return this.shipHud instanceof ShipHud ? this.shipHud : null;
   }
 
+  /** Leave the target bar and the rest of the park below the active view.
+   * Keep the original HUD and action caption alive, including module cycles. */
+  showLegacyOverlay(layer: HTMLElement): (() => void) | undefined {
+    const hud = this.legacyHud;
+    if (!hud || this.stopped) return;
+    const entries = [hud.root, this.modeEl].map(node => {
+      const slot = document.createComment("flight HUD");
+      node.replaceWith(slot);
+      layer.append(node);
+      return { node, slot };
+    });
+    return () => {
+      for (const { node, slot } of entries) {
+        if (!this.stopped && node.parentNode === layer) slot.replaceWith(node);
+        else {
+          if (node.parentNode === layer) node.remove();
+          slot.remove();
+        }
+      }
+    };
+  }
+
+
   fighterTelemetry(itemID: number) {
     const e = this.snapshot?.entities.find(row => row.itemID === itemID);
     if (!e || !this.snapshot?.ship) return null;

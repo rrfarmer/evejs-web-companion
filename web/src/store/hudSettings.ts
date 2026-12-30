@@ -32,6 +32,8 @@ export const HUD_SETTING_DEFAULTS = Object.freeze({
    * view, its action indication under it (shipUI.UpdatePosition, _update_indicator_cont_top).
    */
   shipuialigntop: false,
+  /** ShipUI starts in the set of hidden fullscreen overlays (view/overlaySettings.py). */
+  shipHudAboveFullscreen: false,
   /** The legacy ship UI is the default. Preserve an explicit preview preference. */
   shipHudNew_preview: false,
   /** The legacy rack starts on ship modules, with fighters attached. */

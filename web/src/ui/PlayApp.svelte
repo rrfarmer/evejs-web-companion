@@ -279,6 +279,7 @@
   import { CRYSTAL_GROUPS, DOT_DURATION_ATTRIBUTE, MODULE_TOOLTIP_LABELS, moduleRangeParts, moduleTooltipRows, waitingForCharge } from "../play/moduleTooltip.ts";
   import { NewShipHud } from "../play/newShipHud.ts";
   import { LEGACY_HUD_WORDS } from "../play/legacyHudControls.ts";
+  import { legacyHudInsets } from "../play/legacyHudLayout.ts";
   import { WARP_SPEED_MULTIPLIER_ATTRIBUTE } from "../play/warpTunnel.ts";
   import { activeTargetID, activeTargetName } from "../play/activeTarget.ts";
   import { droneSettingsFor, setDroneSetting } from "./droneSettings.ts";
@@ -4184,7 +4185,7 @@
       } else miningScannerRequired();
       return;
     }
-    if (tab === "finder" || tab === "theatersOfWar") mapInFront = false;
+    if ((spaceViewActive && !newHudOn) || tab === "finder" || tab === "theatersOfWar") mapInFront = false;
     // Window.ApplyAttributes 234 to 236: the window's soundOpen played as it is made - industryWnd's ind_windowOpened.
     if (tab === "industry" && !wins.some((w) => w.id === "industry")) void playUiEvent("ind_windowOpened");
     wins = openFly(wins, tab);
@@ -4453,7 +4454,7 @@
     OpenContracts: "contracts", OpenCorporationPanel: "corporation", OpenNotepad: "notepad", OpenCalculator: "calculator", OpenFittingMgmt: "fittingManagement", OpenPlanets: "planets", OpenCompare: "compare", ToggleRedeemItems: "redeem",
   };
   // The Neocom Map button and F10 toggle the star map. F11 toggles the side-panel Map Browser.
-  let starMap: StarMap | null = null;
+  let starMap = $state.raw<StarMap | null>(null);
   let mapInFront = $state(false);
   let mapBrowserRequest = $state.raw<{ systemID: number } | null>(null);
   let requestedMapMode: StarMapColorMode = "empire";
@@ -4724,6 +4725,12 @@
     const s = session;
     const m = new StarMap();
     starMap = m;
+    // In flight the overview and chat can cover the close button and filters.
+    // A window opened from the HUD takes focus until the pilot returns to the map.
+    if (spaceViewActive && !newHudOn) {
+      mapInFront = true;
+      m.root.addEventListener("pointerdown", () => { mapInFront = true; }, { capture: true });
+    }
     const currentMapSystem = () => sessionPlace(s.store.flight.get().status, s.store.station.get().online).solarSystemID
       ?? live?.hello?.solarSystemID ?? null;
     const close = document.createElement("button");
@@ -5576,6 +5583,16 @@
   let spaceHost = $state<HTMLDivElement | null>(null);
   // Repaint the current window groups when the space rail replaces the station rail.
   let view = $state.raw<SpaceView | null>(null);
+  const hudAboveFullscreen = hudSetting("shipHudAboveFullscreen");
+  let hudLayer = $state<HTMLDivElement | null>(null);
+  const fullscreenView = $derived(starMap !== null || planetInMode !== null);
+  const overlayHud = $derived(!!view?.legacyHud && fullscreenView && $hudAboveFullscreen);
+  const showFighterHud = hudSetting("displayFighterUI");
+  const detachedFighterHud = hudSetting("detachFighterUI");
+  const hudInsets = $derived(legacyHudInsets(overlayHud, $hudTop, !!fighterWin && $showFighterHud && !$detachedFighterHud));
+  $effect(() => {
+    if (overlayHud && hudLayer) return view?.showLegacyOverlay(hudLayer);
+  });
   const hudOffset = $derived(view?.legacyHud?.placement.offset);
   $effect(() => view?.legacyHud?.placement.setPilot($station?.online?.characterID ?? null));
   $effect(() => view?.layoutActionPanels(tubeCount > 0, $hudTop));
@@ -6953,9 +6970,8 @@
         } else if (cmd === "OpenDamageAlertSettings") {
           // NotifySettingsWindow.Open: the ship health alerts' settings
           damageAlertsOpen = true;
-        } else if (cmd === "EnterMessageMovingMode") {
-          // logger.MoveNotifications(True): the combat messages' box to be dragged
-          combatMovingMode.set(true);
+        } else if (cmd === "EnterMessageMovingMode" || cmd === "ExitMessageMovingMode") {
+          combatMovingMode.set(cmd === "EnterMessageMovingMode");
         } else if (playWindowCommand(cmd)) return;
         else if (WINDOW_COMMANDS[cmd]) open(WINDOW_COMMANDS[cmd]);
         // the rest as their shortcuts run them (the drone commands: Reconnect To Lost Drones on the ship menu)
@@ -7532,8 +7548,18 @@
       <MiningOverlayControl store={session.store} survey={flightMiningSurvey}
         openResults={() => open("miningScan")} openLedger={() => open("miningLedger")} disable={disableMiningOverlay} requestWords={(labels) => session?.flow.requestWords(labels)} />
     {/if}
+    {#if !newHudOn}
+      <div class="fly-legacy" class:new-hud-top={$hudTop} class:covered={fullscreenView && !overlayHud}
+        class:over-view={overlayHud} class:foreground={overlayHud && mapInFront} bind:this={hudLayer}>
+        {#if session && fighterWin}
+          <FighterControlsWindow bind:this={fighterTray} legacy store={session.store} flow={session.flow}
+            onBay={() => controllingStructure ? openStructureCargo(true) : toggleBay("fighter", "Fighter bay")} />
+        {/if}
+      </div>
+    {/if}
     <!-- The buff bar follows the active gauge. -->
     <div class="fly-buffs" class:new-hud={newHudOn} class:hud-top={$hudTop}
+      class:over-view={overlayHud} class:foreground={overlayHud && mapInFront}
       style:left={$hudOffset ? "calc(50% + " + $hudOffset + "px)" : undefined}><BuffBar store={session.store} flow={session.flow} effectSimNow={() => live?.effectSimNow()} /></div>
     {#if hudSafety && spaceViewActive}
       <HudSafetySelector flow={session.flow} safety={hudSafety} locks={hudSafetyLocks} anchor={safetyAnchor} words={$hudWordStore?.templates ?? {}}
@@ -7560,7 +7586,8 @@
     <div class="fly-sovhub"><SovHubWindow store={session.store} flow={session.flow} hub={cfg.hub} details={cfg.details} extras={cfg.extras} rangeTo={(id) => view?.distanceToItem(id) ?? null} onClose={() => { sovHubConfig = null; }} onChanged={() => openSovHubConfig(cfg.hub.hubID)} /></div>
   {/if}
   <!-- the star map's host, over the hangar or space and under the windows -->
-  <div class="fly-map" class:foreground={mapInFront} bind:this={mapHost}></div>
+  <div class="fly-map" class:foreground={mapInFront} bind:this={mapHost}
+    style:--hud-top={hudInsets.top + "px"} style:--hud-bottom={hudInsets.bottom + "px"}></div>
   {#if session && mapBrowserRequest}
     <MapBrowser store={session.store} flow={session.flow} request={mapBrowserRequest} onShowLocation={(id) => showLocationOnMap(id, true)}
       onShowSystemInBrowser={showSystemInMapBrowser}
@@ -7569,7 +7596,7 @@
   {/if}
   {#if planetInMode}
     {#key planetInMode.planetID}
-      <PlanetMode bind:this={planetModeView} colony={planetInMode} store={session.store} flow={session.flow}
+      <PlanetMode bind:this={planetModeView} colony={planetInMode} {hudInsets} store={session.store} flow={session.flow}
         onClose={() => leavePlanetMode()} onAccessCustoms={openCustoms} />
     {/key}
   {/if}
@@ -7887,12 +7914,9 @@
     <!-- not the each block's only child: an each that is the only child of its element is emptied by clearing the
          element, which would take the space view's own windows (the overview, Selected Item, ...) kept in it too -->
     <span class="fly-windows-anchor" hidden></span>
-    {#if session && fighterWin && planetInMode === null}
+    {#if session && fighterWin && planetInMode === null && (!spaceViewActive || newHudOn)}
       {@const fw = fighterWin}
-      {#if spaceViewActive && !newHudOn}
-        <FighterControlsWindow bind:this={fighterTray} legacy store={session.store} flow={session.flow}
-          onBay={() => controllingStructure ? openStructureCargo(true) : toggleBay("fighter", "Fighter bay")} />
-      {:else if fw.minimized}
+      {#if fw.minimized}
         <button type="button" class="restore-fighters" onclick={() => { fw.minimized = false; fw.z = topZ() + 1; activeWinKey = fw.id; }}>Fighter tubes</button>
       {:else}
         <DesktopWindow win={fw} title="Fighter tubes" frame="small" killable={false}
@@ -8179,6 +8203,11 @@
   .fly-space { position: fixed; inset: 0; }
   .fly-hangar.planet-covered, .fly-space.planet-covered :global(.space > :not(.neocom)),
   .fly-windows.planet-covered :global(.space-only-window) { visibility: hidden; }
+  .fly-legacy { position: fixed; inset: 0; pointer-events: none; z-index: 20; }
+  .fly-legacy.covered { visibility: hidden; }
+  /* Planet mode is at 12, the transition fade at 15 and an explicitly raised map at 21. */
+  .fly-legacy.over-view, .fly-buffs.over-view { z-index: 13; }
+  .fly-legacy.foreground, .fly-buffs.foreground { z-index: 22; }
   .fly-buffs { position: fixed; bottom: 200px; left: 50%; transform: translateX(-50%); pointer-events: none; }
   .fly-buffs :global(.buff-slot) { pointer-events: auto; }
   /* band 1182 wide, 300 right of centre, its medallion 175 in: the medallion 116 left of the screen's centre; 200 + 20 up */
@@ -9244,17 +9273,18 @@
     from, 62.5%, to { opacity: 0; }
     31.25% { opacity: .02; }
   }
-  .fly-map :global(.star-map-layout) { position: absolute; top: 8px; right: 42px; z-index: 1; display: flex; align-items: center; gap: 4px;
+  .fly-map :global(.star-map-layout) { position: absolute; top: calc(8px + var(--hud-top)); right: 42px; z-index: 1; display: flex; align-items: center; gap: 4px;
     color: rgba(255,255,255,0.75); font-size: 11px; }
-  .fly-map :global(.star-map-layout button) { display: grid; place-items: center; width: 22px; height: 22px; padding: 0;
+  .fly-map :global(.star-map-layout button) { display: grid; place-items: center; width: 22px; height: 22px; min-height: 0; padding: 0;
     border: 1px solid #fff3; background: #111b; cursor: pointer; }
   .fly-map :global(.star-map-layout button:disabled) { opacity: 0.5; cursor: default; }
   .fly-map :global(.star-map-layout button[aria-pressed="true"]) { border-color: #78a8bf; }
   .fly-map :global(.star-map-layout button[hidden]) { display: none; }
   .fly-map :global(.star-map-layout img) { width: 16px; height: 16px; }
-  .fly-map :global(.star-map-close) { position: absolute; top: 8px; right: 10px; z-index: 1; background: rgba(0,0,0,0.5);
-    color: #ccc; border: 1px solid rgba(255,255,255,0.2); width: 22px; height: 22px; cursor: pointer; }
-  .fly-map :global(.star-map-filters) { position: absolute; top: 34px; right: 10px; z-index: 1; display: grid;
+  .fly-map :global(.star-map-close) { position: absolute; top: calc(8px + var(--hud-top)); right: 10px; z-index: 1; background: rgba(0,0,0,0.5);
+    color: #ccc; border: 1px solid rgba(255,255,255,0.2); width: 22px; height: 22px; min-height: 0; padding: 0; cursor: pointer; }
+  .fly-map :global(.star-map-filters) { position: absolute; top: calc(34px + var(--hud-top)); right: 10px; z-index: 1; display: grid;
+    max-height: calc(100% - var(--hud-top) - var(--hud-bottom) - 140px); overflow: auto;
     gap: 4px; padding: 6px 8px; color: #ddd; background: #111d; border: 1px solid #fff3; font-size: 12px; }
   .fly-map :global(.star-map-filters label) { display: flex; align-items: center; gap: 8px; }
   .fly-map :global(.star-map-filters select),
@@ -9340,10 +9370,12 @@
   .fly-map :global(.star-map-security-entry) { display: inline-flex; align-items: center; gap: 3px; }
   .fly-map :global(.star-map-security-entry)::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--swatch); }
   /* MapViewFilterNav: CATEGORY_WIDTH_EXPANDED 88, CATEGORY_HEIGHT_EXPANDED 44, FILTER_SELECTION_WIDTH 600, FILTER_ENTRY_HEIGHT 24 */
-  .fly-map :global(.star-map-palette) { position: absolute; left: 50%; bottom: 20px; transform: translateX(-50%); z-index: 1;
+  /* Leave the notification widget and its unread badge usable below the final category. */
+  .fly-map :global(.star-map-palette) { position: absolute; left: 50%; bottom: max(56px, 20px + var(--hud-bottom)); transform: translateX(-50%); z-index: 2;
+    width: max-content; max-width: calc(100% - 20px);
     display: flex; flex-direction: column; align-items: center; gap: 4px; font-size: 12px; color: #ddd; pointer-events: none; }
   .fly-map :global(.star-map-palette > *) { pointer-events: auto; }
-  .fly-map :global(.star-map-palette-categories) { display: flex; align-items: stretch; background: #111d; border: 1px solid #fff3; }
+  .fly-map :global(.star-map-palette-categories) { display: flex; max-width: 100%; overflow-x: auto; align-items: stretch; background: #111d; border: 1px solid #fff3; }
   .fly-map :global(.star-map-palette-categories button) { width: 88px; height: 44px; color: #ccc; background: transparent; border: 0;
     font: inherit; cursor: pointer; }
   .fly-map :global(.star-map-palette-categories button:hover) { background: #ffffff14; }
@@ -9351,6 +9383,7 @@
   .fly-map :global(.star-map-palette-categories button.selected) { box-shadow: inset 0 -2px 0 var(--theme-focus, #58a7bf); }
   .fly-map :global(.star-map-palette-divider) { width: 1px; background: #fff3; }
   .fly-map :global(.star-map-palette-filters) { width: 600px; display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 10px;
+    max-width: 100%; max-height: calc(100dvh - var(--hud-top) - var(--hud-bottom) - 120px); overflow-y: auto;
     box-sizing: border-box; background: #111e; border: 1px solid #fff3; }
   .fly-map :global(.star-map-palette-filters[hidden]) { display: none; }
   .fly-map :global(.star-map-palette-filters button) { height: 24px; text-align: left; color: #ccc; background: transparent;

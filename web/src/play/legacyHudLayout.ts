@@ -1,5 +1,12 @@
+import { FIGHTER_TRAY_HEIGHT } from "./legacyFighters.ts";
 import { DEFAULT_SLOT_ORDER } from "../store/hudSettings.ts";
 import type { HudModule, ShipHudState } from "./shipHud.ts";
+
+/** Keep fullscreen view controls off the gauges, the buff bar and any attached fighter tubes. */
+export function legacyHudInsets(raised: boolean, alignTop: boolean, fightersAttached: boolean) {
+  const height = raised ? (fightersAttached ? FIGHTER_TRAY_HEIGHT + 10 : 200 + 44) : 0;
+  return { top: alignTop ? height : 0, bottom: alignTop ? 0 : height };
+}
 
 /** The speed needle covers the bottom quarter of the dial. Snap the outer five percent at either end. */
 export function gaugeSpeedFraction(x: number, y: number): number {

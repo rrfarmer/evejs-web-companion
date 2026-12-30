@@ -32,8 +32,9 @@
 
   import { customsOfficeForPlanet } from "../bridge/customsWrites.ts";
 
-  let { colony, store, flow, onClose, onAccessCustoms }: {
+  let { colony, store, flow, onClose, onAccessCustoms, hudInsets }: {
     colony: Colony; store: ClientStore; flow: AppFlow; onClose: () => void;
+    hudInsets?: { top: number; bottom: number };
     onAccessCustoms: (planetID: number, pinID: number) => void;
   } = $props();
   // svelte-ignore state_referenced_locally
@@ -778,7 +779,7 @@
 </script>
 
 <svelte:window onpointermove={movePointer} />
-<section class="planet-mode" aria-label="Planet Mode" aria-busy={!ready && !error}>
+<section class="planet-mode" style:--hud-top={(hudInsets?.top ?? 0) + "px"} style:--hud-bottom={(hudInsets?.bottom ?? 0) + "px"} aria-label="Planet Mode" aria-busy={!ready && !error}>
   <div class="planet-globe" bind:this={host}></div>
   <div class="planet-markers">
     {#each positions as position (position.pinID)}
@@ -1138,7 +1139,7 @@
   button.extraction-head:disabled { opacity: .8; cursor: default; }
   .planet-toolbar, .planet-overview, .planet-template, .planet-survey-panel, .extractor-survey-panel, .planet-message, .planet-edit-bar { position: absolute; z-index: 2; }
   .planet-toolbar, .planet-overview, .planet-message, .planet-edit-bar { border: 1px solid #819fad65; background: #0a131be8; padding: 10px 12px; }
-  .planet-toolbar { top: 14px; right: 16px; width: min(420px, calc(100% - 32px)); display: grid; gap: 8px; }
+  .planet-toolbar { top: calc(14px + var(--hud-top)); right: 16px; width: min(420px, calc(100% - 32px)); display: grid; gap: 8px; }
   .planet-title { display: flex; gap: 12px; flex-wrap: wrap; align-items: baseline; }
   .planet-title button { margin-inline-start: auto; }
   h1 { margin: 0; font-size: 22px; font-weight: 600; }
@@ -1148,10 +1149,10 @@
   button:not(.installation-marker, .extraction-head) { background: #283643; color: inherit; border: 1px solid #536673; border-radius: 0; padding: 5px 8px; font: inherit; cursor: pointer; }
   button:not(.installation-marker, .extraction-head):hover { border-color: #a7dbe8; }
   button:disabled { opacity: .5; cursor: default; }
-  .planet-message { bottom: 18px; left: 50%; transform: translateX(-50%); }
-  .planet-edit-bar { bottom: 16px; left: 50%; transform: translateX(-50%); width: max-content; max-width: calc(100% - 32px); z-index: 3; }
+  .planet-message { bottom: calc(18px + var(--hud-bottom)); left: 50%; transform: translateX(-50%); }
+  .planet-edit-bar { bottom: calc(16px + var(--hud-bottom)); left: 50%; transform: translateX(-50%); width: max-content; max-width: calc(100% - 32px); z-index: 3; }
   .planet-edit-bar [role=alert] { color: #ffca83; margin-top: .35rem; max-width: 36rem; }
-  .planet-overview { bottom: 16px; right: 16px; width: min(310px, calc(100% - 32px)); max-height: calc(100% - 144px); overflow: auto; display: grid; gap: 8px; }
+  .planet-overview { bottom: calc(16px + var(--hud-bottom)); right: 16px; width: min(310px, calc(100% - 32px)); max-height: calc(100% - 144px - var(--hud-bottom) - var(--hud-top)); overflow: auto; display: grid; gap: 8px; }
   .planet-overview.link-overview { width: min(350px, calc(100% - 32px)); }
   .rubber-link { position: absolute; z-index: 1; pointer-events: none; display: grid; gap: 2px;
     padding: 4px 7px; background: #0a131bf2; border: 1px solid #83b994; font-size: 12px; white-space: nowrap; }
@@ -1169,7 +1170,7 @@
   .planet-overview li button { width: 100%; text-align: start; }
   .planet-contents li { display: flex; justify-content: space-between; gap: 6px; }
   summary { cursor: pointer; }
-  .planet-template { top: 122px; right: 16px; bottom: 16px; width: min(492px, calc(100% - 32px)); overflow: auto; }
-  .planet-survey-panel { top: 122px; right: 16px; width: min(310px, calc(100% - 32px)); max-height: calc(100% - 138px); overflow: auto; }
-  .extractor-survey-panel { top: 122px; right: 16px; width: min(340px, calc(100% - 32px)); max-height: calc(100% - 138px); overflow: auto; }
+  .planet-template { top: calc(122px + var(--hud-top)); right: 16px; bottom: calc(16px + var(--hud-bottom)); width: min(492px, calc(100% - 32px)); overflow: auto; }
+  .planet-survey-panel { top: calc(122px + var(--hud-top)); right: 16px; width: min(310px, calc(100% - 32px)); max-height: calc(100% - 138px - var(--hud-bottom) - var(--hud-top)); overflow: auto; }
+  .extractor-survey-panel { top: calc(122px + var(--hud-top)); right: 16px; width: min(340px, calc(100% - 32px)); max-height: calc(100% - 138px - var(--hud-bottom) - var(--hud-top)); overflow: auto; }
 </style>

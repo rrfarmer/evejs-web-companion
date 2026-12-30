@@ -1,12 +1,21 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { DEFAULT_SLOT_ORDER, HUD_SETTING_DEFAULTS } from "../store/hudSettings.ts";
-import { gaugeSpeedFraction, healthReadout, legacySlots } from "./legacyHudLayout.ts";
+import { gaugeSpeedFraction, healthReadout, legacyHudInsets, legacySlots } from "./legacyHudLayout.ts";
 
 test("fresh flight settings start with the legacy HUD and its utility buttons", () => {
   assert.equal(HUD_SETTING_DEFAULTS.shipHudNew_preview, false);
   assert.equal(HUD_SETTING_DEFAULTS.hudButtonsExpanded, true);
   assert.equal(HUD_SETTING_DEFAULTS.showZoomBtns, false);
+  assert.equal(HUD_SETTING_DEFAULTS.shipHudAboveFullscreen, false);
+});
+
+test("fullscreen views leave room for the active legacy controls only on their aligned edge", () => {
+  assert.deepEqual(legacyHudInsets(false, false, true), { top: 0, bottom: 0 });
+  assert.deepEqual(legacyHudInsets(true, false, false), { top: 0, bottom: 244 });
+  assert.deepEqual(legacyHudInsets(true, true, false), { top: 244, bottom: 0 });
+  assert.deepEqual(legacyHudInsets(true, false, true), { top: 0, bottom: 276 });
+  assert.deepEqual(legacyHudInsets(true, true, true), { top: 276, bottom: 0 });
 });
 
 test("legacy speed clicks use the needle angle, including stop and full-speed snap zones", () => {

@@ -1,3 +1,5 @@
+import { get } from "svelte/store";
+import { combatMovingMode } from "../ui/combatSettings.ts";
 import { hudSetting, hudSettingNow, setHudSetting, type HudSettingName } from "../store/hudSettings.ts";
 import { drawModuleTooltip, placeModuleTooltip } from "./moduleTooltipPanel.ts";
 import { GAUGE_LABELS, gaugeReadings } from "./gaugeReadings.ts";
@@ -22,8 +24,10 @@ const ship = "/client-res/ui/texture/classes/shipui/";
 const icons = "/client-res/ui/texture/icons/";
 const pools = ["Shield", "Armor", "Structure"] as const;
 const H = "UI/Inflight/HUDOptions/";
+const ABOVE_FULLSCREEN = "/Carbon/UI/Controls/Window/AlwaysAboveFullScreenViews";
 export const LEGACY_HUD_WORDS = [
   ...GAUGE_LABELS,
+  ABOVE_FULLSCREEN, "UI/Accessories/Log/EnterMessageMovingMode", "UI/Accessories/Log/ExitMessageMovingMode",
   H + "ClickToToggle", "UI/Inflight/ResetFighterPosition",
   "UI/Crimewatch/SafetyLevel/ModuleRestrictionTooltip",
   H + "DisplaySensorOverlay", H + "DisplayZoomButtons", H + "BlinkCargo", H + "LockOverloadState", H + "ReleaseControl",
@@ -350,9 +354,17 @@ export class LegacyHudControls {
 
   sensorVisible: () => boolean = () => true;
 
+  /** Reads the same state as the Log window and the message frame's close button. */
+  private moveMessages(): ContextEntry {
+    const moving = get(combatMovingMode);
+    const command = moving ? "ExitMessageMovingMode" : "EnterMessageMovingMode";
+    const fallback = moving ? "Exit Moving Mode for Messages" : "Enter Moving Mode for Messages";
+    return { label: this.word("UI/Accessories/Log/" + command) ?? fallback, run: () => this.onCommand(command) };
+  }
+
   private options(anchor: HTMLButtonElement): void {
     const check = (key: HudSettingName, label: string, text: string, disabled?: string): ContextEntry => ({
-      label: this.word(H + label) ?? text, checked: hudSettingNow(key), checkbox: true, disabled,
+      label: this.word(label.startsWith("/") ? label : H + label) ?? text, checked: hudSettingNow(key), checkbox: true, disabled,
       run: () => setHudSetting(key, !hudSettingNow(key)),
     });
     const rect = anchor.getBoundingClientRect();
@@ -372,11 +384,11 @@ export class LegacyHudControls {
       check("BlinkCargoHudIcon", "BlinkCargo", "Blink Cargo Button"),
       check("lockOverload", "LockOverloadState", "Lock Overload State"),
       check("shipuialigntop", "AlignHUDToTop", "Align HUD to Top"),
+      check("shipHudAboveFullscreen", ABOVE_FULLSCREEN, "Always Above Fullscreen Views"),
       null,
       { label: this.word("UI/Inflight/NotifySettingsWindow/DamageAlertSettings") ?? "Configure Ship Health Alert Settings",
         run: () => this.onCommand("OpenDamageAlertSettings") },
-      { label: this.word("UI/Accessories/Log/EnterMessageMovingMode") ?? "Enter Moving Mode for Messages",
-        run: () => this.onCommand("EnterMessageMovingMode") },
+      this.moveMessages(),
       null,
       { label: "Enable new HUD preview", run: () => this.onCommand("ToggleNewHud") },
     ], anchor);

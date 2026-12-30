@@ -15,7 +15,7 @@
 //                      500 ms, rounded to hundredths.
 //   speedGauge.py      the clipped 124x42 speedometer: speedoUnderlay, the speedoOverlay_v2 fill and needle
 //                      turned by 45 + 90 * speedPortion degrees, the EveLabelSmall readout.
-//   heatGauges.py      the three heat needles and their underlays (a stub: heat stays 0 unless given).
+//   heatGauges.py      the three rack heat needles follow the live dogma readings in the flight snapshot.
 //   slotsContainer.py, shipSlot.py, overloadBtn.py  the 3 x 8 slot grid (InitSlots, InitDrawSlots), empty slots
 //                      as the client draws them with showEmptySlots on, and the rack overload buttons.
 //
