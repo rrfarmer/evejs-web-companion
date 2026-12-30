@@ -408,6 +408,7 @@ export interface SpaceActions {
   resultLabel?(siteID: string): string;
   /** A probe result marker's menu in the solar system map (GetScanResultMenuWithIgnore). */
   resultMenu?(siteID: string): readonly { label: string; run: () => void }[];
+  probeMenu?(probeID: number): readonly (ContextEntry | null)[];
   /** The solar system map's probe move (RegisterProbeMove): each probe given its destination. */
   moveProbes?(moves: readonly { probeID: number; destination?: [number, number, number]; rangeStep?: number | undefined }[]): Promise<void>;
   /** The active ship's attribute as the client's dogma has it (GetAccurateAttributeValue); null where not had. */
@@ -2114,6 +2115,7 @@ export class SpaceView {
         const name = this.actions.word?.("UI/Inflight/Scanner/ProbeLabel", { probeIndex }) ?? `Probe ${probeIndex}`;
         return distance === null ? name : `${name} ${distanceWords(distance)}`;
       },
+      probeMenu: id => this.actions.probeMenu?.(id) ?? [],
       moveProbes: moves => this.actions.moveProbes && this.act("Move probes", () => this.actions.moveProbes!(moves)),
       scanResults: () => this.actions.scanResults?.() ?? [],
       selectedSites: () => this.actions.selectedSites?.() ?? new Set(),

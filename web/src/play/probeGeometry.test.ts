@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import * as THREE from "three";
-import { disposeMapObjects, drawProbeLinks, probeShell } from "./probeGeometry.ts";
+import { disposeMapObjects, drawProbeLinks, probeAtPointer, probeShell } from "./probeGeometry.ts";
 
 test("the probe links can appear after an empty frame and shrink after recovery", () => {
   const lines = new THREE.LineSegments(new THREE.BufferGeometry(), new THREE.LineBasicMaterial());
@@ -34,4 +34,17 @@ test("retiring an arrow and its probe disposes each shared GPU resource once", (
   sphere.geometry.addEventListener("dispose", () => seen.push("sphere"));
   disposeMapObjects(group, sphere);
   assert.deepEqual(seen.sort(), ["head", "paint", "shell", "sphere"]);
+});
+
+test("overlapping probe disks favor the nearer center and include the boundary", () => {
+  const eye = new THREE.Vector3(0, 0, 0), forward = new THREE.Vector3(0, 0, -1);
+  const ray = new THREE.Ray(eye, forward);
+  const far = { id: 1, at: new THREE.Vector3(0, 0, -10), radius: 7 };
+  const near = { id: 2, at: new THREE.Vector3(2, 0, -5), radius: 2 };
+  const behind = { id: 3, at: new THREE.Vector3(0, 0, 3), radius: 2 };
+  assert.equal(probeAtPointer(ray, forward, eye, [far, near, behind]), 2);
+  assert.equal(probeAtPointer(ray, forward, eye, [near, far]), 2);
+  assert.equal(probeAtPointer(ray, forward, eye, [{ ...near, radius: 1.99 }, far]), 1);
+  assert.equal(probeAtPointer(ray, forward, eye, [behind]), null);
+  assert.equal(probeAtPointer(ray, forward, eye, []), null);
 });

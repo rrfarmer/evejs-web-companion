@@ -89,7 +89,8 @@ import { ScanHolograms } from "./scanHologram.ts";
 import { ScanConeModels, scanConeLines, type ScanConeKind } from "./scanConeModels.ts";
 import { MapMarkerOverlay, type MapMarker } from "./mapMarkerOverlay.ts";
 import { trackMapDrag } from "./mapDrag.ts";
-import { disposeMapObjects, drawProbeLinks, probeShell } from "./probeGeometry.ts";
+import { disposeMapObjects, drawProbeLinks, probeAtPointer, probeShell } from "./probeGeometry.ts";
+import { ContextMenu, type ContextEntry } from "./contextMenu.ts";
 import type { DScanResult } from "./dscan.ts";
 
 export const SOLARSYSTEM_SCALE = 1e-10;
@@ -141,6 +142,7 @@ export interface SolarSystemMapHooks {
   /** The pilot's active probes (the scanner's operations): place and destination (EVE's coordinates), range in metres. */
   probes?(): readonly { readonly probeID: number; readonly pos: readonly [number, number, number]; readonly destination: readonly [number, number, number]; readonly scanRange: number; readonly state?: number; readonly rangeSteps?: readonly number[] | null }[];
   probeLabel?(probeID: number, distance: number | null): string;
+  probeMenu?(probeID: number): readonly (ContextEntry | null)[];
   /** The probe scan's results shown (the scanner's list less the ignored and the filtered). */
   scanResults?(): readonly MapScanResult[];
   /** The probe results selected (scanSvc.selectedSites). */
@@ -429,7 +431,10 @@ export class SolarSystemMapWindow {
       if (pressedControl) e.stopPropagation();
       pressedControl = false;
     }, true);
-    this.canvas.addEventListener("contextmenu", (e) => { if (this.moving) e.preventDefault(); });
+    this.window.body.addEventListener("pointerdown", () => {
+      if (!this.endDrag) this.canceledDrag = false;
+    }, true);
+    this.canvas.addEventListener("contextmenu", e => this.openProbeMenu(e));
     for (const target of [this.canvas, this.markerOverlay.layer] as HTMLElement[]) {
       target.addEventListener("pointermove", e => {
         if (!this.endDrag) this.hover = this.pickCursor(e);
@@ -475,6 +480,7 @@ export class SolarSystemMapWindow {
     this.window.root.style.display = "none";
     this.window.root.classList.remove("pw-active");
     this.closeResultMenu();
+    this.closeProbeMenu();
     this.hooks.closed?.();
     this.stop();
     this.holograms.reset();
@@ -484,7 +490,6 @@ export class SolarSystemMapWindow {
     this.close();
     this.coneModels.dispose();
     removeEventListener("blur", this.resetInput);
-    this.clearRings();
     this.ringMaterial.dispose();
     disposeMapObjects(this.probeGroup, this.cursorGroup, this.centroidLines, this.intersectionGroup, this.resultGroup);
     this.intersectionTexture?.dispose();
@@ -820,7 +825,7 @@ export class SolarSystemMapWindow {
         const icon = bracketIcon({ typeID: null, groupID: 479, categoryID: null });
         el.innerHTML = `${icon ? `<img class="ssm-icon" alt="" src="${icon}">` : "<span class=\"ssm-icon\"></span>"}<span class="ssm-label"></span>`;
         const at = new THREE.Vector3();
-        const marker = this.markerOverlay.add({ kind: "probe", at, el, label: () => {
+        const marker = this.markerOverlay.add({ kind: "probe", at, el, contextMenu: e => this.openProbeMenu(e, p.probeID), label: () => {
           const ego = this.hooks.ego();
           const distance = ego ? at.distanceTo(mapPoint(ego)) / SOLARSYSTEM_SCALE : null;
           return this.hooks.probeLabel?.(p.probeID, distance) ?? "";
@@ -852,6 +857,9 @@ export class SolarSystemMapWindow {
       disposeMapObjects(o.sphere, o.line);
       this.markerOverlay.remove(o.marker);
       this.probeObjects.delete(id);
+    }
+    if (this.probeMenuID !== null && (!this.probeMenu.isOpen || !seen.has(this.probeMenuID) || this.window.root.classList.contains("minimized"))) {
+      this.closeProbeMenu();
     }
     this.updateCursors(probes);
     this.updateIntersections(probes);
@@ -1212,7 +1220,6 @@ export class SolarSystemMapWindow {
       shift: picked.id !== CENTER_CURSOR, base };
     if (picked.kind === "range") {
       // ShowScanRanges: rings at the probe's eight range steps
-      this.clearRings();
       for (const step of base.get(picked.id)?.steps ?? []) {
         const pts: THREE.Vector3[] = [];
         const r = step * SOLARSYSTEM_SCALE;
@@ -1312,6 +1319,38 @@ export class SolarSystemMapWindow {
       if (this.placing === pending) this.clearPreview();
     });
   }
+
+  private readonly probeMenu = new ContextMenu();
+  private probeMenuID: number | null = null;
+  private canceledDrag = false;
+
+  private closeProbeMenu(): void {
+    this.probeMenu.close();
+    this.probeMenuID = null;
+  }
+
+  private openProbeMenu(e: MouseEvent, probeID?: number): void {
+    e.preventDefault();
+    if (this.moving || this.placing || this.canceledDrag) return;
+    const candidates = [];
+    if (probeID === undefined) {
+      for (const p of this.hooks.probes?.() ?? []) {
+        const obj = this.probeObjects.get(p.probeID);
+        if (p.state !== PROBE_IDLE || !obj) continue;
+        candidates.push({ id: p.probeID, at: obj.sphere.position, radius: obj.sphere.scale.x });
+      }
+    }
+    const id = probeID ?? probeAtPointer(this.rayFrom(e), this.camera.getWorldDirection(new THREE.Vector3()),
+      this.camera.position, candidates);
+    if (id === null) return;
+    const entries = this.hooks.probeMenu?.(id);
+    if (!entries?.length) return;
+    this.closeResultMenu();
+    this.markerOverlay.clearTooltip();
+    this.probeMenu.open(e.clientX, e.clientY, entries);
+    this.probeMenuID = id;
+  }
+
   private resultMenuEl: HTMLDivElement | null = null;
   private readonly dismissResultMenu = (event: PointerEvent) => {
     if (event.target instanceof Node && !this.resultMenuEl?.contains(event.target)) this.closeResultMenu();
@@ -1319,6 +1358,7 @@ export class SolarSystemMapWindow {
   /** GetMenu: the result's entries at the mouse, closed by a choice or a click elsewhere. */
   openResultMenu(siteID: string, x: number, y: number): void {
     this.closeResultMenu();
+    this.closeProbeMenu();
     const entries = this.hooks.resultMenu?.(siteID) ?? [];
     if (entries.length === 0) return;
     const menu = document.createElement("div");
@@ -1350,6 +1390,7 @@ export class SolarSystemMapWindow {
 
   /** CancelProbeMoveOrScaling: the probes put back. */
   private cancelMove(): void {
+    this.canceledDrag = true;
     this.moving = null;
     this.clearPreview();
   }
@@ -1359,6 +1400,7 @@ export class SolarSystemMapWindow {
     this.preview.clear();
     this.previewRange.clear();
     this.rangeRings.visible = false;
+    this.clearRings();
   }
 
   /** OnDirectionalScanComplete -> ScanEffect: ScanPart_01, then ScanPart_02 when it ends. */

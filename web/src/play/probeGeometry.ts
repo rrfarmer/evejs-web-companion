@@ -67,3 +67,25 @@ export function disposeMapObjects(...objects: THREE.Object3D[]): void {
   for (const geometry of geometries) geometry.dispose();
   for (const material of materials) material.dispose();
 }
+
+/** PickProbes considers a camera-facing disk through each idle sphere.
+ * Where disks overlap, the nearer center wins. */
+export function probeAtPointer(
+  ray: THREE.Ray,
+  forward: THREE.Vector3,
+  camera: THREE.Vector3,
+  spheres: Iterable<{ id: number; at: THREE.Vector3; radius: number }>,
+): number | null {
+  let nearest: number | null = null;
+  let best = Infinity;
+  const plane = new THREE.Plane(), hit = new THREE.Vector3();
+  for (const { id, at, radius } of spheres) {
+    const distance = at.distanceToSquared(camera);
+    if (distance >= best || !(radius > 0)) continue;
+    plane.setFromNormalAndCoplanarPoint(forward, at);
+    if (!ray.intersectPlane(plane, hit) || hit.distanceToSquared(at) > radius * radius) continue;
+    nearest = id;
+    best = distance;
+  }
+  return nearest;
+}

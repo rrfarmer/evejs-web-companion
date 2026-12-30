@@ -41,6 +41,7 @@
   import ScannerWindowActions from "./ScannerWindowActions.svelte";
   import Scanner from "./Scanner.svelte";
   import { probeFilterShortcut } from "../play/probeFilterShortcuts.ts";
+  import { probeMapMenu, PROBE_MENU_WORDS } from "../play/probeMapMenu.ts";
   import { isEmptySystem, probeScannerSuppressed } from "../bridge/systemRestrictions.ts";
   import { probeScannerCompact } from "./scannerWindowSettings.ts";
   const scannerCompact = probeScannerCompact;
@@ -6646,6 +6647,29 @@
         return operations.status === "ready" ? operations.value.probes : [];
       },
       moveProbes: (moves) => s.flow.moveScannerProbes(moves),
+      probeMenu: (id) => {
+        const getProbe = (probeID: number) => {
+          if (session !== s || !s.store.flight.get().status?.inSpace) return;
+          const ops = s.store.scanner.get().operations;
+          return ops.status === "ready" ? ops.value.probes.find(p => p.probeID === probeID) : undefined;
+        };
+        const probe = getProbe(id);
+        if (!probe) return [];
+        s.flow.requestWords(PROBE_MENU_WORDS);
+        const word = (label: string) => plainText(s.store.words.get().templates[label] ?? "");
+        return probeMapMenu(probe, {
+          role: s.store.station.get().online?.role,
+          word, current: id => !!getProbe(id),
+          recover: id => s.flow.recoverChosenProbes([id]),
+          setStep: (id, step) => s.flow.setProbeRangeStep([id], step),
+          copy: async id => navigator.clipboard.writeText(id),
+          error: cause => {
+            if (session !== s || (cause as { code?: string } | null)?.code === "SESSION_REQUEST_RETIRED") return;
+            notify({ kind: "danger", title: word("UI/Inflight/Scanner/ProbeScanner") || "Probe Scanner",
+              detail: cause instanceof Error ? cause.message : String(cause) });
+          },
+        });
+      },
       selectedSites: () => storeValue(probeSitesSelected),
       // MarkerScanResult.GetMenu: scanSvc.GetScanResultMenuWithIgnore, by the rules the scanner's list menu goes by
       resultMenu: (siteID) => {
