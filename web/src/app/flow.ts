@@ -1250,7 +1250,9 @@ import {
   resolveDroneControlRangeM,
   type DroneRangeSkillReading,
 } from "../nav/droneControlRange.ts";
-import { readScanFullState } from "../bridge/scanFullState.ts";
+import { applySiteSignals, readScanFullState } from "../bridge/scanFullState.ts";
+import type { ScanFullState } from "../bridge/boundSmallServices.ts";
+import { createFlightSensors } from "./flightSensors.ts";
 import { ammoMenu, AMMO_MENU_ATTRIBUTES, ATTRIBUTE as AMMO_ATTRIBUTE, chargePortion, isChargeCompatibleWithLauncher, roomForReload, type AmmoMenuEntry } from "../bridge/ammoMenu.ts";
 import { cargoModule, rackChargePortion, rackChargeStacks, rackDestination, rackOrigin, type RackInventoryDrop } from "../bridge/rackCharges.ts";
 import { reloadRefreshes } from "./reloadRefreshes.ts";
@@ -4758,6 +4760,7 @@ export interface AppFlow {
   agencyEssBeacon(): Promise<number | null>;
   agencyRegisterLocalSignalTracker(): Promise<void>;
   readonly agencyAnomaliesChanged: ReadableSignal<number>;
+  readonly flightSensors: Pick<ReturnType<typeof createFlightSensors>, "enter" | "dockable">;
   /**
    * The Agency's Asteroid Belts (ContentProviderAsteroidBelts): the systems within the filters' distance
    * (GetAllSolarSystemIDsWithinJumpRange) with belts (CheckSystemHasBelts: asteroid types) and of the filters' security,
@@ -9681,12 +9684,21 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     if (method === "OnSignalTrackerAnomalyUpdate") {
       agencyAnomaliesChanged.set(agencyAnomaliesChanged.get() + 1);
     }
-    // sensorSuiteService.OnSignalTrackerAnomalyUpdate / SignatureUpdate / FullState: the sites changed, and the probe
-    // scanner's results with them (InjectScannerResults, UpdateScanner, PruneSites) - the scanner read again, where it
-    // has been read, so its sites are put among the results and the gone ones let go
-    if ((method === "OnSignalTrackerAnomalyUpdate" || method === "OnSignalTrackerSignatureUpdate" || method === "OnSignalTrackerFullState")
-      && store.scanner.get().solarSystemID !== null) {
-      scheduleScannerRefresh();
+    if (method === "OnDockingAccessChangedForCurrentSolarSystem") flightSensors.refreshAccess();
+    if (method?.startsWith("OnSignalTracker")) {
+      const at = store.flight.get().status?.solarSystemID ?? null;
+      if (at === null || Number(unwrapLong(args[0])) !== at) return;
+      const previous = store.scanner.get();
+      const held = previous.solarSystemID === at && previous.scan.status === "ready" ? previous.scan.value : null;
+      const next = applySiteSignals(held, at, method, args);
+      if (next) {
+        siteRevision++;
+        store.apply({ type: "scanner/sites", solarSystemID: at, scan: { status: "ready", value: next } });
+        publishSites(at, next);
+      } else if (previous.loaded || previous.loading) {
+        // A delta without a baseline requires a fresh read.
+        scheduleScannerRefresh();
+      }
     }
     // invCache.ProcessSessionChange143-170: these place changes invalidate
     // cached parent inventories as well as any read still coming from them.
@@ -15136,6 +15148,8 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
   // flight. Only the newest generation may publish, and a scanner that had
   // already been opened is refreshed automatically after a system change.
   let scannerLoadGeneration = 0;
+  const flightSensors = createFlightSensors(bridgeAsk, bridgeDo, whenThePilotIsFree);
+  let siteRevision = 0;
   let scannerRefreshPromise: Promise<void> | null = null;
   let scannerRefreshDirty = false;
   let scannerRefreshScheduled = false;
@@ -15573,9 +15587,42 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     });
   }
 
+  function publishSites(solarSystemID: number, sitesRead: ScanFullState): void {
+    // Only anomalies and signatures enter the scan handler. Preserve stronger probe results.
+    const sites = sitesAsProbeResults(sitesRead.anomalies, sitesRead.signatures);
+    const held = injectResults(probeResultsBySystem.get(solarSystemID) ?? EMPTY_RESULTS_HISTORY, sites);
+    // scanSvc.PruneSites (and UpdateScanner's ClearResults of the removed sites): an anomaly or a signature the sensor
+    // suite no longer has leaves the results (the combat targets stay: COMBAT_TARGETS)
+    const siteIDs = new Set(sites.map((site) => site.id));
+    const gone = [...held.results.values()].filter((h) => (h.entry.scanGroupID === 8 || h.entry.scanGroupID === 3) && !siteIDs.has(h.entry.id)).map((h) => h.entry.id);
+    probeResultsBySystem.set(solarSystemID, clearResults(held, gone));
+    publishProbeResults();
+    flightSensors.sites(solarSystemID, sitesRead);
+    const refs: NameRef[] = [];
+    const seen = new Set<number>();
+    for (const site of [
+      ...sitesRead.anomalies,
+      ...sitesRead.signatures,
+      ...sitesRead.staticSites,
+      ...sitesRead.structures,
+    ]) {
+      for (const field of [site.fields.typeID, site.fields.entryObjectTypeID]) {
+        if (typeof field === "number" && Number.isSafeInteger(field) && field > 0 && !seen.has(field)) {
+          seen.add(field);
+          refs.push({ kind: "type", id: field });
+        }
+      }
+    }
+    for (const { siteID } of sitesRead.structures) {
+      if (typeof siteID === "number" && siteID > 0) refs.push({ kind: "structure", id: siteID });
+    }
+    requestNames(refs);
+  }
+
   async function loadScanner(): Promise<void> {
     const assertCurrent = callOptions.captureRequestGuard?.();
     const generation = ++scannerLoadGeneration;
+    const readingSitesAt = siteRevision;
     store.apply({ type: "scanner/loading" });
     // (The client's scanner asks nothing of the ballpark's formations, beyonce.GetFormations: michelle asks for
     // those as the ballpark is made (michelle.py 324), and so does the transport. Until 2026-10-10 this read
@@ -15635,6 +15682,11 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       };
     }
     const solarSystemID = operationsSolarSystemID ?? scanSolarSystemID;
+    // A pushed update can overtake the scan manager read while the probe rack is still loading.
+    if (readingSitesAt !== siteRevision && solarSystemID !== null && solarSystemID === systemAsked) {
+      const newer = store.scanner.get();
+      if (newer.solarSystemID === solarSystemID && newer.scan.status === "ready") scan = newer.scan;
+    }
 
     store.apply({
       type: "scanner/loaded",
@@ -15643,44 +15695,13 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       operations,
       refreshedAtMs: Date.now(),
     });
-    // sensorSuite.probeScannerController.InjectSiteScanResults (the signal tracker's anomalies and signatures as they
-    // are read, sensorSuiteService 156 and 526): the system's sites among its scan handler's results, each only where it
-    // has none yet - so the scanner lists them before any probe scan, as the client does
-    if (scan.status === "ready" && solarSystemID !== null) {
-      const sites = sitesAsProbeResults(scan.value.anomalies, scan.value.signatures);
-      const held = injectResults(probeResultsBySystem.get(solarSystemID) ?? EMPTY_RESULTS_HISTORY, sites);
-      // scanSvc.PruneSites (and UpdateScanner's ClearResults of the removed sites): an anomaly or a signature the sensor
-      // suite no longer has leaves the results (the combat targets stay: COMBAT_TARGETS)
-      const siteIDs = new Set(sites.map((site) => site.id));
-      const gone = [...held.results.values()].filter((h) => (h.entry.scanGroupID === 8 || h.entry.scanGroupID === 3) && !siteIDs.has(h.entry.id)).map((h) => h.entry.id);
-      probeResultsBySystem.set(solarSystemID, clearResults(held, gone));
-    }
-    // And the probe results the session's system's scan handler keeps (a change of system shows that system's).
-    publishProbeResults();
+    if (scan.status === "ready" && solarSystemID !== null) publishSites(solarSystemID, scan.value);
+    else publishProbeResults();
     // A probe the read shows for the first time takes its place in the formation (AddProbe); read again after.
     if (operations.status === "ready" && operations.value.inSpace) {
       void placeNewProbes(operations.value).then((sent) => {
         if (sent) scheduleScannerRefresh();
       }).catch(() => undefined);
-    }
-
-    if (scan.status === "ready") {
-      const refs: NameRef[] = [];
-      const seen = new Set<number>();
-      for (const site of [
-        ...scan.value.anomalies,
-        ...scan.value.signatures,
-        ...scan.value.staticSites,
-        ...scan.value.structures,
-      ]) {
-        for (const field of [site.fields.typeID, site.fields.entryObjectTypeID]) {
-          if (typeof field === "number" && Number.isSafeInteger(field) && field > 0 && !seen.has(field)) {
-            seen.add(field);
-            refs.push({ kind: "type", id: field });
-          }
-        }
-      }
-      requestNames(refs);
     }
     if (operations.status === "ready") {
       const refs: NameRef[] = [];
@@ -46397,6 +46418,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     agencyEssBeacon: async () => essBeacon(await bridgeAsk("essMgr", "GetDataForClientSolarSystem", [])),
     async agencyRegisterLocalSignalTracker() { await bridgeDo("scanMgr", "SignalTrackerRegister", []); },
     agencyAnomaliesChanged: readonlySignal(agencyAnomaliesChanged),
+    flightSensors,
     agencySignatures,
     agencyEpicArcs,
     agencyEscalations,

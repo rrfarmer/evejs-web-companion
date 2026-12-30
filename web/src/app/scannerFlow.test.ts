@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 
 import { createAppFlow } from "./flow.ts";
 import { createClientStore } from "../store/clientStore.ts";
+import type { EventSourceLike } from "./api.ts";
 
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -189,4 +190,63 @@ test("with the pilot's flight not read yet, the sites go with the system the pro
   await createAppFlow(store, { fetch }).loadScanner();
 
   assert.deepEqual([store.get().scanner.solarSystemID, store.get().scanner.scan.status], [SYSTEM_B, "ready"]);
+});
+
+test("game-port signal updates beat a slower probe rack and never make an extra scan request", async () => {
+  const source: EventSourceLike = { onmessage: null, onopen: null, onerror: null, close() {} };
+  const store = createClientStore();
+  let reads = 0, sequence = 0;
+  const registrations: unknown[] = [];
+  let finishRack!: (response: Response) => void;
+  const rack = new Promise<Response>(resolve => { finishRack = resolve; });
+  const fetch: typeof globalThis.fetch = async (input, init) => {
+    const url = String(input).split("?")[0];
+    if (url === "/api/bridge/select") return json({
+      ok: true, character: { characterID: 140000005, characterName: "Surveyor", stationID: null,
+        structureID: null, solarSystemID: SYSTEM_A, corporationID: 98000001 }, station: null, notifications: [],
+    });
+    if (url === "/api/bridge/flight/status") return json(flightIn(SYSTEM_A));
+    if (url === "/api/bridge/scanner/state") return rack;
+    if (url === CALL) {
+      const { service, method } = JSON.parse(String(init?.body));
+      if (method === "SignalTrackerRegister") registrations.push(JSON.parse(String(init?.body)));
+      if (method === "GetFullState") { reads++; return json(scanAnswer()); }
+      return json({ ok: true, service, method, result: null, notifications: [] });
+    }
+    if (url === "/api/names") return json({ ok: true, names: {} });
+    if (url === "/api/bridge/formations") return json({ ok: true, formations: null });
+    throw new Error("unexpected read " + url);
+  };
+  const flow = createAppFlow(store, { fetch, gamePortStreamOnly: true, eventSource: () => source });
+  await flow.selectCharacter(140000005);
+  flow.flightSensors.enter(SYSTEM_A);
+  await flow.loadFlightStatus();
+  const emit = (method: string, args: unknown[]) => source.onmessage!({ data: JSON.stringify({
+    source: "game-port", apiVersion: 1, type: "event", cursor: { epoch: "tracker", sequence: ++sequence },
+    event: { kind: "notification", notification: { kind: "client", service: null, method, args, kwargs: null } },
+  }) });
+  const pending = flow.loadScanner();
+  const changed = { type: "dict", entries: [[1990026318, { type: "object", name: "util.KeyVal",
+    args: { type: "dict", entries: [["targetID", "ZVM-318"], ["position", [1, 2, 3]]] } }]] };
+  const removed = { type: "objectex1", header: [{ type: "token", value: "__builtin__.set" }, [{ type: "list", items: [1990026318] }]] };
+  const structures = () => {
+    const scan = store.scanner.get().scan;
+    return scan.status === "ready" ? scan.value.structures.map(row => row.targetID) : null;
+  };
+  emit("OnSignalTrackerFullState", [SYSTEM_A, [emptyDict, emptyDict, emptyDict, changed]]);
+  assert.deepEqual(structures(), ["ZVM-318"]);
+  assert.equal(store.scanner.get().loading, true);
+  finishRack(json(operationsEnvelope()));
+  await pending;
+  assert.deepEqual(structures(), ["ZVM-318"]);
+  const ops = store.scanner.get().operations;
+  assert.equal(ops.status, "ready");
+  emit("OnSignalTrackerStructureUpdate", [SYSTEM_B, emptyDict, removed]);
+  assert.deepEqual(structures(), ["ZVM-318"]);
+  emit("OnSignalTrackerStructureUpdate", [SYSTEM_A, emptyDict, removed]);
+  assert.deepEqual(structures(), []);
+  await new Promise<void>(done => setImmediate(done));
+  assert.equal(store.scanner.get().operations, ops);
+  assert.equal(reads, 1);
+  assert.deepEqual(registrations, [{ service: "scanMgr", method: "SignalTrackerRegister", args: [], kwargs: null, pilot: true, confirm: true }]);
 });

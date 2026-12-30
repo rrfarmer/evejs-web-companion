@@ -496,6 +496,7 @@ export type FeedEvent =
   // Scanner / Exploration Center. Both reads are independent; a failed scan is
   // unknown, never a successful empty current system.
   | { readonly type: "scanner/loading" }
+  | { readonly type: "scanner/sites"; readonly solarSystemID: number; readonly scan: ScannerCenterState["scan"] }
   | {
       readonly type: "scanner/loaded";
       readonly solarSystemID: number | null;

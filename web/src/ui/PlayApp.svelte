@@ -2388,6 +2388,17 @@
   }
 
   let live = $state.raw<LivePark | null>(null);
+  let undockPending = $state(false);
+  const sensorSystem = $derived(stage === "game" && !undockPending && $flight?.status?.inSpace && !$flight.status.structureID
+    ? $flight.status.solarSystemID : null);
+  $effect(() => {
+    const pilot = session;
+    if (!pilot || !sensorSystem) return;
+    const sensors = pilot.flow.flightSensors;
+    const held = pilot.store.scanner.get();
+    sensors.enter(sensorSystem, held.solarSystemID === sensorSystem && held.scan.status === "ready" ? held.scan.value : undefined);
+    return () => sensors.enter(null);
+  });
   let fighterWin = $state<JobDetailsWindow | null>(null);
   let fighterTray: ReturnType<typeof FighterControlsWindow> | undefined = $state();
   const fighterHull = $derived(stage === "game" ? $flight?.status?.shipID ?? null : null);
@@ -7512,7 +7523,6 @@
   }
 
   let undockedAt = -Infinity;
-  let undockPending = $state(false);
   let undockStep = $state<number | null>(null);
   let departure: AbortController | null = null;
   function abortUndock() {

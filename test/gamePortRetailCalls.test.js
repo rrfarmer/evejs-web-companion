@@ -33,6 +33,17 @@ test("the structure directory uses the pilot's corporation and keeps local helpe
   }
 });
 
+test("the HUD registers its local tracker and asks which structures the pilot can dock at in this system", () => {
+  for (const [service, method, args] of [["scanMgr", "SignalTrackerRegister", []], ["structureDirectory", "GetMyDockableStructures", [30002249]]]) {
+    assert.ok(pilotCallSet().has(service + "." + method));
+    const read = retailForm(service, method, args, null);
+    assert.deepEqual([read.status, read.args, read.kwargs], ["same", args, null]);
+    assert.equal(retailForm(service, method, [...args, 12], null).status, "differs");
+    assert.equal(retailForm(service, method, args, { other: 12 }).status, "differs");
+  }
+  assert.equal(retailForm("structureDirectory", "GetMyDockableStructures", [], null).status, "differs");
+});
+
 test("fleet damage calls distinguish a disabled subscription from an empty or populated Python set", () => {
   for (const [method, prefix] of [
     ["RegisterForDamageUpdates", []],

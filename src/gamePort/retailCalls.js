@@ -2692,7 +2692,7 @@ const RETAIL_CALLS = Object.freeze({
   "beyonce.CmdSetSpeedFraction": reshaped("eve/client/script/parklife/autopilot.py:434", throttling, "park.CmdSetSpeedFraction(1.0), on the ballpark's object, before the autopilot's approach; the ship's panel sends the pilot's own fraction (activeShipController.py 227). Recorded on Tranquility as (1.0), and every fraction as a float, which is how it goes. The menu's approach, keep at range and orbit send none before theirs, and on the game port the BFF's routes send none either; through the gateway they do."),
   "scanMgr.GetFullState": same("eve/client/script/parklife/sensorSuiteService.py:718", "scanSvc.GetScanMan().GetFullState(), no arguments, on the system's scan manager: the object GetSystemScanMgr() answers. Recorded on Tranquility on that object."),
   "scanMgr.GetSystemScanMgr": same(`${SCAN_SVC}:115`, "no arguments"),
-  "scanMgr.SignalTrackerRegister": judged("eve/client/script/parklife/sensorSuiteService.py:173", sentWithNothing, "The overlay registers its current space session to receive local anomaly and signature notices."),
+  "scanMgr.SignalTrackerRegister": judged("eve/client/script/parklife/sensorSuiteService.py:173", sentWithNothing, "The overlay registers its current space session to receive local anomaly, signature and structure notices."),
   "scanMgr.RequestScans": reshaped(
     `${SCAN_SVC}:195`,
     (args, kwargs, context) => ({ args: [scanProbes(args[0], context?.probeMetadata)], kwargs }),
@@ -2754,6 +2754,8 @@ const RETAIL_CALLS = Object.freeze({
   "structureDirectory.GetMyCharacterStructures": same("eve/client/script/ui/services/structure/structureDirectory.py:65", "RemoteSvc('structureDirectory').GetMyCharacterStructures(), no arguments, kept by the client per region (GetMarketDockableLocationsInRegion) and for five seconds by the structure browser (GetStructures)"),
   "structureDirectory.GetMyCorporationStructures": same("eve/client/script/ui/services/structure/structureDirectory.py:50",
     "The corporation directory uses the current pilot's roles. GetMyCorporationStructures() takes no arguments."),
+  "structureDirectory.GetMyDockableStructures": judged("eve/client/script/ui/services/structure/structureDirectory.py:52-56",
+    oneIDAlone("the current solar system ID"), "The proximity tracker excludes dockable structures from the sensor overlay."),
   "structureDirectory.GetStructureMapData": same("eve/client/script/ui/services/structure/structureDirectory.py:76", "RemoteSvc('structureDirectory').GetStructureMapData(solarsystemID), the system's structures for its items (mapSvc.GetSolarsystemItems), kept three minutes (Memoize(3))"),
   "structureDirectory.GetMyAccessibleOnlineCynoBeaconStructures": same("eve/client/script/ui/services/structure/structureDirectory.py:80",
     "Capital navigation lists online beacons available to the selected pilot. The service takes no arguments."),

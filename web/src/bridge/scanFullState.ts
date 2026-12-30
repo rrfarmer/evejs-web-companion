@@ -24,9 +24,56 @@
 // with none has four empty ones. A read that fails is the caller's to hear of: no sites are made up in its place.
 
 import type { Ask } from "./ask.ts";
-import { decodeFullState, type ScanFullState } from "./boundSmallServices.ts";
+import { decodeFullState, decodeScanSites, type ScanFullState, type ScanSite } from "./boundSmallServices.ts";
+import { readPythonSetItems, unwrapLong, type JsonValue } from "./wire.ts";
 
 /** The sites the system's scan manager knows of, in the system the pilot's session is in. Fails as the call fails. */
 export async function readScanFullState(ask: Ask): Promise<ScanFullState> {
   return decodeFullState(await ask("scanMgr", "GetFullState", []));
+}
+
+const slots = {
+  OnSignalTrackerAnomalyUpdate: "anomalies",
+  OnSignalTrackerSignatureUpdate: "signatures",
+  OnSignalTrackerStructureUpdate: "structures",
+} as const;
+
+function patchSites(previous: readonly ScanSite[], added: readonly ScanSite[], removed: readonly unknown[]) {
+  const rows = new Map(previous.map(site => [String(site.siteID), site]));
+  // A moved site occurs in both parts of the same update. The new position wins.
+  for (const raw of removed) {
+    const id = unwrapLong(raw);
+    if (id !== null) rows.delete(String(id));
+  }
+  for (const site of added) if (site.siteID !== null) rows.set(String(site.siteID), site);
+  return [...rows.values()];
+}
+
+function siteDict(value: unknown): boolean {
+  return !!value && typeof value === "object" && "type" in value && value.type === "dict" &&
+    "entries" in value && Array.isArray(value.entries);
+}
+
+/** The scanner sends an initial four-part state and then dict/set changes for that system. */
+export function applySiteSignals(
+  current: ScanFullState | null, solarSystemID: number, method: string, args: readonly unknown[],
+): ScanFullState | null {
+  if (Number(unwrapLong(args[0])) !== solarSystemID) return null;
+  if (method === "OnSignalTrackerFullState") {
+    const parts = args[1];
+    if (!Array.isArray(parts) || parts.length !== 4 || !parts.every(siteDict)) return null;
+    const next = decodeFullState(parts as JsonValue);
+    if (!current || args[2] === true || args[2] === 1) return next;
+    return {
+      anomalies: patchSites(current.anomalies, next.anomalies, []),
+      signatures: patchSites(current.signatures, next.signatures, []),
+      staticSites: patchSites(current.staticSites, next.staticSites, []),
+      structures: patchSites(current.structures, next.structures, []),
+    };
+  }
+  if (!current || !Object.hasOwn(slots, method) || !siteDict(args[1])) return null;
+  const slot = slots[method as keyof typeof slots];
+  const removed = readPythonSetItems(args[2]);
+  if (!removed) return null;
+  return { ...current, [slot]: patchSites(current[slot], decodeScanSites(args[1] as JsonValue), removed) };
 }

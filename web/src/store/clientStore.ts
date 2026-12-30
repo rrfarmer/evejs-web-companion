@@ -1856,6 +1856,13 @@ export function createClientStore(): ClientStore {
         // Keep the last known sites visible while a manual refresh runs.
         scanner.set({ ...scanner.get(), loading: true });
         break;
+      case "scanner/sites": {
+        if (flight.get().status?.solarSystemID !== event.solarSystemID) break;
+        const old = scanner.get();
+        if (old.solarSystemID !== null && old.solarSystemID !== event.solarSystemID) break;
+        scanner.set({ ...old, solarSystemID: event.solarSystemID, scan: event.scan });
+        break;
+      }
       case "scanner/loaded": {
         const probeResults = scanner.get().probeResults;
         scanner.set({
