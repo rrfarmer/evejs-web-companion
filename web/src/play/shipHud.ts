@@ -218,7 +218,7 @@ function canvasBox(parent: HTMLElement, left: number, top: number, w: number, h:
   c.height = Math.round(h * dpr);
   place(c, left, top, w, h);
   parent.appendChild(c);
-  return c.getContext("2d")!;
+  return c.getContext("2d", { willReadFrequently: true })!;
 }
 
 /** A texture drawn at w x h device pixels with its pixels mapped by fn (r, g, b, a in 0..255, in place). */
@@ -230,6 +230,19 @@ function texturePixels(img: CanvasImageSource, w: number, h: number): ImageData 
   return ctx.getImageData(0, 0, w, h);
 }
 
+// Restoring a 2D context gives it an empty bitmap. The HUD is mostly static,
+// so unchanged pixels may never get painted again by a normal flight update.
+function spritePixels(pixels: ImageData): HTMLCanvasElement {
+  const canvas = document.createElement("canvas");
+  canvas.width = pixels.width;
+  canvas.height = pixels.height;
+  const ctx = canvas.getContext("2d")!;
+  const paint = () => ctx.putImageData(pixels, 0, 0);
+  canvas.addEventListener("contextrestored", paint);
+  paint();
+  return canvas;
+}
+
 /** A sprite's colour: TR2_SFX_COPY / MODULATE with a colour multiply the texture by it, alpha included. */
 function tinted(img: HTMLImageElement, color: RGBA, w = img.naturalWidth, h = img.naturalHeight): HTMLCanvasElement {
   const d = texturePixels(img, w, h);
@@ -237,10 +250,7 @@ function tinted(img: HTMLImageElement, color: RGBA, w = img.naturalWidth, h = im
   for (let i = 0; i < p.length; i += 4) {
     p[i] = p[i]! * color[0]; p[i + 1] = p[i + 1]! * color[1]; p[i + 2] = p[i + 2]! * color[2]; p[i + 3] = p[i + 3]! * color[3];
   }
-  const c = document.createElement("canvas");
-  c.width = w; c.height = h;
-  c.getContext("2d")!.putImageData(d, 0, 0);
-  return c;
+  return spritePixels(d);
 }
 
 /**
@@ -255,10 +265,7 @@ function additive(img: HTMLImageElement, w: number, h: number, light: (r: number
     const a = Math.min(1, Math.max(r, g, b));
     p[i] = a > 0 ? (r / a) * 255 : 0; p[i + 1] = a > 0 ? (g / a) * 255 : 0; p[i + 2] = a > 0 ? (b / a) * 255 : 0; p[i + 3] = a * 255;
   }
-  const c = document.createElement("canvas");
-  c.width = w; c.height = h;
-  c.getContext("2d")!.putImageData(d, 0, 0);
-  return c;
+  return spritePixels(d);
 }
 
 function place(e: HTMLElement, left: number, top: number, w?: number, h?: number): void {
@@ -441,6 +448,7 @@ export class ShipHud extends LegacyHudControls {
       ctx.canvas.classList.add("shadow");
       const g = { ctx, tex: null as ImageData | null, morph: null as Morph | null, drawn: NaN };
       this.gauges.push(g);
+      ctx.canvas.addEventListener("contextrestored", () => { g.drawn = NaN; this.drawGauges(); });
       void loadImage(tex).then((img) => { g.tex = texturePixels(img, ctx.canvas.width, ctx.canvas.height); g.drawn = NaN; this.drawGauges(); }).catch(() => {});
     }
     void loadImage(TEX.gaugeFill).then((img) => { this.fill = img; for (const g of this.gauges) g.drawn = NaN; this.drawGauges(); }).catch(() => {});
@@ -471,6 +479,7 @@ export class ShipHud extends LegacyHudControls {
     cap.addEventListener("contextmenu", (e) => { e.preventDefault(); e.stopPropagation(); this.onShipMenu?.(e.clientX, e.clientY); });
     this.capCtx = canvasBox(cap, 0, 0, 60, 60);
     this.capBlinkHost = div(cap, 0, 0, 60, 60, "powerblinkHost");
+    this.capCtx.canvas.addEventListener("contextrestored", () => { this.capDirty = true; this.drawCapacitor(); });
     void Promise.all([loadImage(TEX.capCell), loadImage(TEX.capGlow)]).then(([cell, glow]) => {
       this.capCellTex = cell; this.capGlowTex = glow; this.capDirty = true; this.drawCapacitor();
     }).catch(() => {});
@@ -620,7 +629,7 @@ export class ShipHud extends LegacyHudControls {
   private drawGauges(): void {
     if (!this.fill) return;
     for (const g of this.gauges) {
-      if (!g.tex || !g.morph || g.drawn === g.morph.shown) continue;
+      if (g.ctx.isContextLost?.() || !g.tex || !g.morph || g.drawn === g.morph.shown) continue;
       const { ctx } = g;
       const w = ctx.canvas.width, h = ctx.canvas.height;
       ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -646,7 +655,7 @@ export class ShipHud extends LegacyHudControls {
 
   private drawCapacitor(): void {
     const cell = this.capCellTex, glowTex = this.capGlowTex;
-    if (!cell || !glowTex) return;
+    if (this.capCtx.isContextLost?.() || !cell || !glowTex) return;
     // InitCapacitor: the column count from the capacity. With no capacity known yet, the client's most.
     const maxCap = this.capMax;
     const numcol = maxCap === null ? 18 : Math.min(18, Math.trunc(maxCap / 50));
