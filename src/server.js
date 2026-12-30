@@ -16046,7 +16046,9 @@ app.get("/api/client-data/dogma-types", requireAuth, async (req, res, next) => {
         named[field] = whole(row[field]) || null;
         if (named[field]) attributeIDs.add(named[field]);
       }
-      effects[effectID] = { name: typeof row.effectName === "string" ? row.effectName : null, category: whole(row.effectCategory), chanceAttributeID: chanceAttributeID || null, modifiers, ...named };
+      effects[effectID] = { name: typeof row.effectName === "string" ? row.effectName : null, category: whole(row.effectCategory),
+        isOffensive: Number(row.isOffensive) === 1, isAssistance: Number(row.isAssistance) === 1,
+        chanceAttributeID: chanceAttributeID || null, modifiers, ...named };
     }
     const attributes = {};
     const keep = (attributeID) => {

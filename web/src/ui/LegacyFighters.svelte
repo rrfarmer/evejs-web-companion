@@ -10,6 +10,7 @@
   import { fighterDashes, fighterGeometry, fighterInSpace, fighterPosition, sameTube, tubeProgress, type FighterPosition } from "../play/legacyFighters.ts";
   import type { SpaceView } from "../play/spaceView.ts";
   import type { ModuleTooltipRow } from "../play/moduleTooltip.ts";
+  import { safetyWarningRow } from "../play/targetSafety.ts";
   import { fighterTooltipRows, FIGHTER_TIP_LABELS, FIGHTER_TIP_ATTRIBUTES } from "../play/fighterTooltip.ts";
   import { fmtDist } from "../space/overview.ts";
   import { ContextMenu, type ContextEntry } from "../play/contextMenu.ts";
@@ -243,7 +244,6 @@
       const { title, details } = read();
       const state = controls.state.get().abilities.get(slotKey(id, slot));
       const level = updateWarning();
-      const color = level === "criminal" ? "#dd0000" : "#fbb338";
       const rows: ModuleTooltipRow[] = [{
         icon: spec.iconFile ? clientTexture(spec.iconFile) : null, iconSize: 26,
         text: "<b>" + title + "</b>", shortcut: shortcutOf("CmdActivateHighPowerSlot" + (slot + 1)),
@@ -252,15 +252,7 @@
       if (state?.charges != null && spec.chargeCount != null) {
         rows.push({ icon: null, iconSize: 24, text: "Charges", value: state.charges + " / " + spec.chargeCount });
       }
-      if (level) {
-        const name = level === "criminal" ? "Criminal action" : "Suspect action";
-        const warning = owner.wordWith?.("UI/Crimewatch/SafetyLevel/ModuleRestrictionTooltip", { color })
-          || "Your safety setting prevents this attack.";
-        rows.push({
-          icon: clientTexture("res:/UI/Texture/Crimewatch/Crimewatch_SuspectCriminal.png"), iconSize: 24, iconTint: color,
-          text: "<color=#ff" + color.slice(1) + "><b>" + name + "</b></color>\n" + warning, wrapWidth: 300,
-        });
-      }
+      if (level) rows.push(safetyWarningRow(level, owner.wordWith));
       return rows;
     }, () => $alignTop && !$detached);
   }
@@ -579,7 +571,9 @@
   .ability[data-safety="suspect"] { --risk: #fbb338; }
   .ability:is(.running,[data-safety])::before {
     content: ""; position: absolute; inset: -8px; pointer-events: none;
-    mask: url("/client-res/ui/texture/classes/shipui/slotglow.png") center / 64px no-repeat;
+    mask: url("/client-res/ui/texture/classes/shipui/slotglow.png") center / 64px no-repeat,
+      radial-gradient(circle, transparent 15px, black 21px);
+    mask-composite: intersect;
     background-color: var(--risk, rgb(61, 171, 41));
   }
   .ability.running::before { animation: ability-wave 1s ease-in-out infinite alternate; }

@@ -10,7 +10,7 @@
   import { plainText } from "../bridge/clientWords.ts";
   import { activeTargetID, activeTargetName } from "../play/activeTarget.ts";
   import { friendlyFireAt } from "../bridge/ownerInfo.ts";
-  import { fighterSafety, type FighterSafetyInput } from "../play/fighterSafety.ts";
+  import { fighterSafety, type FighterSafetyInput } from "../play/targetSafety.ts";
   import type { SpaceView } from "../play/spaceView.ts";
   import type { FighterAbilitySlot } from "../bridge/dogma/fighters.ts";
   import { cooldownRemaining, cycleRemaining, rearmAt, restrictedAbility, slotKey } from "../bridge/fighterAbilities.ts";

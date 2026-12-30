@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { fighterSafety, type FighterSafetyInput } from "./fighterSafety.ts";
+import { fighterSafety, type FighterSafetyInput } from "./targetSafety.ts";
 import type { OverviewRelationships } from "./overviewFilters.ts";
 
 const pilotID = 140000001, ownerID = 140000002;

@@ -20,7 +20,7 @@ export function waitingForCharge(reload: ModuleReload | undefined, loadedTypeID:
 /** One row: a 26 px type icon (the type and charge rows) or a 24 px attribute icon, its text (client markup), a shortcut. */
 export interface ModuleTooltipRow {
   readonly icon: string | null;
-  readonly iconSize: 24 | 26 | 34;
+  readonly iconSize: 16 | 24 | 26 | 34;
   readonly iconTint?: string;
   readonly wrapWidth?: number;
   /** AddTypeAndIcon's techIcon (uix.GetTechLevelIcon, 16 px at the type icon's top left): its picture and hint. */

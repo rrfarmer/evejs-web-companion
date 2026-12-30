@@ -17,6 +17,7 @@ import { gaugeSpeedFraction, healthReadout } from "./legacyHudLayout.ts";
 import { LegacyHudPosition } from "./legacyHudPosition.ts";
 import type { HudHold, HudModule, ShipHudState } from "./shipHud.ts";
 import type { ModuleTooltipRow } from "./moduleTooltip.ts";
+import { safetyWarningRow, type SafetyWarning } from "./targetSafety.ts";
 import { playUiEvent } from "./uiAudio.ts";
 import { HEAT_LABELS } from "./legacyHeat.ts";
 import { holdChanged, holdGlow, holdKey, holdMenu, holdRows, trackedHold, TRACK_HOLD, TRACKED_HOLD } from "./legacyHold.ts";
@@ -176,6 +177,7 @@ export class LegacyHudControls {
   overloadAllowed: () => boolean | null = () => null;
   healthFacts: (index: number) => { hp: number; max: number; resists: readonly { icon: string | null; percent: number }[] } | null = () => null;
   tooltipRows: ((module: HudModule) => readonly ModuleTooltipRow[] | null) | null = null;
+  moduleWarning: ((module: HudModule) => SafetyWarning | null) | null = null;
   word: (label: string) => string | null = () => null;
   wordWith: ((label: string, args: Readonly<Record<string, unknown>>) => string | null) | null = null;
   onDropSlot: ((toFlag: number, fromFlag: number, peel: boolean) => void) | null = null;
@@ -635,7 +637,9 @@ export class LegacyHudControls {
     el.addEventListener("mouseenter", () => this.showRackTip(el, () => {
       const mod = current();
       const rows = this.tooltipRows?.(mod);
-      return rows?.length ? rows : [{ icon: mod.icon, iconSize: 26, text: mod.name ?? "Module" }];
+      const contents: readonly ModuleTooltipRow[] = rows?.length ? rows : [{ icon: mod.icon, iconSize: 26, text: mod.name ?? "Module" }];
+      const warning = this.moduleWarning?.(mod);
+      return warning ? [...contents, safetyWarningRow(warning, this.wordWith)] : contents;
     }));
     el.addEventListener("mouseleave", () => this.clearModuleTip(true));
     el.addEventListener("contextmenu", () => this.clearModuleTip());

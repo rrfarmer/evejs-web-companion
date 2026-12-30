@@ -275,7 +275,8 @@
   import type { OverviewAffiliation } from "../play/overview.ts";
   import { authoritativeFleetMemberCharacterIDs } from "../bridge/fleetCenter.ts";
   import { hangarGraphics, upwellHangarGraphics } from "../play/hangarRegistry.ts";
-  import { isNpcCorporation } from "../bridge/ownerInfo.ts";
+  import { friendlyFireAt, isNpcCorporation } from "../bridge/ownerInfo.ts";
+  import { moduleSafety, safetyWarning, type TargetSafetyInput } from "../play/targetSafety.ts";
   import { HangarView, hangarStructureStateOf } from "../play/hangarView.ts";
   import UpwellExterior from "./UpwellExterior.svelte";
   import { dirtLevelFromTime } from "../three/hullModel.ts";
@@ -6582,6 +6583,56 @@
       };
     }
 
+    function moduleRisk(m: HudModule, targetID: number | null, friendlyFire?: TargetSafetyInput["friendlyFire"]) {
+      const effect = s.flow.rackModuleEffect(m.typeID, m.charge?.typeID ?? null);
+      if (!effect?.isOffensive && !effect?.isAssistance) return null;
+      const { store } = s;
+      const flight = store.flight.get();
+      const systemID = flight.status?.solarSystemID ?? null;
+      const target = effect.category === 2 && targetID !== null
+        ? store.space.get().snapshot?.entities.find(item => item.itemID === targetID) : undefined;
+      return moduleSafety(effect, {
+        systemID, target, pilotID: store.station.get().online?.characterID,
+        safety: flight.crimewatch?.states?.safetyLevel,
+        security: systemID ? store.names.get().systemSecurity[systemID] ?? s.flow.systemSecurity(systemID) : null,
+        relations: target ? view?.targetRelationships() : undefined, friendlyFire,
+      });
+    }
+
+    function moduleWarning(m: HudModule) {
+      const targetID = activeTargetID.get();
+      const lock = targetID && s.store.targeting.get().lockedTargetIDs.includes(targetID) ? targetID : null;
+      return safetyWarning(moduleRisk(m, lock));
+    }
+
+    /** consider.DoAttackConfirmations. Never stop a pilot from turning an effect off.
+     * Check corporation settings only when an actual order needs them. */
+    async function attackBlocked(m: HudModule, targetID: number | null): Promise<boolean> {
+      if (!s.flow.rackModuleEffect(m.typeID, m.charge?.typeID ?? null)?.isOffensive) return false;
+      let risk = moduleRisk(m, targetID);
+      if (risk && typeof risk === "object") {
+        const corporationID = risk.checkCorporation;
+        const origin = s.store.flight.get().status;
+        const pilot = s.store.station.get().online?.characterID;
+        const read = await s.flow.corporationAggressionAt(corporationID).catch(() => null);
+        const current = s.store.flight.get().status;
+        const module = s.store.fitting.get().slots.find(slot => slot.module?.itemID === m.itemID)?.module;
+        if (view !== v || !current || current.shipID !== origin?.shipID || current.solarSystemID !== origin.solarSystemID ||
+            pilot !== s.store.station.get().online?.characterID || corporationID !== s.store.station.get().online?.corporationID ||
+            !module?.online || module.typeID !== m.typeID || module.charge?.typeID !== m.charge?.typeID ||
+            !targetID || !s.store.targeting.get().lockedTargetIDs.includes(targetID) ||
+            s.store.space.get().snapshot?.ship?.activeModuleIDs?.includes(m.itemID)) return true;
+        risk = moduleRisk(m, targetID, { corporationID, allowed: read?.settings ? friendlyFireAt(read.settings, read.readAt).legal : null });
+      }
+      if (risk === "starter") {
+        s.flow.sayDialog("CustomNotify", null, "You cannot attack another pilot in this starter system.");
+        return true;
+      }
+      if (!safetyWarning(risk)) return false;
+      view?.safetyCheckFailed();
+      return true;
+    }
+
     function moduleTooltip(m: HudModule) {
       const { allInfo, fitted, item, facts, ...readings } = moduleReadings(m);
       const banks = s.store.space.get().snapshot?.ship?.weaponBanks ?? {};
@@ -7519,13 +7570,14 @@
           }
           if (running && m.windingDown) return; // moduleController: a module winding down takes no click
           if (running) { stopAskedAt.set(m.itemID, Date.now()); await s.flow.deactivateModule(m.itemID, { typeID: m.typeID }); }
-          else await s.flow.activateModule(m.itemID, {
+          else if (!(await attackBlocked(m, targetID))) await s.flow.activateModule(m.itemID, {
             typeID: m.typeID, targetID, effect: override === "targetPassively" ? override : undefined,
             repeat: override === "repeat" ? -1 : undefined,
           });
         },
         heat: () => s.store.space.get().snapshot?.ship?.rackHeat ?? null,
         tooltip: (m) => moduleTooltip(m),
+        warning: moduleWarning,
         rangeParts: (m) => moduleRangeParts(moduleReadings(m)),
         capacitorFlow: () => {
           const f = s.store.fitting.get();

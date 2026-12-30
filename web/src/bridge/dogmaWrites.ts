@@ -32,6 +32,17 @@ import type { FlightNow } from "./movementWrites.ts";
 import { hasSpaceView } from "./flight.ts";
 import { isListValue, unwrapLong, type JsonValue } from "./wire.ts";
 import { hashedSetOrder, wholeHashOf } from "./py27DictOrder.ts";
+import type { DogmaStatic, DogmaEffectFacts } from "./dogma/location.ts";
+
+/** shipmodulebutton.GetRelevantEffect selects the effect that targets and Crimewatch see. */
+export function relevantModuleEffect(data: DogmaStatic | null, typeID: number, chargeTypeID: number | null): DogmaEffectFacts | null {
+  const effectOf = (id: number) => data?.effects[data.types[id]?.defaultEffectID ?? -1] ?? null;
+  const effect = effectOf(typeID);
+  if (effect?.name === "useMissiles" || (effect?.name === "warpDisruptSphere" && chargeTypeID !== null)) {
+    return chargeTypeID === null ? null : effectOf(chargeTypeID);
+  }
+  return effect;
+}
 
 /** EveSharper acknowledges a single order with its module ID. Only the snapshot proves the effect. */
 export async function setOverload(act: Ask, moduleID: number, effectID: number, on: boolean): Promise<boolean> {

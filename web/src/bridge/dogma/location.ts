@@ -85,6 +85,8 @@ export interface DogmaEffectFacts {
   /** effectName, which godma keys a module's effects by (RefreshItemEffects). */
   readonly name?: string | null;
   readonly category: number | null;
+  readonly isOffensive?: boolean;
+  readonly isAssistance?: boolean;
   /** fittingUsageChanceAttributeID */
   readonly chanceAttributeID: number | null;
   /** Its modifierInfo; null where it has none (a neutral effect). */

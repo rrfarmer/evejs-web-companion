@@ -268,6 +268,7 @@ export interface SpaceViewOptions {
     overload?: { module(itemID: number, on: boolean): Promise<void>; rack(activationID: number, on: boolean): Promise<void> };
     /** The new HUD's module tooltip rows (moduleButtonTooltip.UpdateToolTips), null where it has none to give. */
     tooltip?(m: HudModule): readonly import("./moduleTooltip.ts").ModuleTooltipRow[] | null;
+    warning?(m: HudModule): import("./targetSafety.ts").SafetyWarning | null;
     /** tactical.FindMaxRange: the module's range and its falloff (maxRange, falloffDist), the range 0 for none. */
     rangeParts?(m: HudModule): readonly [number, number];
     /**
@@ -1900,6 +1901,7 @@ export class SpaceView {
       else this.sayDisabled();
     };
     this.shipHud.tooltipRows = (m) => this.options.rack?.tooltip?.(m) ?? null;
+    if (this.shipHud instanceof ShipHud) this.shipHud.moduleWarning = (m) => this.options.rack?.warning?.(m) ?? null;
     this.offHudTop = hudSetting("shipuialigntop").subscribe((top) => {
       this.root.classList.toggle("new-hud-top", top);
       this.shipHud.root.classList.toggle("hud-aligned-top", top);

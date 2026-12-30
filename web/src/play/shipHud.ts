@@ -29,6 +29,7 @@ import { fmtAmt } from "../bridge/pyNumbers.ts";
 import { WeaponGroupButton } from "./weaponGroupButton.ts";
 import { LegacyHudControls, LEGACY_CONTROL_STYLE } from "./legacyHudControls.ts";
 import { reloadRamp, type ReactivationDial } from "./legacyTimers.ts";
+import { warningColor } from "./targetSafety.ts";
 import { speedDial } from "./legacySpeed.ts";
 import { rackInventoryDrop, type RackInventoryDrop } from "../bridge/rackCharges.ts";
 import { INV_FROM_DRAG_TYPE, INV_ITEMS_DRAG_TYPE } from "../ui/droneGroups.ts";
@@ -336,6 +337,17 @@ const CSS = `
 .ship-hud-root .module-slot {
   clip-path: circle(44%); cursor: pointer; background: radial-gradient(circle, #070b10ce 0 19px, transparent 23px);
 }
+.ship-hud-root .module-slot:has(.module-icon):hover::before {
+  content: ""; position: absolute; inset: 10px; pointer-events: none; mix-blend-mode: plus-lighter;
+  background: url("/client-res/ui/texture/classes/shipui/slothilite.png") center / contain no-repeat;
+}
+.ship-hud-root .module-slot[data-safety]:hover::after {
+  content: ""; position: absolute; inset: 0; z-index: 1; pointer-events: none;
+  background-color: var(--risk);
+  mask: url("/client-res/ui/texture/classes/shipui/slotglow.png") center / contain no-repeat,
+        radial-gradient(circle, transparent 16px, black 21px);
+  mask-composite: intersect;
+}
 .ship-hud-root .module-slot :not([data-name="overloadBtn"]) { pointer-events: none; }
 .ship-hud-root .module-slot.drag-only { display: none; }
 .ship-hud-root .dragging .module-slot.drag-only { display: block; }
@@ -353,7 +365,8 @@ const CSS = `
 @keyframes ship-hud-blink { from { opacity: 1; } to { opacity: 0.15; } }
 .ship-hud-root .cap-blink { animation: ship-hud-blink 0.75s cubic-bezier(0.3333, 0, 0.6667, 1) infinite alternate; }
 .ship-hud-root .slot-glow { position: absolute; background-color: rgb(61, 171, 41); pointer-events: none;
-  -webkit-mask: var(--glow) center / 100% 100% no-repeat; mask: var(--glow) center / 100% 100% no-repeat;
+  mask: var(--glow) center / 100% 100% no-repeat, radial-gradient(circle, transparent 13px, black 21px);
+  mask-composite: intersect;
   animation: ship-hud-slot-blink 1s cubic-bezier(0.3333, 0, 0.6667, 1) infinite alternate; }
 @keyframes ship-hud-slot-blink { from { opacity: 0.75; } to { opacity: 0.15; } }
 .ship-hud-root .slot-glow.winding-down { background-color: rgb(255, 33, 0); }
@@ -382,6 +395,22 @@ export class ShipHud extends LegacyHudControls {
   onFullSpeed: () => void = () => {};
   onModuleMenu: ((m: HudModule, x: number, y: number) => void) | null = null;
   onModuleHover: ((m: HudModule | null) => void) | null = null;
+  private hoveredSlot: HTMLElement | null = null;
+  private nextSafetyRead = 0;
+
+  private updateSafetyGlow(slot: HTMLElement, module: HudModule): void {
+    this.nextSafetyRead = performance.now() + 250;
+    const level = this.moduleWarning?.(module);
+    if (slot.dataset.safety === (level ?? undefined)) return;
+    if (level) {
+      slot.dataset.safety = level;
+      slot.style.setProperty("--risk", warningColor(level));
+    } else {
+      delete slot.dataset.safety;
+      slot.style.removeProperty("--risk");
+    }
+  }
+
   onShipMenu: ((x: number, y: number) => void) | null = null;
 
   slotElement(moduleID: number): HTMLElement | null {
@@ -820,6 +849,7 @@ export class ShipHud extends LegacyHudControls {
       this.modulesSig = sig;
       this.clearModuleTip();
       if (this.slotsBox?.matches(":hover")) this.onModuleHover?.(null);
+      this.hoveredSlot = null;
       this.slotsBox?.remove();
       this.glows.clear();
       this.slotIcons.clear();
@@ -836,6 +866,9 @@ export class ShipHud extends LegacyHudControls {
     for (const m of modules) {
       const slot = this.slotIcons.get(m.itemID);
       if (slot) {
+        if (this.hoveredSlot && this.hoveredSlot === slot.icon.parentElement && performance.now() >= this.nextSafetyRead) {
+          this.updateSafetyGlow(this.hoveredSlot, m);
+        }
         slot.icon.classList.toggle("slot-target-blink", !!m.waitingForTarget);
         if (slot.icon.getAttribute("src") !== m.icon) slot.icon.src = m.icon;
         const count = m.charge && !m.charge.crystal && m.charge.quantity > 0 ? fmtAmt(m.charge.quantity) : "";
@@ -1110,8 +1143,17 @@ export class ShipHud extends LegacyHudControls {
             if (e.shiftKey) { this.toggleModuleOverload(m.itemID); return; }
             if (!this.refuseIfUnavailable(m.itemID)) onModule?.(m, e.ctrlKey);
           });
-          slot.addEventListener("mouseenter", () => this.onModuleHover?.(entry.module));
-          slot.addEventListener("mouseleave", () => this.onModuleHover?.(null));
+          slot.addEventListener("mouseenter", () => {
+            this.hoveredSlot = slot;
+            this.updateSafetyGlow(slot, entry.module);
+            this.onModuleHover?.(entry.module);
+          });
+          slot.addEventListener("mouseleave", () => {
+            this.hoveredSlot = null;
+            delete slot.dataset.safety;
+            slot.style.removeProperty("--risk");
+            this.onModuleHover?.(null);
+          });
           slot.addEventListener("contextmenu", (e) => {
             e.preventDefault();
             e.stopPropagation();

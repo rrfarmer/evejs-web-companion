@@ -1,4 +1,6 @@
 import { isNpcOwner } from "../bridge/mail.ts";
+import type { DogmaEffectFacts } from "../bridge/dogma/location.ts";
+import type { ModuleTooltipRow, TooltipWord } from "./moduleTooltip.ts";
 import { isCharacterOwner, isNpcCorporation } from "../bridge/ownerInfo.ts";
 import { securityClass, SECURITY_CLASS } from "../bridge/systemSecurity.ts";
 import { atWarCanFight, combatEnemy, type OverviewRelationships } from "./overviewFilters.ts";
@@ -7,12 +9,11 @@ import { atWarCanFight, combatEnemy, type OverviewRelationships } from "./overvi
 const suspectInHighSec = new Set([1246, 1249, 1250, 1275, 1276, 1106, 4913]);
 const siphon = 1247, capsule = 29, concord = 1000125;
 
-export interface FighterSafetyInput {
+export interface TargetSafetyInput {
   systemID: number | null;
   security: number | null;
   safety?: number | null;
   pilotID?: number | null;
-  offensive: boolean;
   target?: {
     ownerID?: number | null;
     characterID?: number | null;
@@ -27,19 +28,68 @@ export interface FighterSafetyInput {
   friendlyFire?: { corporationID: number; allowed: boolean | null };
 }
 
-export type FighterSafetyResult = "starter" | "criminal" | "suspect" | { checkCorporation: number } | null;
+export type SafetyWarning = "criminal" | "suspect";
+export type TargetSafetyResult = "starter" | SafetyWarning | { checkCorporation: number } | null;
+
+export function safetyWarning(result: TargetSafetyResult): SafetyWarning | null {
+  return result === "criminal" || result === "suspect" ? result : null;
+}
+
+export function warningColor(level: SafetyWarning): string {
+  return level === "criminal" ? "#dd0000" : "#fbb338";
+}
+
+export function safetyWarningRow(level: SafetyWarning, word?: TooltipWord | null): ModuleTooltipRow {
+  const color = warningColor(level);
+  const name = level === "criminal" ? "Criminal action" : "Suspect action";
+  const warning = word?.("UI/Crimewatch/SafetyLevel/ModuleRestrictionTooltip", { color })
+    || "Your safety setting prevents this action.";
+  return {
+    icon: "/client-res/ui/texture/crimewatch/crimewatch_suspectcriminal.png", iconSize: 16, iconTint: color,
+    text: "<color=#ff" + color.slice(1) + "><b>" + name + "</b></color>\n" + warning, wrapWidth: 300,
+  };
+}
+
+export type FighterSafetyInput = TargetSafetyInput & { offensive: boolean };
+export function fighterSafety(input: FighterSafetyInput): TargetSafetyResult {
+  return attackSafety(input, input.offensive);
+}
+
+type SafetyEffect = Pick<DogmaEffectFacts, "category" | "rangeAttributeID" | "isOffensive" | "isAssistance">;
+
+/** crimewatchSvc.GetRequiredSafetyLevelForEffect. Only targeted effects use the active lock.
+ * A ranged area weapon can be unsafe without any target. Assistance follows the recipient's flags. */
+export function moduleSafety(effect: SafetyEffect | null, input: TargetSafetyInput): TargetSafetyResult {
+  if (!effect?.isOffensive && !effect?.isAssistance) return null;
+  const { target, security, systemID, safety, relations, pilotID } = input;
+  if (effect.category === 2) {
+    if (!target) return null;
+    if (effect.isOffensive) return attackSafety(input, true);
+    const owner = target.ownerID ?? target.characterID;
+    if (!owner || owner === pilotID || !safety || security == null || securityClass(security) === SECURITY_CLASS.zero) return null;
+    if (relations?.criminals?.has(owner)) return "criminal";
+    return safety === 2 && relations?.suspects?.has(owner) ? "suspect" : null;
+  }
+  if (!effect.isOffensive || effect.rangeAttributeID == null) return null;
+  if (starterSystem(systemID)) return "starter";
+  return safety && security != null && securityClass(security) !== SECURITY_CLASS.zero ? "criminal" : null;
+}
+
+function starterSystem(id: number | null): boolean {
+  return id !== null && id >= 30100032 && id <= 30100084;
+}
 
 /** fightersSvc.ActivateAbilitySlotsOnTarget and crimewatchSvc.CanAttackFreely.
  * Leave cases with missing relationship data to the authoritative command check. */
-export function fighterSafety(input: FighterSafetyInput): FighterSafetyResult {
+function attackSafety(input: TargetSafetyInput, offensive: boolean): TargetSafetyResult {
   const { target, systemID, security, safety, pilotID, relations, friendlyFire } = input;
   const owner = target?.ownerID ?? target?.characterID;
   if (!target || !owner) return null;
   const character = owner !== target.corporationID && owner !== target.allianceID &&
     isCharacterOwner(owner, id => id === target.characterID || id === pilotID ? "Character" :
       relations?.ownerGroup?.(id) ?? (target.categoryID === 18 ? "Character" : null));
-  if (systemID && systemID >= 30100032 && systemID <= 30100084 && character) return "starter";
-  if (!input.offensive || security == null || safety == null || safety === 0 || owner === pilotID) return null;
+  if (starterSystem(systemID) && character) return "starter";
+  if (!offensive || security == null || safety == null || safety === 0 || owner === pilotID) return null;
   const band = securityClass(security);
   if (band === SECURITY_CLASS.zero) return null;
   const high = band >= SECURITY_CLASS.high, group = target.groupID ?? 0;

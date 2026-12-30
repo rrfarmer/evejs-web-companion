@@ -1396,7 +1396,7 @@ import { validExtractorDraft } from "../bridge/extractorSurvey.ts";
 import type { ExtractorHead } from "../store/types.ts";
 import { PendingOverloads } from "./pendingOverload.ts";
 import { ModuleReactivations, REACTIVATION_DELAY } from "../bridge/moduleReactivation.ts";
-import { activateModule as activateModuleCall, createDefaultEffects, createModuleRepairs, createOverloadEffects, createWeaponGrouping, deactivateModule as deactivateModuleCall, loadAmmo as loadAmmoCall, rackOverloadIDs, repairWaitMs, setModuleOnline as setModuleOnlineCall, setOverload as setOverloadCall, unloadAmmo as unloadAmmoCall, type ModuleActionResult, type ModuleDeps } from "../bridge/dogmaWrites.ts";
+import { relevantModuleEffect, activateModule as activateModuleCall, createDefaultEffects, createModuleRepairs, createOverloadEffects, createWeaponGrouping, deactivateModule as deactivateModuleCall, loadAmmo as loadAmmoCall, rackOverloadIDs, repairWaitMs, setModuleOnline as setModuleOnlineCall, setOverload as setOverloadCall, unloadAmmo as unloadAmmoCall, type ModuleActionResult, type ModuleDeps } from "../bridge/dogmaWrites.ts";
 import { keptByType, keptTypeAttributes, keptWhereKnown } from "../bridge/keptTypeFacts.ts";
 import { moduleActivation, type ModuleActivation } from "../nav/moduleActivation.ts";
 import type { AmmoPlace, AmmoSession } from "../bridge/dogmaWrites.ts";
@@ -2754,6 +2754,8 @@ export interface AppFlow {
   unloadRackCharge(moduleID: number): Promise<void>;
   /** The HUD's target order follows the relevant effect, including a launcher's loaded charge. */
   rackModuleTargeting(moduleID: number): Promise<"lock" | "passive" | null>;
+  /** Synchronous lookup for the HUD using the module and charge type data already held. */
+  rackModuleEffect(typeID: number, chargeTypeID: number | null): DogmaEffectFacts | null;
   targetLockRadii(typeID: number): Promise<{ signatureRadius: number | null; typeRadius: number | null }>;
   /**
    * The rack button's own entries after the ammunition (shipmodulebutton.GetMenu 462 to 524), in its order: Set
@@ -7207,7 +7209,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
   const baseCycleTimesOfTypes = keptByType((typeIDs: readonly number[]) => api.loadBaseCycleTimes(typeIDs, callOptions).then((answered) => answered.baseCycleMs));
   // (That read leaves out a type the tables do not know: once it has answered, that is what is known of the type.)
   const combatUtilityOfTypes = keptWhereKnown((typeIDs: readonly number[]) => api.combatUtilityTypes(typeIDs, callOptions));
-  const infoTypeFacts = keptByType(async (typeIDs: readonly number[]) => (await api.getDogmaTypes(typeIDs, [], callOptions)).types);
+  const infoTypeFacts = keptByType<DogmaTypeFacts | null>(async (typeIDs) => (await dogmaStaticFor(typeIDs, []))?.types ?? {});
   const corporationRecords = createCorporationRecords(() => store.station.get().online?.corporationID ?? null);
   const corporationAggression = createCorporationAggression();
   const infoWindows = createInfoWindows({
@@ -45314,17 +45316,13 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       };
     },
 
+    rackModuleEffect: (typeID, chargeTypeID) => relevantModuleEffect(dogmaStaticKept, typeID, chargeTypeID),
     async rackModuleTargeting(moduleID) {
       const module = store.fitting.get().slots.find((slot) => slot.module?.itemID === moduleID)?.module;
       if (!module) return null;
       const chargeTypeID = module.charge?.typeID ?? null;
       const data = await dogmaStaticFor(chargeTypeID === null ? [module.typeID] : [module.typeID, chargeTypeID], []);
-      const defaultEffectOf = (typeID: number) => data?.effects[data.types[typeID]?.defaultEffectID ?? -1];
-      const effect = defaultEffectOf(module.typeID);
-      // shipmodulebutton.GetRelevantEffect: missiles and loaded warp disruption spheres take the charge's effect.
-      const relevant = effect?.name === "useMissiles" || (effect?.name === "warpDisruptSphere" && chargeTypeID !== null)
-        ? (chargeTypeID === null ? null : defaultEffectOf(chargeTypeID))
-        : effect;
+      const relevant = relevantModuleEffect(data, module.typeID, chargeTypeID);
       if (relevant?.category !== 2) return null;
       return relevant.name === "targetPassively" ? "passive" : "lock";
     },
