@@ -46,17 +46,11 @@
 //   the mouse ray meets at |dot| >= 0.15); moved (MoveProbe): the mouse's move in that plane, ClampVector'd to the
 //   axis; let go (RegisterProbeMove): SetProbeDestination for each idle probe moved; the right button while dragging
 //   (CancelProbeMoveOrScaling) puts them back.
-// - The spread and range cursors (CheckKeyState: Ctrl MODIFY_SPREAD, Alt MODIFY_RANGE; SetEditMode shows each idle
-//   probe's probeSpreadCursor - two arrows turned to the formation's centre, SetFormationCenter - or its
-//   probeRangeCursor - a flattened sphere on the sphere's edge, SetRange). A spread drag (MoveProbe MODIFY_SPREAD)
-//   scales the places about the centre by the mouse's distance from it in the axis plane, Shift the pressed one
-//   alone; let go, RegisterProbeMove. A range drag (ScaleProbe, the camera-facing plane; also a sphere's edge pressed
-//   within ten pixels without a key, PickProbes(pickBorder=True)): Shift the pressed probe's range by the mouse's
-//   distance from it, else every place and range about the centre; its eight steps drawn as rings (ShowScanRanges);
-//   let go (RegisterProbeScale), the step nearest (GetRangeStepForType) - Shift SetProbeRangeStep for the one, else
-//   ScaleAllProbes(that step's range / the range): each place about the centre and each range the step nearest.
-//   In both modes a line from the centre to each probe (ShowCentroidLines, CENTROID_LINE_COLOR). Not here: the
-//   modify hint, the move sounds.
+// - Ctrl shows spread handles. Drag a handle to expand or contract the formation around its center.
+//   Alt shows range handles. Drag to scale the formation and its ranges on the camera-facing plane.
+//   Shift limits either edit to one probe. The eight guide rings show which range step will be nearest
+//   on release. Build 3724492 disables border picking, so bare range circles allow camera movement.
+//   Double-click a handle to focus the destination or the center of the formation.
 // - The probes' intersections (HighlightProbeIntersections): where two active probes' spheres meet (IsIntersecting),
 //   a circle (ProbesIntersection: intersectionCircle.png on a zsprite, additive, BASE_PROBE_COLOR x its opacity) at
 //   ComputeHighlightCircle's point, turned to the line between them, scaled to the circle's radius x 2. Shown only with
@@ -94,6 +88,8 @@ import { bracketIcon } from "./brackets.ts";
 import { ScanHolograms } from "./scanHologram.ts";
 import { ScanConeModels, scanConeLines, type ScanConeKind } from "./scanConeModels.ts";
 import { MapMarkerOverlay, type MapMarker } from "./mapMarkerOverlay.ts";
+import { trackMapDrag } from "./mapDrag.ts";
+import { disposeMapObjects, drawProbeLinks, probeShell } from "./probeGeometry.ts";
 import type { DScanResult } from "./dscan.ts";
 
 export const SOLARSYSTEM_SCALE = 1e-10;
@@ -299,7 +295,7 @@ export class SolarSystemMapWindow {
   private readonly coneFallback = new THREE.Group();
   private readonly holograms: ScanHolograms;
   private readonly probeGroup = new THREE.Group();
-  private probeObjects = new Map<number, { sphere: THREE.Mesh; marker: MapMarker; line: THREE.Line; range: number }>();
+  private probeObjects = new Map<number, { sphere: ReturnType<typeof probeShell>; marker: MapMarker; line: THREE.Line; range: number }>();
   private readonly cursorGroup = new THREE.Group();
   private cursors = new Map<number, THREE.Group>();
   private spreadCursors = new Map<number, THREE.Group>();
@@ -419,14 +415,14 @@ export class SolarSystemMapWindow {
     this.scene.add(this.resultGroup);
     this.canvas.addEventListener("pointerdown", (e) => {
       this.markerOverlay.clearTooltip();
-      if (e.button === 2 && this.moving) { this.cancelMove(); return; }
+      if (this.endDrag) return;
       if (e.button === 0 && this.pressCursor(e)) return;
       this.drag(e);
     });
     let pressedControl = false;
     this.markerOverlay.layer.addEventListener("pointerdown", (e) => {
       // MapMarkerPickingOverride gives a probe control's hit priority over the markers.
-      pressedControl = e.button === 0 && this.pressCursor(e);
+      pressedControl = !this.endDrag && e.button === 0 && this.pressCursor(e);
       if (pressedControl) this.markerOverlay.clearTooltip();
     });
     this.markerOverlay.layer.addEventListener("click", (e) => {
@@ -434,16 +430,17 @@ export class SolarSystemMapWindow {
       pressedControl = false;
     }, true);
     this.canvas.addEventListener("contextmenu", (e) => { if (this.moving) e.preventDefault(); });
-    this.canvas.addEventListener("pointermove", (e) => {
-      if (this.moving) return;
-      this.hover = this.pickCursor(e);
-      // HighlightProbeBorder: a sphere's edge under the mouse, moving the probes
-      if (!this.hover && this.editMode() === "position") { const id = this.pickBorder(e); if (id !== null) this.hover = { id, axis: "z", kind: "range" }; }
-    });
+    for (const target of [this.canvas, this.markerOverlay.layer] as HTMLElement[]) {
+      target.addEventListener("pointermove", e => {
+        if (!this.endDrag) this.hover = this.pickCursor(e);
+      });
+      target.addEventListener("dblclick", this.doubleClick, true);
+    }
+    this.window.body.addEventListener("pointerleave", () => { this.hover = null; });
     addEventListener("keydown", this.onModifiers);
     addEventListener("resize", this.placeMap);
     addEventListener("keyup", this.onModifiers);
-    this.canvas.addEventListener("dblclick", () => this.toggleView());
+    addEventListener("blur", this.resetInput);
     const word = (label: string, own: string) => hooks.word?.(label) ?? own;
     const views = document.createElement("div");
     views.className = "ssm-views";
@@ -473,6 +470,8 @@ export class SolarSystemMapWindow {
     else this.close();
   }
   close(): void {
+    this.resetInput();
+    this.clearPreview();
     this.window.root.style.display = "none";
     this.window.root.classList.remove("pw-active");
     this.closeResultMenu();
@@ -484,6 +483,11 @@ export class SolarSystemMapWindow {
   dispose(): void {
     this.close();
     this.coneModels.dispose();
+    removeEventListener("blur", this.resetInput);
+    this.clearRings();
+    this.ringMaterial.dispose();
+    disposeMapObjects(this.probeGroup, this.cursorGroup, this.centroidLines, this.intersectionGroup, this.resultGroup);
+    this.intersectionTexture?.dispose();
     removeEventListener("keydown", this.onModifiers);
     removeEventListener("resize", this.placeMap);
     removeEventListener("keyup", this.onModifiers);
@@ -587,6 +591,54 @@ export class SolarSystemMapWindow {
   /** The camera's pitch, for checks (0.01 above .. pi / 2 level). */
   get cameraPitch(): number { return this.pitch; }
 
+  private endDrag: (() => void) | null = null;
+
+  private readonly resetInput = () => {
+    this.endDrag?.();
+    this.hover = null;
+    this.shiftHeld = this.altHeld = this.ctrlHeld = false;
+  };
+
+  /** Navigation and probe drags end with the map. A changed formation
+   * invalidates any move computed against the old probe destinations. */
+  private canDrag(probes?: readonly MapProbe[]): boolean {
+    if (!this.isOpen || this.window.root.classList.contains("minimized")) return false;
+    const mv = this.moving;
+    if (!mv) return true;
+    const idle = (probes ?? this.hooks.probes?.() ?? []).filter(p => p.state === PROBE_IDLE);
+    return idle.length === mv.base.size && idle.every(p => {
+      const base = mv.base.get(p.probeID);
+      return base && base.range === p.scanRange && p.destination.every((value, i) => value === base.dest[i]);
+    });
+  }
+
+  private beginDrag(e: PointerEvent, move: (event: PointerEvent) => void): void {
+    this.endDrag = trackMapDrag(window, e, {
+      active: () => this.canDrag(),
+      move,
+      finish: commit => {
+        this.endDrag = null;
+        if (!this.moving) return;
+        if (commit) this.registerMove();
+        else this.cancelMove();
+      },
+    });
+  }
+
+  private readonly doubleClick = (e: MouseEvent) => {
+    const picked = this.pickCursor(e);
+    if (!picked) {
+      if (e.target === this.canvas) this.toggleView();
+      return;
+    }
+    e.stopPropagation();
+    // FocusOnProbe uses destination, including a placement not yet scanned.
+    const at = picked.id === CENTER_CURSOR ? this.cursorInfo.at : this.probeInfo.find(p => p.probeID === picked.id)?.to;
+    if (!at) return;
+    this.markerPoi = new THREE.Vector3(...at);
+    this.poiTween = { from: this.poi.clone(), start: performance.now(), duration: 350 };
+  };
+
   private drag(e: PointerEvent): void {
     const x0 = e.clientX, y0 = e.clientY, yaw0 = this.yaw, pitch0 = this.pitch;
     this.pitchTween = null;
@@ -594,9 +646,7 @@ export class SolarSystemMapWindow {
       this.yaw = yaw0 + (m.clientX - x0) * 0.005; // the mirrored canvas: the drag's sense kept on screen
       this.pitch = Math.min(K_MAX_PITCH, Math.max(K_MIN_PITCH, pitch0 - (m.clientY - y0) * 0.005));
     };
-    const up = () => { removeEventListener("pointermove", move); removeEventListener("pointerup", up); };
-    addEventListener("pointermove", move);
-    addEventListener("pointerup", up);
+    this.beginDrag(e, move);
   }
 
   private start(): void {
@@ -757,17 +807,14 @@ export class SolarSystemMapWindow {
   /** The probes' spheres, markers and lines kept as the scanner has them. */
   private updateProbes(): void {
     const probes = this.hooks.probes?.() ?? [];
+    if (this.endDrag && !this.canDrag(probes)) this.endDrag();
     const seen = new Set<number>();
     this.probeInfo = [];
     for (const p of probes) {
       seen.add(p.probeID);
       let o = this.probeObjects.get(p.probeID);
       if (!o) {
-        const sphere = new THREE.Mesh(new THREE.SphereGeometry(1, 32, 16), new THREE.MeshBasicMaterial({ color: PROBE_COLOR, transparent: true,
-          opacity: 0.08, side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending }));
-        const wire = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.SphereGeometry(1, 16, 8), 1),
-          new THREE.LineBasicMaterial({ color: PROBE_COLOR, transparent: true, opacity: 0.25, depthWrite: false, blending: THREE.AdditiveBlending }));
-        sphere.add(wire);
+        const sphere = probeShell(PROBE_COLOR);
         const el = document.createElement("div");
         el.className = "ssm-marker ssm-probe";
         const icon = bracketIcon({ typeID: null, groupID: 479, categoryID: null });
@@ -789,7 +836,7 @@ export class SolarSystemMapWindow {
       const to = mapPoint({ x: dest[0], y: dest[1], z: dest[2] });
       const radius = (this.previewRange.get(p.probeID) ?? p.scanRange) * SOLARSYSTEM_SCALE;
       const edge = this.hover?.kind === "range" && this.hover.id === p.probeID;
-      ((o.sphere.children[0] as THREE.LineSegments).material as THREE.LineBasicMaterial).opacity = edge || this.moving?.id === p.probeID ? 0.6 : 0.25;
+      o.sphere.material.uniforms.highlight!.value = edge || this.moving?.id === p.probeID ? 1 : 0;
       o.sphere.position.copy(to);
       o.sphere.scale.setScalar(Math.max(radius, 1e-6));
       o.marker.at.copy(at);
@@ -802,6 +849,7 @@ export class SolarSystemMapWindow {
     for (const [id, o] of this.probeObjects) {
       if (seen.has(id)) continue;
       this.probeGroup.remove(o.sphere, o.line);
+      disposeMapObjects(o.sphere, o.line);
       this.markerOverlay.remove(o.marker);
       this.probeObjects.delete(id);
     }
@@ -818,6 +866,7 @@ export class SolarSystemMapWindow {
     for (const d of this.resultDashes) (d as unknown as { dashOffset: number }).dashOffset = -((performance.now() / 1000) * 0.05) % 1;
     if (key === this.resultsFor) return;
     this.resultsFor = key;
+    disposeMapObjects(this.resultGroup);
     this.resultGroup.clear();
     for (const m of this.resultMarkers) this.markerOverlay.remove(m);
     this.resultMarkers = [];
@@ -956,7 +1005,12 @@ export class SolarSystemMapWindow {
     }
     this.intersectionInfo = [];
     for (const [key, o] of this.intersections) {
-      if (!seen.has(key)) { this.intersectionGroup.remove(o.mesh); this.intersections.delete(key); continue; }
+      if (!seen.has(key)) {
+        this.intersectionGroup.remove(o.mesh);
+        disposeMapObjects(o.mesh);
+        this.intersections.delete(key);
+        continue;
+      }
       // FadeOutIntersection: 500 ms after the last change, to the inactive opacity over 1.5 s
       const idle = now - o.changedAt - 500;
       const opacity = idle <= 0 ? INTERSECTION_ACTIVE : INTERSECTION_ACTIVE + (INTERSECTION_INACTIVE - INTERSECTION_ACTIVE) * Math.min(1, idle / 1500);
@@ -1041,9 +1095,16 @@ export class SolarSystemMapWindow {
     const screen = (at: THREE.Vector3) => this.camera.position.distanceTo(at) * CURSOR_SCREEN;
     const colour = (mesh: THREE.Object3D, lit: boolean) => ((mesh as THREE.Mesh).material as THREE.MeshBasicMaterial).color.copy(lit ? CURSOR_ACTIVE_COLOR : PROBE_COLOR);
     let lit = 0;
-    for (const [id, group] of this.cursors) if (!places.has(id)) { this.cursorGroup.remove(group); this.cursors.delete(id); }
-    for (const [id, group] of this.spreadCursors) if (!radii.has(id)) { this.cursorGroup.remove(group); this.spreadCursors.delete(id); }
-    for (const [id, mesh] of this.rangeCursors) if (!radii.has(id)) { this.cursorGroup.remove(mesh); this.rangeCursors.delete(id); }
+    for (const [id, group] of this.cursors) {
+      if (places.has(id)) continue;
+      const pieces = [group, this.spreadCursors.get(id), this.rangeCursors.get(id)]
+        .filter((piece): piece is THREE.Group | THREE.Mesh => !!piece);
+      this.cursorGroup.remove(...pieces);
+      disposeMapObjects(...pieces);
+      this.cursors.delete(id);
+      this.spreadCursors.delete(id);
+      this.rangeCursors.delete(id);
+    }
     for (const [id, at] of places) {
       let group = this.cursors.get(id);
       if (!group) { group = this.makeCursor(id); this.cursors.set(id, group); }
@@ -1086,8 +1147,7 @@ export class SolarSystemMapWindow {
     // ShowCentroidLines: in the spread and range modes, a line from the centre to each idle probe
     const centroid: THREE.Vector3[] = [];
     if ((mode === "spread" || mode === "range") && idle.length > 0) for (const p of idle) centroid.push(center, places.get(p.probeID)!);
-    this.centroidLines.geometry.setFromPoints(centroid);
-    this.centroidLines.visible = centroid.length > 0;
+    drawProbeLinks(this.centroidLines, centroid);
     // ShowScanRanges: the dragged probe's eight range steps, facing the camera
     const scaling = this.moving?.mode === "range" ? this.moving : null;
     this.rangeRings.visible = scaling !== null;
@@ -1123,47 +1183,26 @@ export class SolarSystemMapWindow {
     return hit ? { id: hit.object.userData.cursor as number, axis: hit.object.userData.axis as Axis, kind: hit.object.userData.kind as CursorKind } : null;
   }
 
-  /** PickProbes(pickBorder=True): the idle probe whose sphere's edge is within ten pixels of the mouse, nearest the edge. */
-  private pickBorder(e: { clientX: number; clientY: number }): number | null {
-    const ray = this.rayFrom(e);
-    const aside = this.rayFrom({ clientX: e.clientX - 10, clientY: e.clientY });
-    const normal = this.camera.getWorldDirection(new THREE.Vector3());
-    let best: { id: number; off: number } | null = null;
-    for (const p of this.hooks.probes?.() ?? []) {
-      if (p.state !== PROBE_IDLE) continue;
-      const o = this.probeObjects.get(p.probeID);
-      if (!o) continue;
-      const plane = new THREE.Plane().setFromNormalAndCoplanarPoint(normal, o.sphere.position);
-      const mouse = ray.intersectPlane(plane, new THREE.Vector3());
-      const side = aside.intersectPlane(plane, new THREE.Vector3());
-      if (!mouse || !side) continue;
-      const rad = o.sphere.scale.x;
-      const fromCenter = mouse.distanceTo(o.sphere.position);
-      const pick = side.distanceTo(mouse);
-      if (rad + pick > fromCenter && fromCenter > rad - pick) {
-        const off = Math.abs(rad - fromCenter);
-        if (!best || off < best.off) best = { id: p.probeID, off };
-      }
-    }
-    return best?.id ?? null;
+  private clearRings(): void {
+    for (const ring of this.rangeRings.children) if (ring instanceof THREE.Line) ring.geometry.dispose();
+    this.rangeRings.clear();
   }
 
-  /** OnMouseDown: a cursor (or, moving the probes, a sphere's edge) pressed begins a move or a scaling. False where none was. */
+  /** Only cursor hits start probe manipulation. Bare range circles allow navigation. */
   private pressCursor(e: PointerEvent): boolean {
-    let picked = this.pickCursor(e);
-    if (!picked && this.editMode() === "position") {
-      const border = this.pickBorder(e);
-      if (border !== null) picked = { id: border, axis: "z", kind: "range" };
-    }
+    const picked = this.pickCursor(e);
     if (!picked) return false;
+    if (this.placing) return true;
+    this.clearPreview();
     const ray = this.rayFrom(e);
     const probes = (this.hooks.probes?.() ?? []).filter((p) => p.state === PROBE_IDLE);
-    if (probes.length === 0) return false;
+    if (!probes.length || (picked.id !== CENTER_CURSOR && !probes.some(p => p.probeID === picked.id))) return false;
     const base = new Map(probes.map((p) => [p.probeID, { dest: [...p.destination] as [number, number, number], range: p.scanRange, steps: p.rangeSteps ?? [] }]));
     const centerEve: [number, number, number] = [0, 0, 0];
     for (const b of base.values()) for (let i = 0; i < 3; i++) centerEve[i]! += b.dest[i]! / base.size;
     const centerMap = mapPoint({ x: centerEve[0], y: centerEve[1], z: centerEve[2] });
-    const probeMap = picked.id === CENTER_CURSOR ? centerMap : (() => { const d = base.get(picked!.id)?.dest; return d ? mapPoint({ x: d[0], y: d[1], z: d[2] }) : centerMap; })();
+    const dest = base.get(picked.id)?.dest;
+    const probeMap = dest ? mapPoint({ x: dest[0], y: dest[1], z: dest[2] }) : centerMap;
     // the plane: along an axis for a move or a spread (GetAxisTargetPlaneNormal), facing the camera for a scaling
     const normal = picked.kind === "range" ? this.camera.getWorldDirection(new THREE.Vector3()) : axisTargetPlaneNormal(picked.axis, ray.direction);
     const meet = (at: THREE.Vector3) => ray.intersectPlane(new THREE.Plane().setFromNormalAndCoplanarPoint(normal, at), new THREE.Vector3());
@@ -1173,7 +1212,7 @@ export class SolarSystemMapWindow {
       shift: picked.id !== CENTER_CURSOR, base };
     if (picked.kind === "range") {
       // ShowScanRanges: rings at the probe's eight range steps
-      this.rangeRings.clear();
+      this.clearRings();
       for (const step of base.get(picked.id)?.steps ?? []) {
         const pts: THREE.Vector3[] = [];
         const r = step * SOLARSYSTEM_SCALE;
@@ -1181,19 +1220,11 @@ export class SolarSystemMapWindow {
         this.rangeRings.add(new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(pts), this.ringMaterial));
       }
     }
-    const move = (m: PointerEvent) => this.moveTo(m);
-    const up = (u: PointerEvent) => {
-      if (u.button !== 0) return;
-      removeEventListener("pointermove", move);
-      removeEventListener("pointerup", up);
-      if (this.moving) this.registerMove();
-    };
-    addEventListener("pointermove", move);
-    addEventListener("pointerup", up);
-    this.cancelHandlers = () => { removeEventListener("pointermove", move); removeEventListener("pointerup", up); };
+    this.beginDrag(e, m => this.moveTo(m));
     return true;
   }
-  private cancelHandlers: (() => void) | null = null;
+
+  private placing: Promise<void> | null = null;
 
   /** MoveProbe (the position and the spread) and ScaleProbe (the range): the destinations and ranges a drag gives. */
   private moveTo(e: { clientX: number; clientY: number }): void {
@@ -1248,7 +1279,6 @@ export class SolarSystemMapWindow {
   private registerMove(): void {
     const mv = this.moving!;
     this.moving = null;
-    this.cancelHandlers = null;
     let moves: ProbeMove[] = [];
     if (mv.mode === "range") {
       const b = mv.base.get(mv.id);
@@ -1274,8 +1304,13 @@ export class SolarSystemMapWindow {
     }
     this.lastMoves = moves;
     this.rangeRings.visible = false;
-    if (moves.length === 0) { this.preview = new Map(); this.previewRange = new Map(); return; }
-    void Promise.resolve(this.hooks.moveProbes?.(moves)).catch(() => {}).finally(() => { this.preview = new Map(); this.previewRange = new Map(); });
+    if (!moves.length || !this.hooks.moveProbes) { this.clearPreview(); return; }
+    // The scanner reloads the authoritative formation after each edit. Keep
+    // the preview until the read finishes and ignore a stale completion.
+    const pending = this.placing = Promise.resolve(this.hooks.moveProbes(moves));
+    void pending.catch(() => {}).finally(() => {
+      if (this.placing === pending) this.clearPreview();
+    });
   }
   private resultMenuEl: HTMLDivElement | null = null;
   private readonly dismissResultMenu = (event: PointerEvent) => {
@@ -1315,11 +1350,14 @@ export class SolarSystemMapWindow {
 
   /** CancelProbeMoveOrScaling: the probes put back. */
   private cancelMove(): void {
-    this.cancelHandlers?.();
-    this.cancelHandlers = null;
     this.moving = null;
-    this.preview = new Map();
-    this.previewRange = new Map();
+    this.clearPreview();
+  }
+
+  private clearPreview(): void {
+    this.placing = null;
+    this.preview.clear();
+    this.previewRange.clear();
     this.rangeRings.visible = false;
   }
 

@@ -2114,7 +2114,7 @@ export class SpaceView {
         const name = this.actions.word?.("UI/Inflight/Scanner/ProbeLabel", { probeIndex }) ?? `Probe ${probeIndex}`;
         return distance === null ? name : `${name} ${distanceWords(distance)}`;
       },
-      moveProbes: (moves) => this.actions.moveProbes?.(moves),
+      moveProbes: moves => this.actions.moveProbes && this.act("Move probes", () => this.actions.moveProbes!(moves)),
       scanResults: () => this.actions.scanResults?.() ?? [],
       selectedSites: () => this.actions.selectedSites?.() ?? new Set(),
       selectSite: (siteID, multiSelect) => this.actions.selectSite?.(siteID, multiSelect),
