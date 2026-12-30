@@ -386,6 +386,14 @@ button { font: inherit; color: inherit; }
   text-shadow: 0 0 4px #000; pointer-events: none; text-align: center; max-width: min(800px, 95vw); }
 .ship-mode-header:not(:empty) { font-weight: 600; font-size: 16px; color: #eee; }
 .ship-mode-detail { white-space: pre-line; }
+/* Local contrast under the legacy controls keeps the scene visible between buttons. The
+   size override keeps the full ring centred on a fighter tray's shorter command rows. */
+:where(.ship-hud-root .legacy-button, .ship-hud-root .tactical-modes button, .flight-mining-control .util, .legacy-fighters .tray-control) {
+  --legacy-button-bg: url("/client-res/ui/texture/classes/shipui/utilbtnbaseandshadow.png") center / var(--legacy-button-size, contain) no-repeat,
+    radial-gradient(circle closest-side, var(--button-face, #060a0ed1) 0 64%, transparent 88%) center / var(--legacy-button-size, contain) no-repeat;
+}
+.ship-hud-root ~ .ship-mode { color: #d1d6da; text-shadow: 0 1px 2px black, 0 0 4px black; }
+.ship-hud-root ~ .ship-mode .ship-mode-progress { box-shadow: 0 0 3px #000a; }
 /* IndicationMessageStandard's caption row: the command's icon (32 x 32) and the caption, 4 px apart, centred */
 .ship-mode-caption { display: flex; justify-content: center; align-items: center; gap: 4px; }
 .ship-mode-icon { width: 32px; height: 32px; }
@@ -439,7 +447,7 @@ button { font: inherit; color: inherit; }
 .ship-hud-root .tactical-modes button {
   position: relative; display: grid; place-items: center;
   width: 36px; height: 36px; padding: 0; border: 0; border-radius: 50%;
-  background: transparent url("/client-res/ui/texture/classes/shipui/utilbtnbaseandshadow.png") center / contain no-repeat;
+  background: var(--legacy-button-bg);
 }
 .ship-hud-root .tactical-modes button:nth-child(2) { margin-left: 10px; }
 .ship-hud-root .tactical-modes button img { width: 26px; height: 26px; }

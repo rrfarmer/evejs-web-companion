@@ -45,12 +45,21 @@ export const LEGACY_CONTROL_STYLE = COMPASS_STYLE + SCANNER_STYLE + `
 .ship-hud-root .legacy-button {
   position: absolute; width: 36px; height: 36px; min-width: 0; min-height: 0; padding: 0; border: 0;
   border-radius: 50%; pointer-events: auto; cursor: pointer; display: grid; place-items: center;
-  background: transparent url("${ship}utilbtnbaseandshadow.png") center / contain no-repeat;
+  background: var(--legacy-button-bg);
   color: #e8eef2; box-shadow: none; line-height: 1; clip-path: circle(50%);
 }
 .ship-hud-root .legacy-button img { pointer-events: none; width: 32px; height: 32px; }
-.ship-hud-root .legacy-button:is(:hover,:focus-visible) { filter: brightness(1.45); background-color: #8497a45e; }
-.ship-hud-root .legacy-button:is(:active,[aria-pressed="true"]) { background-color: #77cbff40; }
+.ship-hud-root .legacy-button:enabled:is(:hover,:focus-visible) { --button-face: #3e4e58eb; filter: brightness(1.22); }
+.ship-hud-root .legacy-button:focus-visible { outline: 1px solid white; outline-offset: -3px; }
+.ship-hud-root .legacy-button[aria-pressed="true"] { --button-face: #1e465af0; }
+.ship-hud-root .legacy-button:enabled:active { --button-face: #40677bef; }
+/* LeftSideButton.OnMouseDown moves down two pixels. Keep the pick circle and scanner anchor still. */
+.ship-hud-root .legacy-buttons .legacy-button:enabled:hover:active {
+  background-position: center calc(50% + 2px);
+}
+.ship-hud-root .legacy-buttons .legacy-button:enabled:hover:active :is(img,.load,.cargo-blink),
+.ship-hud-root .legacy-buttons .legacy-button:enabled:hover:active::before,
+.ship-hud-root .legacy-buttons .legacy-button:enabled:hover:active::after { translate: 0 2px; }
 .ship-hud-root .legacy-button[aria-pressed="true"]::before {
   content: ""; position: absolute; inset: 2px; border-radius: 50%; border: 1px solid #73c9ff;
   box-shadow: inset 0 0 8px #30b4efad; pointer-events: none;
@@ -63,6 +72,7 @@ export const LEGACY_CONTROL_STYLE = COMPASS_STYLE + SCANNER_STYLE + `
 }
 .ship-hud-root .legacy-button.options { background: transparent; width: 20px; height: 20px; }
 .ship-hud-root .legacy-button.options img { width: 16px; height: 16px; }
+.ship-hud-root .legacy-button:is(.options,.fighter-toggle) img { filter: drop-shadow(0 1px 1px #000) drop-shadow(0 0 1px #000); }
 .ship-hud-root .legacy-button.release {
   width: 104px; height: 44px; clip-path: none; border-radius: 0;
   background: url("${ship}buttonbody.png") center / contain no-repeat;
@@ -75,7 +85,7 @@ export const LEGACY_CONTROL_STYLE = COMPASS_STYLE + SCANNER_STYLE + `
 }
 .ship-hud-root .legacy-button .cargo-blink { background: #fff; mix-blend-mode: screen; }
 .ship-hud-root .health-readout { position: absolute; top: 22px; right: 755px; font-size: 12px; line-height: 15px;
-  text-align: right; color: #efefef; text-shadow: 0 1px 2px #000; white-space: nowrap; }
+  text-align: right; color: #efefef; text-shadow: 0 1px 2px #000, 0 0 3px #000; white-space: nowrap; }
 .ship-hud-root .health-readout > div::after { content: ""; display: inline-block; vertical-align: middle;
   width: 55px; height: 1px; background: #a6b5bc80; margin-left: 4px; }
 .ship-hud-root .legacy-speed { cursor: pointer; clip-path: polygon(7% 72%,93% 72%,93% 100%,7% 100%); pointer-events: auto; }
@@ -185,6 +195,7 @@ export class LegacyHudControls {
       img.src = path;
       b.append(img);
     }
+    b.addEventListener("mouseenter", () => { if (!b.disabled) void playUiEvent("ui_button_soft1_play"); });
     b.addEventListener("click", e => {
       e.stopPropagation();
       hideLabelShortcutTooltip();

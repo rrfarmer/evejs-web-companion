@@ -321,7 +321,13 @@ const CSS = `
 .ship-hud-root .add { mix-blend-mode: plus-lighter; }
 .ship-hud-root .shadow { filter: drop-shadow(0 1px 0 ${SHADOW}); }
 .ship-hud-root .legacy-hit { pointer-events: auto; cursor: pointer; }
-.ship-hud-root .module-slot { clip-path: circle(44%); cursor: pointer; }
+.ship-hud-root [data-name="bgCircle"] {
+  background: radial-gradient(circle closest-side, #06090de0 0 71%, #06090da8 85%, transparent 91%);
+}
+.ship-hud-root .rack-overload { background: radial-gradient(circle, #05080cf0 0 5px, transparent 7px); }
+.ship-hud-root .module-slot {
+  clip-path: circle(44%); cursor: pointer; background: radial-gradient(circle, #070b10ce 0 19px, transparent 23px);
+}
 .ship-hud-root .module-slot :not([data-name="overloadBtn"]) { pointer-events: none; }
 .ship-hud-root .module-slot.drag-only { display: none; }
 .ship-hud-root .dragging .module-slot.drag-only { display: block; }
@@ -1022,7 +1028,7 @@ export class ShipHud extends LegacyHudControls {
     for (const [i, key] of (["Hi", "Med", "Lo"] as const).entries()) {
       const [x, y] = ([[13, 52], [20, 66], [13, 80]] as const)[i]!;
       const b = sprite(box, TEX.overloadBtn(key), x, y, 20, 20, `overloadBtn${key}`);
-      b.className = "legacy-hit";
+      b.className = "legacy-hit rack-overload";
       b.title = "Overload rack";
       const rack = { img: b, activationID: null as number | null, active: false };
       this.rackButtons.set(key, rack);

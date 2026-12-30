@@ -156,7 +156,7 @@
   .flight-mining-control .util {
     position: relative; display: grid; place-items: center; padding: 0; width: 36px; height: 36px;
     border: 0; border-radius: 50%; pointer-events: auto; cursor: pointer;
-    background: transparent url("/client-res/ui/texture/classes/shipui/utilbtnbaseandshadow.png") center / contain no-repeat;
+    background: var(--legacy-button-bg);
   }
   .flight-mining-control .util img { width: 24px; height: 24px; }
   .flight-mining-control.active .util { box-shadow: inset 0 0 9px #6ecde799; }

@@ -437,7 +437,7 @@
   .commands { width: 40px; height: 121px; flex: none; }
   .commands .tray-control {
     width: 36px; height: 32px; border-radius: 50%;
-    background: url("/client-res/ui/texture/classes/shipui/utilbtnbaseandshadow.png") center / 36px no-repeat;
+    --legacy-button-size: 36px 36px; background: var(--legacy-button-bg);
   }
   .commands .tray-control img { width: 32px; height: 32px; }
   .commands .handle { width: 24px; height: 24px; margin: 1px 0 0 2px; cursor: grab; }
