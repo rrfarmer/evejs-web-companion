@@ -296,6 +296,8 @@ export interface OverviewHooks {
   moveTab?(from: Overview, tab: number, to: number | null): void;
   /** The Tabs panel changed the tabs of every window: the others read theirs again. */
   tabsEdited?(from: Overview): void;
+  /** A scanner using the Overview can re-filter its last response locally. */
+  filtersChanged?(): void;
   /** The other overview windows, by id, for Move Tab To. */
   otherWindows?(from: Overview): readonly Overview[];
   select(itemID: number): void;
@@ -1576,6 +1578,7 @@ export class Overview {
     }
     try { localStorage.setItem(groupOverrideKey(presetID), JSON.stringify({ ...o, add: [...add], remove: [...remove] })); } catch { /* the change lasts the page */ }
     this.lastDraw = 0;
+    this.hooks.filtersChanged?.();
   }
 
   /** TabPresetPanel.OnRevertButton: the preset as the profile has it, this browser's changes dropped. */
@@ -1591,6 +1594,7 @@ export class Overview {
     m.filteredStates = data.filteredStates ?? [];
     m.alwaysShownStates = data.alwaysShownStates ?? [];
     this.lastDraw = 0;
+    this.hooks.filtersChanged?.();
   }
 
   /** GetColumnVisibilitySubMenu(tabID): each column's checkbox for that tab, then Change Order. */
@@ -1650,6 +1654,7 @@ export class Overview {
     this.markSort();
     try { localStorage.setItem(this.tabKey, String(i)); } catch { /* not kept */ }
     this.lastDraw = 0;
+    this.hooks.filtersChanged?.();
   }
 
   /**

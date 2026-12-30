@@ -106,6 +106,7 @@ import { securityStatusColor, shownSecurity } from "../bridge/systemSecurity.ts"
 import { inRangeShown, overviewMisc } from "./overviewMisc.ts";
 import { fmtDist as fmtDistance } from "../space/overview.ts";
 import { DScanWindow } from "./dscan.ts";
+import { scanGridReady } from "./dscanState.ts";
 import { SolarSystemMapWindow, MARKER_GROUPS, type MapScanResult } from "./solarSystemMap.ts";
 import { Neocom, NEOCOM_POSITION_CHANGED, neocomSideOffset, type ChatRailEntry, type NeocomSkillState } from "./neocom.ts";
 import { bracketIcon, bracketLabelsLeft, hasBracketData, loadBrackets } from "./brackets.ts";
@@ -1993,6 +1994,7 @@ export class SpaceView {
     void options.entryWarpHistory?.then(hasWarped => { this.entryWarped = hasWarped ?? true; });
     const makeOverview = (instanceID: number) => new Overview({
       instanceID,
+      filtersChanged: () => { if (instanceID === 0) this.dscan?.overviewFiltersChanged(); },
       nameHint: (e) => this.shipLabelName(e),
       select: (id) => this.select(id),
       activate: (id) => this.activateSpaceTarget(id),
@@ -2145,6 +2147,7 @@ export class SpaceView {
       const coneScan = this.actions.coneScan.bind(this.actions);
       this.dscan = new DScanWindow({
         allowed: () => {
+          if (!scanGridReady(this.live.hello, this.live.readyHull.get(), this.snapshot?.ship?.itemID ?? null)) return false;
           if (!directionalScannerSuppressed(this.live.hello?.solarSystemID ?? this.seenSystem)) return true;
           this.toast(this.actions.word?.("UI/InfoWindow/DscanDisabled") || "Directional scanning is disabled in this system.");
           return false;
@@ -2160,6 +2163,7 @@ export class SpaceView {
         word: (label, args) => this.actions.word?.(label, args) ?? null,
         activePreset: () => this.overview?.activePreset() ?? null,
         presets: () => this.overview?.presetList() ?? [],
+        characterID: () => this.live.hello?.characterID ?? null,
         maxRangeMetres: () => this.actions.shipAttribute?.(5796) ?? null,
         openMap: () => this.toggleSystemMap(),
         scanStarted: () => this.systemMap?.scanStarted(),
@@ -2389,6 +2393,7 @@ export class SpaceView {
 
   dispose(): void {
     this.closeOverlapTooltip();
+    this.dscan?.syncGrid(false, true);
     this.selectedSize.disconnect();
     hideTooltipWithin(this.selectedWin.body);
     this.offHudTop?.();
@@ -4327,6 +4332,7 @@ export class SpaceView {
   private key(e: KeyboardEvent): void {
     this.steerMods = e.ctrlKey || e.altKey || e.shiftKey || e.metaKey;
     if (this.options.covered?.()) return;
+    if (this.dscan?.filterShortcut(e)) return;
     const t = e.target as HTMLElement | null;
     if (!(t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)))) this.modifierHold(e);
     const cmd = commandForKey(e);
@@ -6973,7 +6979,8 @@ export class SpaceView {
       this.actions.missionsMenu?.();
       this.actions.anomalies?.();
     }
-    if (gridReset || systemChanged) this.dscan?.onBallparkSetState();
+    if (gridReset || systemChanged) this.dscanKey = null;
+    this.dscan?.syncGrid(scanGridReady(this.live.hello, this.live.readyHull.get(), shipNow), gridReset || systemChanged);
     if (systemID !== null) this.seenSystem = systemID;
     // the ship's place is the scene's origin; with no ship (blown up, the capsule not yet in the park) the last one stays
     const origin = ego ? ego.position : this.lastOrigin;

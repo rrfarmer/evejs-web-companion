@@ -5,6 +5,7 @@
 // (eveCommands: OpenDirectionalScanner, CmdRefreshDirectionalScan).
 
 import { dscanRows, type DScanRow } from "../bridge/directionalScan.ts";
+import { DirectionalScanCycle, scanFilterIndex } from "./dscanState.ts";
 export { dscanRows, type DScanRow };
 import { fittedColumnWidth, scrollListHomeEnd } from "../ui/scrollColumnFit.ts";
 import { ContextMenu } from "./contextMenu.ts";
@@ -22,7 +23,6 @@ const ANGLES = [5, 15, 30, 60, 90, 180, 360] as const;
 const MAX_RANGE_AU = 14.3;
 const MIN_RANGE_M = 10_000;
 const DEFAULT_ANGLE_INDEX = ANGLES.indexOf(90);
-const SCAN_COOLDOWN_MS = 1500;
 
 export interface DScanResult {
   rows: readonly DScanRow[];
@@ -33,6 +33,7 @@ export interface DScanResult {
 
 export interface DScanHooks {
   allowed?(): boolean;
+  characterID?(): number | null;
   scan(angleRadians: number, rangeMetres: number, direction: [number, number, number]): Promise<unknown>;
   /** The way the camera looks, in EVE's own space. */
   direction(): [number, number, number];
@@ -67,7 +68,7 @@ export const DSCAN_WORDS: readonly string[] = [...WINDOW_ACTION_WORDS, "UI/Infli
   "UI/Inflight/Scanner/Range", "UI/Inflight/Scanner/UnitAU", "UI/Inflight/Scanner/UnitKm", "UI/Inflight/Scanner/Angle",
   "UI/Inflight/Scanner/AngleDegrees", "UI/Inflight/Scanner/Scan", "UI/Common/Group", "UI/Common/Name", "UI/Common/Type", "UI/Common/Distance",
   "UI/Inflight/Scanner/AlignWithCamera", "UI/Inflight/Scanner/ShowScanCone", "UI/Map/MapPallet/btnSolarsystemMap",
-  "UI/Inflight/Scanner/Filtered", "UI/Inflight/Scanner/DirectionalNoResult", "UI/Common/EntriesCopied", "UI/Inflight/Scanner/UseActiveOverviewSettings"];
+  "UI/Inflight/Scanner/ShowResultsFor", "UI/Inflight/Scanner/Filtered", "UI/Inflight/Scanner/DirectionalNoResult", "UI/Common/EntriesCopied", "UI/Inflight/Scanner/UseActiveOverviewSettings"];
 /**
  * The scanner's settings the client keeps for the user (settings.user.ui): dir_scanrange (km; SetScanRange),
  * scan_angleSlider (radians; SetScanAngle), scanner_rangeEditMode (RANGEMODE_AU 1, RANGEMODE_KM 2). Here in the
@@ -190,12 +191,10 @@ export class DScanWindow {
   }
   private readonly tbody: HTMLTableSectionElement;
   private readonly status: HTMLDivElement;
-  private readonly filterBox: HTMLSpanElement;
+  private readonly filterBox: HTMLButtonElement;
   private readonly alignButton: HTMLButtonElement;
   private readonly word: (label: string, own: string, args?: Readonly<Record<string, string | number>>) => string;
-  private busy = false;
-  private nextScanAt = 0;
-  private grid = 0;
+  private readonly cycle = new DirectionalScanCycle();
   rows: DScanRow[] = [];
 
   /** Whether the window's close button has taken it off the page (it is put back on opening). */
@@ -214,12 +213,12 @@ export class DScanWindow {
       menu: (button) => { const r = button.getBoundingClientRect(); this.menu.open(r.left, r.bottom, this.window.windowActions(w, {
         label: this.compact ? w("/Carbon/UI/Controls/Window/DisableCompactMode", "Disable compact mode") : w("/Carbon/UI/Controls/Window/EnableCompactMode", "Enable compact mode"),
         icon: this.compact ? "res:/UI/Texture/eveicon/system_icons/uncompact_16px.png" : "res:/UI/Texture/eveicon/system_icons/compact_16px.png",
-        run: () => this.setCompact(!this.compact) }, this.compact)); } }, () => { this.detached = true; });
+        run: () => this.setCompact(!this.compact) }, this.compact)); } }, () => { this.hideFilters(); this.detached = true; });
     this.window.body.classList.add("dscan");
     queueMicrotask(() => { try { if (localStorage.getItem("companion.ui.dscanCompact") === "1") this.setCompact(true); } catch { /* not compact */ } });
-    const icon = (path: string, title: string) => `<button type="button" class="dscan-ic" title="${title}" disabled><img alt="" src="/client-res/${path}"></button>`;
+    const icon = (path: string, title: string) => `<button type="button" class="dscan-ic pw-nodrag" title="${title}" disabled><img alt="" src="/client-res/${path}"></button>`;
     this.window.body.innerHTML = `
-      <div class="dscan-head"><span class="dscan-caption">${w("UI/Inflight/Scanner/ScanResults", "Scan Results")}</span><span class="dscan-filter">-</span>
+      <div class="dscan-head"><span class="dscan-caption">${w("UI/Inflight/Scanner/ScanResults", "Scan Results")}</span><button type="button" class="dscan-filter pw-nodrag" aria-expanded="false"><span>-</span></button>
         ${icon("ui/texture/classes/mapview/alignwithcamera.png", w("UI/Inflight/Scanner/AlignWithCamera", "Align with camera"))}
         ${icon("ui/texture/classes/mapview/dscanicon.png", w("UI/Inflight/Scanner/ShowScanCone", "Show scan cone"))}
         ${icon("ui/texture/shared/brackets/solarsystem.png", w("UI/Map/MapPallet/btnSolarsystemMap", "Solar system map"))}</div>
@@ -346,6 +345,9 @@ export class DScanWindow {
     this.filterBox.addEventListener("mouseenter", () => this.showFilters());
     this.filterBox.addEventListener("click", () => this.showFilters());
     this.window.root.addEventListener("mouseleave", () => this.hideFilters());
+    this.window.root.addEventListener("pointerdown", (e) => {
+      if (e.target instanceof Node && !this.filterBox.contains(e.target) && !this.filterList?.contains(e.target)) this.hideFilters();
+    });
     this.window.root.style.display = "none";
   }
 
@@ -388,33 +390,113 @@ export class DScanWindow {
     this.showUnit();
   }
   private filterList: HTMLDivElement | null = null;
-  private chosenPreset(): string | null { try { return localStorage.getItem(PRESET_KEY); } catch { return null; } }
+  private selectedPreset = this.readPreset();
+  private readPreset(): string | null { try { return localStorage.getItem(PRESET_KEY); } catch { return null; } }
+
+  private filterOptions() {
+    return [
+      { id: null, label: this.word("UI/Inflight/Scanner/UseActiveOverviewSettings", "Use Active Overview Settings") },
+      ...(this.hooks.presets?.() ?? []),
+    ];
+  }
+
+  private chooseFilter(id: string | null): void {
+    this.selectedPreset = id;
+    try {
+      if (id === null) localStorage.removeItem(PRESET_KEY);
+      else localStorage.setItem(PRESET_KEY, id);
+    } catch { /* still active during this visit */ }
+    if (this.rows.length) this.draw();
+    else void this.scan();
+    this.filterList?.querySelectorAll<HTMLInputElement>("input").forEach(radio => {
+      radio.checked = radio.value === (id ?? "");
+    });
+  }
+
+  filterShortcut(e: KeyboardEvent): boolean {
+    const root = this.window.root;
+    if (!this.isOpen || !root.classList.contains("pw-active") || root.classList.contains("minimized")) return false;
+    const t = e.target instanceof HTMLElement ? e.target : null;
+    const editing = !!t && (t.isContentEditable || t.matches("textarea,select,input:not([type=radio]):not([type=range])"));
+    const index = scanFilterIndex(e, editing);
+    if (index === null) return false;
+    const option = this.filterOptions()[index];
+    if (!option) return false;
+    e.preventDefault();
+    if (!e.repeat) this.chooseFilter(option.id);
+    return true;
+  }
+
+  /** OnOverviewPresetSaved, including an active tab being replaced. */
+  overviewFiltersChanged(): void {
+    if (!this.isOpen) return;
+    this.draw();
+    if (this.filterList) {
+      this.hideFilters();
+      this.showFilters();
+    }
+  }
+
   private showFilters(): void {
-    this.hideFilters();
-    const chosen = this.chosenPreset();
-    const options = [{ id: null as string | null, label: this.word("UI/Inflight/Scanner/UseActiveOverviewSettings", "Use Active Overview Settings") },
-      ...(this.hooks.presets?.() ?? []).map((p) => ({ id: p.id as string | null, label: p.label }))];
+    if (this.filterList) return;
+    const root = this.window.root;
+    const panel = document.createElement("div");
+    panel.className = "dscan-filters pw-nodrag";
+    const title = document.createElement("div");
+    title.className = "dscan-filter-title";
+    title.textContent = this.word("UI/Inflight/Scanner/ShowResultsFor", "Show Results For");
     const list = document.createElement("div");
-    list.className = "dscan-filters";
+    list.className = "dscan-filter-options";
+    list.setAttribute("role", "radiogroup");
+    list.setAttribute("aria-label", title.textContent);
+    const options = this.filterOptions();
+    const current = options.some(o => o.id === this.selectedPreset) ? this.selectedPreset : null;
     options.forEach((o, i) => {
       const row = document.createElement("label");
       row.className = "dscan-filter-row";
-      row.innerHTML = `<input type="radio" name="dscan-filter"><span class="dscan-filter-key"></span><span></span>`;
+      row.title = o.label;
+      row.innerHTML = '<input type="radio" name="dscan-filter"><span class="dscan-filter-key"></span><span></span>';
       const radio = row.querySelector("input")!;
-      radio.checked = o.id === chosen;
-      (row.children[1] as HTMLElement).textContent = i < 10 ? String((i + 1) % 10) : "";
-      (row.children[2] as HTMLElement).textContent = o.label;
-      radio.addEventListener("change", () => {
-        try { if (o.id === null) localStorage.removeItem(PRESET_KEY); else localStorage.setItem(PRESET_KEY, o.id); } catch { /* kept for the page's life only */ }
-        if (this.rows.length) this.draw(); else void this.scan();
-        this.hideFilters();
-      });
+      radio.value = o.id ?? "";
+      radio.checked = o.id === current;
+      row.children[1]!.textContent = i < 10 ? String((i + 1) % 10) : "";
+      row.children[2]!.textContent = o.label;
+      radio.addEventListener("change", () => this.chooseFilter(o.id));
       list.appendChild(row);
     });
-    this.filterBox.after(list);
-    this.filterList = list;
+    const summary = document.createElement("div");
+    summary.className = "dscan-filter-summary";
+    summary.textContent = this.filterBox.textContent;
+    panel.append(title, summary, list);
+    root.appendChild(panel);
+    this.filterList = panel;
+    this.filterBox.setAttribute("aria-expanded", "true");
+
+    // Keep the tooltip usable beside a compact header or a short window.
+    const box = this.filterBox.getBoundingClientRect(), host = root.getBoundingClientRect();
+    panel.style.right = Math.max(0, host.right - box.right - root.clientLeft) + "px";
+    const above = innerHeight - box.bottom < panel.offsetHeight && box.top > innerHeight - box.bottom;
+    panel.style.top = (above ? box.top - panel.offsetHeight : box.bottom) - host.top - root.clientTop + "px";
+
+    const pilot = this.hooks.characterID?.();
+    if (!pilot) return;
+    const key = "companion.play.directionalScanFilterPos." + pilot;
+    try {
+      list.scrollTop = Number(localStorage.getItem(key)) * (list.scrollHeight - list.clientHeight);
+    } catch { /* start at the top */ }
+    list.addEventListener("scroll", () => {
+      const max = list.scrollHeight - list.clientHeight;
+      if (max > 0) {
+        try { localStorage.setItem(key, String(list.scrollTop / max)); } catch { /* storage unavailable */ }
+      }
+    });
   }
-  private hideFilters(): void { this.filterList?.remove(); this.filterList = null; }
+
+  private hideFilters(): void {
+    this.filterList?.remove();
+    this.filterList = null;
+    this.filterBox.setAttribute("aria-expanded", "false");
+  }
 
   /**
    * The scroll's id (scanner_dirscroll) makes its columns scalable (Scroll: scalable = sr.id and not fixed; the icon column
@@ -472,34 +554,41 @@ export class DScanWindow {
   }
 
   get isOpen(): boolean { return !this.detached && this.window.root.style.display !== "none"; }
-  close(): void { this.window.root.style.display = "none"; }
+  close(): void {
+    this.hideFilters();
+    this.window.root.classList.remove("pw-active");
+    this.window.root.style.display = "none";
+  }
   toggle(): void { if (this.isOpen) this.close(); else this.open(); }
   open(): void {
     if (this.hooks.allowed?.() === false) return;
     if (this.detached) { this.host.appendChild(this.window.root); this.detached = false; }
     this.window.root.style.display = "";
+    this.window.activate();
     if (this.scanning) this.updateMaxValue();
     else void this.scan();
   }
 
-  /** DirectionalScannerPalette.OnBallparkSetState. A reply for the departed grid
-   * must never populate the new system, even if its window has reopened. */
-  onBallparkSetState(): void {
-    this.grid++;
-    this.busy = false;
-    this.nextScanAt = 0;
+  /** Only the ready edge corresponds to DirectionalScannerPalette.OnBallparkSetState.
+   * A feed reset can also be a release, including a trip back to a station. */
+  syncGrid(ready: boolean, replaced: boolean): void {
+    const change = this.cycle.sync(ready, replaced);
+    if (!change) return;
+    this.hideFilters();
     this.status.textContent = "";
+    this.selectedIDs.clear();
+    this.anchorID = null;
     this.rows = [];
     this.draw();
-    if (this.isOpen) void this.scan();
+    if (change === "ready" && this.isOpen) void this.scan();
   }
 
-  get scanning(): boolean { return this.busy || performance.now() < this.nextScanAt; }
+  get scanning(): boolean { return this.cycle.scanning(performance.now()); }
 
   async scan(direction?: [number, number, number]): Promise<void> {
-    if (this.scanning || this.hooks.allowed?.() === false) return;
-    const grid = this.grid;
-    this.busy = true;
+    if (this.hooks.allowed?.() === false) return;
+    const request = this.cycle.begin(performance.now());
+    if (request === null) return;
     const angle = ((ANGLES[Number(this.angle.value)] ?? 360) * Math.PI) / 180;
     this.updateMaxValue();
     const range = this.rangeMetres();
@@ -508,7 +597,7 @@ export class DScanWindow {
     try {
       this.hooks.scanStarted?.();
       const reply = await this.hooks.scan(angle, range, aim);
-      if (this.grid !== grid) return;
+      if (!this.cycle.current(request)) return;
       this.rows = dscanRows(reply);
       this.draw();
       this.hooks.scanned?.({ rows: this.rows, direction: aim, rangeMetres: range });
@@ -517,12 +606,9 @@ export class DScanWindow {
       // The client says nothing under its list on a scan: the line is for the scan under way and a failure only.
       this.status.textContent = "";
     } catch (e) {
-      if (this.grid === grid) this.status.textContent = (e as Error).message;
+      if (this.cycle.current(request)) this.status.textContent = (e as Error).message;
     } finally {
-      if (this.grid === grid) {
-        this.busy = false;
-        this.nextScanAt = performance.now() + SCAN_COOLDOWN_MS;
-      }
+      this.cycle.finish(request, performance.now());
     }
   }
 
@@ -532,7 +618,7 @@ export class DScanWindow {
     // "Filtered: N (preset)"; an empty list says UI/Inflight/Scanner/DirectionalNoResult.
     if (this.tbody.querySelector("tr:hover")) this.hooks.hoverResult?.(null);
     this.tbody.innerHTML = "";
-    const chosen = this.chosenPreset();
+    const chosen = this.selectedPreset;
     const own = chosen === null ? undefined : this.hooks.presets?.().find((p) => p.id === chosen);
     const preset = own ?? this.hooks.activePreset?.() ?? null;
     let filtered = 0;
@@ -540,9 +626,13 @@ export class DScanWindow {
       if (preset && !preset.groups.has(r.groupID)) { filtered += 1; return false; }
       return r.groupID !== GROUP_CLOUD;
     });
-    this.filterBox.textContent = preset
+    const summary = preset
       ? `${this.word("UI/Inflight/Scanner/Filtered", `Filtered: ${filtered}`, { noFiltered: filtered })} (${preset.name})`
       : "-";
+    this.filterBox.firstElementChild!.textContent = summary;
+    this.filterBox.setAttribute("aria-label", summary);
+    const current = this.filterList?.querySelector(".dscan-filter-summary");
+    if (current) current.textContent = summary;
     if (!shown.length) {
       const tr = document.createElement("tr");
       tr.className = "dscan-none";
@@ -605,6 +695,7 @@ export class DScanWindow {
       for (const text of [name, type, distanceWords(distance)]) {
         const td = document.createElement("td");
         td.textContent = text;
+        td.title = text;
         tr.appendChild(td);
       }
       (tr.lastChild as HTMLElement).className = "ov-dist";

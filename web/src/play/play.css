@@ -957,12 +957,17 @@ select.client-combo option { background: #0a0c0e; color: rgba(255, 255, 255, 0.7
 /* DirectionalScannerPalette's headerCont (read through gridcheck): 32 high, Scan Results at the left, then at the right
    the buttonCont (16 x 32 icon buttons 4 apart) and, rightmost, the filter box (padLeft 4) */
 .dscan-head { position: relative; display: flex; align-items: center; height: 32px; padding: 0 0 0 2px; }
-/* the filter box's tooltip list (LoadFilterTooltipPanel: 210 wide, at most 200 high) */
-.dscan-filters { position: absolute; top: 32px; right: 4px; z-index: 5; width: 210px; max-height: 200px; overflow-y: auto; padding: 4px 0;
-  background: rgba(10, 12, 14, 0.96); border: 1px solid rgba(255, 255, 255, 0.15); font-size: 12px; }
-.dscan-filter-row { display: flex; align-items: center; gap: 4px; padding: 2px 6px; cursor: pointer; white-space: nowrap; }
-.dscan-filter-row:hover { background: rgba(255, 255, 255, 0.08); }
-.dscan-filter-key { width: 10px; opacity: 0.5; font-size: 10px; }
+/* FilterBox tooltip. Its heading stays in view while the preset list scrolls. */
+.dscan-filters { position: absolute; z-index: 8; width: 220px; padding: 2px;
+  background: rgba(10, 12, 14, 0.98); border: 1px solid rgba(255, 255, 255, 0.15); box-shadow: 0 4px 12px #0007; }
+.dscan-filter-title { padding: 5px 7px; font-size: 14px; color: var(--text-bright, #fff); }
+.dscan-filter-summary { padding: 0 7px 4px; font-size: 12px; color: var(--text-dim); overflow-wrap: anywhere; }
+.dscan-filter-options { max-height: min(200px, calc(50vh - 56px)); overflow: hidden auto; }
+.dscan-filter-row { display: flex; align-items: center; gap: 4px; padding: 2px 6px; min-height: 22px; cursor: pointer; font-size: 12px; white-space: nowrap; }
+.dscan-filter-row:hover, .dscan-filter-row:focus-within { background: rgba(255, 255, 255, 0.08); }
+.dscan-filter-row input { flex: none; margin: 0; }
+.dscan-filter-key { flex: 0 0 12px; text-align: center; opacity: 0.65; font-size: 11px; }
+.dscan-filter-row span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 /* measured in the client through gridcheck: Scan Results, Range, Angle, the AU toggle, the range field, Scan and the
    results EveLabelMedium / Label 14, the column headers and the filter box EveLabelSmall 12 */
 .dscan-caption { margin-right: auto; font-size: 14px; color: rgba(255, 255, 255, 0.75); }
@@ -972,9 +977,11 @@ select.client-combo option { background: #0a0c0e; color: rgba(255, 255, 255, 0.7
 .pw.pw-small > .pw-body.dscan > .dscan-scroll { margin-top: 2px; }
 /* the FilterBox (Density.COMPACT, maxWidth 120): a combo underlay filling the row's 32, its EveLabelSmall at +5 clipped, the
    7 x 7 Neocom arrowDown 5 from its right */
-.dscan-filter { order: 9; position: relative; display: block; box-sizing: border-box; height: 32px; line-height: 32px; min-width: 40px; max-width: 120px;
+.dscan-filter { order: 9; position: relative; display: flex; align-items: center; box-sizing: border-box; height: 32px; line-height: 1.25; letter-spacing: normal; min-width: 40px; max-width: 120px;
   margin-left: 4px; padding: 0 16px 0 5px; overflow: hidden; white-space: nowrap; cursor: pointer; font-size: 12px; text-align: left;
-  background: rgba(255, 255, 255, 0.04); border: 1px solid rgba(255, 255, 255, 0.15); }
+  color: inherit; background: rgba(255, 255, 255, 0.04); border: 1px solid rgba(255, 255, 255, 0.15); }
+.dscan-filter > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dscan-filter[aria-expanded=true] { background: rgba(255, 255, 255, 0.10); }
 .dscan-filter::after { content: ""; position: absolute; right: 5px; top: 12px; width: 7px; height: 7px;
   background: url(/client-res/ui/texture/classes/neocom/arrowdown.png) center / 7px 7px no-repeat; }
 .dscan-ic { background: none; border: 0; padding: 0; width: 16px; height: 32px; min-height: 0; margin-left: 4px; }
@@ -982,7 +989,8 @@ select.client-combo option { background: #0a0c0e; color: rgba(255, 255, 255, 0.7
 .dscan-ic img { width: 16px; height: 16px; display: block; }
 .dscan-ic:disabled { opacity: 0.6; }
 /* the scroll's columns at their own widths (GetColumnsDefaultSize, the icon fixed at 20), wider than the window scrolling it */
-.dscan-scroll .ov-table { width: max-content; table-layout: fixed; }
+.dscan-scroll .ov-table { width: 0; table-layout: fixed; }
+.dscan-scroll .ov-table :is(th, td) { box-sizing: border-box; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 /* BaseListEntry's underlay: THEME_FOCUSDARK 0.2 under the mouse, 0.4 selected */
 .dscan-scroll .ov-table tbody tr[data-id]:hover { background: color-mix(in srgb, var(--theme-focus-dark, #305665) 20%, transparent); }
 .dscan-scroll .ov-table tbody tr[data-id].sel { background: color-mix(in srgb, var(--theme-focus-dark, #305665) 40%, transparent); }
@@ -990,8 +998,8 @@ select.client-combo option { background: #0a0c0e; color: rgba(255, 255, 255, 0.7
 .dscan-scroll .ov-table th:nth-child(2) { width: 160px; }
 .dscan-scroll .ov-table th:nth-child(3) { width: 130px; }
 .dscan-scroll .ov-table th:nth-child(4) { width: 100px; }
-.dscan-scroll .ov-table th[data-sort] button { width: 100%; min-height: 16px; text-align: inherit; }
-.dscan-scroll .ov-table th[data-sort] { position: relative; }
+.dscan-scroll .ov-table th[data-sort] button { display: block; width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-height: 16px; text-align: inherit; }
+.dscan-scroll .ov-table th[data-sort] { position: sticky; top: 0; z-index: 1; }
 .dscan-scroll .ov-table th .dscan-scaler { position: absolute; top: 0; right: 0; width: 8px; height: 100%; cursor: col-resize; }
 .dscan-scroll .ov-table th .dscan-scaler::after { content: ""; position: absolute; left: 3px; top: 4px; bottom: 4px; width: 1px; background: rgba(255, 255, 255, 0.15); }
 .dscan-scroll .ov-table th.ov-icon, .dscan-scroll .ov-table td.ov-icon { padding-inline: 2px; }
