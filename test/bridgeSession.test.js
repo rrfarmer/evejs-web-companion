@@ -1307,12 +1307,32 @@ test("a module overloaded and cooled, its repair begun and ended, the weapons li
     const sent = gateway.calls.call.at(-1);
     assert.deepEqual([sent.service, sent.method, sent.args, sent.kwargs, sent.bridgeSessionID, sent.sessionFields], ["dogmaIM", method, args, null, BRIDGE_SESSION_ID, { userid: 4 }]);
   }
+});
+
+test("booster use needs a confirmed pilot, one inventory item and its source location", async () => {
+  const gateway = fakeGateway();
+  const { baseUrl } = await startTestServer({ gateway });
+  await apiRequest(baseUrl, "/api/bridge/select", { method: "POST", body: { characterID: 7 } });
   const before = gateway.calls.call.length;
-  const refused = await apiRequest(baseUrl, "/api/bridge/call", { method: "POST", body: {
-    service: "dogmaIM", method: "UseBooster", args: [], kwargs: null, pilot: true, confirm: true,
+  const call = (args, extra = {}) => apiRequest(baseUrl, "/api/bridge/call", { method: "POST", body: {
+    service: "dogmaIM", method: "UseBooster", args, kwargs: null, pilot: true, confirm: true, ...extra,
   } });
-  assert.deepEqual([refused.response.status, refused.payload.error], [403, "BRIDGE_WRITE_REFUSED"]);
+  const ids = [9988400001123, 60008494];
+  for (const extra of [{ pilot: false }, { confirm: false }, { confirm: undefined }]) {
+    const refused = await call(ids, extra);
+    assert.deepEqual([refused.response.status, refused.payload.error], [403, "BRIDGE_WRITE_REFUSED"]);
+  }
+  for (const [args, extra] of [[[]], [[101]], [[101, 0]], [[0, 501]], [[1.2, 501]], [[101, "501"]], [[101, 501, 2]],
+    [[101, 2 ** 53]], [ids, { kwargs: { qty: 2 } }], [ids, { of: 501 }]]) {
+    const refused = await call(args, extra);
+    assert.deepEqual([refused.response.status, refused.payload.error], [400, "INVALID_BOOSTER"]);
+  }
   assert.equal(gateway.calls.call.length, before);
+  const sent = await call(ids);
+  assert.equal(sent.response.status, 200);
+  const { service, method, args, kwargs } = gateway.calls.call.at(-1);
+  assert.deepEqual([service, method, args, kwargs], ["dogmaIM", "UseBooster", ids, null]);
+  assert.equal(gateway.calls.call.length, before + 1);
 });
 
 test("each implant change requires a confirmed pilot and exactly one item ID", async () => {

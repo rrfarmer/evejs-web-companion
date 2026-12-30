@@ -206,6 +206,14 @@ const EFFECT_CATEGORY_TARGET = 2;
 const EFFECT_CATEGORY_AREA = 3;
 const EFFECT_CATEGORY_OVERLOAD = 5;
 const EFFECT_CATEGORY_SYSTEM = 7;
+
+/** GetPassiveFilteredEffectsByType includes passive and system effects. */
+export function passiveEffectsFor(data: DogmaStatic, typeID: number): readonly number[] {
+  return (data.types[typeID]?.effects ?? []).filter(id => {
+    const category = data.effects[id]?.category;
+    return !UNWANTED_EFFECTS.has(id) && (category === EFFECT_CATEGORY_PASSIVE || category === EFFECT_CATEGORY_SYSTEM);
+  });
+}
 const ATTRIBUTE_HP = 9;
 const ATTRIBUTE_DAMAGE = 3;
 const ATTRIBUTE_MASS = 4;

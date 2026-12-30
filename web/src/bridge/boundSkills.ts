@@ -41,8 +41,8 @@
 //  GetSkillChangesForISIS: a BARE ARRAY of [skillTypeID, spChange] 2-tuples.
 //  GetRespecInfo: util.KeyVal{freeRespecs, lastRespecDate, nextTimedRespec}
 //    (the dates are long FILETIMEs or null — null for Farmer).
-//  GetBoosters / GetImplants: {type:"dict", entries:[[slot, KeyVal], …]} (both
-//    EMPTY for Farmer and GM Elysian — a legitimate "none" state).
+//  GetBoosters has the booster type as its key and boosterSlot in the value.
+//  GetImplants has the slot itself as its key. Both values are KeyVals.
 //  GetSkillQueue: {type:"list", items:[utillib.KeyVal{trainingStartSP,
 //    queuePosition, trainingTypeID, trainingDestinationSP, trainingEndTime:long,
 //    trainingStartTime:long, trainingToLevel}, …]} — populated shape captured
@@ -57,7 +57,7 @@
 // "util.KeyVal", so a util.KeyVal-only reader would silently drop every queue
 // field. The local readObjectDict below is NAME-AGNOSTIC on purpose.
 
-import { readRowField, readSkillFields, unwrapLong, type JsonValue } from "./wire.ts";
+import { readRowField, readSkillFields, unwrapLong, unwrapReal, type JsonValue } from "./wire.ts";
 
 // --- local coercions (do NOT import from market*.ts — separate session) -----
 
@@ -350,26 +350,29 @@ export function decodeRespecInfo(result: JsonValue | undefined): BoundRespecInfo
 }
 
 // --- GetBoosters / GetImplants ----------------------------------------------
-// slot → KeyVal of arbitrary implant/booster fields. EMPTY live for both test
-// characters (a legitimate "none" state). The per-field set is not fixed, so the
-// decoded record carries whatever fields the KeyVal held, losslessly (R7d).
+// Keep the supplied fields for each item, including exact item IDs and timestamps.
 
 export interface BoundSlotItem {
   readonly slot: number;
   readonly fields: Readonly<Record<string, JsonValue>>;
 }
 
-function decodeSlotDict(result: JsonValue | undefined): readonly BoundSlotItem[] {
+export interface BoundBooster extends BoundSlotItem {
+  readonly typeID: number;
+  readonly expiryTime: string | null;
+}
+
+function decodeKeyedItems(result: JsonValue | undefined) {
   const dict = asObject(result);
   const entries = dict.type === "dict" && Array.isArray(dict.entries)
     ? (dict.entries as readonly JsonValue[])
     : [];
-  const out: BoundSlotItem[] = [];
+  const out: { key: number; fields: Record<string, JsonValue> }[] = [];
   for (const entry of entries) {
     if (!Array.isArray(entry)) {
       continue;
     }
-    const slot = smallInt((entry as readonly JsonValue[])[0], 0);
+    const key = Number(unwrapLong((entry as readonly JsonValue[])[0]));
     const inner = readObjectDict((entry as readonly JsonValue[])[1]);
     const fields: Record<string, JsonValue> = {};
     if (inner) {
@@ -379,19 +382,24 @@ function decodeSlotDict(result: JsonValue | undefined): readonly BoundSlotItem[]
         }
       }
     }
-    out.push({ slot, fields });
+    out.push({ key, fields });
   }
   return out;
 }
 
-/** Decode GetBoosters — active boosters by slot (empty when none). */
-export function decodeBoosters(result: JsonValue | undefined): readonly BoundSlotItem[] {
-  return decodeSlotDict(result);
+/** GetBoosters is keyed by type. The occupied slot is a real inside the KeyVal. */
+export function decodeBoosters(result: JsonValue | undefined): readonly BoundBooster[] {
+  return decodeKeyedItems(result).map(({ key, fields }) => ({
+    typeID: key,
+    slot: unwrapReal(fields.boosterSlot) ?? 0,
+    expiryTime: exactInt(fields.expiryTime),
+    fields,
+  }));
 }
 
 /** Decode GetImplants — active implants by slot (empty when none). */
 export function decodeImplants(result: JsonValue | undefined): readonly BoundSlotItem[] {
-  return decodeSlotDict(result);
+  return decodeKeyedItems(result).map(({ key, fields }) => ({ slot: key, fields }));
 }
 
 // --- GetSkillQueue ----------------------------------------------------------
@@ -447,7 +455,7 @@ export interface BoundSkills {
   readonly skillChangesForISIS: BoundSkillsResult<readonly BoundSkillChange[]>;
   readonly respecInfo: BoundSkillsResult<BoundRespecInfo | null>;
   readonly freeSkillPoints: BoundSkillsResult<string | null>;
-  readonly boosters: BoundSkillsResult<readonly BoundSlotItem[]>;
+  readonly boosters: BoundSkillsResult<readonly BoundBooster[]>;
   readonly implants: BoundSkillsResult<readonly BoundSlotItem[]>;
   readonly injectionConstraints: BoundSkillsResult<null>;
   readonly skillPoints: BoundSkillsResult<string | null>;

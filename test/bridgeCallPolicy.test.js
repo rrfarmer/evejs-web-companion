@@ -136,7 +136,7 @@ test("the writes the page makes itself are writes, each named once", () => {
     "fighterMgr.CmdAbandonFighter", "fighterMgr.CmdScoopAbandonedFighterFromSpace",
     "fighterMgr.CmdDeactivateAbilitySlots", "jumpCloneSvc.OfferShipCloneInstallation",
     "jumpCloneSvc.AcceptShipCloneInstallation", "jumpCloneSvc.CancelShipCloneInstallation",
-    "dogmaIM.InjectImplant", "dogmaIM.DestroyImplant", "industryManager.CompleteManyJobs",
+    "dogmaIM.InjectImplant", "dogmaIM.DestroyImplant", "dogmaIM.UseBooster", "industryManager.CompleteManyJobs",
     "crimewatch.StartDuelChallenge", "crimewatch.RespondToDuelChallenge",
     "fleetMgr.AddToWatchlist", "fleetMgr.RemoveFromWatchlist", "fleetMgr.RegisterForDamageUpdates",
     "structureControl.TakeControl", "structureControl.ReleaseControl",

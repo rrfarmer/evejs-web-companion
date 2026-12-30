@@ -16,6 +16,7 @@ test("the local texture audit separates missing paths from missing files and kee
   for (const dir of ["tq", "ResFiles", "web"]) fs.mkdirSync(path.join(root, dir));
   fs.writeFileSync(path.join(root, "tq", "resfileindex.txt"), [
     "res:/ui/texture/active.png,one", "res:/ui/texture/absent.png,two",
+    "res:/ui/texture/eveicon/career_icons/explorer_16px.png,one", "res:/ui/texture/eveicon/category_icons/armor_16px.png,one",
   ].join("\n"));
   fs.writeFileSync(path.join(root, "ResFiles", "one"), "fixture");
   fs.writeFileSync(path.join(root, "web", "button.test.ts"), '"res:/UI/Texture/test.png"');
@@ -29,6 +30,11 @@ test("the local texture audit separates missing paths from missing files and kee
   assert.deepEqual(textureIndex(root, path.join(root, "web")), { available: true, distinct: 3, missing: [
     { key: "res:/ui/texture/unknown.png", sites: ["button.svelte:3"], reason: "unindexed" },
     { key: "res:/ui/texture/absent.png", sites: ["button.svelte:4"], reason: "unavailable" },
+  ] });
+  const checked = textureIndex(root, path.join(root, "web"), { 1: "armor", 2: "explorer", 3: "armor", 4: "drones" });
+  assert.equal(checked.distinct, 3);
+  assert.deepEqual(checked.shipTraits, { distinct: 3, missing: [
+    { key: "res:/ui/texture/eveicon/category_icons/drones_16px.png", sites: ["StationPanel ship trait drones"], reason: "unindexed" },
   ] });
 });
 

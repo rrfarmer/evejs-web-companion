@@ -3608,6 +3608,10 @@ const RETAIL_CALLS = Object.freeze({
   "dogmaIM.LaunchProbes": same(`${SCAN_SVC}:494`, "LaunchProbes(moduleID, numProbes)"),
   "expertSystemMgr.GetMyExpertSystems": same(`${EXPERT_SYSTEM_SVC}:42`, "GetMyExpertSystems(), no arguments (a Tranquility recording has it so)"),
   "expertSystemMgr.RemoveMyExpertSystem": same(`${EXPERT_SYSTEM_SVC}:66`, "RemoveMyExpertSystem(expertSystemTypeID)"),
+  "dogmaIM.UseBooster": judged("eve/client/script/ui/services/menuSvcExtras/invItemFunctions.py:121",
+    (args, kwargs) => args.length === 2 && args.every(id => Number.isSafeInteger(id) && id > 0) && !Object.keys(kwargs).length
+      ? {} : { status: "differs", note: "UseBooster expects the inventory item ID and its source location ID." },
+    "Consume one dose through the ship's dogma location. Send the item ID and its location ID."),
   "dogmaIM.InjectImplant": same("eve/client/script/ui/services/menuSvcExtras/invItemFunctions.py:110", "The ship's dogma location takes one implant item ID per confirmed installation."),
   "dogmaIM.DestroyImplant": same("eve/client/script/ui/control/entries/implant.py:93", "The ship's dogma location takes the installed item's ID after confirmation."),
   "dogmaIM.InjectSkillIntoBrain": reshaped(

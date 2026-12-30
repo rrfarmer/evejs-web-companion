@@ -60,6 +60,20 @@ test("fleet damage calls distinguish a disabled subscription from an empty or po
   }
 });
 
+test("consume booster sends the item and source to the pilot's ship dogma location", () => {
+  assert.ok(pilotCallSet().has("dogmaIM.UseBooster"));
+  assert.ok(isBridgeWritePair("dogmaIM", "UseBooster"));
+  assert.ok(isPageWritePair("dogmaIM", "UseBooster"));
+  const sent = retailForm("dogmaIM", "UseBooster", [990000001, 60008494], null);
+  assert.equal(sent.moniker, true);
+  assert.equal(sent.status, "same");
+  assert.deepEqual(sent.args, [990000001, 60008494]);
+  assert.equal(sent.kwargs, null);
+  for (const args of [[], [990000001], [990000001, 0], [990000001, "60008494"], [990000001, 60008494, 1]])
+    assert.equal(retailForm("dogmaIM", "UseBooster", args, null).status, "differs");
+  assert.equal(retailForm("dogmaIM", "UseBooster", [990000001, 60008494], { quantity: 1 }).status, "differs");
+});
+
 test("implant changes use a confirmed write to the selected pilot's dogma moniker", () => {
   for (const method of ["InjectImplant", "DestroyImplant"]) {
     assert.ok(pilotCallSet().has("dogmaIM." + method));

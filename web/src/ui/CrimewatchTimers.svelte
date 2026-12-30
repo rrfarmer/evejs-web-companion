@@ -13,6 +13,8 @@
   import { jumpInterval, jumpTimerViews, nextActivation } from "../play/jumpTimers.ts";
   import { engagementTimer, timerCounter, ENGAGEMENT_DURATION_MS } from "../play/engagementTimers.ts";
   import EngagementDetails from "./EngagementDetails.svelte";
+  import { boosterTimer } from "../bridge/boosters.ts";
+  import BoosterDetails from "./BoosterDetails.svelte";
   import { formatTemplate, plainText } from "../bridge/clientWords.ts";
   import type { AppFlow } from "../app/flow.ts";
   import type { ClientStore } from "../store/clientStore.ts";
@@ -29,11 +31,13 @@
   } = $props();
   const { flight, fitting, words } = $derived(store);
   const jumpTimers = $derived(flow.jumpTimers);
+  const boosters = $derived(flow.activeBoosters);
   const LABEL = "UI/Crimewatch/Timers/";
   const timerLabels = ["EngagementTooltipHintHeader", "JumpActivationTooltip", "JumpFatigueTooltip", "JumpFatigueNextActivation", "JumpFatigueNextActivationRange"];
   onMount(() => {
     flow.requestWords(timerLabels.map(k => LABEL + k));
     void flow.loadJumpTimers().catch(() => {});
+    void flow.loadActiveBoosters().catch(() => {});
     return () => {
       if (hintTimer) clearTimeout(hintTimer);
       if (hintWatch) clearInterval(hintWatch);
@@ -61,6 +65,7 @@
     jumpcloak: { icon: "jump_cloak", rgb: "0, 255, 255", maxMs: 30000, start: "", end: "", tip: "<b>Jump Cloak Timer</b>\n<b>Cause:</b> Residual effects from your most recent gate jump.\n<b>Consequence:</b> Ship is cloaked and invulnerable. Effect dissipates immediately if ship moves." },
     invulnerable: { icon: "invulnerable", rgb: "0, 255, 255", maxMs: 30000, start: "", end: "", tip: "<b>Location Change Timer</b> \n<b>Cause:</b> A recent change in location.\n<b>Consequence:</b> Ship is invulnerable. Invulnerability period will end early if a target is locked, an offensive module is activated, or ship is moved." },
     engagement: { icon: "Crimewatch_LimitedEngagement", rgb: "0, 161, 145", maxMs: ENGAGEMENT_DURATION_MS, start: "crimewatch_engagement_timer_play", end: "crimewatch_engagement_timer_end_play" },
+    booster: { icon: "booster", rgb: "255, 255, 255", maxMs: 1, start: "boostertimer_timerstart_play", end: "boostertimer_timerend_play" },
     jumpActivation: { icon: "Crimewatch_JumpActivation", rgb: "241, 90, 36", maxMs: 1, start: "", end: "jump_activation_timer_end_play" },
     jumpFatigue: { icon: "Crimewatch_JumpFatigue", rgb: "0, 255, 255", maxMs: 1, start: "", end: "jump_fatigue_timer_end_play" },
     disapproval: { icon: "Crimewatch_Disapproval", rgb: YELLOW, maxMs: 300000, start: "crimewatch_weapons_timer_play", end: "crimewatch_weapons_timer_end_play", tip: "<b>Retribution Timer</b>\n<b>Cause:</b> Committed a retribution-level offense.\n<b>Consequence:</b> Capsuleers may freely engage in Zarzakh. Pirate groups will engage in Zarzakh." },
@@ -101,9 +106,11 @@
   });
   const wallNow = $derived(now + (reading?.clockOffsetMs ?? 0));
   const engagement = $derived(engagementTimer(reading?.states.engagements ?? [], wallNow));
+  const booster = $derived(boosterTimer($boosters, wallNow));
   const views = $derived<DisplayTimer[]>([
     ...(reading ? crimewatchTimers(reading.states, wallNow) : []),
     ...(engagement ? [engagement] : []),
+    ...(booster ? [booster] : []),
     ...jumpTimerViews($jumpTimers, wallNow),
     ...Object.entries(extra).flatMap(([kind, t]) => {
       const remainingMs = t.endMs - wallNow;
@@ -260,6 +267,8 @@
     {#if hint.k === "engagement" && engagement}
       <EngagementDetails rows={engagement.rows} {store} {flow} {showPilot} {pilotMenu} time={mmss}
         title={label("EngagementTooltipHintHeader", engagement.count === 1 ? "1 limited engagement" : engagement.count + " limited engagements", { count: engagement.count })} />
+    {:else if hint.k === "booster" && booster}
+      <BoosterDetails {store} {flow} timed={booster.rows} />
     {:else if hint.k === "jumpActivation" || hint.k === "jumpFatigue"}
       <div class="cw-jump" style={`--cw: rgb(${look.rgb})`}>
         <div class="cw-jump-time">{jumpInterval((hintView?.remainingMs ?? 0) / 1000)}</div>

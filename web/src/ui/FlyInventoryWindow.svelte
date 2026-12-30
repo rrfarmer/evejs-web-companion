@@ -6,7 +6,7 @@
 <script lang="ts">
   import { iskAndRound, roundIsk } from "../bridge/miningScanResults.ts";
   import { fittedColumnWidth, scrollListHomeEnd } from "./scrollColumnFit.ts";
-  import { hideLabelShortcutTooltip, showItemTooltip, tooltipDue } from "../play/labelShortcutTooltip.ts";
+  import { hideLabelShortcutTooltip, hideTooltipWithin, showItemTooltip, tooltipDue } from "../play/labelShortcutTooltip.ts";
   import { shortcutOf } from "../play/shortcutKeys.ts";
   /** uix ESTIMATED_PRICE column: FmtISK(stacksize * GetAveragePrice) - whole where the sum is whole, else two places
    *  (read through gridcheck: 2,468 ISK; 2,468.50 ISK). */
@@ -78,6 +78,7 @@
   import { typeCompareTarget } from "./typeCompare.ts";
   import { insuranceTarget } from "./insuranceTarget.ts";
   import { IMPLANT_CATEGORY, PLUG_IN_LABEL } from "../bridge/implants.ts";
+  import { BOOSTER_GROUP, CONSUME_BOOSTER_LABEL } from "../bridge/boosters.ts";
   import { offersResculpt, RESCULPT_CERTIFICATE_LABEL } from "../bridge/resculpt.ts";
   import { industryBlueprintTarget } from "./industryBlueprintTarget.ts";
   import { askContractItems, contractStockFlag } from "./contractCopy.ts";
@@ -143,7 +144,7 @@
   const MENU = { market: "UI/Inventory/ItemActions/ViewTypesMarketDetails", buy: "UI/Inventory/ItemActions/BuyThisType", buyAll: "UI/Market/MarketQuote/BuyAll", compare: "UI/Compare/CompareButton",
     jettison: "UI/Inventory/ItemActions/Jettison", launch: "UI/Drones/LaunchDrone", info: "UI/Commands/ShowInfo", contracts: "UI/Inventory/ItemActions/FindInContracts",
     assets: "UI/Inventory/ItemActions/FindPersonalAssets", quickbar: "UI/Inventory/ItemActions/AddTypeToMarketQuickbar", compress: "UI/Commands/Compress",
-    plugIn: PLUG_IN_LABEL, resculpt: RESCULPT_CERTIFICATE_LABEL, compressNone: "UI/Compression/FailureToCompressAny",
+    consumeBooster: CONSUME_BOOSTER_LABEL, plugIn: PLUG_IN_LABEL, resculpt: RESCULPT_CERTIFICATE_LABEL, compressNone: "UI/Compression/FailureToCompressAny",
     moveToDroneBay: "UI/Drones/MoveToDroneBay", loadCharges: "UI/Inventory/ItemActions/LoadCharges" } as const;
   // godma hasShipMaintenanceBay (attribute 907) of the ship types on the grid, read once each
   const maintenanceBayTypes = new Map<number, boolean>();
@@ -484,6 +485,18 @@
   /** The item the pointer is on (its tooltip wanted), until it leaves. */
   let itemTipAt: HTMLElement | null = null;
   function itemTipOff(): void { itemTipAt = null; hideLabelShortcutTooltip(); }
+  // Removing a row or closing the inventory from the keyboard skips mouseleave.
+  function itemTipOwner(node: HTMLElement, quantity: number) {
+    const dismiss = () => {
+      if (itemTipAt !== node) return;
+      itemTipAt = null;
+      hideTooltipWithin(node);
+    };
+    return {
+      update(next: number) { if (next !== quantity) dismiss(); quantity = next; },
+      destroy: dismiss,
+    };
+  }
   function itemTip(i: { typeID: number; quantity: number }, e: MouseEvent): void {
     const anchor = e.currentTarget as HTMLElement;
     itemTipAt = anchor;
@@ -502,6 +515,7 @@
     // asked for and the tooltip shown once it is (the pointer still on the item)
     const withVolume = (unit: number) => [...lines, q > 1 ? word("UI/Inventory/ItemStackVolume", `${volText(unit * q)} (${volText(unit)} per unit)`, { itemVolume: volText(unit * q), typeVolume: volText(unit) }) : volText(unit)];
     tooltipDue(anchor, () => {
+      if (itemTipAt !== anchor) return;
       const unit = volumes[String(i.typeID)];
       if (unit !== undefined) { showItemTooltip(anchor, head, withVolume(unit)); return; }
       void flow.typeVolumes([i.typeID]).then((v) => {
@@ -1049,6 +1063,7 @@
   async function itemMenu(id: number, e: MouseEvent): Promise<void> {
     e.preventDefault();
     e.stopPropagation();
+    itemTipOff();
     if (!selected.includes(id)) { selected = [id]; lastClicked = id; }
     const items = shown.filter((i) => selected.includes(i.itemID));
     const ids = items.map((i) => i.itemID);
@@ -1067,7 +1082,15 @@
     const first = items[0]!;
     const count = (label: string, n: number) => (multi ? `${label} (${n})` : label);
     const units = items.reduce((n, i) => n + i.quantity, 0);
-    if ((fromBay === "itemHangar" || fromBay === "cargo") && items.every(item => item.categoryID === IMPLANT_CATEGORY)) {
+    const personal = fromBay === "itemHangar" || fromBay === "cargo";
+    if (personal && items.every(item => item.groupID === BOOSTER_GROUP)) {
+      const consume = await flow.boosterAction(items, fromBay).catch(() => null);
+      if (current !== fromBay || selected.length !== ids.length || !ids.every(itemID => selected.includes(itemID))) return;
+      if (consume) entries.push({
+        label: count(word(MENU.consumeBooster, "Consume"), items.length), path: MENU.consumeBooster,
+        run: () => void act(consume),
+      }, 1);
+    } else if (personal && items.every(item => item.categoryID === IMPLANT_CATEGORY && item.groupID !== BOOSTER_GROUP)) {
       const available = await flow.implantCandidates(items).catch(() => []);
       if (current !== fromBay || selected.length !== ids.length || !ids.every(itemID => selected.includes(itemID))) return;
       if (available.length === items.length) entries.push({
@@ -1668,7 +1691,7 @@
           <tbody>
             {#each shown as i (i.itemID)}
               {@const fa = facts[i.typeID]}
-              <tr class:selected={selected.includes(i.itemID)} class:unseen={viewMode !== "details" && current === "cargo" && $unseenCargo.includes(i.itemID)} draggable="true" onmouseenter={(e) => { hoverSound(e); itemTip(i, e); }} onmouseleave={itemTipOff} onclick={(e) => clickItem(i.itemID, e)} ondblclick={() => activateItem(i.itemID, current)} ondragstart={(e) => dragStart(i.itemID, e)} oncontextmenu={(e) => itemMenu(i.itemID, e)}>
+              <tr use:itemTipOwner={i.quantity} class:selected={selected.includes(i.itemID)} class:unseen={viewMode !== "details" && current === "cargo" && $unseenCargo.includes(i.itemID)} draggable="true" onmouseenter={(e) => { hoverSound(e); itemTip(i, e); }} onmouseleave={itemTipOff} onclick={(e) => clickItem(i.itemID, e)} ondblclick={() => activateItem(i.itemID, current)} ondragstart={(e) => dragStart(i.itemID, e)} oncontextmenu={(e) => itemMenu(i.itemID, e)}>
                 <td class="nm" class:hid={hiddenCols.includes(0)}>{#if viewMode === "details"}<span class="ricon">{#if blueprintIconStyle(i.categoryID, i.groupID, i.blueprintCopy === true)}<BlueprintIcon typeID={i.typeID} name={typeName(i.typeID)} size="md" style={blueprintIconStyle(i.categoryID, i.groupID, i.blueprintCopy === true) ?? "original"} />{:else}<TypeIcon typeID={i.typeID} name={typeName(i.typeID)} size="md" />{/if}{@render techBadge(i.typeID)}{#if current === "cargo" && $unseenCargo.includes(i.itemID)}<span class="newtag" aria-hidden="true"></span>{/if}</span>{:else}<span class="ltl">{@render techBadge(i.typeID)}</span>{/if}{typeName(i.typeID)}</td>
                 <!-- uix columns (read through gridcheck): QUANTITY GetItemQty - none for a singleton; META_LEVEL FmtAmt where the
                      type has one (0 blank); TECH_LEVEL FmtAmt, and where evetypes has none the client prints None -->
@@ -1687,7 +1710,7 @@
         </table>
       {:else}
         {#each shown as i (i.itemID)}
-          <div class="item" class:selected={selected.includes(i.itemID)} onmouseenter={(e) => { hoverSound(e); itemTip(i, e); }} onmouseleave={itemTipOff} role="listitem" draggable="true"
+          <div class="item" use:itemTipOwner={i.quantity} class:selected={selected.includes(i.itemID)} onmouseenter={(e) => { hoverSound(e); itemTip(i, e); }} onmouseleave={itemTipOff} role="listitem" draggable="true"
             onclick={(e) => clickItem(i.itemID, e)} ondblclick={() => activateItem(i.itemID, current)} onkeydown={() => {}} ondragstart={(e) => dragStart(i.itemID, e)} oncontextmenu={(e) => itemMenu(i.itemID, e)}>
             <span class="icon">{#if blueprintIconStyle(i.categoryID, i.groupID, i.blueprintCopy === true)}<BlueprintIcon typeID={i.typeID} name={typeName(i.typeID)} size="lg" style={blueprintIconStyle(i.categoryID, i.groupID, i.blueprintCopy === true) ?? "original"} />{:else}<TypeIcon typeID={i.typeID} name={typeName(i.typeID)} size="lg" />{/if}
               <!-- InvItem.AddTag: newItemTagLine, 2 px TOTOP_NOPUSH over the icon in the important colour -->

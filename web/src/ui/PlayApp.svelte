@@ -3111,6 +3111,36 @@
       else view?.neocomBlink("wallet", hint);
     });
   });
+  // ImplantPluggedIn and BoosterConsumed are client notifications. Restoring
+  // an existing dose or removing an implant must not replay the success toast.
+  $effect(() => {
+    const current = session;
+    if (!current) return;
+    const events = current.flow.augmentationUsed;
+    let last = events.get();
+    current.flow.requestWords(["Notifications/NotificationNames/ImplantPluggedIn", "Notifications/ImplantPluggedIn",
+      "Notifications/NotificationNames/BoosterConsumed", "Notifications/BoosterConsumed"]);
+    return events.subscribe(event => {
+      if (!event || last === event) return;
+      last = event;
+      const { typeID, slot, kind } = event;
+      const templates = current.store.words.get().templates;
+      const name = resolvedName(current.store.names.get().resolved, "type", typeID, kind === "booster" ? "Booster" : "Implant");
+      const key = kind === "booster" ? "BoosterConsumed" : "ImplantPluggedIn";
+      const title = plainText(templates["Notifications/NotificationNames/" + key] || (kind === "booster" ? "Booster consumed" : "Implant plugged in"));
+      const format = templates["Notifications/" + key];
+      const detail = format ? plainText(formatTemplate(format, { typeID, slotNum: slot }, { nameOf: () => name })) : name + " · Slot " + slot;
+      raiseClientNotification({ typeID: kind === "booster" ? 1101 : 1100, title, detail,
+        action: () => {
+          if (current !== session) return;
+          requestSheetPanel("implants");
+          open("characterSheet", true);
+          activeWinKey = "characterSheet";
+        },
+      });
+    });
+  });
+
   // contracts.ContractNotify (contracts.py 269 to 282) ends with self.Blink: the Neocom's contracts button blinks with
   // UI/Contracts/ContractsWindow/ContractsRequireAttention; OnContractAssigned (228 to 237) first raises
   // DispatchAssignedNotification - notificationTypeContractAssigned 1006, ContractAssignedFormatter: subject

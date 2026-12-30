@@ -38,6 +38,7 @@
   import { INVENTORY_POINTERS } from "../play/uiPointer.ts";
   import { inventoryWindowsOpen, markItemSeen, markPlaceSeen, unseenItems, type BadgePlace } from "../play/inventoryBadging.ts";
   import { shipHoldTarget } from "./shipHold.ts";
+  import { shipTraitIcon } from "./shipTraitIcons.ts";
   import TypeIcon from "./TypeIcon.svelte";
   import { CLONE_GRADE_ALPHA } from "../bridge/cloneGrade.ts";
   import { invItemColumns, INV_ITEM_COLUMN_WORDS, INV_ITEM_DEFAULT_HIDDEN, type InvItem } from "./invItemColumns.ts";
@@ -136,6 +137,7 @@
   import type { ClientStore } from "../store/clientStore.ts";
   import type { AppFlow, PersonalAssetSelection } from "../app/flow.ts";
   import { IMPLANT_CATEGORY, PLUG_IN_LABEL, type ImplantItem } from "../bridge/implants.ts";
+  import { BOOSTER_GROUP, CONSUME_BOOSTER_LABEL } from "../bridge/boosters.ts";
   import { offersResculpt, RESCULPT_CERTIFICATE_LABEL } from "../bridge/resculpt.ts";
   import type {
     CapacityInfo,
@@ -573,6 +575,7 @@
     contextAnchor?: HTMLElement;
     anchorScrollTop?: number;
     implants?: readonly ImplantItem[];
+    booster?: { count: number; consume: () => Promise<void> };
     ship?: boolean;
     repackageItems?: readonly PersonalAssetSelection[];
     marketDetails?: boolean;
@@ -836,7 +839,7 @@
 
   onMount(() => {
     flow.requestWords([ABYSS_WINDOW_LABELS.activateKey, PVP_FILAMENT_ACTIVATE_LABEL, CONFIRM_MOVE_TO_NEWBIE_SHIP, ASSEMBLE_CONTAINER_LABEL, RESCULPT_CERTIFICATE_LABEL,
-      "UI/Inventory/AssetSafety/AssetSafetyDeliveries", REPAIR_QUOTE_LABEL, REPACKAGE_LABEL, "UI/Inventory/ItemActions/CreateContract", SPLIT_STACK_LABEL, PLUG_IN_LABEL,
+      "UI/Inventory/AssetSafety/AssetSafetyDeliveries", REPAIR_QUOTE_LABEL, REPACKAGE_LABEL, "UI/Inventory/ItemActions/CreateContract", SPLIT_STACK_LABEL, PLUG_IN_LABEL, CONSUME_BOOSTER_LABEL,
       MARKET_DETAILS_LABEL, SELL_ITEM_LABEL, SELL_ITEMS_LABEL, MOVE_TO_PLEX_VAULT, ...MARKET_MENU_WORDS]);
     void run(async () => {
       await flow.loadInventory();
@@ -1793,7 +1796,13 @@
     };
     void tick().then(() => alignPopover(false));
     const owned = saleOrRepackageSelection(row, place, ship);
-    const implantRead = !ship && (place.kind === "hangar" || place.kind === "cargo") && row.categoryID === IMPLANT_CATEGORY
+    const boosterRead = lobbyHangars && !ship && place.kind === "hangar" && row.groupID === BOOSTER_GROUP &&
+      owned.some(item => item.itemID === row.itemID)
+      ? flow.boosterAction(owned, "itemHangar").then(consume => {
+          if (menu === opened && opened.building && consume) opened.booster = { consume, count: owned.length };
+        }).catch(() => {})
+      : Promise.resolve();
+    const implantRead = !ship && (place.kind === "hangar" || place.kind === "cargo") && row.categoryID === IMPLANT_CATEGORY && row.groupID !== BOOSTER_GROUP
       ? flow.implantCandidates(owned.length ? owned : [row]).then(available => {
           if (menu === opened && opened.building && available.length === (owned.length || 1) && available.some(item => item.itemID === row.itemID)) {
             opened.implants = available;
@@ -1830,7 +1839,7 @@
       await tick();
       alignPopover(false);
     }).catch(() => {});
-    void Promise.race([Promise.allSettled([contractRead, repackageRead, marketRead, implantRead]), new Promise((done) => setTimeout(done, 2000))]).then(async () => {
+    void Promise.race([Promise.allSettled([contractRead, repackageRead, marketRead, implantRead, boosterRead]), new Promise((done) => setTimeout(done, 2000))]).then(async () => {
       if (menu !== opened) return;
       opened.building = false;
       await tick();
@@ -1847,6 +1856,13 @@
       event.preventDefault();
       activateShipRow(row);
     }
+  }
+
+  function consumeFromMenu(): void {
+    const order = menu?.booster;
+    if (order) contextAction(() => void run(async () => {
+      try { await order.consume(); } finally { await flow.loadInventory().catch(() => {}); }
+    }));
   }
 
   function plugFromMenu(): void {
@@ -2539,7 +2555,7 @@
                 <span class="lsc-type">{typeName(ship.typeID)}</span>
               </span>
               <!-- the bottom row: the traits (TraitAttributeIcon 16, 24 apart, 8 in, at SECONDARY) and Active at the right -->
-              <span class="lsc-bottom"><span class="lsc-traits">{#each shipTraits[ship.typeID] ?? [] as icon, index (index)}<img alt="" src={`/client-res/ui/texture/eveicon/category_icons/${icon}_16px.png`} width="16" height="16" />{/each}</span>{#if flying}<span class="lsc-active">Active</span>{/if}</span>
+              <span class="lsc-bottom"><span class="lsc-traits">{#each shipTraits[ship.typeID] ?? [] as icon, index (index)}<img alt="" src={shipTraitIcon(icon)} width="16" height="16" />{/each}</span>{#if flying}<span class="lsc-active">Active</span>{/if}</span>
             </li>
           {/each}
         </ul>
@@ -2956,6 +2972,12 @@
           {@const place = menu.place}
           <button type="button" class="stn-menu-item"
             data-menu-group="20" data-menu-order="20" data-menu-icon="info" onclick={() => contextAction(row => showInfo({ kind: "type", typeID: row.typeID, itemID: row.itemID }))}>Show Info</button>
+        {#if menu.booster}
+          <button type="button" class="stn-menu-item" disabled={busy} data-menu-group="10" data-menu-order="12"
+            onclick={consumeFromMenu}>
+            {plainText($words.templates[CONSUME_BOOSTER_LABEL] ?? "") || "Consume"}{menu.booster.count > 1 ? ` (${menu.booster.count})` : ""}
+          </button>
+        {/if}
         {#if menu.implants?.length}
           {@const implants = menu.implants}
           <button type="button" class="stn-menu-item" disabled={busy} data-menu-group="10" data-menu-order="12"

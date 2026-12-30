@@ -33,31 +33,17 @@
 import { failureCode, type Ask } from "./ask.ts";
 import { ATTRIBUTE_PRIMARY, ATTRIBUTE_SECONDARY, buildSkillSheet, queuedLevels, skillInTraining, skillTypeIDs } from "./skillSheet.ts";
 import type { JsonValue } from "./wire.ts";
+import { decodeBoosters } from "./boundSkills.ts";
+import { filetimeToMs } from "../space/crimewatch.ts";
 import type { SkillAccelerator } from "./skillTraining.ts";
 
 const HANDLER = "skillHandler";
 
-/** 1601 to 1970, in the 100 ns the server counts in. */
-const FILETIME_EPOCH = 116444736000000000n;
-
-/**
- * skillHandler.GetBoosters as answered: each booster by its type, a KeyVal with its expiryTime (godma's boosters:
- * booster.boosterTypeID and booster.expiryTime). Its type and its expiry in epoch ms, null for none.
- */
+/** Skill accelerators use the same type keys and exact FILETIMEs as the active booster timer. */
 export function boostersAnswered(answer: JsonValue): { readonly typeID: number; readonly expiryMs: number | null }[] {
-  const entries = answer !== null && typeof answer === "object" && (answer as { type?: unknown }).type === "dict" ? (answer as { entries?: unknown }).entries : null;
-  const out: { typeID: number; expiryMs: number | null }[] = [];
-  for (const entry of Array.isArray(entries) ? entries : []) {
-    if (!Array.isArray(entry)) continue;
-    const typeID = Number(entry[0]);
-    const args = entry[1] !== null && typeof entry[1] === "object" ? (entry[1] as { args?: unknown }).args : null;
-    const fields = args !== null && typeof args === "object" && Array.isArray((args as { entries?: unknown }).entries) ? (args as { entries: unknown[][] }).entries : [];
-    const expiry = fields.find((field) => Array.isArray(field) && field[0] === "expiryTime")?.[1];
-    const digits = expiry !== null && typeof expiry === "object" && (expiry as { type?: unknown }).type === "long" ? (expiry as { value?: unknown }).value : expiry;
-    const ticks = typeof digits === "string" && /^\d+$/.test(digits) ? BigInt(digits) : typeof digits === "number" ? BigInt(Math.trunc(digits)) : null;
-    if (Number.isSafeInteger(typeID) && typeID > 0) out.push({ typeID, expiryMs: ticks !== null && ticks > 0n ? Number((ticks - FILETIME_EPOCH) / 10000n) : null });
-  }
-  return out;
+  return decodeBoosters(answer)
+    .filter(({ typeID }) => Number.isSafeInteger(typeID) && typeID > 0)
+    .map(({ typeID, expiryTime }) => ({ typeID, expiryMs: expiryTime && /^0+$/.test(expiryTime) ? null : filetimeToMs(expiryTime) }));
 }
 
 /** What is known of some skills' types without asking the server. */

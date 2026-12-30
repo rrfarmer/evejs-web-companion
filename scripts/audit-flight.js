@@ -6,6 +6,8 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { parseEnv } = require("node:util");
 const { readResourceIndex } = require("../src/clientData/clientWords");
+const { createClientBuiltData } = require("../src/clientData/clientBuiltData");
+const { shipTraitIcon } = require("../web/src/ui/shipTraitIcons.ts");
 const { RETAIL_CALLS, GAME_PORT_ONLY_CALLS, TRANSPORT_OWN_CALLS } = require("../src/gamePort/retailCalls");
 const { BASE_PILOT_CALLS, pilotCallSet } = require("../src/gamePort/callPolicy");
 const web = path.resolve(__dirname, "../web/src");
@@ -19,8 +21,8 @@ function withoutComments(code) {
     comment => comment.replace(/[^\n]/g, " "));
 }
 
-// Only fixed texture paths can be checked here. Dynamic icon names still need browser coverage.
-function textureIndex(clientRoot, folder = web) {
+// Keep generated paths separate from the count of literal references.
+function textureIndex(clientRoot, folder = web, traits = null) {
   if (!clientRoot) return { available: false };
   const catalog = path.resolve(clientRoot, "tq", "resfileindex.txt");
   if (!fs.existsSync(catalog)) return { available: false };
@@ -38,18 +40,30 @@ function textureIndex(clientRoot, folder = web) {
       }
     }
   }
-  const missing = [];
-  for (const [key, sites] of references) {
-    const location = index.get(key);
-    if (!location) missing.push({ key, sites, reason: "unindexed" });
-    else {
-      const file = path.resolve(root, location);
-      if (!file.startsWith(root + path.sep) || !fs.statSync(file, { throwIfNoEntry: false })?.isFile()) {
-        missing.push({ key, sites, reason: "unavailable" });
+  function missingResources(resources) {
+    const missing = [];
+    for (const [key, sites] of resources) {
+      const location = index.get(key);
+      if (!location) missing.push({ key, sites, reason: "unindexed" });
+      else {
+        const file = path.resolve(root, location);
+        if (!file.startsWith(root + path.sep) || !fs.statSync(file, { throwIfNoEntry: false })?.isFile()) {
+          missing.push({ key, sites, reason: "unavailable" });
+        }
       }
     }
+    return missing;
   }
-  return { available: true, distinct: references.size, missing };
+  const report = { available: true, distinct: references.size, missing: missingResources(references) };
+  if (traits) {
+    const icons = new Map();
+    for (const name of new Set(Object.values(traits))) {
+      const key = shipTraitIcon(name).replace("/client-res/", "res:/");
+      icons.set(key, ["StationPanel ship trait " + name]);
+    }
+    report.shipTraits = { distinct: icons.size, missing: missingResources(icons) };
+  }
+  return report;
 }
 
 function between(text, left, right) {
@@ -238,16 +252,20 @@ function rpcIndex(types, folder) {
   };
 }
 
-if (require.main === module) {
+async function main() {
   const [python, reportFile, services] = process.argv.slice(2);
   const report = { menu: compareMenus(python), commands: commandIndex(python), rpc: rpcIndex(JSON.parse(read(0).replace(/^\uFEFF/, "")), services) };
   report.rpc.reviewSites = browserEvidence(report.rpc.needsReview);
   report.sessionWindows = sessionWindows();
   const env = path.resolve(__dirname, "../.env");
   const local = process.env.EVE_LOCAL_RESOURCES ?? (fs.existsSync(env) ? parseEnv(read(env)).EVE_LOCAL_RESOURCES : null);
-  report.textures = textureIndex(local);
+  const traits = local ? await createClientBuiltData({ clientRoot: local }).infoBubbleElementIcons() : null;
+  report.textures = textureIndex(local, web, traits);
   if (report.textures.available) console.log("Static UI texture paths", report.textures.distinct, "missing local resources", report.textures.missing.length);
   else console.log("Texture check skipped. No local resource index was available.");
+  const icons = report.textures.shipTraits;
+  if (icons) console.log("Generated ship trait icons", icons.distinct, "missing local resources", icons.missing.length);
+  else console.log("Ship trait check skipped. No local icon table was available.");
   fs.writeFileSync(reportFile, JSON.stringify(report, null, 2) + "\n");
   console.log("Neocom IDs (including feature variants)", report.menu);
   console.log("Shared session windows", report.sessionWindows.shared.length, "missing mounts in flight", report.sessionWindows.missingInFlight);
@@ -268,4 +286,5 @@ if (require.main === module) {
   console.log("This is an index of candidates for review. It cannot verify functional parity.");
   console.log("Local report", reportFile);
 }
+if (require.main === module) main().catch(error => { console.error(error); process.exitCode = 1; });
 module.exports = { commandIndex, compareMenus, rpcIndex, browserEvidence, sessionWindows, textureIndex };

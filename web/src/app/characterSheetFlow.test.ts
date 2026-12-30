@@ -229,6 +229,7 @@ test("plugging in skips occupied slots, duplicates in a selection, and non-impla
   approveImplantDialog(flow);
   await assert.rejects(changed, /slots changed/);
   assert.deepEqual(implantWrites(asked), []);
+  assert.equal(flow.augmentationUsed.get(), null);
 });
 
 test("confirming two implants sends the two item IDs individually and refreshes the sheet", async () => {
@@ -236,6 +237,7 @@ test("confirming two implants sends the two item IDs individually and refreshes 
   const operation = flow.plugInImplants([firstSpare, secondSpare]);
   approveImplantDialog(flow);
   await operation;
+  assert.deepEqual(flow.augmentationUsed.get(), { kind: "implant", typeID: secondSpare.typeID, slot: 6 });
   assert.deepEqual(implantWrites(asked), [
     ["InjectImplant", [firstSpare.itemID], true], ["InjectImplant", [secondSpare.itemID], true],
   ]);
@@ -247,6 +249,7 @@ test("a second installation refusal refreshes the first change without replaying
   const operation = flow.plugInImplants([firstSpare, secondSpare]);
   approveImplantDialog(flow);
   await assert.rejects(operation, /second implant/i);
+  assert.deepEqual(flow.augmentationUsed.get(), { kind: "implant", typeID: firstSpare.typeID, slot: 1 });
   assert.deepEqual(implantWrites(asked), [
     ["InjectImplant", [firstSpare.itemID], true], ["InjectImplant", [secondSpare.itemID], true],
   ]);
@@ -285,6 +288,7 @@ test("unplugging requires the same installed item, slot and type after confirmat
   const yes = flow.unplugImplant(installed);
   approveImplantDialog(flow);
   await yes;
+  assert.equal(flow.augmentationUsed.get(), null);
   assert.deepEqual(implantWrites(asked), [["DestroyImplant", [installed.itemID], true]]);
 });
 

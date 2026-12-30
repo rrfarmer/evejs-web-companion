@@ -22,6 +22,7 @@
   import { getContext, onDestroy, onMount } from "svelte";
   import type { CharacterImplant } from "../store/types.ts";
   import { UNPLUG_LABEL } from "../bridge/implants.ts";
+  import BoosterDetails from "./BoosterDetails.svelte";
   import { ContextMenu, type ContextEntry } from "../play/contextMenu.ts";
   import { showInfo } from "./showInfo.ts";
   import TypeIcon from "./TypeIcon.svelte";
@@ -82,7 +83,7 @@
     "Tooltips/CharacterSheet/HomeStation": "Home",
     "Tooltips/CharacterSheet/Memberships": "Memberships",
     "Tooltips/CharacterSheet/Decorations": "Decorations",
-    "Tooltips/CharacterSheet/Augmentations": "Implants",
+    "Tooltips/CharacterSheet/Augmentations": "Augmentations",
     "Tooltips/CharacterSheet/JumpClones": "Jump Clones",
     "Tooltips/CharacterSheet/Attributes": "Attributes",
     "Tooltips/CharacterSheet/Bio": "Bio",
@@ -381,13 +382,13 @@
   {/if}
   {#if characterTab === "implants"}
   <!-- Active clone's implants, by name. A clean clone is a real answer. -->
-  <h3>Implants</h3>
+  {#if !retail || $sheet.clone?.implants.length}<h3>Implants</h3>{/if}
   {#if $sheet.cloneError}
     <p class="error">{$sheet.cloneError}</p>
   {:else if $sheet.clone === null}
     <p class="empty">Reading your clone…</p>
   {:else if $sheet.clone.implants.length === 0}
-    <p class="empty">Your active clone has no implants.</p>
+    {#if !retail}<p class="empty">Your active clone has no implants.</p>{/if}
   {:else}
     <ul class="implants">
       {#each $sheet.clone.implants as implant (implant.slot + ":" + (implant.itemID ?? implant.typeID))}
@@ -403,6 +404,7 @@
       {/each}
     </ul>
   {/if}
+  {#if retail}<BoosterDetails {store} {flow} emptyClone={$sheet.clone?.implants.length === 0 && !$sheet.cloneError} />{/if}
 
   {/if}
   {#if characterTab === "expert"}

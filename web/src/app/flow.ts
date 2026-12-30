@@ -460,6 +460,8 @@ import { CHARACTER_ATTRIBUTES, REMAP_MIN, REMAP_MAX, characterAttributeSnapshot,
   type CharacterAttributeSnapshot, type CharacterAttributeOverviewRow } from "../bridge/characterAttributes.ts";
 import { decodeImplants } from "../bridge/boundSkills.ts";
 import { IMPLANT_CATEGORY, IMPLANT_SLOT, implantsForEmptySlots, wornImplants, type ImplantItem } from "../bridge/implants.ts";
+import { BOOSTER_GROUP, BOOSTER_SLOT, boosterOrders, readBoosters, type ActiveBooster, type BoosterBay, type BoosterItem } from "../bridge/boosters.ts";
+import { boosterEffects, penaltyScale, CONTROL_SKILL, CONTROL_IMPLANTS, TOXIN_MODIFIER, FULL_INJECTIONS, type BoosterDescription } from "../bridge/boosterEffects.ts";
 import { readJournal } from "../bridge/journalReads.ts";
 import {
   applyFreePoints, applyFreePointsToSkills, freePointsAppliedToSkills, pauseTraining, purchaseSkills, saveQueue, type QueuePlace, type SkillLevel,
@@ -4446,6 +4448,11 @@ export interface AppFlow {
    * with every entity id resolved to a name (R7d). Called on the panel's mount.
    */
   loadCharacterSheet(): Promise<void>;
+  readonly activeBoosters: ReadableSignal<readonly ActiveBooster[] | null>;
+  loadActiveBoosters(): Promise<void>;
+  describeBoosters(rows: readonly ActiveBooster[]): Promise<ReadonlyMap<number, BoosterDescription>>;
+  boosterAction(items: readonly BoosterItem[], bay: BoosterBay): Promise<(() => Promise<void>) | null>;
+  readonly augmentationUsed: ReadableSignal<{ kind: "implant" | "booster"; typeID: number; slot: number } | null>;
   implantCandidates(items: readonly ImplantItem[]): Promise<readonly ImplantItem[]>;
   plugInImplants(items: readonly ImplantItem[]): Promise<void>;
   unplugImplant(implant: CharacterImplant): Promise<void>;
@@ -8938,6 +8945,14 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
         method === "OnJumpCloneTransitionCompleted" || method === "OnCloneDestruction") {
       characterAttributesChanged.update(revision => revision + 1);
     }
+    if (method === "OnServerBoostersChanged" || method === "OnJumpCloneTransitionCompleted" || method === "OnCloneDestruction") {
+      if (consumingBoosters === null) void loadActiveBoosters(true).catch(() => {});
+    }
+    if (method === "OnNonDiminishingInjectionsRemoved" || method === "OnNonDiminishingInjectionsAdded" ||
+        method === "OnNonDiminishingInjectionsUsed") characterAttributesChanged.update(revision => revision + 1);
+    if (method === "OnServerBoostersChanged") {
+      if (store.fitting.get().loaded) scheduleFittingRefresh();
+    }
     if (method === "OnOwnerGroupsUpdated") accessGroupsChanged.update(revision => revision + 1);
     if (method === "OnSharedBookmarksFolderUpdated" || method === "OnSharedBookmarksFolderDeleted" ||
         method === "OnSharedBookmarksFoldersAccessChanged" || method === "OnSharedBookmarksFoldersAccessLost") refreshBookmarks();
@@ -10292,6 +10307,11 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     resetDroneReads();
     jumpTimersRevision++;
     jumpTimers.set(null);
+    boosterRevision++;
+    activeBoosters.set(null);
+    augmentationUsed.set(null);
+    boosterRead = null;
+    consumingBoosters = null;
     inventoryMoves.clear();
     precursorSpools.clear();
     if (fittingRefreshTimer !== null) clearTimeout(fittingRefreshTimer);
@@ -11448,6 +11468,30 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     if (store.station.get().online?.characterID === characterID) {
       store.apply({ type: "flight/crimewatch", crimewatch });
     }
+  }
+
+  const augmentationUsed = createSignal<{ kind: "implant" | "booster"; typeID: number; slot: number } | null>(null);
+  const activeBoosters = createSignal<readonly ActiveBooster[] | null>(null);
+  let boosterRead: Promise<void> | null = null;
+  let boosterRevision = 0;
+  let consumingBoosters: symbol | null = null;
+
+  function loadActiveBoosters(refresh = false): Promise<void> {
+    const pilot = onlineCharacterID();
+    if (!pilot || sessionClosing) return Promise.resolve();
+    if (!refresh && boosterRead) return boosterRead;
+    if (!refresh && activeBoosters.get() !== null) return Promise.resolve();
+    const revision = ++boosterRevision;
+    const request = bridgeAsk("skillHandler", "GetBoosters", []).then(answer => {
+      if (revision !== boosterRevision || pilot !== onlineCharacterID()) return;
+      const rows = readBoosters(answer, serverNow());
+      activeBoosters.set(rows);
+      if (rows.length) requestNames(rows.map(row => ({ kind: "type", id: row.typeID })));
+    }).finally(() => {
+      if (revision === boosterRevision) boosterRead = null;
+    });
+    boosterRead = request;
+    return request;
   }
 
   const jumpTimers = createSignal<JumpTimers | null>(null);
@@ -31976,9 +32020,118 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     await loadCharacterSheet();
   }
 
-  // Read identity, description, home station and implants independently. A failed
-  // read leaves the other sections available, and names resolve through /api/names.
+  async function describeBoosters(rows: readonly ActiveBooster[]): Promise<ReadonlyMap<number, BoosterDescription>> {
+    const out = new Map<number, BoosterDescription>();
+    if (!rows.length) return out;
+    const types = rows.map(row => row.typeID);
+    const rolled = rows.some(row => row.sideEffectIDs.length);
+    const [data, training, implants] = await Promise.all([
+      dogmaStaticFor(rolled ? [...types, CONTROL_SKILL, ...CONTROL_IMPLANTS] : types, []),
+      rolled ? bridgeAsk("skillHandler", "GetSkills", []).catch(() => null) : null,
+      rolled ? bridgeAsk("skillHandler", "GetImplants", []).then(wornImplants).catch(() => null) : null,
+    ]);
+    if (!data) return out;
+    const attr = (typeID: number, id: number) => data.types[typeID]?.attributes.find(([key]) => key === id)?.[1];
+    let scale: number | null = null;
+    if (training && implants) {
+      const worn = implants.find(row => CONTROL_IMPLANTS.includes(row.typeID));
+      const perLevel = attr(CONTROL_SKILL, TOXIN_MODIFIER);
+      const implant = worn ? attr(worn.typeID, TOXIN_MODIFIER) : 0;
+      if (perLevel != null && implant != null)
+        scale = penaltyScale(skillLevelsOf(training).get(CONTROL_SKILL)?.effectiveSkillLevel ?? 0, perLevel, implant);
+    }
+    const details = rows.map(row => ({ typeID: row.typeID, lines: boosterEffects(data, row, scale) }));
+    const effects = [...new Set(details.flatMap(row => row.lines.map(line => line.effectID)))];
+    const [names, count] = await Promise.all([
+      effects.length ? api.getEffectDisplayNameIDs(effects, callOptions).catch(() => null) : null,
+      types.some(id => attr(id, FULL_INJECTIONS))
+        ? bridgeAsk("nonDiminishingInjectionMgr", "GetAvailableNonDiminishingInjections", []).then(unwrapLong).catch(() => null)
+        : null,
+    ]);
+    const effectNames = names?.displayNameIDs ?? {};
+    requestWords(Object.values(effectNames).flatMap(id => id ? ["#" + id] : []));
+    for (const { typeID, lines } of details) {
+      const injections = attr(typeID, FULL_INJECTIONS) && count !== null && count >= 0n && Number.isSafeInteger(Number(count)) ? Number(count) : null;
+      out.set(typeID, { lines, injections, effectNames });
+    }
+    return out;
+  }
+
+  function boosterSource(bay: BoosterBay) {
+    const pilotID = onlineCharacterID();
+    if (!pilotID || controlledRack() !== null) return null;
+    const dock = dockedNow();
+    const flight = store.flight.get().status;
+    if (dock !== null) {
+      const inventory = store.inventory.get();
+      if (!inventory.loaded || (inventory.structureID ?? inventory.stationID) !== dock) return null;
+      const inHangar = bay === "itemHangar";
+      const locationID = inHangar ? dock : inventory.activeShipID;
+      const place = inHangar ? inventory.hangar : inventory.cargo;
+      if (!locationID || place.error || (!inHangar && flight?.shipID != null && locationID !== flight.shipID)) return null;
+      return { pilotID, bay, locationID, rows: place.rows };
+    }
+    if (bay !== "cargo" || !flight?.shipID || flight.docked) return null;
+    const { holds, holdsLoaded, holdsError } = store.mining.get();
+    const cargo = holds.find(hold => hold.key === "cargo" && hold.present && !hold.error);
+    if (!holdsLoaded || holdsError || !cargo?.items) return null;
+    return { pilotID, bay, locationID: flight.shipID, rows: cargo.items };
+  }
+
+  /** Capture the actual pilot and location while the menu is open. A change of
+   * hull, owner or bay must not silently redirect the player's selection. */
+  async function boosterAction(items: readonly BoosterItem[], bay: BoosterBay): Promise<(() => Promise<void>) | null> {
+    if (!items.length || !items.every(item => item.groupID === BOOSTER_GROUP) || !boosterSource(bay)) return null;
+    const current = hullSession();
+    const types = [...new Set(items.map(item => item.typeID))];
+    const [, attributes] = await Promise.all([loadActiveBoosters(true), api.fetchTypeDogma(types, [BOOSTER_SLOT], callOptions)]);
+    const selection = (selected: readonly BoosterItem[]) => {
+      const source = boosterSource(bay);
+      const active = activeBoosters.get();
+      if (!source || !current() || boosterRead || !active) return [];
+      return boosterOrders(selected, source, active, attributes);
+    };
+    const orders = selection(items);
+    if (!orders.length) return null;
+    let used = false;
+    return async () => {
+      if (used || consumingBoosters !== null || !current()) return;
+      used = true;
+      const operation = consumingBoosters = Symbol();
+      let attempted = false;
+      try {
+        await loadActiveBoosters(true);
+        if (!current()) return;
+        const fresh = selection(items);
+        if (fresh.length !== orders.length || orders.some((order, index) => {
+          const found = fresh[index]!;
+          return found.itemID !== order.itemID || found.typeID !== order.typeID || found.locationID !== order.locationID;
+        })) throw new Error("Check the booster items and available slots again.");
+        for (const [index, order] of orders.entries()) {
+          if (!current()) return;
+          if (index && selection([items[index]!])[0]?.locationID !== order.locationID)
+            throw new Error("The booster selection changed.");
+          attempted = true;
+          await bridgeDo("dogmaIM", "UseBooster", [order.itemID, order.locationID]);
+          if (current()) augmentationUsed.set({ kind: "booster", typeID: order.typeID, slot: order.slot });
+        }
+      } catch (error) {
+        if (isSessionLost(error) || !sayRefusalDialog(error, errorWords(error))) throw error;
+      } finally {
+        if (consumingBoosters === operation) {
+          consumingBoosters = null;
+          // Each call can commit independently. Re-read even after a partial refusal.
+          if (attempted) await loadActiveBoosters(true).catch(() => {});
+        }
+      }
+    };
+  }
+
   async function implantCandidates(items: readonly ImplantItem[]): Promise<readonly ImplantItem[]> {
+    return (await availableImplants(items)).map(row => row.item);
+  }
+
+  async function availableImplants(items: readonly ImplantItem[]) {
     const types = [...new Set(items.filter(row => row.categoryID === IMPLANT_CATEGORY).map(row => row.typeID))];
     if (!types.length) return [];
     const current = hullSession();
@@ -31986,15 +32139,18 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       bridgeAsk("skillHandler", "GetImplants", []),
       api.fetchTypeDogma(types, [IMPLANT_SLOT], callOptions),
     ]);
-    return current() ? implantsForEmptySlots(items, wornImplants(active), attributes) : [];
+    return current() ? implantsForEmptySlots(items, wornImplants(active), attributes)
+      .map(item => ({ item, slot: attributes[item.typeID]![IMPLANT_SLOT]! })) : [];
   }
 
-  async function changeImplants(method: "InjectImplant" | "DestroyImplant", ids: readonly number[], current: () => boolean): Promise<void> {
+  async function changeImplants(method: "InjectImplant" | "DestroyImplant",
+    orders: readonly { item: ImplantItem; slot: number }[], current: () => boolean): Promise<void> {
     let changed = false;
     try {
-      for (const id of ids) {
+      for (const { item, slot } of orders) {
         if (!current()) return;
-        await bridgeDo("dogmaIM", method, [id]);
+        await bridgeDo("dogmaIM", method, [item.itemID]);
+        if (method === "InjectImplant" && current()) augmentationUsed.set({ kind: "implant", typeID: item.typeID, slot });
         changed = true;
       }
     } catch (error) {
@@ -32013,10 +32169,10 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     if (!items.length || !current()) return;
     if (!await askDialog("ConfirmPlugInImplant", null, "Plug in the selected implants? Unplugging or losing the clone destroys them.", "okcancel")) return;
     if (!current()) return;
-    const available = await implantCandidates(items);
+    const available = await availableImplants(items);
     if (!current()) return;
     if (available.length !== items.length) throw new Error("The available implant slots changed. Check the active clone.");
-    await changeImplants("InjectImplant", available.map(row => row.itemID), current);
+    await changeImplants("InjectImplant", available, current);
   }
 
   async function unplugImplant(implant: CharacterImplant): Promise<void> {
@@ -32032,7 +32188,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     if (!worn.some(row => row.slot === slot && row.typeID === typeID && row.itemID === itemID)) {
       throw new Error("This implant is no longer in the active clone.");
     }
-    await changeImplants("DestroyImplant", [itemID], current);
+    await changeImplants("DestroyImplant", [{ item: { itemID, typeID }, slot }], current);
   }
 
   async function loadCharacterSheet(): Promise<void> {
@@ -46306,6 +46462,11 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     closeStandingDetail,
 
     loadCharacterSheet,
+    activeBoosters: readonlySignal(activeBoosters),
+    loadActiveBoosters,
+    describeBoosters,
+    boosterAction,
+    augmentationUsed: readonlySignal(augmentationUsed),
     implantCandidates,
     plugInImplants,
     unplugImplant,
