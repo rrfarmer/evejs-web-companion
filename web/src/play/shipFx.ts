@@ -7,8 +7,8 @@
 // - ELLIPSOID (8): scaled by the effect ball's model's authored shapeEllipsoidRadius and moved by its
 //   shapeEllipsoidCenter in the model's frame (a ship's model always has the attributes; unset they read -1, 0);
 // - SCALE_BOUNDING (5) scaled by the effect ball's model's local box, each axis max(-min, max) x 1.2;
-//   SCALE_SYMMETRIC (4) and SCALE_RADIUS (6) by its bounding sphere radius - the first of 8 / graphicRadius / 5 / 4
-//   / 6 that applies;
+//   SCALE_SYMMETRIC (4) and SCALE_RADIUS (6) by its bounding sphere radius. An explicit graphicRadius
+//   from the server overrides all three size rules.
 // - ROTATION_BALL (3) turned with the effect ball; else unturned (the ship model's modelRotationCurve, which a ship's
 //   model leaves unset).
 // Start plays its first curve set from the start - where the table says timeScale, at GetMaxCurveDuration / the
@@ -18,7 +18,8 @@
 
 import * as THREE from "three";
 import { hullChildren, playEffectSet, type SofChildNode } from "../three/hullChildren.ts";
-import { fxGuid } from "./turretFx.ts";
+import { fxGuid } from "../bridge/graphicInfo.ts";
+import { effectRadius, placeShipEffect } from "./shipEffectPose.ts";
 import { requestAsset } from "../three/assetRequests.ts";
 
 /** A ShipEffect's graphic as the fx route reads it (extract.mjs extractFxGraphic: its shipEffect). */
@@ -47,8 +48,6 @@ const SHIP_EFFECTS = new Set([
   "effects.AbyssalWinterSpaceTearTrace", "effects.OutOfBoundsShip", "effects.OutOfBoundsShipWinter", "effects.OutOfBoundsShipDeathzone",
   "effects.ScanningPulseVolumeAsteroid",
 ]);
-const FX_TF_POSITION_BALL = 1, FX_TF_POSITION_TARGET = 2, FX_TF_ROTATION_BALL = 3, FX_TF_SCALE_SYMMETRIC = 4, FX_TF_SCALE_BOUNDING = 5,
-  FX_TF_SCALE_RADIUS = 6, FX_TF_POSITION_MODEL = 7, FX_TF_ELLIPSOID = 8;
 
 const datas = new Map<string, Promise<ShipEffectData | null>>();
 function shipEffectData(guid: string): Promise<ShipEffectData | null> {
@@ -61,6 +60,7 @@ function shipEffectData(guid: string): Promise<ShipEffectData | null> {
 
 interface Playing {
   guid: string; shooter: number; target: number; until: number; cycle: number; nextRepeat: number;
+  graphicRadius: number | null;
   holder: THREE.Group; offset: THREE.Group; data: ShipEffectData | null; object: THREE.Object3D | null; scale: number | undefined;
 }
 
@@ -92,10 +92,14 @@ export class ShipFx {
     const duration = Number(args[9]) > 0 ? Number(args[9]) : 10_000, repeat = Number(args[10]);
     const now = performance.now();
     const until = now + Math.min(duration * Math.max(1, Number.isFinite(repeat) && repeat > 0 ? Math.min(repeat, 1000) : 1), 10 * 60_000);
-    // a start again on the same target: the run goes on to the new end
-    if (was && was.target === target) { was.until = until; return; }
+    const graphicRadius = effectRadius(args[13]);
+    if (was && was.target === target) {
+      was.until = until;
+      if (graphicRadius !== null) was.graphicRadius = graphicRadius;
+      return;
+    }
     if (was) this.drop(key, was);
-    const p: Playing = { guid, shooter, target, until, cycle: duration, nextRepeat: Infinity, holder: new THREE.Group(), offset: new THREE.Group(), data: null, object: null, scale: undefined };
+    const p: Playing = { guid, graphicRadius, shooter, target, until, cycle: duration, nextRepeat: Infinity, holder: new THREE.Group(), offset: new THREE.Group(), data: null, object: null, scale: undefined };
     p.holder.visible = false;
     p.holder.add(p.offset);
     this.group.add(p.holder);
@@ -124,33 +128,8 @@ export class ShipFx {
         playEffectSet(p.object, p.data?.firstSet?.name ?? null);
         p.nextRepeat = now >= p.nextRepeat + p.cycle ? now + p.cycle : p.nextRepeat + p.cycle;
       }
-      const flags = p.data?.transformFlags ?? [];
-      const has = (f: number) => flags.includes(f);
-      // the ship's ball and the effect ball (the target's where POSITION_TARGET)
-      const ship = ballOf(p.shooter);
-      const ball = has(FX_TF_POSITION_TARGET) ? ballOf(p.target) : ship;
-      if (!ball || !ship) { p.holder.visible = false; continue; }
-      if (has(FX_TF_POSITION_BALL)) p.holder.position.copy(ship.position);
-      if (has(FX_TF_POSITION_MODEL)) p.holder.position.copy(ship.box?.centre ?? ship.position);
-      if (has(FX_TF_POSITION_TARGET)) p.holder.position.copy(ball.position);
-      // the scaling: ELLIPSOID's, else SCALE_BOUNDING's, SYMMETRIC's or RADIUS's (graphicRadius: no module trigger gives one)
-      p.offset.position.set(0, 0, 0);
-      const box = ball.box ? [0, 1, 2].map((i) => Math.max(-ball.box!.min.getComponent(i), ball.box!.max.getComponent(i))) : null;
-      // (a SOF hull's model has the attributes, authored or at their defaults: radius -1, centre 0; a model without
-      // them - undefined here - takes SCALE_BOUNDING instead)
-      const e = ball.ellipsoid === undefined ? undefined : ball.ellipsoid ?? { center: [0, 0, 0], radius: [-1, -1, -1] };
-      if (has(FX_TF_ELLIPSOID) && e) {
-        p.holder.scale.set(e.radius[0] ?? -1, e.radius[1] ?? -1, e.radius[2] ?? -1);
-        // modelTranslationCurve: the centre, in the model's frame (EVE's z mirrored into three's), before the scaling
-        p.offset.position.set((e.center[0] ?? 0) / (e.radius[0] || 1), (e.center[1] ?? 0) / (e.radius[1] || 1), -(e.center[2] ?? 0) / (e.radius[2] || 1));
-      } else if ((has(FX_TF_ELLIPSOID) || has(FX_TF_SCALE_BOUNDING)) && box) {
-        p.holder.scale.set(box[0]! * 1.2, box[1]! * 1.2, box[2]! * 1.2);
-      } else if (has(FX_TF_SCALE_SYMMETRIC) || has(FX_TF_SCALE_RADIUS)) {
-        p.holder.scale.setScalar(ball.radius ?? 1);
-      } else p.holder.scale.setScalar(1);
-      if (has(FX_TF_ROTATION_BALL) && ball.quaternion) p.holder.quaternion.copy(ball.quaternion);
-      else p.holder.quaternion.identity();
-      p.holder.visible = !!p.object;
+      p.holder.visible = !!p.object && placeShipEffect(p.holder, p.offset, p.data?.transformFlags ?? [],
+        p.graphicRadius, ballOf(p.shooter), () => ballOf(p.target));
     }
   }
 
