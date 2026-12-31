@@ -69,6 +69,7 @@ import { gfx, setGfx, spaceRendering, lodSettings } from "./gfxSettings.ts";
 import { playUiEvent, playWorldEvent, setListener, fxSoundsOf, explosionSoundsOf, pickExplosion, typeSoundsOf, playWorldLoop, effectAudioScale, stopEmitter, stopUiSound, type WorldLoop } from "./uiAudio.ts";
 import { broadcastRadialDomButton, buttonBit, commandForKey, combatForModifiers, isCombatCommand, labelOf, scannerSliderCommand, shortcutOf, type CombatCommand } from "./shortcutKeys.ts";
 import { navigationOrders } from "./navigationOrders.ts";
+import { pickPoint, pointAnchors, pointDestination, pointOrigin, type AimOrder, type PointSelection } from "./pointCommand.ts";
 import { radialDelay, radialDomButton } from "./radialSettings.ts";
 
 /** Command.GetIcon for the combat commands that have one (eveicon control_icons, read live), the 32 px art. */
@@ -570,7 +571,7 @@ export interface SpaceActions {
   /** autoPilotSvc.GetState: whether the autopilot is on, for the new HUD's autopilot button. */
   autopilotOn?(): boolean;
   controllingStructure?(): boolean;
-  fightersSelected?(): boolean;
+  fighterNavigation?(): PointSelection;
   releaseGunnerSeat?(structureID: number, eject?: boolean): void;
   targetBarInset?(): number;
 }
@@ -2385,7 +2386,7 @@ export class SpaceView {
         this.startMarquee(e.clientX, e.clientY, true);
       }
     });
-    this.renderer.domElement.addEventListener("pointerleave", () => { if (this.moveCmd && this.moveCmd.state === 0) this.abortMoveCommand(); });
+    this.renderer.domElement.addEventListener("pointerleave", () => { if (this.moveCmd?.state === 0 && !this.moveCmd.aim) this.abortMoveCommand(); });
     // baseCameraController.IsMouseDragged: a press that travelled 5 px or more is a drag, not a click
     let pressedAt: { x: number; y: number } | null = null;
     this.renderer.domElement.addEventListener("pointerdown", (e) => {
@@ -2404,7 +2405,7 @@ export class SpaceView {
     });
     this.renderer.domElement.addEventListener("click", (e) => {
       // navigation.OnMouseUp: with the move command on, a left click is its next point
-      if (this.moveCmd) { this.addMovePoint(); return; }
+      if (this.moveCmd) { pressedAt = null; this.addMovePoint(e); return; }
       const from = pressedAt;
       pressedAt = null;
       if (from && Math.hypot(e.clientX - from.x, e.clientY - from.y) >= 5) return;
@@ -2445,6 +2446,7 @@ export class SpaceView {
 
   dispose(): void {
     this.speedOrders.cancel();
+    this.abortMoveCommand();
     this.closeOverlapTooltip();
     this.dscan?.syncGrid(false, true);
     this.selectedSize.disconnect();
@@ -3164,7 +3166,7 @@ export class SpaceView {
 
   private navigationOrders() {
     const fixed = this.actions.controllingStructure?.() ?? false;
-    return navigationOrders(fixed, fixed && !!this.actions.fightersSelected?.());
+    return navigationOrders(fixed, fixed && !!this.actions.fighterNavigation?.().ids.length);
   }
 
   private activateSpaceTarget(itemID: number): void {
@@ -4828,7 +4830,7 @@ export class SpaceView {
 
   /**
    * PositionalControl.StartMoveCommand (navigation.CheckStartMoveCommand: CmdApproachItem held, the pointer over space,
-   * no button down): a controlPaths.SinglePointPath from the ship - first the point on the ship's plane under the
+   * no button down): a controlPaths.SinglePointPath from the ship or the selected group. First pick on its plane under the
    * pointer (PICK_XZ: the pick ray met with the plane; behind the camera or beyond _MAX_PICK_DISTANCE 4,000 km, that
    * far along its direction), a click fixing it; then its height (PICK_Y: the ray met with the upright plane through
    * that direction, the length kept), a second click finishing it (_MoveSelected: GoToPoint); each click
@@ -4836,20 +4838,23 @@ export class SpaceView {
    * through the point (STRONG), the dotted line along the plane and the dotted arc down to it, the faint (0.1) upright
    * line, the distance in km at the middle (ALPHA_SOLID, 20 px).
    */
-  private moveCmd: { state: 0 | 1; planar: THREE.Vector3; dest: THREE.Vector3; group: THREE.LineSegments; label: HTMLElement;
-    aim?: (point: readonly [number, number, number]) => Promise<void> } | null = null;
+  private moveCmd: { state: 0 | 1; anchors: readonly number[]; planar: THREE.Vector3; dest: THREE.Vector3;
+    group: THREE.LineSegments<THREE.BufferGeometry, THREE.LineBasicMaterial>; label: HTMLElement; aim?: AimOrder } | null = null;
   private movePointer: { x: number; y: number } | null = null;
   /** When the last move command was given (its PendingMoveIndication lasts 3 s). */
   private pendingMoveAt = -Infinity;
 
   /** PositionalControl.StartFighterAbilityTargeting uses the same horizontal and vertical picks as Move. */
-  aimFighterAbility(aim: (point: readonly [number, number, number]) => Promise<void>): void {
+  aimFighterAbility(ids: readonly number[], send: AimOrder["send"]): void {
+    if (!ids.length) return;
     this.abortMoveCommand();
-    this.startMoveCommand(aim);
+    this.startMoveCommand({ ids, send });
   }
 
-  private startMoveCommand(aim?: (point: readonly [number, number, number]) => Promise<void>): void {
+  private startMoveCommand(aim?: AimOrder): void {
     if (this.moveCmd || !this.snapshot?.ship || (!aim && !this.navigationOrders().maneuver)) return;
+    const chosen = this.actions.fighterNavigation?.() ?? { ship: true, ids: [] };
+    const anchors = pointAnchors(this.snapshot.ship.itemID, this.lookAt, this.snapshot.entities, chosen, aim?.ids);
     const group = new THREE.LineSegments(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false, depthTest: false }));
     group.frustumCulled = false;
     group.renderOrder = 6;
@@ -4857,65 +4862,61 @@ export class SpaceView {
     const label = document.createElement("span");
     label.className = "move-command-label";
     this.brackets.append(label);
-    this.moveCmd = { state: 0, planar: new THREE.Vector3(), dest: new THREE.Vector3(), group, label, aim };
+    this.moveCmd = { state: 0, anchors, planar: new THREE.Vector3(), dest: new THREE.Vector3(), group, label, aim };
   }
 
   private abortMoveCommand(): void {
     if (!this.moveCmd) return;
     this.scene.remove(this.moveCmd.group);
     this.moveCmd.group.geometry.dispose();
+    this.moveCmd.group.material.dispose();
     this.moveCmd.label.remove();
     this.moveCmd = null;
   }
 
   /** The second pick completes either movement or an aimed ability. */
-  private addMovePoint(): void {
+  private addMovePoint(event: MouseEvent): void {
     const m = this.moveCmd;
     if (!m) return;
+    if (event.detail || event.clientX || event.clientY) this.movePointer = { x: event.clientX, y: event.clientY };
+    if (!this.updateMovePoint()) return;
     void playUiEvent("msg_ComboEntryEnter_play");
     if (m.state === 0) { m.state = 1; return; }
     const ship = this.snapshot?.ship;
-    const d = m.dest.clone();
     this.abortMoveCommand();
     if (!ship) return;
     // _ConvertPositionToGlobalSpace: the point plus the ship's place
-    const at: [number, number, number] = [ship.position.x + d.x, ship.position.y + d.y, ship.position.z - d.z];
+    const at = pointDestination(ship, m.group.position, m.dest);
     const aim = m.aim;
-    if (aim) { void this.act("Fighter ability", () => aim(at)); return; }
+    if (aim) { void this.act("Fighter ability", () => aim.send(at)); return; }
     // tacticalNavigation.IndicateMoveCommand: the pending move shown for 3 s (PendingMoveIndication._DelayedDestroy)
     this.pendingMoveAt = performance.now();
     void this.act("Move", () => this.actions.goToPoint?.(at) ?? Promise.resolve());
   }
 
+  /** Sample on each frame and again on click. A fast click can arrive before the next frame. */
+  private updateMovePoint(): boolean {
+    const m = this.moveCmd, snap = this.snapshot;
+    if (!m) return false;
+    const origin = snap?.ship && pointOrigin(snap.ship, snap.entities, m.anchors);
+    if (!origin) { this.abortMoveCommand(); return false; }
+    m.group.position.copy(origin);
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    if (!this.movePointer || !rect.width || !rect.height) return false;
+    const ray = new THREE.Raycaster();
+    ray.setFromCamera(new THREE.Vector2(((this.movePointer.x - rect.left) / rect.width) * 2 - 1,
+      1 - ((this.movePointer.y - rect.top) / rect.height) * 2), this.screenCam);
+    const pick = pickPoint(ray.ray, origin, m.state === 0 ? null : m.planar);
+    if (pick) {
+      if (m.state === 0) m.planar.copy(pick);
+      m.dest.copy(pick);
+    }
+    return true;
+  }
+
   private drawMoveCommand(w: number, h: number): void {
     const m = this.moveCmd;
-    if (!m) return;
-    if (!this.snapshot?.ship) { this.abortMoveCommand(); return; }
-    const rect = this.renderer.domElement.getBoundingClientRect();
-    if (this.movePointer && rect.width > 0) {
-      const ray = new THREE.Raycaster();
-      ray.setFromCamera(new THREE.Vector2(((this.movePointer.x - rect.left) / rect.width) * 2 - 1, -(((this.movePointer.y - rect.top) / rect.height) * 2 - 1)), this.screenCam);
-      const start = ray.ray.origin, dir = ray.ray.direction;
-      const MAX = 4_000_000;
-      if (m.state === 0 && dir.y !== 0) {
-        const t = start.y / -dir.y;
-        let pick = start.clone().addScaledVector(dir, t);
-        if (t < 0) pick = pick.clone().negate().normalize().multiplyScalar(MAX);
-        if (pick.length() > MAX) pick.setLength(MAX);
-        m.planar.copy(pick);
-        m.dest.copy(pick);
-      } else if (m.state === 1) {
-        const len = m.planar.length();
-        const xz = m.planar.clone().normalize();
-        const normal = new THREE.Vector3().crossVectors(xz, new THREE.Vector3(0, 1, 0)).normalize();
-        const denom = normal.dot(dir);
-        if (Math.abs(denom) > 1e-9 && len > 0) {
-          const t = -normal.dot(start) / denom;
-          const p = start.clone().addScaledVector(dir, t);
-          if (p.lengthSq() > 0) m.dest.copy(p.normalize().multiplyScalar(t < 0 ? -len : len));
-        }
-      }
-    }
+    if (!m || !this.updateMovePoint()) return;
     const pts: number[] = [], cols: number[] = [];
     const C = [0, 0.678, 0.933];
     const seg = (a: THREE.Vector3, b: THREE.Vector3, alpha: number) => { pts.push(a.x, a.y, a.z, b.x, b.y, b.z); cols.push(C[0]!, C[1]!, C[2]!, alpha, C[0]!, C[1]!, C[2]!, alpha); };
@@ -4952,7 +4953,7 @@ export class SpaceView {
     m.group.geometry.computeBoundingSphere();
     // _UpdateDistanceText: int(distance / 1000 + 0.5) at the middle of the path
     m.label.textContent = (m.aim ? "Aim · " : "") + String(Math.max(0, Math.floor(r / 1000 + 0.5))) + (m.aim ? " km" : "");
-    const v = m.dest.clone().multiplyScalar(0.5).project(this.screenCam);
+    const v = m.dest.clone().multiplyScalar(0.5).add(m.group.position).project(this.screenCam);
     const shown = v.z < 1;
     m.label.style.display = shown ? "" : "none";
     if (shown) m.label.style.transform = `translate(${((v.x + 1) / 2) * w}px, ${((1 - v.y) / 2) * h}px)`;
@@ -5693,7 +5694,7 @@ export class SpaceView {
       // Don't let key-up replay this click against a previously focused Overview row.
       if (this.combat) this.combat.executed = true;
       if (this.moveCmd && (this.moveCmd.aim || this.moveCmd.state === 1)) {
-        this.addMovePoint();
+        this.addMovePoint(ev);
         return;
       }
       const site = this.currentSite(el);
@@ -7119,6 +7120,7 @@ export class SpaceView {
     const systemID = this.live.hello?.solarSystemID ?? null;
     if (systemID && systemID !== this.sceneFor) {
       this.speedOrders.cancel();
+      this.abortMoveCommand();
       this.radial.close();
       this.warpTunnel.setSystem(systemID);
       void this.loadScene(systemID);
@@ -7132,6 +7134,7 @@ export class SpaceView {
     if (snap?.ship?.itemID !== this.snapshot?.ship?.itemID ||
         (snap?.ship?.mode === "WARP" && this.snapshot?.ship?.mode !== "WARP")) {
       this.speedOrders.cancel();
+      this.abortMoveCommand();
     }
     this.snapshot = snap;
     if (this.radialTarget !== null && !snap?.entities.some(row => row.itemID === this.radialTarget)) {

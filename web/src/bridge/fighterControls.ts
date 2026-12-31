@@ -631,9 +631,14 @@ export class FighterControls {
     const { ids, ship: includeShip } = this.navigation();
     if (!ids.length) { if (includeShip && ship) await ship(); return; }
     const generation = this.generation;
+    // movementFunctions.GoToPoint calls the squadrons first. Follow and Orbit start with the hull.
+    if (orders[0] === "GOTO_POINT") {
+      const sent = await this.moveFighters(ids, orders);
+      if (sent && includeShip && ship && generation === this.generation) await ship();
+      return;
+    }
     if (includeShip && ship) await ship();
-    if (generation !== this.generation) return;
-    return this.moveFighters(ids, orders);
+    if (generation === this.generation) await this.moveFighters(ids, orders);
   }
 
   /** The clicked squadron's menu never moves the rest of the selection or the carrier. */
@@ -648,8 +653,10 @@ export class FighterControls {
     try {
       await this.ports.act("fighterMgr", "ExecuteMovementCommandOnFighters", [list(ids), ...orders]);
       if (generation === this.generation) this.update({ warning: null });
+      return true;
     } catch (cause) {
       if (generation === this.generation) this.update({ warning: this.ports.refusal(cause) });
+      return false;
     }
   }
 

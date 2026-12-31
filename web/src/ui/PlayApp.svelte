@@ -7367,7 +7367,7 @@
       shipBays: shipID => hudBayReadings(shipID, s.store.fitting.get(), s.store.inventory.get().openShip),
       autopilotOn: () => s.flow.autopilotOn.get(),
       controllingStructure: fixed,
-      fightersSelected: () => s.flow.fighters.navigation().ids.length > 0,
+      fighterNavigation: () => s.flow.fighters.navigation(),
       releaseGunnerSeat: (id, eject) => {
         const status = s.store.flight.get().status;
         if (s !== session || !hasControlSeat(status) || status?.shipID !== id) return;

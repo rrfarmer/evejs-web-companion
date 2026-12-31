@@ -370,6 +370,41 @@ test("movement follows selected deployed fighters, with ship included explicitly
   assert.deepEqual(ctrl.navigation(), { ids: [], ship: true });
 });
 
+test("a shared point order goes to fighters first while follow and orbit still move the hull first", async () => {
+  const sent: string[] = [];
+  const { ctrl } = make({ act: async (_s, _m, args) => { sent.push(String(args[1])); return null; } });
+  await ctrl.attach(ship, 4, true);
+  ctrl.selectObject(deployed, false);
+  ctrl.command("CmdToggleShipSelection");
+  const hull = async () => { sent.push("ship"); };
+  await ctrl.move(["GOTO_POINT", [3, 2, -1]], hull);
+  await ctrl.move(["FOLLOW", 60008494, 50], hull);
+  await ctrl.move(["ORBIT", 60008494, 2000], hull);
+  assert.deepEqual(sent, ["GOTO_POINT", "ship", "ship", "FOLLOW", "ship", "ORBIT"]);
+});
+
+test("a refused point order or a change of hull during fighter movement never sends the carrier", async () => {
+  for (const change of [false, true]) {
+    let resume!: () => void, moved = 0;
+    const { ctrl } = make({ act: async () => {
+      if (!change) throw new Error("out of range");
+      await new Promise<void>(done => { resume = done; });
+      return null;
+    } });
+    await ctrl.attach(ship, 4, true);
+    ctrl.selectObject(deployed, false);
+    ctrl.command("CmdToggleShipSelection");
+    const move = ctrl.move(["GOTO_POINT", [5, 0, 16]], async () => { moved++; });
+    if (change) {
+      await ctrl.attach(ship + 1, 0, true);
+      resume();
+    }
+    await move;
+    assert.equal(moved, 0);
+    assert.equal(ctrl.state.get().warning, change ? null : "Order failed.");
+  }
+});
+
 test("a launch reports each native UserError once and never treats it as a successful launch", async () => {
   const details = dict(["notify", "Load a squadron first."]);
   const error = { type: "objectex1", header: [{ type: "token", value: "eveexceptions.UserError" }, ["CustomNotify", details]] };

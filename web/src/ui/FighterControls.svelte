@@ -74,7 +74,7 @@
     const points = plan.groups.filter(group => !plan.stop && group.spec.targetMode === "pointTargeted");
     if (points.length && !p.loading && !p.busy && !p.error) {
       const origin = system;
-      spaceView()?.aimFighterAbility(async point => {
+      spaceView()?.aimFighterAbility(points.flatMap(group => group.ids), async point => {
         const location = store.flight.get().status;
         if (!location || !hasSpaceView(location) || location.shipID !== p.shipID || location.solarSystemID !== origin) return;
         await Promise.all(points.map(({ ids, spec }) => current.ability(ids, slot, spec, false, sim?.() ?? 0, security, point)));
@@ -156,7 +156,7 @@
       void current.ability(ids, slot, spec, false, sim?.() ?? 0, security, target);
     } else if (spec.targetMode === "pointTargeted") {
       const origin = system;
-      spaceView()?.aimFighterAbility(async point => {
+      spaceView()?.aimFighterAbility(ids, async point => {
         const location = store.flight.get().status;
         if (!location || !hasSpaceView(location) || location.shipID !== p.shipID || location.solarSystemID !== origin) return;
         await current.ability(ids, slot, spec, false, sim?.() ?? 0, security, point);
