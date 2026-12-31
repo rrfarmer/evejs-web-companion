@@ -13,9 +13,10 @@
 // An explosion under four pixels across (its file's bounding sphere, MissileGraphics._SpawnExplosion) is not made; one
 // that is shakes the camera by its radius between 50 and 250 (PlaceMissileImpact, onShake).
 //
-// Not yet: the launcher turrets' firing bones and delays (a warhead starts at the ball, as the client's does where the
-// source ship has no turret set for the module) and the target's torque.
+// The muzzle transform and delay come from the firing turret when available.
+// Applying torque to the target remains separate from the impact overlay.
 
+import { sameMissileRoute, type MissileRoute } from "./missileReports.ts";
 import * as THREE from "three";
 import { GpuEmitter, gpuSystemOf, setGpuParticleAssets, type GpuEmitterData } from "../three/gpuParticles.ts";
 import { loadDds } from "../three/ddsTexture.ts";
@@ -242,7 +243,7 @@ class Missile {
   /** The system frame's place the ball was last at (for a ball gone from the park). */
   frozen: { x: number; y: number; z: number } | null = null;
   started = false;
-  released = 0;
+  reported = false;
   /** The explosions made beforehand, one a warhead (ExplosionManager.Preload). */
   impactPool: Promise<THREE.Object3D | null>[] = [];
   info: MissileInfo | null = null;
@@ -429,12 +430,30 @@ export class MissileFx {
   private width = 1;
   /** Each explosion: the missile's type and impact file, where (three's space) - the impact effect's hook. */
   onExplode: ((typeID: number, impactFile: string | null, at: THREE.Vector3, targetID: number | null) => void) | null = null;
+  /** The first warhead to arrive represents the whole volley in the combat log. */
+  onImpact: ((route: MissileRoute) => void) | null = null;
 
   constructor() { this.group.name = "missiles"; }
 
   get active(): number { return this.missiles.size + this.explosions.length; }
   /** How many explosions are playing (for checks). */
   get explosionsLive(): number { return this.explosions.length; }
+
+  inFlight(route: MissileRoute): boolean {
+    for (const m of this.missiles.values()) {
+      if (m.started && !m.reported && sameMissileRoute(m, route)) return true;
+    }
+    return false;
+  }
+
+  private grid = 0;
+  reset(): void {
+    this.grid++;
+    this.missiles.clear();
+    this.finished.clear();
+    this.explosions.length = this.shifts.length = 0;
+    this.group.clear();
+  }
 
   update(f: MissileFrame): void {
     clock.value = performance.now() / 1000;
@@ -504,9 +523,9 @@ export class MissileFx {
     // PlaceMissileImpact: the camera shaken by the explosion's size, between 50 and 250
     this.onShake?.(Math.max(50, Math.min(radius, 250)), at.clone());
     const made = m.impactPool.shift() ?? buildImpact(info);
-    const bornAt = performance.now();
+    const bornAt = performance.now(), grid = this.grid;
     void made.then((object) => {
-      if (!object) return;
+      if (!object || grid !== this.grid) return;
       // where it was, moved by the world since (the explosion waited for its build)
       const holder = new THREE.Group();
       holder.position.copy(at).add(this.shiftSince(bornAt));
@@ -539,7 +558,7 @@ export class MissileFx {
   private async load(m: Missile, f: MissileFrame): Promise<void> {
     const info = await missileInfo(m.typeID);
     const model = info?.model;
-    if (!model || model.warheads.length !== 1 || !this.missiles.has(m.itemID)) return;
+    if (!model || model.warheads.length !== 1 || this.missiles.get(m.itemID) !== m) return;
     setGpuParticleAssets(info.gpuParticles);
     m.info = info;
     const d = model.warheads[0]!;
@@ -558,6 +577,7 @@ export class MissileFx {
     const count = Math.max(m.launchModules.length, 1);
     for (let i = 0; i < count; i++) {
       const object = await warheadObject(m.typeID, 0, d);
+      if (this.missiles.get(m.itemID) !== m) return;
       const w = new Warhead(d, i, doSpread, object);
       m.group.add(object);
       object.visible = false;
@@ -619,6 +639,10 @@ export class MissileFx {
         w.object.visible = false;
         this.explode(m, w.explosionPosition.clone());
         this.onExplode?.(m.typeID, info(m), w.explosionPosition.clone(), m.targetID);
+        if (!m.reported) {
+          m.reported = true;
+          this.onImpact?.(m);
+        }
       }
       if (w.state === State.EXPLODED || w.state === State.DEAD) w.object.visible = false;
     }

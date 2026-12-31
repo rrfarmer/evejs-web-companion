@@ -18,7 +18,7 @@ import * as THREE from "three";
 import { renderFlightFrame } from "./frameStats.ts";
 import { watchSpaceCanvas } from "./spaceGraphics.ts";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
-import { projectSpace } from "virtual:destiny";
+import { kindOf, projectSpace } from "virtual:destiny";
 import { LivePark } from "../three/livePark.ts";
 import { assetsWaiting, requestAsset } from "../three/assetRequests.ts";
 import { BallFacings, type FacingBall, type FacingPark } from "../three/ballFacing.ts";
@@ -49,6 +49,7 @@ import { TurretFx, fxGuid, mountedGraphic } from "./turretFx.ts";
 import { MountedBeams } from "./mountedBeam.ts";
 import { impactOverlayOf, IMPACT_ANIMATIONS, type ImpactOverlay } from "../three/impactOverlay.ts";
 import { MissileFx } from "./missileFx.ts";
+import { MissileReports } from "./missileReports.ts";
 import { ShipFx } from "./shipFx.ts";
 import { TetherFx } from "./tetherFx.ts";
 import { tetherGraphic } from "./tetherLinks.ts";
@@ -100,7 +101,7 @@ const CMD_BY_ACTION: Readonly<Record<string, CombatCommand>> = { info: "CmdShowI
   warp: "CmdWarpToItem", cargo: "CmdOpenSelectedCargoContainer" };
 // (a warp it cannot make comes as UI/Inflight/Submenus/WarpToWithin, which is not in CMD_BY_ACTIONID: no shortcut then)
 import { buildTurrets, slotOfFlag, turretModelInfo, turretSetCount, type HullTurretData, type TurretFit, type TurretRig, type TurretSetState } from "../three/turretModel.ts";
-import type { DamageRouting, MiningState, ShipWarp, SpaceSnapshot, SurveyResult, TargetingState } from "../store/types.ts";
+import type { DamageEvent, MiningState, ShipWarp, SpaceSnapshot, SurveyResult, TargetingState } from "../store/types.ts";
 import { WarpPlanetCrossings } from "./warpPlanetCrossings.ts";
 import { SELECTED_ITEM_POINTER_BY_ACTION } from "./uiPointerCatalog.ts";
 import { healthNotificationSettings, HEALTH_NOTIFICATIONS } from "../store/notifySettings.ts";
@@ -1364,6 +1365,7 @@ export class SpaceView {
   private readonly mountedBeams = new MountedBeams(guid => mountedGraphic(guid, this.camera, this.graphics.lost ? null : this.renderer));
   /** Missiles in flight (missileFx.ts): their warheads flown to the target's damage locators. */
   readonly missileFx = new MissileFx();
+  private readonly missileReports = new MissileReports(route => gfx().missilesEnabled && this.missileFx.inFlight(route));
   /** The ShipEffects playing (shipFx.ts): a web's vortex on its target and the like. */
   readonly shipFx = new ShipFx();
   readonly tetherFx = new TetherFx(tetherGraphic);
@@ -1856,6 +1858,9 @@ export class SpaceView {
     this.flashEl.className = "jump-flash";
     this.root.appendChild(this.flashEl);
     this.seenResets = live.resets;
+    this.missileFx.onImpact = shot => {
+      if (gfx().missilesEnabled) this.missileReports.impact(this.snapshot?.ship?.itemID ?? null, shot, performance.now());
+    };
     this.seenSystem = live.hello?.solarSystemID ?? null;
     this.actions = actions;
     this.modeEl = this.root.querySelector(".ship-mode")!;
@@ -2573,6 +2578,8 @@ export class SpaceView {
     this.miningSurvey.dispose();
     this.asteroidModels.dispose();
     this.collectionExplosions.clear();
+    this.missileReports.reset();
+    this.missileFx.reset();
     this.combatMessage.dispose();
     this.systemMap?.dispose();
     for (const off of this.unhold) off();
@@ -4302,7 +4309,19 @@ export class SpaceView {
 
   /** The client's in-space combat notification (message.py CombatMessage: the lines at the top of the middle). */
   readonly combatMessage: CombatMessage;
-  showDamage(entry: { direction: "dealt" | "taken"; otherPartyID: number | null; amount: number; weaponTypeID?: number | null; quality?: number | null; routing?: DamageRouting }): void {
+  /** Keep hit flashes and the combat caption together. The store and log
+   * still receive the authoritative damage immediately. */
+  reportDamage(entry: DamageEvent): Promise<boolean> | undefined {
+    const group = entry.weaponTypeID && this.names?.types[entry.weaponTypeID]?.[1];
+    const category = group && this.names?.groups[group]?.[1];
+    const kind = category && group && gfx().missilesEnabled ? kindOf(category, group) : null;
+    const wait = this.missileReports.wait(this.snapshot?.ship?.itemID ?? null, entry, kind, performance.now());
+    if (wait) void wait.then(show => { if (show && !this.stopped) this.showDamage(entry); });
+    else this.showDamage(entry);
+    return wait;
+  }
+
+  private showDamage(entry: DamageEvent): void {
     // the shot's hit or miss to the turret that fired it, as the client routes the message (turretFx.damageMessage)
     // bracketMgr.OnDamageMessage: what each attacker did to the ship, by the second, and its mark blinked
     if (entry.direction === "taken" && entry.otherPartyID !== null && entry.amount > 0) {
@@ -7214,6 +7233,9 @@ export class SpaceView {
     const miningShipChanged = this.lastMiningShip !== null && ego != null && this.lastMiningShip !== ego.itemID;
     if (ego) this.lastMiningShip = ego.itemID;
     const gridReset = this.live.resets !== this.seenResets;
+    if (gridReset) this.missileFx.reset();
+    if (gridReset || hullChanged) this.missileReports.reset();
+    else this.missileReports.step(now);
     if (gridReset || miningShipChanged || (inMiningWarp && !this.warpArrival.inWarp)) {
       this.clearMiningSurvey();
       this.options.onMiningGridExit?.();

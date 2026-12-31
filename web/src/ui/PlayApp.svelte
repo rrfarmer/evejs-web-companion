@@ -7742,7 +7742,7 @@
     // Keep the identity observed on grid and publish in arrival order even when
     // a later hit's weapon name is available first.
     let combatLogQueue = Promise.resolve();
-    const logCombatLine = (d: DamageEvent) => {
+    const logCombatLine = (d: DamageEvent, impact?: Promise<boolean>) => {
       if (!d.attackType || !damageMessageShown(d.direction, d.amount)) return;
       const other = s.store.space.get().snapshot?.entities.find(e => e.itemID === d.otherPartyID);
       const corporation = other?.corporationID;
@@ -7761,10 +7761,13 @@
           ticker: symbol, fontSize: storeValue(combatFontSize), show: combatFlag,
         });
         addGameLogLine(line.text, "combat", line.markup);
-        if (combatFlag("damageMessageShowInspaceNotifications")) {
+        const display = () => {
+          if (disposed || session !== s || !combatFlag("damageMessageShowInspaceNotifications")) return;
           v.combatMessage.add(line.notification, d.quality, d.attackerID ?? null, line.damage,
             line.icons.map(path => ({ src: clientTexture(path), color: null })));
-        }
+        };
+        if (impact) void impact.then(show => { if (show) display(); });
+        else display();
       }).catch(() => {});
     };
     let lastDamageID = s.store.targeting.get().damageLog.at(-1)?.id ?? 0;
@@ -7774,7 +7777,7 @@
       if (previousTargets?.lockedTargetIDs !== t.lockedTargetIDs || previousTargets.acquiringTargetIDs !== t.acquiringTargetIDs
         || previousTargets.lockedByIDs !== t.lockedByIDs) v.setTargets(t);
       previousTargets = t;
-      for (const d of t.damageLog) if (d.id > lastDamageID) { v.showDamage(d); logCombatLine(d); }
+      for (const d of t.damageLog) if (d.id > lastDamageID) logCombatLine(d, v.reportDamage(d));
       lastDamageID = t.damageLog.at(-1)?.id ?? lastDamageID;
     });
     return () => { clearInterval(comingTimer); spaceComing = false; disposed = true; stopManeuvers(); stopTargeting(); stopNpcAttacks(); npcAttacks.observe(null); stopRouteNext(); stopRouteNextSystem(); stopNeocomPortrait(); v.dispose(); if (view === v) view = null; };
