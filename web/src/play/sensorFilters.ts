@@ -59,7 +59,7 @@ function siteIcon(kind: SiteKind) {
  * filter leaves the other controls in reach, even when toggled by shortcut. */
 export function bindSensorFilters(
   anchor: HTMLElement, settings: SensorPreferences, word: (path: string) => string | null, toggle: () => void,
-): () => void {
+): { close: () => void; dispose: () => void } {
   const life = new AbortController();
   const listen = { signal: life.signal };
   let panel: HTMLDivElement | null = null;
@@ -211,5 +211,5 @@ export function bindSensorFilters(
   window.addEventListener("resize", close, listen);
   const offDisplay = hudSetting("showSensorOverlay").subscribe(on => { if (!on) close(); });
   const offAlign = hudSetting("shipuialigntop").subscribe(close);
-  return () => { close(); offDisplay(); offAlign(); life.abort(); };
+  return { close, dispose: () => { close(); offDisplay(); offAlign(); life.abort(); } };
 }

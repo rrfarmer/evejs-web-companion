@@ -41,8 +41,9 @@ export const HUD_SETTING_DEFAULTS = Object.freeze({
   detachFighterUI: false,
   /** hudConst.HIDE_EMPTY_SLOTS_SETTING (moduleTray.ShowsEmptySlots): the new HUD's empty slots hidden. */
   shipHudNew_hideEmptySlots: true,
-  /** tactical.IsTacticalOverlayActive (settings.user.overview viewTactical, False): the tactical overlay shown. */
+  /** settings.user.overview keeps independent defaults for the two supported cameras. */
   viewTactical: false,
+  viewTactical_camTactical: true,
 });
 
 export type HudSettingName = keyof typeof HUD_SETTING_DEFAULTS;

@@ -15,6 +15,7 @@ import type { ModuleTooltipRow } from "./moduleTooltip.ts";
 import { drawModuleTooltip, placeModuleTooltip } from "./moduleTooltipPanel.ts";
 import { fmtAmt } from "../bridge/pyNumbers.ts";
 import { hudSetting, hudSettingNow, setHudSetting, type HudSettingName } from "../store/hudSettings.ts";
+import { TacticalOverlayPreference } from "./tacticalOverlayPreference.ts";
 import { shortcutOf } from "./shortcutKeys.ts";
 import { SHIP_HOLDS } from "../bridge/shipHolds.ts";
 import { placePointerPanel } from "./labelShortcutTooltip.ts";
@@ -299,6 +300,7 @@ export type NewShipHudState = ShipHudState;
 
 export class NewShipHud {
   readonly root = document.createElement("div");
+  readonly tacticalOverlay = new TacticalOverlayPreference();
   onStop: () => void = () => {};
   onFullSpeed: () => void = () => {};
   /** activeShipController.SetSpeed: the speedometer clicked at a ratio of the ship's max speed. */
@@ -1250,10 +1252,11 @@ export class NewShipHud {
     const list = document.createElement("div");
     Object.assign(list.style, { position: "relative", width: "257px", font: "14px 'EVE Sans Neue','Segoe UI',sans-serif", color: "rgba(255,255,255,0.75)", whiteSpace: "nowrap" });
     menu.append(under, list);
-    const check = (label: string, own: string, name: HudSettingName, opts: { enabled?: boolean; invert?: boolean; after?: () => void } = {}) => {
-      const on = opts.invert ? !hudSettingNow(name) : hudSettingNow(name);
+    const check = (label: string, own: string, name: HudSettingName | null, opts: { enabled?: boolean; invert?: boolean; after?: () => void } = {}) => {
+      const enabled = name !== null && opts.enabled !== false;
+      const on = name !== null && (opts.invert ? !hudSettingNow(name) : hudSettingNow(name));
       const row = document.createElement("div");
-      Object.assign(row.style, { position: "relative", height: "22px", cursor: opts.enabled === false ? "default" : "pointer", opacity: opts.enabled === false ? "0.5" : "1" });
+      Object.assign(row.style, { position: "relative", height: "22px", cursor: !enabled ? "default" : "pointer", opacity: !enabled ? "0.5" : "1" });
       const box = icon(`res:/UI/Texture/classes/UtilMenu/${on ? "checkBoxActive" : "checkBoxInactive"}.png`);
       Object.assign(box.style, { position: "absolute", left: "3px", top: "3px" });
       const text = document.createElement("span");
@@ -1261,9 +1264,9 @@ export class NewShipHud {
       Object.assign(text.style, { position: "absolute", left: "22px", top: "2px", lineHeight: "18px" });
       row.append(box, text);
       // UtilMenuEntryBase.OnMouseEnter: with a callback, SOUND_ENTRY_HOVER
-      row.addEventListener("mouseenter", () => { if (opts.enabled !== false) { row.style.background = "rgba(255,255,255,0.05)"; void playUiEvent("ui_button_soft2_play"); } });
+      row.addEventListener("mouseenter", () => { if (enabled) { row.style.background = "rgba(255,255,255,0.05)"; void playUiEvent("ui_button_soft2_play"); } });
       row.addEventListener("mouseleave", () => { row.style.background = ""; });
-      if (opts.enabled !== false) {
+      if (enabled) {
         row.addEventListener("click", () => {
           // UtilMenuEntryBase.OnClick: with a callback, SOUND_BUTTON_CLICK
           void playUiEvent("ui_button_soft4_play");
@@ -1308,7 +1311,7 @@ export class NewShipHud {
     check(`${H}AlignHUDToTop`, "HUD Aligned to Top", "shipuialigntop");
     divider();
     // tactical.IsTacticalOverlayActive / ToggleTacticalOverlay
-    check("UI/Inflight/ShowTacticalOverlay", "Show Tactical Overlay", "viewTactical");
+    check("UI/Inflight/ShowTacticalOverlay", "Show Tactical Overlay", this.tacticalOverlay.setting);
     divider();
     bullet(say("UI/Inflight/NotifySettingsWindow/DamageAlertSettings", "Configure Ship Health Alert Settings"), () => this.onCommand("OpenDamageAlertSettings"));
     bullet(say("UI/Accessories/Log/EnterMessageMovingMode", "Enter Moving Mode for Messages"), () => this.onCommand("EnterMessageMovingMode"));

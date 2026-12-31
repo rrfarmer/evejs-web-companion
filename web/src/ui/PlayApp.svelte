@@ -205,7 +205,7 @@
   import PlayLobbyTabs from "./PlayLobbyTabs.svelte";
   import CorpLogo from "./CorpLogo.svelte";
   import SystemMenu from "./SystemMenu.svelte";
-  import { commandForKey, COMBAT_WORDS, mouseButtonsAsKeys, onShortcutsChanged, scannerSliderCommand, setJobBoardMode } from "../play/shortcutKeys.ts";
+  import { commandForKey, COMBAT_WORDS, mouseButtonsAsKeys, onShortcutsChanged, scannerControlCommand, setJobBoardMode } from "../play/shortcutKeys.ts";
   import { TARGET_LOCKED_LABEL } from "../play/targetLock.ts";
   import { ECM_TIME_LEFT, targetFighterWeapons } from "../play/targetWeapons.ts";
   import type { InfoWindowHost, PreviewInfoWindow } from "./infoWindowHost.ts";
@@ -5506,13 +5506,11 @@
       void s.flow.reloadAll().catch(say("Reload all"));
       return true;
     }
-    // CmdHideUI (Ctrl-F9): uiSvc.ToggleUiVisible - every UI layer hidden (UI_LAYER_NAMES: main, shipui, bracket, target,
-    // tactical, space_ui ...), the scene alone left; nothing while the system menu is open
-      // CmdToggleSystemMenu: the system menu opened, or shut where it is open
-      if (cmd === "CmdToggleSystemMenu") { toggleSystemMenu(); return true; }
-      if (cmd === "CmdHideUI") {
+    if (cmd === "CmdToggleSystemMenu") { toggleSystemMenu(); return true; }
+    // CmdHideUI leaves the scene visible. Body-mounted HUD popups need separate dismissal.
+    if (cmd === "CmdHideUI") {
       if (systemMenu) return true;
-      document.body.classList.toggle("companion-ui-hidden");
+      if (document.body.classList.toggle("companion-ui-hidden")) view?.legacyHud?.closePopups();
       return true;
     }
     // Route commands through the palette so buttons and shortcuts share readiness and error handling.
@@ -5721,7 +5719,7 @@
     const t = e.target as HTMLElement | null;
     // (Escape closes the system menu from any of its settings: the menu opens with the first of them focused)
     const leavesMenu = cmd === "OnEsc" && systemMenu;
-    if (t && !leavesMenu && !scannerSliderCommand(cmd, t) && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
+    if (t && !leavesMenu && !scannerControlCommand(cmd, t) && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
     if (switchList.length && (cmd === "OnEsc" || e.key === "Enter")) {
       e.preventDefault();
       if (cmd === "OnEsc") cancelWindowChoice();
@@ -5772,6 +5770,7 @@
       return;
     }
     // CmdToggleMap (F10): the map; OnEsc: the map closed first, else the system menu (EscapeCommand)
+    if (e.repeat && (cmd === "CmdHideUI" || cmd === "CmdToggleMap")) { e.preventDefault(); return; }
     if (cmd === "CmdToggleMap") { e.preventDefault(); toggleStarMap(); return; }
     if (cmd === "CmdToggleSolarSystemMap" && dockMap) {
       if (e.defaultPrevented || systemMenu || document.querySelector('.client-dialog, [aria-modal="true"]')) return;
@@ -5908,6 +5907,7 @@
   const hudInsets = $derived(legacyHudInsets(overlayHud, $hudTop, !!fighterWin && $showFighterHud && !$detachedFighterHud));
   $effect(() => {
     if (overlayHud && hudLayer) return view?.showLegacyOverlay(hudLayer);
+    if (fullscreenView && !overlayHud) view?.legacyHud?.closePopups();
   });
   const hudOffset = $derived(view?.legacyHud?.placement.offset);
   $effect(() => view?.legacyHud?.placement.setPilot($station?.online?.characterID ?? null));

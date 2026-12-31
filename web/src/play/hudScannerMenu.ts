@@ -1,6 +1,13 @@
+import { directionalScannerSuppressed, probeScannerSuppressed, ZARZAKH } from "../bridge/systemRestrictions.ts";
 import { shortcutOf } from "./shortcutKeys.ts";
 import { hideLabelShortcutTooltip } from "./labelShortcutTooltip.ts";
 import { playUiEvent } from "./uiAudio.ts";
+
+/** HudButtonsCont suppresses the whole wheel only where probes, D-scan
+ * and the solar system map are all unavailable. */
+export function scannerButtonDisabled(system: number | null): boolean {
+  return probeScannerSuppressed(system) && directionalScannerSuppressed(system) && system === ZARZAKH;
+}
 
 const tex = "/client-res/ui/texture/";
 export const scannerActions = [
@@ -30,7 +37,7 @@ export const SCANNER_STYLE = `
 .hud-scanner-menu .action-label:empty { display: none; }
 .ship-hud-root .legacy-button.scanner::after { position: absolute; content: ""; inset: 3px;
   background: url("${tex}classes/sensorsuite/radar_sweep.png") center / contain no-repeat; opacity: .65; }
-.ship-hud-root .legacy-button.scanner:hover::after { animation: scanner-sweep 2s linear infinite; }
+.ship-hud-root .legacy-button.scanner:enabled:hover::after { animation: scanner-sweep 2s linear infinite; }
 @keyframes scanner-sweep { to { transform: rotate(360deg); } }
 `;
 
@@ -82,6 +89,7 @@ export class HudScannerMenu {
 
   open(anchor: HTMLButtonElement, pointerID: number | null = null): void {
     this.close();
+    if (anchor.disabled) return;
     hideLabelShortcutTooltip();
     this.anchor = anchor;
     anchor.setAttribute("aria-expanded", "true");

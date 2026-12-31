@@ -11,7 +11,8 @@ import {
   showLabelShortcutTooltip, tooltipDue, type TooltipValue,
 } from "./labelShortcutTooltip.ts";
 import { moduleTooltipDelay } from "./radialSettings.ts";
-import { CAMERA_WORDS, cameraChoices, cameraHints, TRACK_COMMAND, type CameraMode } from "./flightCamera.ts";
+import { alternateCamerasAllowed, CAMERA_WORDS, cameraChoices, cameraHints, TRACK_COMMAND, type CameraMode } from "./flightCamera.ts";
+import { TacticalOverlayPreference } from "./tacticalOverlayPreference.ts";
 import { shortcutOf } from "./shortcutKeys.ts";
 import { gaugeSpeedFraction, healthReadout } from "./legacyHudLayout.ts";
 import { LegacyHudPosition } from "./legacyHudPosition.ts";
@@ -28,7 +29,7 @@ import type { SensorPreferences } from "./sensorPreferences.ts";
 import { LegacySafetyButton, LEGACY_SAFETY_STYLE } from "./legacySafetyButton.ts";
 import { SAFETY_HINT_WORDS } from "./legacySafety.ts";
 import type { SafetyLockReason } from "../space/crimewatch.ts";
-import { HudScannerMenu, scannerActions, SCANNER_STYLE } from "./hudScannerMenu.ts";
+import { HudScannerMenu, scannerActions, scannerButtonDisabled, SCANNER_STYLE } from "./hudScannerMenu.ts";
 import { HUD_OPTIONS_STYLE, type HudOption, toggleHudOptions } from "./legacyHudOptions.ts";
 
 const ship = "/client-res/ui/texture/classes/shipui/";
@@ -49,7 +50,7 @@ export const LEGACY_HUD_WORDS = [
   "UI/Crimewatch/SafetyLevel/ModuleRestrictionTooltip",
   H + "DisplaySensorOverlay", H + "DisplayZoomButtons", H + "BlinkCargo", H + "LockOverloadState", H + "ReleaseControl", H + "BoardPreviousShipFromFlex",
   "Tooltips/Hud/Scanners", "Tooltips/Hud/Scanners_description", ...scannerActions.map(a => a.path),
-  "UI/Inflight/Options", "Tooltips/Hud/CargoHold", "UI/Inflight/ShowTacticalOverlay",
+  "UI/Inflight/Options", "Tooltips/Hud/CargoHold", "UI/Inflight/ShowTacticalOverlay", "UI/Inflight/HideTacticalOverview",
   TRACK_HOLD, TRACKED_HOLD, "Tooltips/Hud/CargoHoldStructure_description",
 ];
 
@@ -102,7 +103,7 @@ export const LEGACY_CONTROL_STYLE = HUD_OPTIONS_STYLE + COMPASS_STYLE + SENSOR_F
   content: ""; position: absolute; inset: 2px; border-radius: 50%; border: 1px solid #73c9ff;
   box-shadow: inset 0 0 8px #30b4efad; pointer-events: none;
 }
-.ship-hud-root .legacy-button:disabled { opacity: .38; cursor: default; }
+.ship-hud-root .legacy-button:disabled { opacity: .3; cursor: default; }
 .ship-hud-root .legacy-button.options { background: transparent; width: 20px; height: 20px; }
 .ship-hud-root .legacy-button.options img { width: 16px; height: 16px; }
 .ship-hud-root .legacy-button:is(.options,.fighter-toggle) img { filter: drop-shadow(0 1px 1px #000) drop-shadow(0 0 1px #000); }
@@ -159,6 +160,7 @@ export const LEGACY_CONTROL_STYLE = HUD_OPTIONS_STYLE + COMPASS_STYLE + SENSOR_F
 .ship-hud-root .legacy-health { pointer-events:auto; clip-path: polygon(0 0,100% 0,100% 100%,75% 100%,63% 63%,37% 63%,25% 100%,0 100%); }
 .ship-hud-root .legacy-heat { pointer-events: auto; clip-path: ellipse(50% 100% at 50% 100%); }
 .ship-hud-root .legacy-buttons { position: absolute; right: 680px; top: 49px; width: 64px; height: 132px; }
+.ship-hud-root .legacy-buttons.with-readout { top: 64px; }
 .ship-hud-root .legacy-buttons.zoom { width: 92px; }
 .ship-hud-root .legacy-buttons:not(.zoom) .zoom { display: none; }
 `;
@@ -183,6 +185,9 @@ export class LegacyHudControls {
   wordWith: ((label: string, args: Readonly<Record<string, unknown>>) => string | null) | null = null;
   onDropSlot: ((toFlag: number, fromFlag: number, peel: boolean) => void) | null = null;
   private readonly buttons = document.createElement("div");
+  readonly tacticalOverlay = new TacticalOverlayPreference();
+  private tacticalButton!: HTMLButtonElement;
+  private scannerButton!: HTMLButtonElement;
   private readonly menu = new ContextMenu();
   private readonly scanner = new HudScannerMenu(cmd => this.onCommand(cmd), path => this.word(path));
   private readonly cameras = new Map<CameraMode, HTMLButtonElement>();
@@ -261,6 +266,7 @@ export class LegacyHudControls {
 
   private tip(el: HTMLElement, title: string | (() => string), cmd = "", lines: () => Lines = () => [], options: { pointer?: "right"; wrap?: boolean } = {}) {
     el.addEventListener("mouseenter", () => tooltipDue(el, () => {
+      if (el.matches(":disabled")) return;
       const pointer = options.pointer ?? (hudSettingNow("shipuialigntop") ? "top" : "bottom");
       showLabelShortcutTooltip(el, typeof title === "string" ? title : title(), cmd ? shortcutOf(cmd) : "", lines(), pointer, !options.wrap);
     }));
@@ -377,18 +383,20 @@ export class LegacyHudControls {
       hideLabelShortcutTooltip();
       if (!this.state?.controllingStructure) this.onDropOnCargo(e.dataTransfer, e.shiftKey);
     });
-    const tactical = this.button(this.buttons, 28, 32, "Tactical overlay", icons + "44_32_42.png",
-      () => setHudSetting("viewTactical", !hudSettingNow("viewTactical")));
+    const tactical = this.tacticalButton = this.button(this.buttons, 28, 32, "Tactical overlay", icons + "44_32_42.png",
+      () => this.tacticalOverlay.toggle());
     tactical.dataset.uiPointer = HUD_POINTERS.tacticalOverlay;
-    this.tip(tactical, "Tactical overlay", "CmdToggleTacticalOverlay");
-    const scan: HTMLButtonElement = this.button(this.buttons, 28, 64, "Scanner", "/client-res/ui/texture/classes/sensorsuite/radar.png",
+    this.tip(tactical, () => this.tacticalOverlay.active
+      ? this.word("UI/Inflight/HideTacticalOverview") ?? "Hide Tactical Overlay"
+      : this.word("UI/Inflight/ShowTacticalOverlay") ?? "Show Tactical Overlay", "CmdToggleTacticalOverlay");
+    const scan: HTMLButtonElement = this.scannerButton = this.button(this.buttons, 28, 64, "Scanner", "/client-res/ui/texture/classes/sensorsuite/radar.png",
       e => { if (e.detail === 0) this.scanner.open(scan); });
     scan.dataset.uiPointer = HUD_POINTERS.scanner;
     scan.classList.add("scanner");
     scan.setAttribute("aria-haspopup", "menu");
     scan.setAttribute("aria-expanded", "false");
     scan.addEventListener("pointerdown", e => {
-      if (e.button !== 0) return;
+      if (scan.disabled || e.button !== 0) return;
       e.stopPropagation();
       this.menu.close();
       this.scanner.open(scan, e.pointerId);
@@ -453,8 +461,12 @@ export class LegacyHudControls {
       hudSetting("showSensorOverlay").subscribe(on => this.compass.enabled(on)),
       hudSetting("hudButtonsExpanded").subscribe(on => { this.buttons.hidden = !on; }),
       hudSetting("showZoomBtns").subscribe(on => this.buttons.classList.toggle("zoom", on)),
-      hudSetting("viewTactical").subscribe(on => tactical.setAttribute("aria-pressed", String(on))),
-      hudSetting("showReadout").subscribe(on => { this.readout.hidden = !on; }),
+      hudSetting("viewTactical").subscribe(() => this.syncTacticalButton()),
+      hudSetting("viewTactical_camTactical").subscribe(() => this.syncTacticalButton()),
+      hudSetting("showReadout").subscribe(on => {
+        this.readout.hidden = !on;
+        this.buttons.classList.toggle("with-readout", on);
+      }),
       hudSetting("showModuleTooltips").subscribe(on => { if (!on) this.clearModuleTip(); }),
       hudSetting("shipuialigntop").subscribe(on => {
         this.clearModuleTip();
@@ -465,8 +477,11 @@ export class LegacyHudControls {
     );
   }
 
+  private sensorFilters?: ReturnType<typeof bindSensorFilters>;
+
   bindSensorFilters(settings: SensorPreferences) {
-    this.off.push(bindSensorFilters(this.compass.filters, settings, path => this.word(path), () => this.onCommand("CmdToggleSensorOverlay")));
+    this.sensorFilters?.dispose();
+    this.sensorFilters = bindSensorFilters(this.compass.filters, settings, path => this.word(path), () => this.onCommand("CmdToggleSensorOverlay"));
   }
 
   /** Reads the same state as the Log window and the message frame's close button. */
@@ -480,7 +495,11 @@ export class LegacyHudControls {
   private options(anchor: HTMLButtonElement): void {
     const check = (key: HudSettingName, label: string, text: string, disabled?: string): HudOption => ({
       label: this.word(label.startsWith("/") ? label : H + label) ?? text, checked: hudSettingNow(key), checkbox: true, disabled, reload: key !== "shipuialigntop",
-      run: () => setHudSetting(key, !hudSettingNow(key)),
+      run: () => {
+        const on = !hudSettingNow(key);
+        setHudSetting(key, on);
+        if (key === "hudButtonsExpanded") void playUiEvent(on ? "ui_expand_play" : "ui_collapse_play");
+      },
     });
     toggleHudOptions(this.menu, anchor, () => [
       check("showPassiveModules", "DisplayPassiveModules", "Display Passive Modules"),
@@ -508,10 +527,19 @@ export class LegacyHudControls {
     ]);
   }
 
-  cameraChanged(mode: CameraMode, tracking: boolean, alternates: boolean): void {
+  private syncTacticalButton(): void {
+    this.tacticalButton.disabled = this.tacticalOverlay.setting === null;
+    this.tacticalButton.setAttribute("aria-pressed", String(this.tacticalOverlay.active));
+  }
+
+  cameraChanged(mode: CameraMode, tracking: boolean, system: number | null): void {
+    this.syncTacticalButton();
+    this.scannerButton.disabled = scannerButtonDisabled(system);
+    if (this.scannerButton.disabled) this.scanner.close();
+    const alternates = alternateCamerasAllowed(system);
     for (const [id, button] of this.cameras) {
       button.setAttribute("aria-pressed", String(id === mode));
-      button.disabled = !alternates && id !== "orbit";
+      button.disabled = this.tacticalOverlay.camera === "jump" || (!alternates && id !== "orbit");
     }
     const orbit = this.cameraButton;
     const previous = orbit.dataset.tracking;
@@ -669,13 +697,20 @@ export class LegacyHudControls {
     el.addEventListener("dragstart", () => this.clearModuleTip());
   }
 
-  protected disposeControls(): void {
+  /** Popups live on the document, outside the layer hidden by Ctrl+F9 and fullscreen views. */
+  closePopups(): void {
     this.clearModuleTip();
     this.gaugeTip.clear();
     if (this.safety.element.getAttribute("aria-expanded") === "true") this.onSafetySelector(null);
+    this.sensorFilters?.close();
     this.scanner.close();
     this.menu.close();
-    for (const off of this.off) off();
     hideLabelShortcutTooltip();
+  }
+
+  protected disposeControls(): void {
+    this.closePopups();
+    this.sensorFilters?.dispose();
+    for (const off of this.off) off();
   }
 }

@@ -346,9 +346,8 @@ button { font: inherit; color: inherit; }
 .nc-skills[data-state="training"] .nc-sk-plan { opacity: 1; stroke: rgba(217, 217, 217, 0.1); mix-blend-mode: plus-lighter; }
 .nc-skills[data-state="training"][data-plan="tracked"] .nc-sk-plan { stroke: rgb(217, 217, 217); }
 .nc-skills[data-state="idle"] .nc-sk-plan { opacity: 1; }
-.nc-btn.nc-skills img.nc-sk-icon { visibility: hidden; }
+.nc-btn.nc-skills:not([data-state="idle"]) img.nc-sk-icon { visibility: hidden; }
 .nc-btn.nc-skills img.nc-sk-check { position: absolute; left: 3px; top: 5.5px; width: 42px; height: 37px; opacity: 0; pointer-events: none; mix-blend-mode: plus-lighter; }
-.nc-btn.nc-skills[data-state="idle"] img.nc-sk-icon { visibility: visible; }
 .nc-btn.nc-portrait img { width: var(--nc-w); height: var(--nc-w); opacity: 1; }
 .nc-btn:hover img { filter: brightness(1.4); transition: filter 0.1s linear; }
 .nc-btn:active img { filter: brightness(1.6); transition: filter 0.1s linear; }

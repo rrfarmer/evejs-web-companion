@@ -1,9 +1,23 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { CLIENT_SHORTCUTS } from "./clientShortcuts.ts";
-import { commandForKey, commandWithShortcut, parseShortcut, remapShortcut, restoreDefaultShortcuts, shortcutFromKey } from "./shortcutKeys.ts";
+import { commandForKey, commandWithShortcut, parseShortcut, remapShortcut, restoreDefaultShortcuts, scannerControlCommand, shortcutFromKey } from "./shortcutKeys.ts";
 
 const plain = { ctrlKey: false, altKey: false, shiftKey: false, metaKey: false };
+
+test("the compass checkbox admits display shortcuts without letting keys through a text field", () => {
+  const compass = { matches: (selector: string) => selector === ".legacy-sensor-options input[type=checkbox]" };
+  const slider = { matches: (selector: string) => selector.includes(".ps-slider input[type=range]") };
+  for (const cmd of ["CmdHideUI", "CmdToggleMap", "CmdToggleTacticalOverlay"]) {
+    assert.ok(scannerControlCommand(cmd, compass));
+    assert.equal(scannerControlCommand(cmd, { matches: () => false }), false);
+    assert.equal(scannerControlCommand(cmd, slider), false);
+  }
+  for (const cmd of [null, "CmdRefreshProbeScan", "CmdActivateHighPowerSlot1", "CmdApproachItem"]) {
+    assert.equal(scannerControlCommand(cmd, compass), false);
+  }
+  assert.ok(scannerControlCommand("CmdRefreshProbeScan", slider));
+});
 
 test("side button defaults and saved bindings resolve to the same window history commands", () => {
   for (const [button, command] of [[4, "CmdBack"], [5, "CmdForward"]] as const) {

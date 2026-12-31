@@ -41,7 +41,7 @@ import { CARGO_HOLD, SHIP_HOLDS } from "../bridge/shipHolds.ts";
 /** openFunctions.GetOpenShipHoldMenus' entries in its order: [the page's bay key, label, own words]. */
 const OPEN_HOLD_ENTRIES: readonly (readonly [string, string, string])[] = [["cargo", "UI/Commands/OpenCargoHold", "Open Cargohold"], ["drone", "UI/Commands/OpenDroneBay", "Open Drone Bay"], ["fighter", "UI/Commands/OpenFighterBay", "Open Fighter Bay"], ["frigateEscape", "UI/Commands/OpenFrigateEscapeBay", "Open Frigate Escape Bay"], ["shipMaintenance", "UI/Commands/OpenShipMaintenanceBay", "Open Ship Maintenance Bay"], ["fleet", "UI/Commands/OpenFleetHangar", "Open Fleet Hangar"], ["fuel", "UI/Commands/OpenFuelBay", "Open Fuel Bay"], ["ore", "UI/Commands/OpenGeneralMiningHold", "Open General Mining Hold"], ["gas", "UI/Commands/OpenGasHold", "Open Gas Hold"], ["mineral", "UI/Commands/OpenMineralHold", "Open Mineral Hold"], ["salvage", "UI/Commands/OpenSalvageHold", "Open Salvage Hold"], ["ship", "UI/Commands/OpenShipHold", "Open Ship Hold"], ["smallShip", "UI/Commands/OpenSmallShipHold", "Open Small Ship Hold"], ["mediumShip", "UI/Commands/OpenMediumShipHold", "Open Medium Ship Hold"], ["largeShip", "UI/Commands/OpenLargeShipHold", "Open Large Ship Hold"], ["industrialShip", "UI/Commands/OpenIndustrialShipHold", "Open Industrial Ship Hold"], ["ammo", "UI/Commands/OpenAmmoHold", "Open Ammo Hold"], ["commandCenter", "UI/Commands/OpenCommandCenterHold", "Open Command Center Hold"], ["planetary", "UI/PI/Common/OpenPlanetaryCommoditiesHold", "Open Planetary Commodities Hold"], ["quafe", "UI/Commands/OpenQuafeBay", "Open Quafe Bay"], ["corpse", "UI/Commands/OpenCorpseBay", "Open Corpse Bay"], ["booster", "UI/Commands/OpenBoosterBay", "Open Booster Bay"], ["subsystem", "UI/Commands/OpenSubsystemBay", "Open Subsystem Bay"], ["mobileDepot", "UI/Commands/OpenMobileDepotHold", "Open Mobile Depot Hold"], ["colony", "UI/Commands/OpenInfrastructureHold", "Open Infrastructure Hold"], ["expedition", "UI/Commands/OpenExpeditionHold", "Open Expedition Hold"]];
 import { NewShipHud } from "./newShipHud.ts";
-import { hudSetting, hudSettingNow, setHudSetting } from "../store/hudSettings.ts";
+import { hudSetting, hudSettingNow } from "../store/hudSettings.ts";
 import { activeTargetID, activeTargetName } from "./activeTarget.ts";
 import { WarpTunnel } from "./warpTunnel.ts";
 import { WormholeTransit, WORMHOLE_START_MS, WORMHOLE_MIDDLE_MS, WORMHOLE_CAMERA_RETURN_MS, WORMHOLE_STOP_MS } from "./wormholeTransit.ts";
@@ -73,7 +73,7 @@ import { explosionCameraFov, spaceExplosionCamera, type ExplosionCameraPath } fr
 import { gfx, setGfx, onGfx, spaceRendering, lodSettings } from "./gfxSettings.ts";
 import { screenCamera, setSpaceProjection } from "./cameraCenter.ts";
 import { playUiEvent, playWorldEvent, setListener, fxSoundsOf, explosionSoundsOf, pickExplosion, typeSoundsOf, playWorldLoop, effectAudioScale, stopEmitter, stopUiSound, type WorldLoop } from "./uiAudio.ts";
-import { broadcastRadialDomButton, buttonBit, commandForKey, combatForModifiers, isCombatCommand, labelOf, scannerSliderCommand, shortcutOf, type CombatCommand } from "./shortcutKeys.ts";
+import { broadcastRadialDomButton, buttonBit, commandForKey, combatForModifiers, isCombatCommand, labelOf, scannerControlCommand, shortcutOf, type CombatCommand } from "./shortcutKeys.ts";
 import { navigationOrders } from "./navigationOrders.ts";
 import { pickPoint, pointAnchors, pointDestination, pointOrigin, type AimOrder, type PointSelection } from "./pointCommand.ts";
 import { aimShot, sweepOffsets, type Sweep, type WeaponOrder } from "./weaponAim.ts";
@@ -3289,8 +3289,9 @@ export class SpaceView {
   }
 
   private refreshCameraButton(): void {
+    this.shipHud.tacticalOverlay.camera = this.gateJump?.returned === false ? "jump" : this.flightCamera.mode;
     if (this.shipHud instanceof ShipHud) {
-      this.shipHud.cameraChanged(this.flightCamera.mode, this.autoTracking, alternateCamerasAllowed(this.live.hello?.solarSystemID ?? null));
+      this.shipHud.cameraChanged(this.flightCamera.mode, this.autoTracking, this.live.hello?.solarSystemID ?? this.seenSystem);
       return;
     }
     const active = cameraChoices.find(choice => choice.mode === this.flightCamera.mode)!;
@@ -4016,6 +4017,7 @@ export class SpaceView {
         endpoint: wormholeEndpoint, oldFov: this.camera.fov, aimFrom: target.clone(), stopSimAt: null,
       },
     };
+    this.refreshCameraButton();
     if (wormholeEndpoint !== undefined) {
       const slim = this.live.park.slimItems.get(wormholeEndpoint);
       this.wormholeTransit.begin(now, this.reflectionSky, Number(slim?.get("nebulaType") ?? 0), Number(slim?.get("isDestTriglavian") ?? 0) !== 0);
@@ -4032,6 +4034,7 @@ export class SpaceView {
       this.wormholeTransit.clear();
     }
     this.gateJump = null;
+    this.refreshCameraButton();
     this.controls.enabled = true;
   }
 
@@ -4086,6 +4089,7 @@ export class SpaceView {
       translateCameraPose(eye, target, nextTarget.sub(target), MAX_JUMP_CAMERA_COORDINATE);
       if (elapsed === 1) {
         jump.returned = true;
+        this.refreshCameraButton();
         this.controls.enabled = true;
       }
     }
@@ -4607,8 +4611,7 @@ export class SpaceView {
       if (accepted) e.preventDefault();
       return;
     }
-    const scanFromSlider = scannerSliderCommand(cmd, t);
-    if (!scanFromSlider && t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
+    if (t && !scannerControlCommand(cmd, t) && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
     const camera = cameraChoices.find(choice => choice.command === cmd);
     if (camera || cmd === TRACK_COMMAND) {
       if (this.options.mapInFront?.() || this.systemMap?.isActive || e.defaultPrevented) return;
@@ -4733,8 +4736,12 @@ export class SpaceView {
       });
       return;
     }
-    // CmdToggleTacticalOverlay (Ctrl-D): tactical.ToggleOnOff - the overlay shown or hidden (viewTactical)
-    if (cmd === "CmdToggleTacticalOverlay") { e.preventDefault(); setHudSetting("viewTactical", !hudSettingNow("viewTactical")); return; }
+    if (cmd === "CmdToggleTacticalOverlay") {
+      if (e.defaultPrevented) return;
+      e.preventDefault();
+      if (!e.repeat) this.shipHud.tacticalOverlay.toggle();
+      return;
+    }
     // CmdSetOverviewFocus (Alt-Space): uicore.registry.SetFocus of the overview window where it is open
     if (cmd === "CmdSetOverviewFocus") { e.preventDefault(); if (this.overview.window.root.style.display !== "none") this.overview.window.activate(); return; }
     // CmdPrevTab / CmdNextTab (Ctrl-Page Up / Ctrl-Page Down): _GetTabgroup - the first tab group in the active window
@@ -5001,7 +5008,7 @@ export class SpaceView {
     const at = pointDestination(ship, m.group.position, m.dest);
     if (aim) { void this.act("Fighter ability", () => aim.send(at)); return; }
     // tacticalNavigation.IndicateMoveCommand: the pending move shown for 3 s (PendingMoveIndication._DelayedDestroy)
-    if (hudSettingNow("viewTactical")) this.pendingMoves.indicate(m.recipients, at, this.live.simNow());
+    if (this.tacticalOverlayVisible()) this.pendingMoves.indicate(m.recipients, at, this.live.simNow());
     void this.act("Move", () => this.actions.goToPoint?.(at) ?? Promise.resolve());
   }
 
@@ -5960,8 +5967,13 @@ export class SpaceView {
     this.tactical = null;
   }
 
+  /** OnHideUI tears down the overlay without changing either camera's setting. */
+  private tacticalOverlayVisible(): boolean {
+    return this.shipHud.tacticalOverlay.visible(document.body.classList.contains("companion-ui-hidden"));
+  }
+
   /**
-   * The tactical overlay (tactical.ShowTacticalOverlay, settings.user.overview viewTactical, off by default):
+   * The tactical overlay (tactical.ShowTacticalOverlay, using the current camera's preference):
    * tacticalCompass.CompassDisc about the ship in the plane - the range circles at _RANGES km beyond the ship's radius
    * (_GetActualDistanceFromKilometers) up to the first past the active range (the ship's targeting range, else 200 km),
    * _MAJOR_RANGES at white 0.33, the rest 0.125, each faded by 0.75 ((R - r) / R)^0.4 + 0.25; the sixteen straight lines
@@ -5973,8 +5985,7 @@ export class SpaceView {
    * anchor; an aggressor's in the attack colour. The hovered module's firing range (tactical.ShowModuleRange).
    */
   private drawTactical(w: number, h: number): void {
-    const on = hudSettingNow("viewTactical") && this.snapshot?.ship !== null && this.snapshot?.ship !== undefined;
-    if (!on) {
+    if (!this.tacticalOverlayVisible() || !this.snapshot?.ship) {
       this.pendingMoves.clear();
       this.dropTactical();
       return;

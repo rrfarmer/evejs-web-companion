@@ -110,15 +110,18 @@ export function mouseButtonsAsKeys(): () => void {
 /** RestoreDefaults: settings.user.cmd.customCmds = {}. */
 export function restoreDefaultShortcuts(): void { keep({}); }
 
-// The scanners keep focus on the last adjusted slider. Their commands still
-// work there, without taking arrows or ordinary text input from other controls.
+// The scanner sliders and the compass checkbox keep keyboard focus. Accept
+// only their own commands there, leaving arrows, typing and other inputs alone.
 const SCANNER_KEYS = new Set([
   "OpenDirectionalScanner", "CmdRefreshDirectionalScan", "ToggleProbeScanner",
   "CmdRefreshProbeScan", "CmdIncreaseProbeScanRange", "CmdDecreaseProbeScanRange",
 ]);
-export function scannerSliderCommand(cmd: string | null, target: HTMLElement | null): boolean {
-  return cmd !== null && SCANNER_KEYS.has(cmd) &&
-    !!target?.matches?.(".dscan-bottom input[type=range], .ps-slider input[type=range]");
+export function scannerControlCommand(cmd: string | null, target: { matches(selector: string): boolean } | null): boolean {
+  if (!cmd || !target?.matches) return false;
+  if (cmd === "CmdHideUI" || cmd === "CmdToggleMap" || cmd === "CmdToggleTacticalOverlay") {
+    return target.matches(".legacy-sensor-options input[type=checkbox]");
+  }
+  return SCANNER_KEYS.has(cmd) && target.matches(".dscan-bottom input[type=range], .ps-slider input[type=range]");
 }
 
 let table: { cmd: string; ctrl: boolean; alt: boolean; shift: boolean; code: string }[] | null = null;
