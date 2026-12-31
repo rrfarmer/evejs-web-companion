@@ -3,6 +3,8 @@ import { helpPointerLinksFromDrop, helpPointerUrl, parseHelpPointerUrl } from ".
 import { LINK_DRAG_TYPE } from "../bridge/skillPlanLink.ts";
 import { clientTexture } from "../ui/skillGroupIcons.ts";
 import { HUD_TARGETS, SCANNER_TARGETS } from "./legacyHudPointers.ts";
+import { MODULE_SLOT_TARGETS, moduleSlotPointers } from "./legacyModulePointers.ts";
+import type { ClientStore } from "../store/clientStore.ts";
 import { EVE_MENU, NEOCOM_DEFAULT } from "./neocom.ts";
 import { AGENCY_GROUPS, agencyPath } from "../ui/agencyContentGroups.ts";
 import { MAP_CATEGORY_FILTERS, MAP_CATEGORY_NAMES, MAP_FILTER_NAMES, mapCategoryPointerName, mapFilterPointerName } from "./starMapPalette.ts";
@@ -399,9 +401,17 @@ export const MAP_FILTER_POINTERS: readonly UiPointerTarget[] = [
       parent: category === "gm" ? mapParent : mapCategoryPointerName(category),
     }))),
 ];
-export const UI_POINTER_TARGETS = [...NEOCOM_POINTERS, ...SELECTED_ITEM_POINTERS, ...INTERFACE_POINTERS, ...AGENCY_POINTERS, ...STATION_POINTERS, ...SKILL_PLAN_POINTERS, ...MAP_FILTER_POINTERS];
+export const UI_POINTER_TARGETS = [...NEOCOM_POINTERS, ...SELECTED_ITEM_POINTERS, ...INTERFACE_POINTERS, ...AGENCY_POINTERS, ...STATION_POINTERS, ...SKILL_PLAN_POINTERS, ...MAP_FILTER_POINTERS, ...MODULE_SLOT_TARGETS];
 export const UI_POINTER_BY_NAME = new Map(UI_POINTER_TARGETS.map(target => [target.name, target]));
 export const STATION_POINTER_LINK_LABEL = "UI/Help/PointerWndStationServicesLongName";
+
+/** The recipient's module supplies a slot link's label when the link opens. */
+export function currentUiPointer(name: string, store: ClientStore): UiPointerTarget | undefined {
+  const target = UI_POINTER_BY_NAME.get(name);
+  if (!target || !("flag" in target)) return target;
+  return moduleSlotPointers(store.fitting.get(), store.flight.get().status?.shipID,
+    store.names.get().resolved, store.words.get().templates).get(name);
+}
 
 export function resolveUiPointer(target: UiPointerTarget): HTMLElement | null {
   const node = visiblePointerTarget(target.name);
@@ -420,9 +430,10 @@ export function resolveUiPointer(target: UiPointerTarget): HTMLElement | null {
   return parent ? resolveUiPointer(parent) : null;
 }
 
-export function dragUiPointerLinks(event: DragEvent, names: readonly string[], stationTemplate?: string) {
+export function dragUiPointerLinks(event: DragEvent, names: readonly string[], store: ClientStore) {
+  const stationTemplate = store.words.get().templates[STATION_POINTER_LINK_LABEL];
   const links = names.flatMap(name => {
-    const target = UI_POINTER_BY_NAME.get(name);
+    const target = currentUiPointer(name, store);
     if (!target) return [];
     const label = target.linkLabel ?? target.label;
     const text = STATION_POINTERS.includes(target)

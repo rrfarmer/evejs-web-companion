@@ -7,6 +7,7 @@
   import { onShortcutsChanged, shortcutOf } from "../play/shortcutKeys.ts";
   import { hideLabelShortcutTooltip, showLabelShortcutTooltip } from "../play/labelShortcutTooltip.ts";
   import { dragUiPointer, STATION_POINTERS, UI_POINTER_COMMAND, UI_POINTER_DRAG_TYPE, visiblePointerTarget, type UiPointerTarget } from "../play/uiPointer.ts";
+  import { MODULE_SLOT_LABELS, moduleSlotPointers } from "../play/legacyModulePointers.ts";
   import { AGENCY_POINTERS, MAP_FILTER_POINTERS, SELECTED_ITEM_POINTERS, SKILL_PLAN_POINTERS, dragUiPointerLinks, droppedUiPointerLinks, INTERFACE_POINTERS, NEOCOM_POINTERS, resolveUiPointer, STATION_POINTER_LINK_LABEL, UI_POINTER_BY_NAME as targetByName, UI_POINTER_TARGETS as targets } from "../play/uiPointerCatalog.ts";
   import type { ClientStore } from "../store/clientStore.ts";
   import { portal } from "./portal.ts";
@@ -21,6 +22,7 @@
     favorites: "UI/HelpPointers/Wnd/FavoriteGroup", neocom: "UI/Help/PointerWndNeocomHeader",
     interface: "UI/Help/PointerWndUiElements", agency: "UI/Help/PointerAgencyElements", selectedItem: "UI/Help/PointerWndSelectedItemHeader", skillPlans: "UI/Help/PointerWndSkillPlans", mapFilters: "UI/Help/MapFilters",
     station: "UI/Help/PointerWndStationServices", empty: "UI/Common/NothingFound",
+    modules: "UI/Fitting/FittingWindow/Modules",
     point: "UI/Help/PointerWndPointTo", missing: "UI/Help/PointerWndNotOnScreen",
     add: "UI/HelpPointers/Wnd/AddToFavoriteRoot", remove: "UI/HelpPointers/Wnd/RemoveFromGroup",
     addToGroup: "UI/HelpPointers/Wnd/AddToFavoriteSubGroup",
@@ -30,6 +32,11 @@
     aboutHint: "UI/Help/PointerWndText", shortcutHint: "UI/Help/PointerWndTextWithoutShortcut", commandName: "UI/Commands/CmdGetUiPointer",
   } as const;
   const words = $derived(store.words);
+  const fitting = $derived(store.fitting);
+  const flight = $derived(store.flight);
+  const names = $derived(store.names);
+  const shipID = $derived($flight.status?.shipID);
+  const moduleSlots = $derived(moduleSlotPointers($fitting, shipID, $names.resolved, $words.templates));
   const session = $derived(store.session);
   const preferenceKey = $derived(`companion.user.${$session.accountID ?? "local"}.pointerWindow`);
   function label(key: keyof typeof paths, fallback: string, values: Record<string, string> = {}): string {
@@ -78,7 +85,7 @@
 
   function visibleFavorites(names: readonly string[]) {
     return names.flatMap(name => {
-      const target = targetByName.get(name);
+      const target = moduleSlots.get(name) ?? targetByName.get(name);
       return target && matches(target) ? [target] : [];
     });
   }
@@ -98,6 +105,7 @@
     { id: "skillPlans", label: label("skillPlans", "Skill Plans"), entries: SKILL_PLAN_POINTERS },
     // ... then Map Filters
     { id: "mapFilters", label: label("mapFilters", "Map Filters"), entries: MAP_FILTER_POINTERS },
+    { id: "modules", label: label("modules", "Modules"), entries: [...moduleSlots.values()].filter(slot => slot.fitted) },
   ].map(group => ({ ...group, entries: group.entries.filter(matches).sort((a, b) => a.label.localeCompare(b.label)) }))
     .filter(group => group.entries.length > 0));
 
@@ -124,7 +132,7 @@
       const kept = JSON.parse(localStorage.getItem(groupStateKey) ?? "{}");
       if (kept && typeof kept === "object") openGroups = Object.fromEntries(Object.entries(kept).filter(([, open]) => typeof open === "boolean")) as Record<string, boolean>;
     } catch { /* preferences are optional */ }
-    flow.requestWords([...Object.values(paths), STATION_POINTER_LINK_LABEL]);
+    flow.requestWords([...Object.values(paths), ...MODULE_SLOT_LABELS, STATION_POINTER_LINK_LABEL]);
     filter.focus();
     const unsubscribe = onShortcutsChanged(() => { overlayShortcut = shortcutOf(UI_POINTER_COMMAND); });
     return () => {
@@ -143,7 +151,7 @@
     const shown = showFrames ? targets : targets.filter(target => target.name === pointed);
     frames = shown.flatMap(target => {
       const node = target.name === pointed ? resolveUiPointer(target) : visiblePointerTarget(target.name);
-      return node ? [{ target, rect: node.getBoundingClientRect() }] : [];
+      return node ? [{ target: moduleSlots.get(target.name) ?? target, rect: node.getBoundingClientRect() }] : [];
     });
   }
 
@@ -273,7 +281,7 @@
   }
 
   function dragLinks(event: DragEvent, names: readonly string[]) {
-    dragUiPointerLinks(event, names, $words.templates[STATION_POINTER_LINK_LABEL]);
+    dragUiPointerLinks(event, names, store);
   }
 
   function dragRow(event: DragEvent, name: string) {

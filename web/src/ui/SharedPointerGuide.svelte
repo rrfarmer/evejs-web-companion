@@ -2,7 +2,8 @@
   import { onMount } from "svelte";
   import type { AppFlow } from "../app/flow.ts";
   import { formatTemplate, plainText } from "../bridge/clientWords.ts";
-  import { resolveUiPointer, STATION_POINTER_LINK_LABEL, UI_POINTER_BY_NAME } from "../play/uiPointerCatalog.ts";
+  import { MODULE_SLOT_LABELS } from "../play/legacyModulePointers.ts";
+  import { resolveUiPointer, STATION_POINTER_LINK_LABEL, currentUiPointer } from "../play/uiPointerCatalog.ts";
   import type { ClientStore } from "../store/clientStore.ts";
   import { portal } from "./portal.ts";
   import PointerCaption from "./PointerCaption.svelte";
@@ -15,7 +16,7 @@
   let expiry: ReturnType<typeof setTimeout>;
 
   function update() {
-    const target = name === null ? undefined : UI_POINTER_BY_NAME.get(name);
+    const target = name === null ? undefined : currentUiPointer(name, store);
     const element = target ? resolveUiPointer(target) : null;
     anchor = target && element ? { rect: element.getBoundingClientRect(), label: target.label } : null;
   }
@@ -27,7 +28,7 @@
     name = detail.name;
     update();
     if (!anchor) {
-      const target = UI_POINTER_BY_NAME.get(detail.name);
+      const target = currentUiPointer(detail.name, store);
       const template = store.words.get().templates[target ? missing : invalid];
       const fallback = target ? `${target.label} is not on screen.` : "Invalid UI pointer.";
       const text = template ? plainText(formatTemplate(template, { elementName: target?.label ?? "" }, { nameOf: () => null })) : fallback;
@@ -45,7 +46,7 @@
   });
 
   onMount(() => {
-    flow.requestWords([invalid, missing, STATION_POINTER_LINK_LABEL]);
+    flow.requestWords([invalid, missing, STATION_POINTER_LINK_LABEL, ...MODULE_SLOT_LABELS]);
     window.addEventListener("eve-ui-pointer", point);
     return () => {
       window.removeEventListener("eve-ui-pointer", point);

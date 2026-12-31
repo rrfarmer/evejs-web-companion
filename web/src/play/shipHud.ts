@@ -29,6 +29,7 @@ import { fmtAmt } from "../bridge/pyNumbers.ts";
 import { WeaponGroupButton } from "./weaponGroupButton.ts";
 import { LegacyHudControls, LEGACY_CONTROL_STYLE } from "./legacyHudControls.ts";
 import { HUD_POINTERS } from "./legacyHudPointers.ts";
+import { modulePointerName } from "./legacyModulePointers.ts";
 import { hex, loadImage, spritePixels, texturePixels, tinted, type RGBA } from "./hudSprite.ts";
 import { cycleRamp, groupPulse, type RackClock, reloadRamp, type ReactivationDial } from "./legacyTimers.ts";
 import type { LoadedCharge, ModuleCycle } from "../store/types.ts";
@@ -1189,6 +1190,8 @@ export class ShipHud extends LegacyHudControls {
         slot.className = visible ? "legacy-hit module-slot" : "legacy-hit module-slot drag-only";
         if (!module) slot.classList.add("empty-slot");
         slot.dataset.flag = String(flag);
+        const pointer = modulePointerName(flag);
+        if (pointer) slot.dataset.uiPointer = pointer;
         if (visible && !module) slot.title = hints[["high", "mid", "low"].indexOf(family)]!;
         this.bindReorder(box, slot, flag, module);
         sprite(slot, TEX.slotMain, 0, 0, 64, 64, "mainshape");

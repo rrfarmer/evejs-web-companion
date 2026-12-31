@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { dragUiPointer, visiblePointerTarget } from "../play/uiPointer.ts";
-  import { dragUiPointerLinks, STATION_POINTER_LINK_LABEL } from "../play/uiPointerCatalog.ts";
+  import { dragUiPointerLinks } from "../play/uiPointerCatalog.ts";
   import type { ClientStore } from "../store/clientStore.ts";
   import { portal } from "./portal.ts";
 
@@ -10,7 +10,7 @@
 
   function drag(event: DragEvent, name: string) {
     dragUiPointer(event, name);
-    dragUiPointerLinks(event, [name], store.words.get().templates[STATION_POINTER_LINK_LABEL]);
+    dragUiPointerLinks(event, [name], store);
   }
 
   function updateFills() {
