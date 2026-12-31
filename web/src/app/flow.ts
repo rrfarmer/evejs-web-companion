@@ -1398,7 +1398,7 @@ import { validExtractorDraft } from "../bridge/extractorSurvey.ts";
 import type { ExtractorHead } from "../store/types.ts";
 import { PendingOverloads } from "./pendingOverload.ts";
 import { ModuleReactivations, REACTIVATION_DELAY } from "../bridge/moduleReactivation.ts";
-import { relevantModuleEffect, activateModule as activateModuleCall, createDefaultEffects, createModuleRepairs, createOverloadEffects, createWeaponGrouping, deactivateModule as deactivateModuleCall, loadAmmo as loadAmmoCall, rackOverloadIDs, repairWaitMs, setModuleOnline as setModuleOnlineCall, setOverload as setOverloadCall, unloadAmmo as unloadAmmoCall, type ModuleActionResult, type ModuleDeps } from "../bridge/dogmaWrites.ts";
+import { defaultTypeEffect, relevantModuleEffect, activateModule as activateModuleCall, createDefaultEffects, createModuleRepairs, createOverloadEffects, createWeaponGrouping, deactivateModule as deactivateModuleCall, loadAmmo as loadAmmoCall, rackOverloadIDs, repairWaitMs, setModuleOnline as setModuleOnlineCall, setOverload as setOverloadCall, unloadAmmo as unloadAmmoCall, type ModuleActionResult, type ModuleDeps } from "../bridge/dogmaWrites.ts";
 import { keptByType, keptTypeAttributes, keptWhereKnown } from "../bridge/keptTypeFacts.ts";
 import { moduleActivation, type ModuleActivation } from "../nav/moduleActivation.ts";
 import type { AmmoPlace, AmmoSession } from "../bridge/dogmaWrites.ts";
@@ -2758,6 +2758,8 @@ export interface AppFlow {
   unloadRackCharge(moduleID: number): Promise<void>;
   /** The HUD's target order follows the relevant effect, including a launcher's loaded charge. */
   rackModuleTargeting(moduleID: number): Promise<"lock" | "passive" | null>;
+  /** tactical.FindMaxRange uses the fitted module's default effect. */
+  rackRangeAttribute(typeID: number): number | null;
   /** Synchronous lookup for the HUD using the module and charge type data already held. */
   rackModuleEffect(typeID: number, chargeTypeID: number | null): DogmaEffectFacts | null;
   targetLockRadii(typeID: number): Promise<{ signatureRadius: number | null; typeRadius: number | null }>;
@@ -12604,8 +12606,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     const ship = current?.items.get(String(current.shipID));
     if (!current || !item || !ship) { droneAttribute(typeID, 0); return null; }
     const value = (it: DogmaItem, id: number) => current.location.value(it, id);
-    const effectID = current.location.static.types[typeID]?.defaultEffectID ?? null;
-    const rangeAttributeID = effectID !== null ? current.location.static.effects[effectID]?.rangeAttributeID ?? null : null;
+    const rangeAttributeID = defaultTypeEffect(current.location.static, typeID)?.rangeAttributeID ?? null;
     return {
       attr: (id) => value(item, id),
       rangeAttributeID,
@@ -45417,6 +45418,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       };
     },
 
+    rackRangeAttribute: typeID => defaultTypeEffect(dogmaStaticKept, typeID)?.rangeAttributeID ?? null,
     rackModuleEffect: (typeID, chargeTypeID) => relevantModuleEffect(dogmaStaticKept, typeID, chargeTypeID),
     async rackModuleTargeting(moduleID) {
       const module = store.fitting.get().slots.find((slot) => slot.module?.itemID === moduleID)?.module;

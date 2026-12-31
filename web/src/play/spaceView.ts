@@ -123,7 +123,7 @@ import { Overview, flagMarkup, targetMarkup, typeNames, type OverviewAffiliation
 import { ContextMenu, type ContextEntry } from "./contextMenu.ts";
 import { shipLabelMarkup } from "./shipLabels.ts";
 import { securityStatusColor, shownSecurity } from "../bridge/systemSecurity.ts";
-import { inRangeShown, overviewMisc } from "./overviewMisc.ts";
+import { BracketRanges, overviewMisc } from "./overviewMisc.ts";
 import { fmtDist as fmtDistance } from "../space/overview.ts";
 import { DScanWindow } from "./dscan.ts";
 import { ScannerPanels } from "./scannerPanel.ts";
@@ -850,7 +850,7 @@ export class SpaceView {
     this.hairlineTimer = null;
     this.hairlineSvg.style.display = "none";
   }
-  private inRangeDue = false;
+  private readonly bracketRanges = new BracketRanges();
   /** stateSvc.GetExclState(mouseOver): the one thing under the pointer, a bracket's or an overview row's. */
   private hoveredID: number | null = null;
 
@@ -1900,7 +1900,6 @@ export class SpaceView {
       clearTimeout(this.firingRangeClear);
       if (m) this.firingRange = optimal > 0 ? [optimal, falloff] : null;
       else this.firingRangeClear = setTimeout(() => { this.firingRange = null; }, 500);
-      this.inRangeDue = true;
       // ShowHairlinesForModule after ShowModuleRange (StopShowingModuleRange stops them)
       if (m) this.showHairlines(m.itemID, false); else this.stopHairlines();
     };
@@ -7306,8 +7305,8 @@ export class SpaceView {
     const relations = this.options.overviewRelationships?.(snap?.entities ?? []);
     this.lastRelations = relations;
     const misc = overviewMisc();
-    const inRangeNow = this.inRangeDue;
-    this.inRangeDue = false;
+    const lockRange = ego ? this.actions.shipAttribute?.(76) ?? null : null;
+    const updateRanges = this.bracketRanges.update(now, misc, lockRange, this.moduleRange);
     for (const e of snap?.entities ?? []) {
       seen.add(e.itemID);
       if (e.typeID) this.typeOfID.set(e.itemID, e.typeID);
@@ -7436,6 +7435,13 @@ export class SpaceView {
         el.style.removeProperty("--polarization-sweep");
         delete el.querySelector<HTMLElement>(".label")!.dataset.polarization;
       }
+      // A bracket can move into view between two timer ticks. Remember its
+      // range state while projected off screen and prime new or restored ones.
+      if (updateRanges || el.dataset.wanted !== "1") {
+        const marker = e.isSelf ? null : this.bracketRanges.marker(e.categoryID ?? null, this.distanceTo(e));
+        el.classList.toggle("in-range", marker !== null);
+        el.classList.toggle("in-module-range", marker === "module");
+      }
       el.dataset.wanted = "1";
       const p = rel.clone().project(this.screenCam);
       const onScreen = p.z < 1 && Math.abs(p.x) <= 1.05 && Math.abs(p.y) <= 1.05;
@@ -7462,17 +7468,6 @@ export class SpaceView {
           }
         } else if (el.classList.contains("label-left")) el.classList.remove("label-left");
         if (this.frameCount % 10 === 0) { this.updateBracketFlags(el, e, groupID, relations); this.updateBracketBroadcast(el, e.itemID); }
-        // bracketMgr.ShowInTargetRange, about once a second: ships, NPCs, drones and fighters within the ship's
-        // maxTargetRange show canTarget2 (40 px at 0.15), each category as the Misc panel allows
-        if (this.frameCount % 60 === 0 || inRangeNow) {
-          const range = this.actions.shipAttribute?.(76) ?? null;
-          const category = (e as Entity & { categoryID?: number | null }).categoryID ?? null;
-          const dist = this.distanceTo(e);
-          const marked = !e.isSelf && range !== null && [6, 11, 18, 87].includes(category ?? -1) && inRangeShown(category, misc) && dist <= range;
-          el.classList.toggle("in-range", marked);
-          // brighterForRange: within the hovered module's range as well as the targeting range (opacity 1)
-          el.classList.toggle("in-module-range", marked && this.moduleRange !== null && dist <= this.moduleRange);
-        }
       }
     }
     this.updateMiningHold(survey, ego, w, h);

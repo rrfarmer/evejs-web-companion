@@ -35,12 +35,18 @@ import { isListValue, unwrapLong, type JsonValue } from "./wire.ts";
 import { hashedSetOrder, wholeHashOf } from "./py27DictOrder.ts";
 import type { DogmaStatic, DogmaEffectFacts } from "./dogma/location.ts";
 
+/** The effect selected by the type itself. Range previews always start here,
+ * even when a launcher uses its charge for activation and targeting. */
+export function defaultTypeEffect(data: DogmaStatic | null, typeID: number): DogmaEffectFacts | null {
+  const effectID = data?.types[typeID]?.defaultEffectID;
+  return effectID == null ? null : data?.effects[effectID] ?? null;
+}
+
 /** shipmodulebutton.GetRelevantEffect selects the effect that targets and Crimewatch see. */
 export function relevantModuleEffect(data: DogmaStatic | null, typeID: number, chargeTypeID: number | null): DogmaEffectFacts | null {
-  const effectOf = (id: number) => data?.effects[data.types[id]?.defaultEffectID ?? -1] ?? null;
-  const effect = effectOf(typeID);
+  const effect = defaultTypeEffect(data, typeID);
   if (effect?.name === "useMissiles" || (effect?.name === "warpDisruptSphere" && chargeTypeID !== null)) {
-    return chargeTypeID === null ? null : effectOf(chargeTypeID);
+    return chargeTypeID === null ? null : defaultTypeEffect(data, chargeTypeID);
   }
   return effect;
 }

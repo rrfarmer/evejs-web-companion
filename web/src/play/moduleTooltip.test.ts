@@ -48,6 +48,9 @@ test("the legacy and preview racks use the module delay, independent of the gene
 });
 
 const TEMPLATES: Record<string, string> = {
+  "UI/Inflight/ModuleRacks/Range": "Range within {optimalRange}",
+  "UI/Inflight/ModuleRacks/AreaOfEffect": "Area of effect {range}",
+  "UI/Inflight/ModuleRacks/MaxRange": "Maximum range {maxRange}",
   "UI/Inflight/ModuleRacks/OptimalRange": "Optimal range within {optimalRange}",
   "UI/Inflight/ModuleRacks/OptimalRangeAndFalloff": "Falloff range within {falloffPlusOptimal}<br>Optimal range within {optimalRange}",
   "UI/Inflight/ModuleRacks/Tooltips/MiningAmountPerTime2": "{[numeric]amount, decimalPlaces=0} m³ per {duration} ({[numeric]amountPerSec, decimalPlaces=1} m³/s)",
@@ -65,12 +68,48 @@ const word = (label: string, args: Readonly<Record<string, unknown>>) =>
 
 function facts(over: Partial<ModuleTooltipFacts> & { attrs?: Record<number, number>; ship?: Record<number, number> }): ModuleTooltipFacts {
   return {
-    typeID: 0, typeName: "", groupID: null, numInGroup: 0, shortcut: null, damagePercent: 0, repairing: false, charge: null,
+    typeID: 0, rangeAttributeID: 54, typeName: "", groupID: null, numInGroup: 0, shortcut: null, damagePercent: 0, repairing: false, charge: null,
     attr: (id) => over.attrs?.[id] ?? null, shipAttr: (id) => over.ship?.[id] ?? null, chargeAttr: () => null,
     launcher: false, turret: false, active: false, attributeIcon: () => null, attributeName: () => "Turret Tracking",
     typeIcon: () => null, ...over,
   };
 }
+
+test("cargo and ship scanners use their own range attributes, independent of scan quality", () => {
+  for (const [typeID, groupID, rangeAttributeID] of [[442, 47, 126], [443, 48, 125]] as const) {
+    const module = facts({ typeID, groupID, rangeAttributeID, attrs: { 54: 1000, [rangeAttributeID]: 50000, 510: 30000 } });
+    assert.deepEqual(moduleRangeParts(module), [50000, 0]);
+    assert.equal(moduleTooltipRows(module, word, fmtDist)[1]?.text, "Range within 50 km");
+  }
+});
+
+test("the smartbomb shows its effect radius and a local module ignores unrelated range values", () => {
+  const wave = facts({ groupID: 72, rangeAttributeID: 99, attrs: { 99: 5000 } });
+  assert.deepEqual(moduleRangeParts(wave), [5000, 0]);
+  assert.equal(moduleTooltipRows(wave, word, fmtDist)[1]?.text, "Area of effect 5,000 m");
+  const local = facts({ rangeAttributeID: null, attrs: { 54: 18000, 158: 3000 } });
+  assert.deepEqual(moduleRangeParts(local), [0, 0]);
+  assert.equal(moduleTooltipRows(local, word, fmtDist).length, 1);
+  assert.deepEqual(moduleRangeParts({ ...local, rangeAttributeID: 99 }), [0, 0]);
+});
+
+test("remote support uses effectiveness falloff while a gun uses ordinary falloff", () => {
+  const attrs = { 54: 4000, 158: 1100, 2044: 6500 };
+  assert.deepEqual(moduleRangeParts(facts({ groupID: 41, attrs })), [4000, 6500]);
+  assert.deepEqual(moduleRangeParts(facts({ groupID: 74, attrs })), [4000, 1100]);
+});
+
+test("a launcher's range comes from the live charge, capped for auto-targeting missiles and absent for probes", () => {
+  const charge = { typeID: 210, groupID: 384, quantity: 1, name: "Scourge Light Missile" };
+  const missile = facts({ groupID: 509, rangeAttributeID: null, launcher: true, charge, attrs: { 54: 1000 },
+    chargeAttr: id => id === 281 ? 5000 : id === 37 ? 4000 : null });
+  assert.deepEqual(moduleRangeParts(missile), [20000, 0]);
+  assert.ok(moduleTooltipRows(missile, word, fmtDist).some(row => row.text === "Maximum range 20 km"));
+  assert.deepEqual(moduleRangeParts({ ...missile, chargeAttr: id => id === 2700 ? 12000 : missile.chargeAttr(id) }), [12000, 0]);
+  for (const groupID of [479, 492]) assert.deepEqual(moduleRangeParts({ ...missile, charge: { ...charge, groupID } }), [0, 0]);
+  assert.deepEqual(moduleRangeParts({ ...missile, chargePending: true }), [0, 0]);
+  assert.deepEqual(moduleRangeParts({ ...missile, charge: null }), [0, 0]);
+});
 
 test("a mining laser: its name and shortcut, its optimal range, its amount per cycle (Civilian Miner)", () => {
   const rows = moduleTooltipRows(facts({ typeID: 3651, typeName: "Civilian Miner", groupID: 54, shortcut: "F2", turret: true,

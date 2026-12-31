@@ -55,6 +55,8 @@ export interface ModuleTooltipFacts {
   readonly reactivationText?: string | null;
   readonly reload?: { remainingMs: number; durationMs: number } | null;
   readonly chargePending?: boolean;
+  /** The distance attribute of the fitted module's default effect, if any. */
+  readonly rangeAttributeID: number | null;
   /** The module's effective attribute (GetAccurateAttributeValue), null where it has none. */
   attr(attributeID: number): number | null;
   /** The ship's. */
@@ -433,9 +435,9 @@ export function formatSeconds(seconds: number, word: TooltipWord): string {
 const EFFECTIVENESS_FALLOFF_GROUPS = new Set([71, 68, 67, 325, 41, 585, 208, 201, 290, 209, 1672, 379, 291, 1697]);
 
 /** tactical.FindMaxRange: the range and falloff shared by the tooltip and tactical overlay. */
-export function moduleRangeParts(f: Pick<ModuleTooltipFacts, "groupID" | "attr" | "charge" | "chargeAttr" | "chargePending">): readonly [number, number] {
+export function moduleRangeParts(f: Pick<ModuleTooltipFacts, "groupID" | "rangeAttributeID" | "attr" | "charge" | "chargeAttr" | "chargePending">): readonly [number, number] {
   if (f.chargePending) return [0, 0];
-  const optimal = f.attr(ATTR.maxRange) ?? 0;
+  const optimal = f.rangeAttributeID === null ? 0 : f.attr(f.rangeAttributeID) ?? 0;
   if (optimal > 0) {
     const falloffAttribute = EFFECTIVENESS_FALLOFF_GROUPS.has(f.groupID ?? 0) ? ATTR.falloffEffectiveness : ATTR.falloff;
     return [optimal, f.attr(falloffAttribute) ?? 0];

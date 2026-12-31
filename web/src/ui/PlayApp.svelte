@@ -6592,6 +6592,7 @@
       return {
         allInfo, fitted, item, facts,
         chargePending,
+        rangeAttributeID: s.flow.rackRangeAttribute(m.typeID),
         groupID: slot?.module?.groupID ?? facts?.groupID ?? item?.groupID ?? null,
         charge: loaded && (!chargePending || announced?.chargeTypeID === loaded.typeID) ? { typeID: loaded.typeID, groupID: chargeItem?.groupID ?? factsOf(loaded.typeID)?.groupID ?? null, quantity: loaded.quantity, name: typeNames[String(loaded.typeID)]?.[0] ?? "" } : null,
         attr: (id: number) => attrOf(item, id),

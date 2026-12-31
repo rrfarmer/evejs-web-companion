@@ -43,3 +43,31 @@ export function inRangeShown(categoryID: number | null, s: OverviewMiscSettings 
   if (categoryID === 18) return s.inRangeDrones;
   return categoryID === 87;
 }
+
+/** bracketMgr.ShowInTargetRange runs on a one-second wall clock. Hovering a
+ * module or changing the pilot's filters should also update existing brackets
+ * in the next frame, without moving the timer. */
+export class BracketRanges {
+  private due = 0;
+  private settings = DEFAULTS;
+  private lock: number | null = null;
+  private module: number | null = null;
+
+  update(now: number, settings: OverviewMiscSettings, lock: number | null, module: number | null): boolean {
+    const last = this.settings;
+    const tick = now >= this.due;
+    if (!tick && lock === this.lock && module === this.module &&
+        settings.inRange === last.inRange && settings.inRangeShips === last.inRangeShips &&
+        settings.inRangeNPCs === last.inRangeNPCs && settings.inRangeDrones === last.inRangeDrones) return false;
+    if (tick) this.due = now + 1000;
+    this.settings = settings;
+    this.lock = lock;
+    this.module = module;
+    return true;
+  }
+
+  marker(categoryID: number | null, metres: number): "target" | "module" | null {
+    if (this.lock === null || !(metres <= this.lock) || !inRangeShown(categoryID, this.settings)) return null;
+    return this.module !== null && metres <= this.module ? "module" : "target";
+  }
+}

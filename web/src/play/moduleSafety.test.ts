@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { relevantModuleEffect } from "../bridge/dogmaWrites.ts";
+import { defaultTypeEffect, relevantModuleEffect } from "../bridge/dogmaWrites.ts";
 import type { DogmaEffectFacts, DogmaStatic, DogmaTypeFacts } from "../bridge/dogma/location.ts";
 import { fighterSafety, moduleSafety, safetyWarning, safetyWarningRow, type TargetSafetyInput } from "./targetSafety.ts";
 
@@ -65,6 +65,11 @@ test("targeting and safety share charge resolution for launchers and focused dis
       73: { ...effect("missile"), ...gun },
     },
   };
+  assert.equal(defaultTypeEffect(data, 1)?.name, "useMissiles");
+  assert.equal(defaultTypeEffect(data, 2)?.name, "warpDisruptSphere");
+  assert.equal(defaultTypeEffect(data, 3)?.rangeAttributeID, 54);
+  assert.equal(defaultTypeEffect(data, 9), null);
+  assert.equal(defaultTypeEffect(null, 9), null);
   assert.equal(relevantModuleEffect(data, 1, null), null);
   assert.equal(relevantModuleEffect(data, 1, 4)?.name, "missile");
   assert.equal(relevantModuleEffect(data, 2, null)?.name, "warpDisruptSphere");
