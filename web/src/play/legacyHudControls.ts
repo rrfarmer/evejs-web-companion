@@ -42,6 +42,7 @@ export const LEGACY_HUD_WORDS = [
   ...Object.values(HEAT_LABELS),
   ABOVE_FULLSCREEN, "UI/Accessories/Log/EnterMessageMovingMode", "UI/Accessories/Log/ExitMessageMovingMode",
   H + "ClickToToggle", "UI/Inflight/ResetFighterPosition",
+  "UI/Inflight/GroupAllWeapons", "UI/Inflight/UngroupAllWeapons", "UI/Inflight/Locked",
   "UI/Crimewatch/SafetyLevel/ModuleRestrictionTooltip",
   H + "DisplaySensorOverlay", H + "DisplayZoomButtons", H + "BlinkCargo", H + "LockOverloadState", H + "ReleaseControl", H + "BoardPreviousShipFromFlex",
   "Tooltips/Hud/Scanners", "Tooltips/Hud/Scanners_description", ...scannerActions.map(a => a.path),

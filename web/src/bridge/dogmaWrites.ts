@@ -234,8 +234,8 @@ export function createModuleRepairs(
 //                              It answers the ship's banks, each master with its slaves.
 //   UnlinkAllModules(shipID)   clientDogmaLocation.py 794: where every weapon that can be is grouped already.
 //
-// THE SHIP is session.shipid, the one the pilot is flying. THE BUTTON IS DEAD for two seconds after a request of
-// its kind was answered (UpdateGroupAllButton, and GROUPALL_THROTTLE_TIMER), each kind with a wait of its own.
+// The pilot's ship is session.shipid. Each action waits two simulation seconds from its own successful
+// reply (UpdateGroupAllButton, GROUPALL_THROTTLE_TIMER).
 //
 // Neither is in a Tranquility recording; LinkWeapons(shipID, master, slave), which links two by hand, is, riding
 // the dogma location's bind. The server holds every bank call to the ship the session is flying. Either transport
@@ -249,35 +249,42 @@ export interface WeaponGrouping {
   linkAll(shipID: number): Promise<boolean>;
   /** Breaks every bank of the ship, the same way. */
   unlinkAll(shipID: number): Promise<boolean>;
-  /** clientDogmaLocation.GetGroupAllOpacity: 1 with no request of the kind answered, else the share of the wait gone by. */
+  /** Zero while asking, then the fraction of this action's wait that has passed. */
   readiness(link: boolean): number;
 }
 
 /** A pilot's linking and unlinking of all its weapons, with the wait the client's button keeps between two of a kind. */
-export function createWeaponGrouping(act: Ask, now: () => number = Date.now): WeaponGrouping {
-  // lastGroupAllRequest and lastUngroupAllRequest: when the last request of each kind was answered.
-  const answered: { link: number | null; unlink: number | null } = { link: null, unlink: null };
-  // UpdateGroupAllButton: dead until the time since, as a share of the wait, is above 0.999.
-  const dead = (at: number | null): boolean => at !== null && (now() - at) / GROUP_ALL_WAIT_MS <= 0.999;
+export function createWeaponGrouping(act: Ask, now: () => number = Date.now, effectSimNow?: () => number | undefined): WeaponGrouping {
+  function action(method: "LinkAllWeapons" | "UnlinkAllModules") {
+    let pending = false;
+    let wait: ModuleWindow | null = null;
+    function readiness(): number {
+      if (pending) return 0;
+      if (!wait) return 1;
+      const elapsed = moduleElapsed(wait, now(), effectSimNow?.());
+      if (elapsed < wait.durationMs) return Math.max(0, elapsed / wait.durationMs);
+      wait = null;
+      return 1;
+    }
+    async function send(shipID: number): Promise<boolean> {
+      if (readiness() <= 0.999) return false;
+      pending = true;
+      try {
+        await act("dogmaIM", method, [shipID]);
+        // GetGroupAllOpacity measures from the reply, on the simulation clock.
+        wait = { startedAtMs: now(), startedAtSimMs: effectSimNow?.(), durationMs: GROUP_ALL_WAIT_MS };
+        return true;
+      } finally {
+        pending = false;
+      }
+    }
+    return { readiness, send };
+  }
+  const link = action("LinkAllWeapons"), unlink = action("UnlinkAllModules");
   return {
-    readiness(link) {
-      const at = link ? answered.link : answered.unlink;
-      if (at === null) return 1;
-      const wait = Math.min(GROUP_ALL_WAIT_MS, GROUP_ALL_WAIT_MS - (now() - at));
-      return Math.max(0, 1 - wait / GROUP_ALL_WAIT_MS);
-    },
-    async linkAll(shipID) {
-      if (dead(answered.link)) return false;
-      await act("dogmaIM", "LinkAllWeapons", [shipID]);
-      answered.link = now();
-      return true;
-    },
-    async unlinkAll(shipID) {
-      if (dead(answered.unlink)) return false;
-      await act("dogmaIM", "UnlinkAllModules", [shipID]);
-      answered.unlink = now();
-      return true;
-    },
+    readiness: linked => (linked ? link : unlink).readiness(),
+    linkAll: link.send,
+    unlinkAll: unlink.send,
   };
 }
 

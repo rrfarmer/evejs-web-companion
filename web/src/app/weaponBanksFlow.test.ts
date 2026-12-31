@@ -18,7 +18,7 @@ import { fittingBody, namesBody, spaceBody, SHIP_ID, SOLAR_SYSTEM_ID, STRIP_MINE
 const [MASTER, SLAVE] = STRIP_MINER_ITEM_IDS as readonly [number, number];
 
 /** A flow in the fixture ship, over a BFF whose server links and unlinks as it is asked, or answers with `refuses`. */
-async function harness(options: { readonly refuses?: () => string | null; readonly fitted?: boolean } = {}) {
+async function harness(options: { readonly refuses?: () => string | null; readonly fitted?: boolean; readonly effectSimNow?: () => number | undefined } = {}) {
   const store = createClientStore();
   store.apply({ type: "character/online", character: {
     characterID: 140000005, characterName: "Test", stationID: null,
@@ -28,7 +28,7 @@ async function harness(options: { readonly refuses?: () => string | null; readon
   const calls: Record<string, unknown>[] = [];
   const routes: string[] = [];
   let linked = false;
-  const flow = createAppFlow(store, { livePush: false, fetch: async (input, init) => {
+  const flow = createAppFlow(store, { livePush: false, effectSimNow: options.effectSimNow, fetch: async (input, init) => {
     const path = new URL(String(input), "http://bff.test").pathname;
     const body = init?.body ? JSON.parse(String(init.body)) : {};
     let result: unknown = { ok: true };
@@ -87,6 +87,24 @@ test("a request is not made again inside two seconds of one of its kind being an
   await flow.setWeaponBanks(true);
   await flow.setWeaponBanks(false);
   assert.deepEqual(calls.slice(2), [call("LinkAllWeapons"), call("UnlinkAllModules")]);
+});
+
+test("the rack reads the same simulation wait that blocks repeat grouping commands", async (context) => {
+  context.mock.timers.enable({ apis: ["Date"], now: 1_700_000_000_000 });
+  let sim = 60000;
+  const { flow, calls } = await harness({ effectSimNow: () => sim });
+  await flow.setWeaponBanks(true);
+  await flow.setWeaponBanks(false);
+  context.mock.timers.tick(8000);
+  assert.equal(flow.groupAllReadiness(true), 0);
+  sim += 1000;
+  assert.equal(flow.groupAllReadiness(true), 0.5);
+  await flow.setWeaponBanks(true);
+  assert.equal(calls.length, 2);
+  sim += 1000;
+  assert.equal(flow.groupAllReadiness(true), 1);
+  await flow.setWeaponBanks(true);
+  assert.deepEqual(calls.map(call => call.method), ["LinkAllWeapons", "UnlinkAllModules", "LinkAllWeapons"]);
 });
 
 test("a refusal is said in the server's words, and does not start the wait: the same can be asked again at once", async () => {

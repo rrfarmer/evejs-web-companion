@@ -7310,7 +7310,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     if (snapshot?.ship && !isSceneBlind(snapshot.inSpace, snapshot)) pendingOverloads.observe(snapshot.ship);
   });
   // The ship's weapons linked and unlinked all at once, with the wait the client's button keeps between two of a kind.
-  const weaponGrouping = createWeaponGrouping(bridgeDo);
+  const weaponGrouping = createWeaponGrouping(bridgeDo, Date.now, options.effectSimNow);
   /**
    * What the session says of the pilot, for a call that names its ship and where it is: the ship it is flying (the
    * fitting's, or the one read in space where no fitting is), the pilot, and where it is docked

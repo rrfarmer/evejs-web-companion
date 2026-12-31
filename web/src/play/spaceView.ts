@@ -1928,6 +1928,12 @@ export class SpaceView {
       else this.actions.runCommand?.(cmd);
     };
     this.shipHud.groupAll.word = (label, args) => this.actions.word?.(label, args) ?? null;
+    const group = this.options.rack?.setGroupAll;
+    if (group) this.shipHud.groupAll.onClick = link => {
+      const sent = this.act(link ? "Group all weapons" : "Ungroup all weapons", () => group(link));
+      this.refreshGroupButton();
+      void sent.then(() => this.refreshGroupButton());
+    };
     this.modeHeader.className = "ship-mode-header";
     this.modeSub.className = "ship-mode-detail";
     this.modeProgress.className = "ship-mode-progress";
@@ -2459,6 +2465,7 @@ export class SpaceView {
       hideMetenoxBeam(mark);
     }
     this.stopped = true;
+    if (this.groupWake !== null) clearTimeout(this.groupWake);
     this.clearTemporaryIndication();
     this.modeEl.remove();
     this.renderer.setAnimationLoop(null);
@@ -2918,6 +2925,22 @@ export class SpaceView {
     f.lastCalled = now;
     f.controlling = false;
     void this.act("Steer", () => this.actions.steerDirection!(dx, y, dz));
+  }
+
+  private groupWake: ReturnType<typeof setTimeout> | null = null;
+
+  /** Keep only the small grouping button live during its two-second wait.
+   * A loaded 3D scene can leave multiple rack refreshes a second apart. */
+  private refreshGroupButton(): void {
+    if (this.stopped || !this.options.rack?.groupAll) return;
+    const state = this.options.rack.groupAll();
+    this.shipHud.groupAll.refresh(state);
+    if (state && state.readiness <= 0.999 && this.groupWake === null) {
+      this.groupWake = setTimeout(() => {
+        this.groupWake = null;
+        this.refreshGroupButton();
+      }, 33);
+    }
   }
 
   private async act(what: string, fn: () => Promise<void>): Promise<void> {
@@ -7711,11 +7734,7 @@ export class SpaceView {
         this.shipHud.onDropSlot = (to, from, peel) => void this.act("Move module", () => drop(to, from, peel));
       }
       if (this.shipHud instanceof NewShipHud && rack.capacitorFlow) this.shipHud.setCapacitorFlow(rack.capacitorFlow());
-      if (rack.groupAll) this.shipHud.groupAll.refresh(rack.groupAll());
-      if (rack.setGroupAll && !this.shipHud.groupAll.onClick) {
-        const group = rack.setGroupAll;
-        this.shipHud.groupAll.onClick = (link) => void this.act(link ? "Group all weapons" : "Ungroup all weapons", () => group(link));
-      }
+      this.refreshGroupButton();
       if (this.moduleTargetOrders.size) this.finishModuleTargetOrders(modules);
       for (const m of modules) m.waitingForTarget = this.moduleTargetOrders.waiting(m.itemID);
       this.shipHud.setModules(modules, (m, ctrlRepeat?: boolean) => this.useRackModule(m, ctrlRepeat), overload ? {

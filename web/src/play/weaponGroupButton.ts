@@ -42,11 +42,12 @@ export class WeaponGroupButton {
     const path = `/client-res/ui/texture/icons/73_16_${state.canGroup ? 252 : 251}.png`;
     if (icon.getAttribute("src") !== path) icon.src = path;
     const locked = hudSettingNow("lockModules");
-    let hint = state.canGroup ? this.word?.("UI/Inflight/GroupAllWeapons") ?? "Group All Weapons"
-      : this.word?.("UI/Inflight/UngroupAllWeapons") ?? "Ungroup All Weapons";
-    if (locked) hint = this.word?.("UI/Inflight/Locked", { unit: hint }) ?? `${hint} (Locked)`;
-    if (el.title !== hint) {
-      el.title = hint;
+    let hint = state.canGroup ? this.word?.("UI/Inflight/GroupAllWeapons") || "Group All Weapons"
+      : this.word?.("UI/Inflight/UngroupAllWeapons") || "Ungroup All Weapons";
+    if (locked) hint = this.word?.("UI/Inflight/Locked", { unit: hint }) || `${hint} (Locked)`;
+    // installClientHints reads this on hover and observes changes in place.
+    if (el.dataset.clientHint !== hint) {
+      el.dataset.clientHint = hint;
       el.setAttribute("aria-label", hint);
     }
     const ready = state.readiness > 0.999;

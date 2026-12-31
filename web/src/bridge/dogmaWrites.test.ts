@@ -367,6 +367,62 @@ test("a request that fails starts no wait, and fails as the call fails", async (
   assert.equal(asked.length, 4);
 });
 
+test("Group All waits for the simulation after the reply and leaves Ungroup All on its own clock", async () => {
+  let wall = 90000, sim = 50000;
+  const weapons = createWeaponGrouping(async () => { sim += 300; return null; }, () => wall, () => sim);
+  assert.equal(await weapons.linkAll(7), true);
+  wall += 18000;
+  assert.equal(weapons.readiness(true), 0);
+  assert.equal(await weapons.linkAll(7), false);
+  assert.equal(weapons.readiness(false), 1);
+  sim += 700;
+  assert.equal(await weapons.unlinkAll(7), true);
+  assert.equal(weapons.readiness(true), 0.5);
+  assert.equal(weapons.readiness(false), 0);
+  sim += 998;
+  assert.equal(await weapons.linkAll(7), false);
+  sim++;
+  assert.equal(await weapons.linkAll(7), true);
+  assert.equal(weapons.readiness(false), 1299 / 2000);
+  sim += 60000;
+  assert.deepEqual([weapons.readiness(true), weapons.readiness(false)], [1, 1]);
+});
+
+test("the group button cannot repeat a pending write and a refusal immediately unlocks it", async () => {
+  let fail!: (error: Error) => void;
+  let calls = 0;
+  const weapons = createWeaponGrouping(async () => {
+    if (++calls === 1) await new Promise<void>((_resolve, reject) => { fail = reject; });
+    return null;
+  });
+  const first = weapons.unlinkAll(7);
+  assert.equal(weapons.readiness(false), 0);
+  assert.equal(await weapons.unlinkAll(7), false);
+  assert.equal(calls, 1);
+  fail(new Error("busy"));
+  await assert.rejects(first, /busy/);
+  assert.equal(weapons.readiness(false), 1);
+  assert.equal(await weapons.unlinkAll(7), true);
+  assert.equal(calls, 2);
+});
+
+test("grouping without a park stays on the receipt clock and expired waits stay expired", async () => {
+  let sim: number | undefined;
+  let wall = 10000;
+  const weapons = createWeaponGrouping(async () => null, () => wall, () => sim);
+  await weapons.linkAll(7);
+  sim = 20000;
+  wall += 1000;
+  assert.equal(weapons.readiness(true), 0.5);
+  await weapons.unlinkAll(7);
+  sim = undefined;
+  wall += 2100;
+  assert.equal(weapons.readiness(false), 1);
+  sim = 20100;
+  assert.equal(weapons.readiness(false), 1);
+  assert.equal(weapons.readiness(true), 1);
+});
+
 // clientDogmaLocation.py 973 to 1141. Every LoadAmmo Tranquility has recorded is (shipID, moduleID, [chargeItemID], shipID).
 
 const FLYING = { shipID: 9988400023309, characterID: 140000005, dockedAt: null };
