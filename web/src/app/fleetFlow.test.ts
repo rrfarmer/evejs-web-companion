@@ -107,7 +107,7 @@ function makeFakeEventSource(): {
 
 function notificationFrame(method: string, sequence: number, args: readonly unknown[] = []) {
   return {
-    source: "evejs-web-gateway",
+    source: "game-port",
     apiVersion: 1,
     type: "event",
     cursor: { epoch: "fleet-epoch", sequence },
@@ -141,12 +141,14 @@ async function onlineFleetFlow(
   fleetRead: (readNumber: number) => Promise<Response> | Response = () => json(populatedFleet()),
   watch?: (method: string, args: unknown[]) => void | Promise<void>,
   readTargets?: () => Promise<Response>,
+  readFlight?: () => Response,
 ) {
   const store = createClientStore();
   const { factory, sources } = makeFakeEventSource();
   const state = { fleetReads: 0, activeFleetReads: 0, peakFleetReads: 0 };
   const fetch: typeof globalThis.fetch = async (input, init) => {
     const url = String(input).replace(/\?view=menu$/, "");
+    if (url === "/api/bridge/flight/status" && readFlight) return readFlight();
     if (url === "/api/bridge/select") {
       return json({
         ok: true,
@@ -195,6 +197,37 @@ async function onlineFleetFlow(
   assert.ok(source, "selecting a character must open the live Fleet event source");
   return { store, flow, source, state };
 }
+
+test("a fleet session change refreshes the live timer without moving the docked ship", async () => {
+  let reads = 0;
+  const timer = { durationMs: 10000, remainingMs: 9442, sampledAtMs: Date.now(), rate: 1 };
+  const { store, flow, source } = await onlineFleetFlow(undefined, undefined, undefined, () => {
+    reads++;
+    return json({ ok: true, flight: {
+      inSpace: false, docked: true, stationID: 60003760, structureID: null, solarSystemID: 30000142,
+      shipID: 9002, shipTypeID: 601, shipIsCapsule: false, ...(reads === 2 && { sessionChange: timer }),
+    }, notifications: [] });
+  });
+  await flow.loadFlightStatus();
+  assert.equal(store.flight.get().status?.sessionChange, undefined);
+  const push = (sequence: number, changes: object) => {
+    const frame = notificationFrame("OnSessionChanged", sequence, [changes]);
+    frame.event.notification.kind = "sessionchange";
+    source.emit(frame);
+  };
+  push(1, { fleetid: [null, 500] });
+  await waitFor(() => !!store.flight.get().status?.sessionChange, "fleet join should start the timer");
+  assert.deepEqual(store.flight.get().status?.sessionChange, timer);
+  assert.equal(store.flight.get().status?.stationID, 60003760);
+  push(1, { fleetid: [null, 500] });
+  push(2, {});
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.equal(reads, 2);
+  push(3, { fleetid: [500, null], fleetrole: [10, null] });
+  await waitFor(() => !store.flight.get().status?.sessionChange, "an expired timer should disappear");
+  assert.equal(reads, 3);
+  assert.equal(store.flight.get().status?.shipID, 9002);
+});
 
 test("mobile cynos are keyed by device and may arrive before the first fleet snapshot", async () => {
   const { store, flow, source } = await onlineFleetFlow(() => json(populatedFleet([140000005, 140000001, 140000002])));

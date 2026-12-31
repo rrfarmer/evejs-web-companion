@@ -9906,7 +9906,11 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     // session is now (_HandleSessionChangeInStation, InStructure, InSpace), whoever changed it: the pilot's own undock,
     // dock or jump, or the server's own move (a capsule sent to its clone's station, a GM's move). The page reads its
     // place again, from what the pilot's transport has of the session.
-    const placeRead = sessionNames?.some((name) => VIEW_SESSION_NAMES.has(name)) ? loadFlightStatus().catch(() => {}) : null;
+    // A fleet or role change also resets the pilot's local simulation timer.
+    // Read that clock with the current ship, even when the view stays put.
+    const refreshTimer = sessionNames?.length && !sessionNames.includes("charid") && store.flight.get().status;
+    const placeRead = refreshTimer || sessionNames?.some(name => VIEW_SESSION_NAMES.has(name))
+      ? loadFlightStatus().catch(() => {}) : null;
     // fleetSvc.OnSessionChanged (1689 to 1695): another system, ship or structure, and the client tells its fleet where it
     // is now (UpdateFleetInfo, below).
     if (sessionNames?.some((name) => name === "solarsystemid" || name === "shipid" || name === "structureid")) updateFleetInfo();

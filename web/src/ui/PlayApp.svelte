@@ -7892,10 +7892,13 @@
     try {
       await pilot.flow.undock(async () => {
         if (!current()) return false;
+        // Fleet and role changes can set a session timer without moving the ship.
+        await pilot.flow.loadFlightStatus();
+        if (!current()) return false;
         started = true;
         dockingSound("start");
         const go = await waitForDeparture(attempt.signal, step => { undockStep = step; },
-          () => pilot.store.space.get().snapshot?.timeDilation);
+          () => pilot.store.space.get().snapshot?.timeDilation, pilot.store.flight.get().status?.sessionChange);
         undockStep = null;
         if (!go || !current()) return false;
         undockedAt = performance.now();
