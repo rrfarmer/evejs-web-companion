@@ -1387,7 +1387,7 @@ import { activityIDOf, averagePrices, createJobReckoner, type JobReckoner, type 
 import { connectJob, decodeFacilityPlaces, disconnectJob, installJob, jobDump, jobPlaces, matchPlace, monitoredAs, type FacilityPlace, type Monitored } from "../bridge/industryMonitor.ts";
 import { NO_OPTIONAL_MATERIAL } from "../bridge/industryReckonings.mjs";
 import { giveUpOffice, impoundReleaseCost, quoteOffice, rentOffice, type DockedIn } from "../bridge/officeWrites.ts";
-import { runSlashCommand } from "../bridge/gmWrites.ts";
+import { hasGmMenu, runSlashCommand } from "../bridge/gmWrites.ts";
 import { IntDict, hashedSetOrder, intDictOf, intDictOrder, strDictOrder, tupleHashOf, wholeHashOf } from "../bridge/py27DictOrder.ts";
 import { hudSettingNow, setSlotOrder, slotOrderOf } from "../store/hudSettings.ts";
 import { abandonPlanet, changeColonyNetwork, deployCommandCenter, launchCommodities as launchCommoditiesCall, rerouteExtractorRoutes, routeEditCommands, transferPlanetCargo, type NewRoute } from "../bridge/planetWrites.ts";
@@ -1770,6 +1770,18 @@ export interface LootOutcome {
  * it said no in its own words. The last two also land in `actionError`.
  */
 export type AmmoOutcome = "changed" | "reloading" | "unchanged" | "refused";
+
+/** Snapshot of the physical rack slot while its inspection menu is open. */
+export interface RackInspection extends RackUnload {
+  readonly typeName: string | null;
+  readonly groupID: number | null;
+  readonly groupName: string | null;
+  readonly categoryID: number | null;
+  readonly categoryName: string | null;
+  readonly moduleEffect: { id: number; name: string } | null;
+  readonly chargeEffect: { id: number; name: string } | null;
+  readonly current: () => boolean;
+}
 
 /**
  * One of the rack button's own menu entries after the ammunition (shipmodulebutton.GetMenu 462 to 524): a toggle with
@@ -2757,6 +2769,7 @@ export interface AppFlow {
    * each entry with its words; null where the module or the static data is not to be had.
    */
   rackAmmoMenu(moduleID: number, context: { readonly bankCount: number }): Promise<readonly (AmmoMenuEntry & { readonly text: string })[] | null>;
+  inspectRackModule(moduleID: number): Promise<RackInspection | null>;
   /** The rack menu's Unload to Cargo: UnloadAmmoToContainer of the module's charge to the cargo. */
   unloadRackCharge(moduleID: number): Promise<void>;
   /** The HUD's target order follows the relevant effect, including a launcher's loaded charge. */
@@ -5434,14 +5447,7 @@ export interface AppFlow {
   reconnectDrones(droneIDs: readonly number[]): Promise<void>;
   /** Scoop drones straight into the bay; needs no control, only range. */
   scoopDrones(droneIDs: readonly number[]): Promise<void>;
-  /**
-   * ⚠⚠ DEV-ONLY. Run one of this world's chat commands and return the server's
-   * own reply. Reaches ~150 commands including destructive ones; the reply
-   * carries "Command failed: …" for a refusal rather than throwing.
-   *
-   * Afterwards the panels that could have changed are re-read, because a GM
-   * command mutates the world behind every open panel at once.
-   */
+  /** Sends one Operator line. EveSharper returns the command result or raises a user error. */
   runGmCommand(command: string): Promise<string>;
   // --- R28: skills ---------------------------------------------------------
   //
@@ -36759,16 +36765,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     );
   }
 
-  /**
-   * ⚠⚠ DEV-ONLY. Run a GM chat command, then re-read what it could have changed.
-   *
-   * A GM command does not belong to one panel: /giveitem lands in the hangar,
-   * /gmships fits a hull, /giveskill rewrites the sheet. So rather than guess
-   * which panel to refresh, the ones that are cheap and already loaded are all
-   * re-read, and every one of them is allowed to fail quietly — a refresh that
-   * did not work must not swallow the server's reply, which is the whole point
-   * of the call.
-   */
+  /** A command can affect several panels. Refresh them after success and preserve the command's reply. */
   async function runGmCommand(command: string): Promise<string> {
     // The page's own call (bridge/gmWrites.ts): the line as it was typed, to the slash service.
     const reply = await runSlashCommand(bridgeDo, command);
@@ -45468,6 +45465,43 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
 
     rackRangeAttribute: typeID => defaultTypeEffect(dogmaStaticKept, typeID)?.rangeAttributeID ?? null,
     rackModuleEffect: (typeID, chargeTypeID) => relevantModuleEffect(dogmaStaticKept, typeID, chargeTypeID),
+    async inspectRackModule(moduleID) {
+      const role = () => store.station.get().online?.role;
+      if (!hasGmMenu(role())) return null;
+      const shipID = store.fitting.get().activeShipID, flag = flagOfModule(moduleID);
+      if (!shipID || flag === null) return null;
+      const module = rackButtonModule(flag);
+      if (!module || module.itemID !== moduleID) return null;
+      const typeID = module.typeID;
+      const charge = module.charge && module.charge.quantity > 0 ? module.charge : null;
+      const source = { shipID, flag, moduleID, moduleTypeID: typeID, charge };
+      const sameHull = hullSession(), structure = controlledRack();
+      const current = () => sameHull() && hasGmMenu(role()) && controlledRack() === structure &&
+        (structure ?? store.flight.get().status?.shipID) === shipID && store.fitting.get().activeShipID === shipID &&
+        slotWithFlag(flag)?.present !== false && sameRackItem(source, rackButtonModule(flag));
+      if (!current()) return null;
+
+      // GetChargeReloadInfo can supply the previous effect after the last shot, but only a loaded charge has an item key.
+      const ammo = charge?.typeID ?? usedChargeTypes.get(moduleID);
+      const [data] = await Promise.all([
+        dogmaStaticFor(ammo ? [typeID, ammo] : [typeID], []).catch(() => null),
+        resolveNamesNow([{ kind: "type", id: typeID }, { kind: "typeGroup", id: typeID }, { kind: "typeCategory", id: typeID }]).catch(() => {}),
+      ]);
+      if (!current()) return null;
+      const facts = data?.types[typeID], names = store.names.get().resolved;
+      const effect = (type: number) => {
+        const id = data?.types[type]?.defaultEffectID;
+        const name = id && data?.effects[id]?.name;
+        return id && name ? { id, name } : null;
+      };
+      return {
+        ...source, current,
+        typeName: names[nameKey("type", typeID)] ?? null,
+        groupID: module.groupID ?? facts?.groupID ?? null, groupName: names[nameKey("typeGroup", typeID)] ?? null,
+        categoryID: facts?.categoryID ?? null, categoryName: names[nameKey("typeCategory", typeID)] ?? null,
+        moduleEffect: effect(typeID), chargeEffect: ammo ? effect(ammo) : null,
+      };
+    },
     async rackModuleTargeting(moduleID) {
       const module = store.fitting.get().slots.find((slot) => slot.module?.itemID === moduleID)?.module;
       if (!module) return null;

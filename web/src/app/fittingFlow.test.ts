@@ -383,6 +383,30 @@ test("a drop from an empty rack button asks to unload the hardware with the fitt
   ]);
 });
 
+test("operator inspection tracks the active module and retires when the role or hull is lost", async () => {
+  const { flow, store, flight, writes } = await rackFlow(28, true);
+  const role = (role: string) => store.apply({ type: "character/session-changed", role });
+  assert.equal(await flow.inspectRackModule(5001), null);
+  role("4096");
+  assert.equal(await flow.inspectRackModule(6010), null);
+  const read = await flow.inspectRackModule(5001);
+  assert.ok(read?.current());
+  assert.equal(read?.moduleTypeID, 484);
+  assert.equal(read?.charge?.itemID, 6010);
+  assert.equal(read?.flag, 27);
+  assert.equal(read?.groupID, 55);
+  assert.equal(read?.categoryID, 7);
+  role("1");
+  assert.equal(read?.current(), false);
+  role("18014398509481984");
+  const before = await flow.inspectRackModule(5001);
+  assert.ok(before);
+  store.apply({ type: "flight/status", status: { ...flight, shipID: 9002 } });
+  assert.equal(before.current(), false);
+  assert.equal(await flow.inspectRackModule(5001), null);
+  assert.deepEqual(writes(), []);
+});
+
 test("the fitted item and destination must survive validation and the unfit restriction", async () => {
   const { flow, writes } = await rackFlow(28, true);
   const cargo = { kind: "cargo" } as const;

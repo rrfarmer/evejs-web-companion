@@ -11,8 +11,8 @@ function harness(reply: unknown = "Gave 1 x Tritanium.", refusal: Error | null =
   return { asked, act };
 }
 
-test("a command is sent by one call of the slash service: its one line, as it was typed", async () => {
-  for (const line of ["/giveitem Phased Plasma S 5000", ".container1", "/"]) {
+test("the slash service receives each complete operator command as one argument", async () => {
+  for (const line of ["/create 222 5000", "/load me 222 5000", "/fit me 484", "/"]) {
     const { asked, act } = harness();
     assert.equal(await runSlashCommand(act, line), "Gave 1 x Tritanium.");
     // sm.RemoteSvc('slash').SlashCmd(line).
@@ -23,25 +23,24 @@ test("a command is sent by one call of the slash service: its one line, as it wa
 test("the space round a command is taken off, and the command itself is not touched", async () => {
   const { asked, act } = harness();
 
-  await runSlashCommand(act, "   /giveitem   Phased Plasma S   5000  ");
+  await runSlashCommand(act, "   /load   me 222   5000  ");
 
-  assert.deepEqual(asked, [["slash", "SlashCmd", ["/giveitem   Phased Plasma S   5000"]]]);
+  assert.deepEqual(asked, [["slash", "SlashCmd", ["/load   me 222   5000"]]]);
 });
 
-test("the world's reply is handed on as it came, its refusals among them; a reply that is no text is none", async () => {
-  // eve.js answers a command it could not run with a sentence, and does not refuse the call.
-  assert.equal(await runSlashCommand(harness("Command failed: Unknown item 'Nonexistent Thing'.").act, "/giveitem Nonexistent Thing"), "Command failed: Unknown item 'Nonexistent Thing'.");
+test("the command returns text and treats other result types as silent success", async () => {
+  assert.equal(await runSlashCommand(harness("Ready").act, "/tr me 60008494"), "Ready");
   for (const reply of [null, undefined, 42, true, ["Gave"], { message: "Gave" }]) {
     // (Answered here and not by the harness, whose answer of nothing is its usual one.)
-    assert.equal(await runSlashCommand(async () => reply as never, "/heal"), "", JSON.stringify(reply));
+    assert.equal(await runSlashCommand(async () => reply as never, "/heal 5001"), "", JSON.stringify(reply));
   }
 });
 
-test("what is no command is refused here and asks nothing: the server would answer it with its whole list", async () => {
+test("reject empty input, bare words and obsolete dot commands locally", async () => {
   for (const [line, words] of [
     ["", /A command is required\./],
     ["   ", /A command is required\./],
-    ["giveitem Phased Plasma S", /A GM command starts with \/ \(or \. for the container commands\)\./],
+    [".container1", /A GM command starts with \/\./],
     ["hello", /A GM command starts with \//],
     ["  help /me", /A GM command starts with \//],
   ] as const) {

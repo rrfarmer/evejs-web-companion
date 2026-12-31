@@ -261,6 +261,7 @@
   import { onlineMoonDrill } from "../play/moonDrill.ts";
   import HudSafetySelector from "./HudSafetySelector.svelte";
   import { ContextMenu, type ContextEntry } from "../play/contextMenu.ts";
+  import { legacyModuleExtras, moduleGraphic } from "../play/legacyModuleExtras.ts";
   import { memberMenu, rankLabel, type MemberMenuPlace } from "../bridge/fleetMemberMenu.ts";
   import { fleetWarpOffers } from "../bridge/fleetWarpMenu.ts";
   import { fleetWarpCommands } from "./fleetWarpCommands.ts";
@@ -1842,12 +1843,22 @@
     ]);
     // menuDataFactory.CreateMenuDataWithEntries: the entries sorted (stable) by their caption's menuUtil group's place
     // in menuHierarchy, a line where it changes (read through gridcheck on a module's menu: Show Info | Set Auto-Repeat
-    // Off | Put Offline). ACTIONSGROUP 1 (Reload / Reload Used / the ammo types / Reload All), SHOWINFOGROUP 2,
+    // Off | Put Offline). GMWMEXTRAS 0, ACTIONSGROUP 1 (Reload / Reload Used / the ammo types / Reload All), SHOWINFOGROUP 2,
     // CHANGESGROUP 11 (Cancel Repair, Cancel All Repairs), no group 14 (auto reload / repeat, Put Online, Unload to
     // Cargo, the repairs, overload), DESTRUCTIVEGROUP 17 (Put Offline, Clear Group). The new HUD's
     // ModuleController.GetMenu has no overload entries.
     const ranked: { entry: ContextEntry; rank: number }[] = [];
     const newHud = hudSettingNow("shipHudNew_preview");
+    if (!newHud) {
+      const entry = legacyModuleExtras(typeID, {
+        role: () => session === s && !hudSettingNow("shipHudNew_preview") ? s.store.station.get().online?.role : null,
+        inspect: () => s.flow.inspectRackModule(moduleID),
+        graphic: moduleGraphic,
+        copy: async text => navigator.clipboard.writeText(text),
+        error: () => notify({ kind: "danger", title: "GM / WM Extras", detail: "Could not copy to the clipboard." }),
+      });
+      if (entry) ranked.push({ rank: 0, entry });
+    }
     for (const a of ammo ?? []) {
       const damageIcons = a.kind === "load" ? a.damageAttributes?.map(id => id == null ? null : damageIcon(id)) : undefined;
       ranked.push({ rank: a.kind === "unload" ? 14 : 1, entry: { label: a.text, ...(damageIcons ? { damageIcons } : {}), run: () => {

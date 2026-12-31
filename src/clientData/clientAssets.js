@@ -318,7 +318,10 @@ async function resolveAsset(rel, dir, ensure, canExtract, queueColors) {
 
   const graphicsForType = (id) => readJson(path.join(dir, "typeGraphics.json"))[id];
   const typeGraphic = /^\/type-graphic\/([1-9]\d{0,9})$/.exec(rel);
-  if (typeGraphic) return { json: { graphicID: graphicsForType(typeGraphic[1])?.graphicID ?? null } };
+  if (typeGraphic) {
+    const graphic = graphicsForType(typeGraphic[1]);
+    return { json: { graphicID: graphic?.graphicID ?? null, graphicFile: graphic?.graphicFile ?? null } };
+  }
   const turretPreviewMaterial = /^\/turret-preview-material\/([1-9]\d{0,9})$/.exec(rel);
   if (turretPreviewMaterial) {
     const faction = graphicsForType(turretPreviewMaterial[1])?.faction?.toLowerCase() ?? null;

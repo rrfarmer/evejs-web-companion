@@ -32,12 +32,12 @@ test("the console's command goes by the page's own call, its reply comes back as
   const { fetch, requests } = standIn(said("Gave 1 x Tritanium."));
   const flow = createAppFlow(createClientStore(), { fetch });
 
-  assert.equal(await flow.runGmCommand("  /giveitem 34 1 "), "Gave 1 x Tritanium.");
+  assert.equal(await flow.runGmCommand("  /create 34 1 "), "Gave 1 x Tritanium.");
 
-  assert.deepEqual(requests.filter((r) => r.path === "/api/bridge/call" && r.body.service === "slash").map((r) => r.body), [theCommand("/giveitem 34 1")]);
+  assert.deepEqual(requests.filter((r) => r.path === "/api/bridge/call" && r.body.service === "slash").map((r) => r.body), [theCommand("/create 34 1")]);
   assert.equal(requests.some((r) => r.path === "/api/bridge/gm/slash"), false, "the route is not asked");
   // The call first; then what a command could have changed: the hangar among it.
-  assert.deepEqual(requests[0], { path: "/api/bridge/call", method: "POST", body: theCommand("/giveitem 34 1") });
+  assert.deepEqual(requests[0], { path: "/api/bridge/call", method: "POST", body: theCommand("/create 34 1") });
   assert.equal(requests.slice(1).some((r) => r.path === "/api/bridge/inventory" && r.method === "GET"), true);
 });
 
@@ -45,7 +45,7 @@ test("a reply that is no text is none, and the panels are still read again", asy
   const { fetch, requests } = standIn(said(null));
   const flow = createAppFlow(createClientStore(), { fetch });
 
-  assert.equal(await flow.runGmCommand("/heal"), "");
+  assert.equal(await flow.runGmCommand("/heal 5001"), "");
   assert.equal(requests.some((r) => r.path === "/api/bridge/inventory"), true);
 });
 
@@ -53,7 +53,7 @@ test("what is no command asks the server nothing at all", async () => {
   const { fetch, requests } = standIn(said("never"));
   const flow = createAppFlow(createClientStore(), { fetch });
 
-  await assert.rejects(flow.runGmCommand("giveitem 34 1"), /A GM command starts with \//);
+  await assert.rejects(flow.runGmCommand("create 34 1"), /A GM command starts with \//);
   await assert.rejects(flow.runGmCommand("   "), /A command is required\./);
   assert.deepEqual(requests, []);
 });

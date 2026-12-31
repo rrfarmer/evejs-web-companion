@@ -59,6 +59,20 @@ test("a SKIN's path insert chooses installed variants for individual hull textur
   assert.deepEqual(maps({ resPathInsert: "None" }), { MaterialMap: material, AlbedoMap: albedo });
 });
 
+test("a module's graphic ID and resource name come from the local index without extracting a model", async t => {
+  const temp = await fs.mkdtemp(path.join(os.tmpdir(), "rack-graphic-"));
+  t.after(() => fs.rm(temp, { recursive: true, force: true }));
+  const clientRoot = path.join(temp, "install"), root = path.join(temp, "assets");
+  await put(clientRoot, "tq/start.ini", "build=3698585\n");
+  const graphic = { graphicID: 21, graphicFile: "res:/dx9/model/turret.red" };
+  await put(root, "3698585/typeGraphics.json", JSON.stringify({ 484: { ...graphic, groupID: 55 } }));
+  await withAssets({ root, clientRoot, async extract() { assert.fail("No model is needed"); } }, async url => {
+    const read = id => fetch(url("/client-assets/type-graphic/" + id)).then(r => r.json());
+    assert.deepEqual(await read(484), graphic);
+    assert.deepEqual(await read(1195), { graphicID: null, graphicFile: null });
+  });
+});
+
 test("a stock graphic default uses its own SOF variant across type and graphic requests", async t => {
   const temp = await fs.mkdtemp(path.join(os.tmpdir(), "evejs-client-stock-"));
   t.after(() => fs.rm(temp, { recursive: true, force: true }));
