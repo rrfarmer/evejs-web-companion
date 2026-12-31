@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { cycleRamp, groupPulse, reactivationDial, reloadRamp } from "./legacyTimers.ts";
+import { advanceRackTimers, rackSlotBusy, type RackTimers, cycleRamp, groupPulse, reactivationDial, reloadRamp } from "./legacyTimers.ts";
 
 test("group rings share a pulse, pause with the simulation and use wall time without a park", () => {
   const start = { wall: 1000, sim: 90000 };
@@ -88,5 +88,70 @@ test("missing clocks and invalid or absent periods never yield a timer or epoch-
   for (const now of [0, -1, NaN, Infinity]) assert.equal(reactivationDial([1000, 2000], now), null);
   for (const period of [undefined, null, [0, 2000], [1200, 1000], [1500, 1500], [1, Infinity], [NaN, 1000]] as const) {
     assert.equal(reactivationDial(period, 500), null);
+  }
+});
+
+test("the dashed reactivation ring advances on every frame from one fixed expiry", () => {
+  const period = [10_000, 160_000] as const;
+  const slot: RackTimers = { reactivationPeriod: period, reactivation: reactivationDial(period, 10_000) };
+  for (const sim of [10_045, 10_074, 10_285, 10_312, 10_340]) {
+    assert.equal(advanceRackTimers(slot, { wall: sim * 2, sim }), true);
+    assert.equal(slot.reactivation?.remainingMs, period[1] - sim);
+    assert.equal(slot.reactivation?.angle, ((period[1] - sim) * 360 / 150000).toFixed(1) + "deg");
+    assert.equal(rackSlotBusy(slot, { wall: sim * 2, sim }), false);
+  }
+  advanceRackTimers(slot, { wall: 1000000, sim: 10340 });
+  assert.equal(slot.reactivation?.remainingMs, 149660);
+  advanceRackTimers(slot, { wall: 1000001, sim: 160000 });
+  assert.equal(slot.reactivation, null);
+});
+
+test("the dial keeps its last reading during a missing simulation sample", () => {
+  const period = [10000, 15000] as const;
+  const slot: RackTimers = { reactivationPeriod: period, reactivation: reactivationDial(period, 11200) };
+  for (const sim of [undefined, NaN, 0]) {
+    advanceRackTimers(slot, { wall: 101000, sim });
+    assert.equal(slot.reactivation?.remainingMs, 3800);
+  }
+  advanceRackTimers(slot, { wall: 101010, sim: 13000 });
+  assert.equal(slot.reactivation?.remainingMs, 2000);
+});
+
+test("a delayed stop and a reload stay busy through a paused clock and finish on the same frame as their sweeps", () => {
+  for (const key of ["windingDown", "reload"] as const) {
+    const slot: RackTimers = { [key]: { startedAtMs: 1000, startedAtSimMs: 7000, durationMs: 5000 } };
+    for (const wall of [20000, 60000]) {
+      const now = { wall, sim: 7100 };
+      assert.equal(rackSlotBusy(slot, now), true);
+      advanceRackTimers(slot, now);
+      assert.equal(slot[key]?.startedAtMs, wall - 100);
+    }
+    const end = { wall: 60001, sim: 12000 };
+    assert.equal(rackSlotBusy(slot, end), false);
+    assert.equal(advanceRackTimers(slot, end), true);
+    assert.equal(slot[key], null);
+    assert.equal(advanceRackTimers(slot, end), false);
+  }
+});
+
+test("a pending cycle stop checks its simulation boundary between equipment reads", () => {
+  const slot: RackTimers = { cycleTimer: { source: drive, asked: { wall: 6000, sim: 106000 } } };
+  advanceRackTimers(slot, { wall: 9000, sim: 107000 });
+  assert.equal(slot.cycle, 7000 / 7500);
+  assert.equal(slot.windingDown?.durationMs, 7500);
+  assert.equal(rackSlotBusy(slot, { wall: 90000, sim: 107499 }), true);
+  assert.equal(rackSlotBusy(slot, { wall: 90001, sim: 107500 }), false);
+  advanceRackTimers(slot, { wall: 90001, sim: 107500 });
+  assert.equal(slot.windingDown, null);
+  assert.equal(slot.cycle, null);
+});
+
+test("a longer reload remains visible between server samples as both timers drain", () => {
+  const slot: RackTimers = { reactivationPeriod: [1000, 5000],
+    reload: { startedAtMs: 2000, startedAtSimMs: 1000, durationMs: 4050 } };
+  for (const sim of [1400, 1700, 2050, 4988]) {
+    const wall = 9000 + sim;
+    advanceRackTimers(slot, { wall, sim });
+    assert.equal(reloadRamp(slot.reload, wall, slot.reactivation), (5050 - sim) / 4050);
   }
 });

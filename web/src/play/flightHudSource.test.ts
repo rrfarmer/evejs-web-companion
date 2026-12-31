@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { commandFit, flightHudSource } from "./flightHudSource.ts";
+import { commandFit, flightHudSource, watchRack } from "./flightHudSource.ts";
 
 const catalyst = { activeShipID: 101, slots: [1, 2, 3, 4] };
 const capsule = { activeShipID: 202, slots: [] };
@@ -35,4 +35,40 @@ test("the feed can withdraw control while the previous frame is still on screen"
   assert.equal(commandFit(fit, null), null);
   assert.equal(commandFit(null, 101), null);
   assert.equal(commandFit(capsule, 202), capsule);
+});
+
+test("live activation, stop, weapon links and overload refresh the button on the next frame", () => {
+  const changed = watchRack();
+  const effects = { moduleCycles: {} };
+  const ship = { itemID: 101, activeModuleIDs: [4], overloadedModuleIDs: [] as number[], weaponBanks: { 4: [5] } };
+  const current = () => changed({ fit: null, ship: structuredClone(ship) }, effects);
+  assert.equal(current(), true);
+  assert.equal(current(), false);
+  ship.activeModuleIDs = [];
+  assert.equal(current(), true);
+  ship.overloadedModuleIDs = [4, 5];
+  assert.equal(current(), true);
+  ship.weaponBanks[4] = [5, 6];
+  assert.equal(current(), true);
+  assert.equal(current(), false);
+  assert.equal(changed({ fit: null, ship: null }, effects), true);
+});
+
+test("rack reads notice fitting, reload, stop and cycle changes independently", () => {
+  const changed = watchRack();
+  let fit = { activeShipID: 101, slots: [], reloads: {} };
+  const effects = { moduleCycles: {}, moduleStops: {} };
+  const current = () => changed({ fit, ship: null }, { ...effects });
+  assert.equal(current(), true);
+  fit = { ...fit };
+  assert.equal(current(), false);
+  fit = { ...fit, reloads: {} };
+  assert.equal(current(), true);
+  fit = { ...fit, slots: [] };
+  assert.equal(current(), true);
+  effects.moduleCycles = {};
+  assert.equal(current(), true);
+  effects.moduleStops = {};
+  assert.equal(current(), true);
+  assert.equal(current(), false);
 });

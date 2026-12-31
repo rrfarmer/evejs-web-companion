@@ -31,9 +31,9 @@ import { LegacyHudControls, LEGACY_CONTROL_STYLE } from "./legacyHudControls.ts"
 import { HUD_POINTERS } from "./legacyHudPointers.ts";
 import { modulePointerName } from "./legacyModulePointers.ts";
 import { hex, loadImage, spritePixels, texturePixels, tinted, type RGBA } from "./hudSprite.ts";
-import { cycleRamp, groupPulse, type RackClock, reloadRamp, type ReactivationDial } from "./legacyTimers.ts";
-import type { LoadedCharge, ModuleCycle } from "../store/types.ts";
-import { moduleElapsed, moduleWindow, type ModuleWindow } from "../bridge/moduleTiming.ts";
+import { advanceRackTimers, groupPulse, rackSlotBusy, type RackClock, type RackTimers, reloadRamp } from "./legacyTimers.ts";
+import type { LoadedCharge } from "../store/types.ts";
+import { moduleElapsed, type ModuleWindow } from "../bridge/moduleTiming.ts";
 import { gfx } from "./gfxSettings.ts";
 import { hudColor, hudHueMask, hudTint, tintDamageCells, type HudRgb } from "./hudColors.ts";
 import { speedDial } from "./legacySpeed.ts";
@@ -80,7 +80,7 @@ const TEX = {
 };
 
 /** A fitted module for the rack (setModules): its slot (family and index), what it is, and its state. */
-export interface HudModule {
+export interface HudModule extends RackTimers {
   family: "high" | "mid" | "low";
   index: number;
   itemID: number;
@@ -94,12 +94,6 @@ export interface HudModule {
   targetID?: number | null;
   /** The type's icon (64 px). */
   icon: string;
-  /** How far through its cycle a running module is, 0..1; null when not cycling or not known. */
-  cycle?: number | null;
-  /** Only a running effect needs to advance between fitting reads. */
-  cycleTimer?: { source: ModuleCycle; asked?: RackClock };
-  /** Countdown after the module's last confirmed stop, sampled on the simulation clock. */
-  reactivation?: ReactivationDial | null;
   /** The type has an effect of the overload category (null: not known yet). */
   overloadable?: boolean | null;
   /** Its overload effect is on (the snapshot's overloadedModuleIDs). */
@@ -118,17 +112,10 @@ export interface HudModule {
   repairsPool?: 0 | 1 | 2 | null;
   /** Its loaded charge (moduleController.GetCharge): its type, how many, and whether it is a crystal (no count shown). */
   charge?: { itemID?: LoadedCharge["itemID"]; name?: string; typeID: number; quantity: number; crystal: boolean } | null;
-  /** The current frame of a charge reload, projected onto the same clock as the click handler. */
-  reload?: ModuleWindow | null;
   /** capacitorFlow.ModuleRatePerSecond: what it drains a second while it runs (negative: it gives); null where none. */
   capRate?: number | null;
   /** It has no activatable effect (moduleController.HasActivatibleEffect false): drawn in the passive housing. */
   passive?: boolean;
-  /**
-   * The cycle it finishes after being switched off (moduleController.GetUnavailableWindow, UNAVAILABLE_WINDING_DOWN):
-   * when that cycle began (Date.now()) and how long it runs; null when it is not winding down.
-   */
-  windingDown?: { startedAtMs: number; durationMs: number } | null;
 }
 
 /** What the rack's overload buttons do (godma ToggleOverload / Overload, OverloadRack / StopOverloadRack). */
@@ -809,8 +796,7 @@ export class ShipHud extends LegacyHudControls {
 
   refuseIfUnavailable(itemID: number): boolean {
     const module = this.overloadButtons.get(itemID)?.module;
-    const now = Date.now();
-    const busy = [module?.windingDown, module?.reload].some(w => w && now >= w.startedAtMs && now < w.startedAtMs + w.durationMs);
+    const busy = !!module && rackSlotBusy(module, { wall: Date.now(), sim: this.effectSimNow?.() });
     if (busy) this.slotElement(itemID)?.animate([{ filter: "brightness(2.3) sepia(1) saturate(6)" }, { filter: "none" }], { duration: 270 });
     return busy;
   }
@@ -876,15 +862,12 @@ export class ShipHud extends LegacyHudControls {
         const count = m.charge && !m.charge.crystal && m.charge.quantity > 0 ? fmtAmt(m.charge.quantity) : "";
         if (slot.qty.textContent !== count) slot.qty.textContent = count;
         slot.qty.style.display = count ? "" : "none";
-        const dial = !m.active && !m.repair && m.reactivation;
-        if (slot.dial.hidden === !!dial) slot.dial.hidden = !dial;
-        if (dial) slot.dial.style.setProperty("--time-left", dial.angle);
       }
       this.drawSweep(m, Date.now());
     }
   }
 
-  /** The full rack refreshes every third frame. The active sweeps need only a clock. */
+  /** Reuse the last equipment reading, advancing its timers on each frame. */
   stepModuleTimers(): void {
     const clock = { wall: Date.now(), sim: this.effectSimNow?.() };
     const drag = this.drag;
@@ -897,19 +880,20 @@ export class ShipHud extends LegacyHudControls {
         const damage = this.damageStates.get(m.itemID);
         if (damage) this.setRepair(m, damage);
       }
-      if (!m.cycleTimer && !m.reload) continue;
-      if (m.cycleTimer) {
-        const ramp = cycleRamp(m.cycleTimer.source, clock, m.cycleTimer.asked);
-        m.cycle = ramp?.fraction ?? null;
-        m.windingDown = ramp?.windingDown ?? null;
-      }
-      if (m.reload) m.reload = moduleWindow(m.reload, clock.wall, clock.sim);
-      this.drawSweep(m, clock.wall);
+      if (advanceRackTimers(m, clock)) this.drawSweep(m, clock.wall);
     }
   }
 
   private drawSweep(m: HudModule, now: number): void {
-    this.slotIcons.get(m.itemID)?.icon.classList.toggle("slot-target-blink", !!m.waitingForTarget || !!m.reload);
+    const slot = this.slotIcons.get(m.itemID);
+    if (slot) {
+      slot.icon.classList.toggle("slot-target-blink", !!m.waitingForTarget || !!m.reload);
+      const dial = !m.active && !m.repair && m.reactivation;
+      if (slot.dial.hidden === !!dial) slot.dial.hidden = !dial;
+      if (dial && slot.dial.style.getPropertyValue("--time-left") !== dial.angle) {
+        slot.dial.style.setProperty("--time-left", dial.angle);
+      }
+    }
     const window = m.windingDown;
     const remaining = window && window.durationMs > 0 ? (now - window.startedAtMs) / window.durationMs : -1;
     const winding = remaining >= 0 && remaining < 1;

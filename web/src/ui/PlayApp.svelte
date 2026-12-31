@@ -303,7 +303,7 @@
   import { NewShipHud } from "../play/newShipHud.ts";
   import { LEGACY_HUD_WORDS } from "../play/legacyHudControls.ts";
   import { legacyHudInsets, moduleFlag, rackCommand, rackCounts } from "../play/legacyHudLayout.ts";
-  import { commandFit, flightHudSource } from "../play/flightHudSource.ts";
+  import { commandFit, flightHudSource, watchRack } from "../play/flightHudSource.ts";
   import { sidePanelDefaults } from "../play/actionPanelDefaults.ts";
   import { WARP_SPEED_MULTIPLIER_ATTRIBUTE } from "../play/warpTunnel.ts";
   import { activeTargetID, activeTargetName } from "../play/activeTarget.ts";
@@ -6797,6 +6797,7 @@
     const fixed = () => hasControlSeat(s.store.flight.get().status);
     const hudSource = () => flightHudSource(liveFeed.readyHull.get(), s.store.flight.get().status?.shipID,
       s.store.fitting.get(), s.store.space.get().snapshot?.ship);
+    const rackChanged = watchRack();
     const rackFit = () => commandFit(hudSource().fit, liveFeed.hello?.shipID);
     const fittedHere = (itemID: number) => rackFit()?.slots.some(slot => slot.module?.itemID === itemID);
     const v = new SpaceView(liveFeed, {
@@ -7563,6 +7564,7 @@
       viewPlanet: showPlanetInMode,
       rack: {
         ready: () => hudSource().fit !== null,
+        changed: () => rackChanged(hudSource(), s.store.targeting.get()),
         fighterKey: (family, slot, active) => fighterTray?.rackKey(family, slot, active) ?? false,
         jams: () => s.flow.buffBar.get().activeJams,
         modules: () => {
@@ -7600,12 +7602,13 @@
             const charge = m.charge && m.charge.quantity > 0 ? m.charge : null;
             const typeFact = factsOf(m.typeID);
             const chargeGroup = charge ? factsOf(charge.typeID)?.groupID ?? null : null;
+            const reactivationPeriod = running ? null : s.flow.moduleReactivationOf(m.itemID, typeFact, simNow);
             out.push({ family: slot.family, index: slot.index, itemID: m.itemID, typeID: m.typeID, groupID: m.groupID ?? typeFact?.groupID ?? null, name: typeNames[String(m.typeID)]?.[0] ?? undefined, active: running, icon: typeIconUrl(charge ? charge.typeID : m.typeID) ?? "", cycle: ramp?.fraction ?? null,
               overloadable: overloadable.get(m.typeID) ?? null, overloaded: overloaded.has(m.itemID), ...tray.condition(m, slots, damage, overloaded),
               overloadPending: s.flow.moduleOverloadPending(m.itemID),
               groupSize: tray.size(m.itemID),
               repair: s.flow.moduleRepairOf(m.itemID),
-              reactivation: running ? null : reactivationDial(s.flow.moduleReactivationOf(m.itemID, typeFact, simNow), simNow),
+              reactivationPeriod, reactivation: reactivationDial(reactivationPeriod, simNow),
               charge: charge ? { itemID: charge.itemID, typeID: charge.typeID, name: typeNames[String(charge.typeID)]?.[0] ?? undefined,
                 quantity: charge.quantity, crystal: chargeGroup !== null && CRYSTAL_GROUPS.has(chargeGroup) } : null,
               windingDown, cycleTimer: running && cycle && !stop ? { source: cycle, asked } : undefined,

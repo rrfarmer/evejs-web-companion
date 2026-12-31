@@ -1,4 +1,5 @@
 import type { ModuleCycle } from "../store/types.ts";
+import { moduleWindow, type ModuleWindow } from "../bridge/moduleTiming.ts";
 
 export interface RackClock {
   wall: number;
@@ -68,4 +69,39 @@ export function reloadRamp(reload: { startedAtMs: number; durationMs: number } |
   const left = reload.startedAtMs + reload.durationMs - now;
   return left > 0 && left <= reload.durationMs && left >= (reactivation?.remainingMs ?? 0)
     ? left / reload.durationMs : null;
+}
+
+export interface RackTimers {
+  /** Current cycle and its simulation source for intervening frames. */
+  cycle?: number | null;
+  cycleTimer?: { source: ModuleCycle; asked?: RackClock };
+  /** Last confirmed stop and the end of its reactivation delay, in simulation ms. */
+  reactivationPeriod?: readonly [number, number] | null;
+  reactivation?: ReactivationDial | null;
+  reload?: ModuleWindow | null;
+  windingDown?: ModuleWindow | null;
+}
+
+export function rackSlotBusy(module: RackTimers, clock: RackClock): boolean {
+  if (moduleWindow(module.reload, clock.wall, clock.sim)) return true;
+  const cycle = module.cycleTimer;
+  if (cycle?.asked) return !!cycleRamp(cycle.source, clock, cycle.asked)?.windingDown;
+  return !!moduleWindow(module.windingDown, clock.wall, clock.sim);
+}
+
+/** Advance the same snapshot used by the button, tooltip and stop glow.
+ * Keep the server deadline fixed across pauses and changes in dilation. */
+export function advanceRackTimers(module: RackTimers, clock: RackClock): boolean {
+  const { cycleTimer, reactivationPeriod } = module;
+  if (!cycleTimer && !module.windingDown && !module.reload && !reactivationPeriod) return false;
+  if (cycleTimer) {
+    const ramp = cycleRamp(cycleTimer.source, clock, cycleTimer.asked);
+    module.cycle = ramp?.fraction ?? null;
+    module.windingDown = ramp?.windingDown ?? null;
+  } else if (module.windingDown) {
+    module.windingDown = moduleWindow(module.windingDown, clock.wall, clock.sim);
+  }
+  if (module.reload) module.reload = moduleWindow(module.reload, clock.wall, clock.sim);
+  if (reactivationPeriod && hasClock(clock.sim)) module.reactivation = reactivationDial(reactivationPeriod, clock.sim);
+  return true;
 }

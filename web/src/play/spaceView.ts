@@ -272,6 +272,7 @@ export interface SpaceViewOptions {
   onSystem?: (solarSystemID: number, security: number | null) => void;
   rack?: {
     ready?(): boolean;
+    changed?(): boolean;
     modules(): HudModule[];
     /** Return true when the fighter tray consumed this key without a ship activation. */
     fighterKey?(family: HudModule["family"], slot: number, active: boolean | null): boolean;
@@ -7794,10 +7795,11 @@ export class SpaceView {
     }
     this.stepTurrets(origin, dt);
     this.stepImpacts(dt);
-    // The rack: the ship's fitted modules, which are running and how far through their cycles, as the app's session
-    // keeps them; often enough for the cycle sweep to move smoothly.
+    // Refresh promptly on a confirmed state change. Between equipment reads
+    // only the timers need advancing. Keep polling for preferences and assets.
     const rack = this.options.rack;
-    if (rack && (hullChanged || this.frameCount % 3 === 0)) {
+    const rackChanged = this.shipHud instanceof ShipHud && rack?.changed?.();
+    if (rack && (hullChanged || rackChanged || this.frameCount % 3 === 0)) {
       const overload = rack.overload;
       const modules = rack.modules();
       if (rack.slotCounts) this.shipHud.setSlotCounts(rack.slotCounts());
