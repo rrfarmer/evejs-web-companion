@@ -35,7 +35,7 @@ const GRAPH = {
 const IN_SPACE = { inSpace: true, docked: false, solarSystemID: ALPHA, stationID: null, structureID: null, shipID: SHIP, shipMode: "STOP", shipSpeedFraction: 0 };
 
 /** A pilot in space in Alpha with Bravo's gate `metres` from its hull, and a BFF that says what it was asked. */
-function harness(metres: number, onPlan?: () => Promise<void>, docked = false) {
+function harness(metres: number, onPlan?: () => Promise<void>, docked = false, local = false) {
   const store = createClientStore();
   const asked: Record<string, unknown>[] = [];
   const paths: string[] = [];
@@ -49,7 +49,7 @@ function harness(metres: number, onPlan?: () => Promise<void>, docked = false) {
     if (path === "/api/map/resolve/" + DROPOFF) {
       // SetWaypoint reads the station type first. The planner then resolves the route.
       if (paths.filter((entry) => entry === path).length > 1) await onPlan?.();
-      answer = { ok: true, id: DROPOFF, stationID: DROPOFF, stationTypeID: 1531, stationName: "Pier", kind: "station", solarSystemID: BRAVO, systemName: "Bravo" };
+      answer = { ok: true, id: DROPOFF, stationID: DROPOFF, stationTypeID: 1531, stationName: "Pier", kind: "station", solarSystemID: local ? ALPHA : BRAVO, systemName: "Bravo" };
     }
     if (path === "/api/bridge/flight/status") answer = {
       ok: true, flight: docked ? { ...IN_SPACE, inSpace: false, docked, stationID: ORIGIN } : IN_SPACE, notifications: [],
@@ -57,7 +57,7 @@ function harness(metres: number, onPlan?: () => Promise<void>, docked = false) {
     if (path === "/api/bridge/space/snapshot") answer = { ok: true, notifications: [], space: {
       inSpace: true, solarSystemID: ALPHA, shipID: SHIP, sampledAtMs: Date.now(),
       ship: { itemID: SHIP, typeID: 670, radius: SHIP_RADIUS_M, position: { x: 0, y: 0, z: 0 }, velocity: { x: 0, y: 0, z: 0 }, mode: "STOP" },
-      entities: [{ itemID: GATE, kind: "stargate", typeID: 16, name: "Stargate (Bravo)", radius: GATE_RADIUS_M, position: { x: metres + SHIP_RADIUS_M + GATE_RADIUS_M, y: 0, z: 0 } }],
+      entities: [{ itemID: local ? DROPOFF : GATE, kind: local ? "station" : "stargate", typeID: local ? 1531 : 16, name: local ? "Pier" : "Stargate (Bravo)", radius: GATE_RADIUS_M, position: { x: metres + SHIP_RADIUS_M + GATE_RADIUS_M, y: 0, z: 0 } }],
     } };
     if (path === "/api/bridge/call") {
       asked.push(body);
@@ -92,8 +92,8 @@ test("the autopilot warps to a far gate by the client's autopilot's own call, an
   }
 });
 
-function onboard(docked = false, onPlan?: () => Promise<void>) {
-  const h = harness(5_000_000_000, onPlan, docked);
+function onboard(docked = false, onPlan?: () => Promise<void>, target = { local: false, metres: 5_000_000_000 }) {
+  const h = harness(target.metres, onPlan, docked, target.local);
   h.store.apply({
     type: "character/online",
     character: {
@@ -104,6 +104,35 @@ function onboard(docked = false, onPlan?: () => Promise<void>) {
   });
   return h;
 }
+
+test("spoken autopilot orders distinguish gates from the last station and hand off the close approach", async () => {
+  for (const [local, metres, command, voice, text] of [
+    [false, 1_000_000, "CmdWarpToStuffAutopilot", "WarpingTo", "AutoPilotWarpingTo"],
+    [false, 8_000, "CmdFollowBall", "Approaching", "AutoPilotApproaching"],
+    [true, 1_000_000, "CmdWarpToStuffAutopilot", "WarpingToStation", "AutoPilotWarpingTo"],
+    [true, 65_000, "CmdFollowBall", null, "AutoPilotApproaching"],
+    [true, 8_000, "CmdFollowBall", "ApproachingStation", null],
+  ] as const) {
+    const { flow, asked } = onboard(false, undefined, { local, metres });
+    const heard: string[] = [];
+    const stop = flow.notificationCue.subscribe(cue => { if (cue) heard.push(cue); });
+    try {
+      await flow.setAutopilotToDropoff(DROPOFF);
+      for (let i = 0; i < 100 && !asked.some(call => call.method === command); i++) {
+        await new Promise(resolve => setTimeout(resolve, 10));
+      }
+      await new Promise<void>(resolve => setImmediate(resolve));
+      assert.equal(asked.filter(call => call.method === command).length, 1, `order at ${metres} m`);
+      assert.deepEqual(heard, voice ? [`msg_AutoPilot${voice}_play`] : []);
+      const messages = flow.dialogsSaid.get().map(line => line.dialog)
+        .filter(key => key === "AutoPilotWarpingTo" || key === "AutoPilotApproaching");
+      assert.deepEqual(messages, text ? [text] : []);
+    } finally {
+      stop();
+      flow.deactivateAutopilot();
+    }
+  }
+});
 
 test("neither courier departure nor a shortcut starts autopilot in a structure seat", async () => {
   for (const inSpace of [true, false]) {

@@ -340,6 +340,8 @@ export interface AutopilotDeps {
   now(): number;
   /** The failed order accompanies only the update which stops the route. */
   onProgress(progress: AutopilotProgress, failedOrder?: unknown): void;
+  /** Only completed orders still belonging to this autopilot run may speak. */
+  onPilotMovement?(action: Extract<AutopilotAction, { kind: "warp" | "approach" | "jump" }>, toStation: boolean): void;
   /** True when an error means the live session is gone (unwind to offline). */
   isSessionLost(error: unknown): boolean;
   /** The handler's own user-facing refusal text (for pause/failure reasons). */
@@ -874,7 +876,7 @@ export function decideAutopilotAction(
 /** Classify a jump refusal into a recovery path. */
 function classifyJumpRefusal(reason: string): "approach" | "pause" {
   // The ship is near the gate but outside jump range — close in with an
-  // approach, then retry. EveJS/retail phrase this as `NotWithinMaxJumpDist`
+  // approach, then retry. The pilot can receive `NotWithinMaxJumpDist`
   // (client hint `UI/Menusvc/MenuHints/NotWithingMaxJumpDist`, sic) or
   // `NotCloseEnoughToJump`. Everything else `_HandleJumpUserErrors` treats as
   // fatal (Stuck, StandingsTooLow, gate restricted, no link, too heavy, no
@@ -1096,6 +1098,11 @@ export function createAutopilot(deps: AutopilotDeps): AutopilotController {
       if (memory.status === "paused" || memory.status === "error") {
         deps.onProgress(snapshot(), error);
       }
+      return;
+    }
+    if (plan && !plan.navigation && action.kind !== "dock" && action.kind !== "undock") {
+      const itemID = action.kind === "warp" ? action.destinationID : action.kind === "jump" ? action.fromGateID : action.gateID;
+      deps.onPilotMovement?.(action, plan.destinationStationID === itemID);
     }
   }
 

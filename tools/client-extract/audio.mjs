@@ -137,6 +137,9 @@ const flightVoices = [
   "WarpDriveActive", "CantCloakTargeted", "CantCloakTargeting", "DeniedTargetingCloaked",
   "DockingAccepted", "DockingRequestDenied", "CantDockAfterAggression", "CantDockWhileCloaked",
   "CantJumpAfterAggression", "CantJumpWhileCloaked",
+  "AutoPilotEnabled", "AutoPilotDisabled", "AutoPilotDisabledNoPathSet", "AutoPilotDisabledUnreachable",
+  "AutoPilotWaypointReached", "AutoPilotJumping", "AutoPilotApproaching", "AutoPilotApproachingStation",
+  "AutoPilotWarpingTo", "AutoPilotWarpingToStation",
   "NoCharges", "NotEnoughPower", "NotEnoughPowerOutput",
 ];
 if (res.has(voiceBank)) {

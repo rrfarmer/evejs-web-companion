@@ -1553,7 +1553,9 @@ export interface MiningBotRequest {
   readonly useDrones: boolean;
 }
 
-type NotificationCue = "scope_complete_task_play" | "scope_earn_rewards_play" | "ui_forced_decloak_play";
+type NotificationCue = "scope_complete_task_play" | "scope_earn_rewards_play" | "ui_forced_decloak_play"
+  | "msg_AutoPilotWarpingTo_play" | "msg_AutoPilotWarpingToStation_play"
+  | "msg_AutoPilotApproaching_play" | "msg_AutoPilotApproachingStation_play";
 
 export interface AppFlowOptions {
   readonly hostedStartup?: import("../bots/startup.ts").StartupCheckpoint;
@@ -38494,22 +38496,10 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
         await orderedStep((flightNow) => undockCall(bridgeDo, flightNow, true));
       },
       warp: async (destinationID, byMenu) => {
-        // A pilot's own Dock or Jump: the menu's warp at nought, as the client's
-        // system navigation warps (autopilot.py, NavigateSystemTo: WarpToItem at
-        // `minWarpEndDistance`). Tranquility has it before each of its docks.
-        if (byMenu) {
-          await warpToThing(destinationID, MENU_WARP_RANGE_M);
-          return;
-        }
-        // The client's autopilot's own warp (autopilot.py, AP_WarpToDestID:
-        // `CmdWarpToStuffAutopilot(destinationID)`), by the page's own call
-        // (bridge/movementWrites.ts, autopilotWarp). This server stops it ten
-        // kilometres short, and the loop's floor for a warp is that call's
-        // (nav/autopilotLoop.ts, AUTOPILOT_WARP_STOPS_SHORT_M). Until 2026-10-11
-        // this was the menu's warp at nought (R24 slice A), which a client's
-        // autopilot does not make.
-        await warpAsTheAutopilot(destinationID);
-        sayAutopilotFlying("AutoPilotWarpingTo", routePlaceName(destinationID));
+        // Manual navigation warps to zero. The autopilot's own call uses
+        // EveSharper's RouteRules.AutopilotWarpMeters.
+        if (byMenu) await warpToThing(destinationID, MENU_WARP_RANGE_M);
+        else await warpAsTheAutopilot(destinationID);
       },
       approach: async (destinationID, byMenu) => {
         // The autopilot's own approach is the throttle and a follow at nought
@@ -38517,14 +38507,26 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
         // metres with no throttle (ShipApproach): a pilot's own Dock or Jump, and
         // the autopilot's last station under fifty kilometres.
         await approachShip(destinationID, byMenu ? null : 0);
-        if (!byMenu) sayAutopilotFlying("AutoPilotApproaching", null);
+      },
+      // AP_WarpToDestID and AP_ApproachDestID announce movement separately
+      // from their text. At the last station the voice waits for the 50 km
+      // handoff to the docking menu, even if approach started further out.
+      onPilotMovement: (action, toStation) => {
+        if (!autopilotSignal.get()) return;
+        if (action.kind === "jump") {
+          sayAutopilotFlying("AutoPilotJumping", routePlaceName(action.fromGateID));
+        } else if (action.kind === "warp") {
+          sayAutopilotFlying("AutoPilotWarpingTo", routePlaceName(action.destinationID));
+          notificationCue.set(toStation ? "msg_AutoPilotWarpingToStation_play" : "msg_AutoPilotWarpingTo_play");
+        } else if (action.byMenu) {
+          if (toStation) notificationCue.set("msg_AutoPilotApproachingStation_play");
+        } else {
+          sayAutopilotFlying("AutoPilotApproaching", null);
+          if (!toStation) notificationCue.set("msg_AutoPilotApproaching_play");
+        }
       },
       jump: async (fromGateID, toGateID, throughJumpGate) => {
-        // (The system jumped to, named before the jump: the route is the one it is on. A jump gate's jump is said as a
-        // stargate's is, AutoPilotJumping with the system: autopilot.py 380.)
-        const into = routePlaceName(fromGateID);
         await (throughJumpGate === true ? jumpGateStep(fromGateID) : jumpStep(fromGateID, toGateID));
-        sayAutopilotFlying("AutoPilotJumping", into);
       },
       dock: async (stationID) => {
         await dockStep(stationID);

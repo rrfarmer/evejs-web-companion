@@ -7,6 +7,7 @@
 // audio is off.
 
 import { gfx, onGfx } from "./gfxSettings.ts";
+import { FlightVoiceQueue } from "./flightVoiceQueue.ts";
 
 /** Wwise's ids: FNV-1 32-bit of the lowercase name (AK::SoundEngine::GetIDFromString). */
 export function wwiseId(name: string): number {
@@ -109,6 +110,7 @@ const playing = new Map<string, Set<AudioBufferSourceNode>>();
 const sourceGains = new WeakMap<AudioBufferSourceNode, GainNode>();
 /** Every UI event asked to play (for checks): its name and what was found for it. */
 export const uiAudioLog: { name: string; sound: string | null; state?: AudioContextState; played?: boolean; distance?: number }[] = [];
+const flightVoices = new FlightVoiceQueue();
 
 /** The effects' sounds by guid (tools/client-extract/audio.mjs: fxSounds.json - each event, its time, source or target). */
 let fxSounds: Promise<Record<string, { event: string; time: number; at: "source" | "target" }[]>> | null = null;
@@ -234,7 +236,9 @@ function bufferOf(ctx: AudioContext, sound: string): Promise<AudioBuffer | null>
  * An event's sounds started: one alternative of each layer, together, through the node given (a gain, a panner); the
  * sources kept under the event's name for its stop event.
  */
-async function start(name: string, sounds: { sound: string; gain: number }[], volume: number, out: (ctx: AudioContext, sound: string) => AudioNode, entry: (typeof uiAudioLog)[number], key = name.toLowerCase(), signal?: AbortSignal): Promise<void> {
+async function start(name: string, sounds: { sound: string; gain: number }[], volume: number,
+  out: (ctx: AudioContext, sound: string) => AudioNode, entry: (typeof uiAudioLog)[number],
+  key = name.toLowerCase(), signal?: AbortSignal, voice = false): Promise<void> {
   context ??= new AudioContext();
   if (context.state === "suspended" && gfx().audioEnabled) await context.resume().catch(() => {});
   const ctx = context;
@@ -243,23 +247,26 @@ async function start(name: string, sounds: { sound: string; gain: number }[], vo
   if (signal?.aborted) return;
   const set = playing.get(key) ?? new Set<AudioBufferSourceNode>();
   playing.set(key, set);
+  const ended: Promise<void>[] | null = voice ? [] : null;
   for (const [n, buffer] of buffers.entries()) {
     if (!buffer) continue;
     const source = ctx.createBufferSource();
     source.buffer = buffer;
     const own = ownOf(sounds[n]!.sound);
-    // (a sound that loops for ever in Wwise loops here until its event's stop)
-    source.loop = own.loop;
+    source.loop = own.loop && !voice;
     source.playbackRate.value = own.rate;
     const gain = ctx.createGain();
     gain.gain.value = volume * sounds[n]!.gain * own.gain;
     sourceGains.set(source, gain);
     source.connect(gain).connect(out(ctx, sounds[n]!.sound));
-    source.start();
-    entry.played = true;
     set.add(source);
     source.onended = () => { set.delete(source); };
+    ended?.push(new Promise<void>(resolve => source.addEventListener("ended", () => resolve(), { once: true })));
+    source.start();
+    entry.played = true;
   }
+  // The next announcement can start after every layer of this one has finished.
+  if (ended) await Promise.all(ended);
 }
 
 /**
@@ -480,10 +487,15 @@ export async function playUiEvent(name: string, signal?: AbortSignal,
   if (signal?.aborted) return;
   const entry: (typeof uiAudioLog)[number] = { name, sound: sounds.map((s) => s.sound).join(" + ") || null };
   uiAudioLog.push(entry);
-  const settings = gfx();
-  // Dialog audio can refer to the same localized bank as the warp announcement.
+  // The normal UI mix plays immediately. Localized pilot announcements use
+  // the voice volume and one queue, including messages from ClientDialogs.
   const voice = options.voice ?? (sounds.length > 0 && sounds.every(s => s.sound.startsWith("voice-en/")));
-  const volume = settings.audioEnabled ? settings.masterVolume * (voice ? settings.evevoiceGain : settings.uiGain) : 0;
-  if (!sounds.length || volume <= 0) return;
-  await start(name, sounds, volume, (ctx) => ctx.destination, entry, undefined, signal);
+  const play = async () => {
+    const settings = gfx();
+    const volume = settings.audioEnabled ? settings.masterVolume * (voice ? settings.evevoiceGain : settings.uiGain) : 0;
+    if (!sounds.length || volume <= 0) return;
+    await start(name, sounds, volume, ctx => ctx.destination, entry, undefined, signal, voice);
+  };
+  if (!voice) return play();
+  if (audioOn && sounds.length) await flightVoices.enqueue(name, play, signal);
 }

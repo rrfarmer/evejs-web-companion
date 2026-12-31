@@ -51,6 +51,7 @@ export const LEGACY_HUD_WORDS = [
   H + "DisplaySensorOverlay", H + "DisplayZoomButtons", H + "BlinkCargo", H + "LockOverloadState", H + "ReleaseControl", H + "BoardPreviousShipFromFlex",
   "Tooltips/Hud/Scanners", "Tooltips/Hud/Scanners_description", ...scannerActions.map(a => a.path),
   "UI/Inflight/Options", "Tooltips/Hud/CargoHold", "UI/Inflight/ShowTacticalOverlay", "UI/Inflight/HideTacticalOverview",
+  "UI/Inflight/ActivateAutopilot", "UI/Inflight/DeactivateAutopilot", "UI/Inflight/ZoomIn", "UI/Inflight/ZoomOut",
   TRACK_HOLD, TRACKED_HOLD, "Tooltips/Hud/CargoHoldStructure_description",
 ];
 
@@ -90,7 +91,7 @@ export const LEGACY_CONTROL_STYLE = HUD_OPTIONS_STYLE + COMPASS_STYLE + SENSOR_F
 .ship-hud-root .legacy-button img { pointer-events: none; width: 32px; height: 32px; }
 .ship-hud-root .legacy-button:enabled:is(:hover,:focus-visible) { --button-face: #3e4e58eb; filter: brightness(1.22); }
 .ship-hud-root .legacy-button:focus-visible { outline: 1px solid white; outline-offset: -3px; }
-.ship-hud-root .legacy-button[aria-pressed="true"] { --button-face: #1e465af0; }
+.ship-hud-root .fighter-toggle[aria-pressed="true"] { --button-face: #1e465af0; }
 .ship-hud-root .legacy-button:enabled:active { --button-face: #40677bef; }
 /* LeftSideButton.OnMouseDown moves down two pixels. Keep the pick circle and scanner anchor still. */
 .ship-hud-root :is(.legacy-buttons,.flight-mining-control,.legacy-moon-drill) .legacy-button:enabled:hover:active {
@@ -99,7 +100,7 @@ export const LEGACY_CONTROL_STYLE = HUD_OPTIONS_STYLE + COMPASS_STYLE + SENSOR_F
 .ship-hud-root :is(.legacy-buttons,.flight-mining-control,.legacy-moon-drill) .legacy-button:enabled:hover:active :is(img,.load,.cargo-blink,.tracking-blink,.pulse),
 .ship-hud-root :is(.legacy-buttons,.flight-mining-control,.legacy-moon-drill) .legacy-button:enabled:hover:active::before,
 .ship-hud-root :is(.legacy-buttons,.flight-mining-control,.legacy-moon-drill) .legacy-button:enabled:hover:active::after { translate: 0 2px; }
-.ship-hud-root .legacy-button[aria-pressed="true"]::before {
+.ship-hud-root .fighter-toggle[aria-pressed="true"]::before {
   content: ""; position: absolute; inset: 2px; border-radius: 50%; border: 1px solid #73c9ff;
   box-shadow: inset 0 0 8px #30b4efad; pointer-events: none;
 }
@@ -121,11 +122,14 @@ export const LEGACY_CONTROL_STYLE = HUD_OPTIONS_STYLE + COMPASS_STYLE + SENSOR_F
 }
 .ship-hud-root .legacy-button.release:enabled:is(:hover,:focus-visible) { filter: none; }
 .ship-hud-root .legacy-button.release:enabled:is(:hover,:focus-visible)::after { opacity: 1; }
+.ship-hud-root .legacy-buttons .legacy-button[aria-pressed="true"]::before,
 .ship-hud-root .legacy-button :is(.load,.cargo-blink,.tracking-blink) {
-  position: absolute; inset: 0; opacity: 0; pointer-events: none;
+  position: absolute; inset: 0; pointer-events: none;
   mask: url("${ship}utilbtnglow.png") center / contain no-repeat;
   background: var(--theme-focus, #58a7bf);
 }
+.ship-hud-root .legacy-buttons .legacy-button[aria-pressed="true"]::before { content: ""; opacity: .6; }
+.ship-hud-root .legacy-button :is(.load,.cargo-blink,.tracking-blink) { opacity: 0; }
 .ship-hud-root .legacy-button :is(.cargo-blink,.tracking-blink) { background: #fff; mix-blend-mode: screen; }
 .ship-hud-root .health-readout { position: absolute; top: 22px; right: 755px; left: calc(606px - var(--hud-left-room, 600px)); min-width: max-content; max-width: 200px; margin-left: auto; font-size: 12px; line-height: 15px;
   text-align: right; color: #efefef; text-shadow: 0 1px 2px #000, 0 0 3px #000; white-space: nowrap; }
@@ -406,11 +410,13 @@ export class LegacyHudControls {
       scannerActions.map(a => ({ label: this.word(a.path) ?? a.name, value: shortcutOf(a.command), shortcut: true })));
     this.autopilot = this.button(this.buttons, 28, 96, "Autopilot", icons + "44_32_12.png", () => this.onCommand("CmdToggleAutopilot"));
     this.autopilot.dataset.uiPointer = HUD_POINTERS.autopilot;
-    this.tip(this.autopilot, "Autopilot", "CmdToggleAutopilot");
+    this.tip(this.autopilot, () => this.autopilot.getAttribute("aria-pressed") === "true"
+      ? this.word("UI/Inflight/DeactivateAutopilot") ?? "Deactivate Autopilot"
+      : this.word("UI/Inflight/ActivateAutopilot") ?? "Activate Autopilot", "CmdToggleAutopilot");
     for (const [name, command, icon, y] of [["Zoom in", "CmdZoomIn", 43, 16], ["Zoom out", "CmdZoomOut", 44, 48]] as const) {
       const b = this.button(this.buttons, 56, y, name, icons + "44_32_" + icon + ".png", () => this.onCommand(command));
       b.classList.add("zoom");
-      this.tip(b, name, command);
+      this.tip(b, () => this.word(command === "CmdZoomIn" ? "UI/Inflight/ZoomIn" : "UI/Inflight/ZoomOut") ?? name, command);
     }
 
     const safety = this.button(this.root, 520, 10, "Safety", null, () => {

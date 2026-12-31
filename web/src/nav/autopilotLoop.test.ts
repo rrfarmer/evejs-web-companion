@@ -122,7 +122,7 @@ function makeMock(
     getStatus: async (): Promise<FlightStatus> => {
       if (state.statusReadFailuresRemaining > 0) {
         state.statusReadFailuresRemaining -= 1;
-        throw refusal("EveJS gateway timed out.", "EVE_GATEWAY_TIMEOUT");
+        throw refusal("The game server did not answer in time.", "EVE_GATEWAY_TIMEOUT");
       }
       return snapshot();
     },
@@ -212,14 +212,74 @@ async function drive(
   return actions;
 }
 
+test("a menu warp, a refused warp and the old route's late completion cannot trigger pilot movement cues", async () => {
+  for (const ending of ["menu", "refused", "cancelled", "replaced", "normal"]) {
+    const mock = makeMock();
+    Object.assign(mock.state, { docked: false, inSpace: true, stationID: null, shipMode: "STOP" });
+    const { deps } = makeDeps(mock);
+    const heard: string[] = [];
+    let attempted = 0;
+    const controller = createAutopilot({
+      ...deps,
+      warp: async () => {
+        attempted++;
+        if (ending === "cancelled") controller.abort();
+        if (ending === "replaced") controller.start(PLAN);
+        if (ending === "refused") throw refusal("No warp in this system");
+      },
+      onPilotMovement: (action, station) => heard.push(action.kind + (station ? "-station" : "-gate")),
+    });
+    controller.start({ ...PLAN, navigation: ending === "menu" });
+    await controller.tick();
+    assert.equal(attempted, 1, ending);
+    assert.deepEqual(heard, ending === "normal" ? ["warp-gate"] : [], ending);
+    controller.abort();
+  }
+});
+
+test("resuming mid-warp waits for landing and a jump finishing after switch-off stays silent", async () => {
+  const mock = makeMock();
+  Object.assign(mock.state, { docked: false, inSpace: true, stationID: null, shipMode: "STOP" });
+  const { deps } = makeDeps(mock);
+  let distance = 5_000_000;
+  const heard: string[] = [];
+  const pilot = createAutopilot({
+    ...deps,
+    getSpaceSnapshot: async () => gridSnapshot(GATE_ORIGIN, distance, ORIGIN_SYSTEM, mock.state.shipMode ?? "STOP"),
+    jump: async (from, to) => {
+      await mock.jump(from, to);
+      pilot.abort();
+    },
+    onPilotMovement: action => heard.push(action.kind),
+  });
+  pilot.start(PLAN);
+  await pilot.tick();
+  pilot.abort();
+  mock.state.warpTicks = 3;
+  pilot.start(PLAN);
+  for (let i = 0; i < 2; i++) assert.deepEqual(await pilot.tick(), { kind: "wait", reason: "In warp" });
+  distance = 10_000;
+  await pilot.tick();
+  distance = 900;
+  await drive(pilot, 8);
+  assert.deepEqual(mock.calls.map(call => call.m), ["warp", "approach", "jump"]);
+  assert.deepEqual(heard, ["warp", "approach"]);
+  assert.equal(pilot.snapshot().status, "aborted");
+});
+
 test("the loop sequences undock -> warp gate -> jump -> warp station -> dock (with approach-then-redock) -> arrived", async () => {
   const mock = makeMock({ dockRefusals: 1 });
   const { deps, progress } = makeDeps(mock);
-  const controller = createAutopilot(deps);
+  const announced: string[] = [];
+  const controller = createAutopilot({
+    ...deps,
+    onPilotMovement: (step, station) => announced.push(step.kind + (station ? "-station" : "-gate")),
+  });
 
   controller.start(PLAN);
   await drive(controller);
   assert.equal(progress.some(p => p.status === "paused"), false, "closing to dock should be silent");
+  assert.deepEqual(announced, ["warp-gate", "jump-gate", "warp-station"]);
 
   assert.deepEqual(mock.calls, [
     { m: "undock" },
@@ -1399,7 +1459,7 @@ test("a snapshot read that fails never fails the tick — the loop falls back an
   const controller = createAutopilot({
     ...deps,
     getSpaceSnapshot: async () => {
-      throw refusal("EveJS gateway timed out.", "EVE_GATEWAY_TIMEOUT");
+      throw refusal("The game server did not answer in time.", "EVE_GATEWAY_TIMEOUT");
     },
   });
   controller.start(PLAN);
@@ -1446,7 +1506,7 @@ test("a gateway timeout on an action is settled and retried, and the flight stil
     warp: async (dest: number) => {
       if (failuresLeft > 0) {
         failuresLeft -= 1;
-        throw refusal("EveJS gateway timed out.", "EVE_GATEWAY_TIMEOUT");
+        throw refusal("The game server did not answer in time.", "EVE_GATEWAY_TIMEOUT");
       }
       await mock.warp(dest);
     },
@@ -1469,7 +1529,7 @@ test("BOUNDED: a wire that never answers pauses with the transport truth, not a 
   const controller = createAutopilot({
     ...deps,
     warp: async () => {
-      throw refusal("EveJS gateway timed out.", "EVE_GATEWAY_TIMEOUT");
+      throw refusal("The game server did not answer in time.", "EVE_GATEWAY_TIMEOUT");
     },
   });
   controller.start(PLAN);
