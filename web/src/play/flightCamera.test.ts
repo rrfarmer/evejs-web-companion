@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { MathUtils, PerspectiveCamera, Quaternion, Vector3 } from "three";
-import { alternateCamerasAllowed, FlightCamera } from "./flightCamera.ts";
+import { alternateCamerasAllowed, CAMERA_WORDS, flightWheelDelta, cameraHints, FlightCamera } from "./flightCamera.ts";
 import { commandForKey, isCombatCommand } from "./shortcutKeys.ts";
 import { attitude } from "./povInstrument.ts";
 
@@ -24,6 +24,81 @@ test("flight cameras respect system restrictions and the actual key bindings", (
     ["CmdSetCameraTactical", "CmdSetCameraOrbit", "CmdSetCameraPOV"]);
   assert.equal(isCombatCommand("CmdToggleCameraTracking"), true);
   assert.equal(isCombatCommand("CmdToggleAutoTracking"), false);
+});
+
+test("legacy camera hints use the current bindings, including unbound commands and local labels", () => {
+  for (const name of ["POV", "Tactical", "Orbit"]) {
+    assert.ok(CAMERA_WORDS.includes("Tooltips/Hud/" + name + "Camera"));
+    assert.ok(CAMERA_WORDS.includes("Tooltips/Hud/" + name + "Camera_description"));
+  }
+  const words = new Map([["UI/Commands/CmdFlightControlsLeft", "Port"], ["Tooltips/Hud/Pan", "Move view"]]);
+  const local = (key: string) => {
+    assert.ok(CAMERA_WORDS.includes(key), "missing camera localization " + key);
+    return words.get(key) ?? null;
+  };
+  const keys = new Map([["CmdFlightControlsUp", "W"], ["CmdFlightControlsLeft", "A"], ["CmdToggleAutoTracking", "Ctrl-T"]]);
+  const key = (cmd: string) => keys.get(cmd) ?? "";
+  assert.deepEqual(cameraHints("pov", local, key), [
+    { label: "Steer up", value: "W" }, { label: "Steer down", value: "" },
+    { label: "Port", value: "A" }, { label: "Steer right", value: "" },
+  ]);
+  assert.deepEqual(cameraHints("tactical", local, key), [{ label: "Move view", value: "Right mouse button" }]);
+  assert.deepEqual(cameraHints("orbit", local, key).map(row => row.value), ["Alt + Zoom", "Ctrl-T"]);
+  keys.set("CmdToggleAutoTracking", "B");
+  assert.equal(cameraHints("orbit", local, key)[1]!.value, "B");
+});
+
+test("Alt-wheel adjusts only the viewing angle, accumulates between frames and respects each camera's limits", () => {
+  const { camera, controls, flight } = setup();
+  camera.setViewOffset(1440, 900, -130, 0, 1440, 900);
+  const eye = camera.position.clone();
+  const shift = camera.projectionMatrix.elements[8]!;
+  const notch = flightWheelDelta({ deltaY: -100, deltaMode: 0 });
+  assert.equal(notch, -(120 ** 1.1));
+  assert.equal(flightWheelDelta({ deltaY: -3, deltaMode: 1 }), notch);
+  assert.equal(flightWheelDelta({ deltaY: 1, deltaMode: 2 }), -notch);
+  const settle = () => { for (let frame = 0; frame < 90; frame++) flight.stepFov(camera, 1 / 60); };
+  flight.zoomFov(camera, notch);
+  flight.zoomFov(camera, notch);
+  flight.stepFov(camera, .016);
+  assert.ok(camera.fov < 60 && camera.fov > 58);
+  settle();
+  assert.ok(Math.abs(camera.fov - (60 + MathUtils.radToDeg(notch * .001))) < 1e-6);
+  assert.ok(Math.abs(camera.projectionMatrix.elements[8]! - shift) < 1e-6);
+  assert.deepEqual(camera.position, eye);
+  assert.deepEqual(controls.target, new Vector3());
+  flight.zoomFov(camera, -10000); settle();
+  assert.equal(camera.fov, MathUtils.radToDeg(.3));
+  flight.zoomFov(camera, 10000); settle();
+  assert.equal(camera.fov, MathUtils.radToDeg(1.3));
+  flight.zoomFov(camera, notch);
+  flight.change("tactical", camera, controls);
+  settle();
+  assert.equal(camera.fov, MathUtils.radToDeg(1));
+  flight.zoomFov(camera, -10000); settle();
+  assert.equal(camera.fov, MathUtils.radToDeg(.3));
+  flight.zoomFov(camera, 10000); settle();
+  assert.equal(camera.fov, MathUtils.radToDeg(1));
+  flight.change("pov", camera, controls);
+  flight.zoomFov(camera, notch); settle();
+  assert.equal(camera.fov, MathUtils.radToDeg(1));
+});
+
+test("orbit re-selection releases manual FOV even after visiting the sight", () => {
+  const { camera, controls, flight } = setup();
+  flight.zoomFov(camera, -300);
+  flight.stepFov(camera, .1);
+  const manual = camera.fov;
+  flight.change("pov", camera, controls);
+  flight.change("orbit", camera, controls);
+  assert.equal(camera.fov, manual);
+  flight.change("orbit", camera, controls);
+  flight.stepFov(camera, .1);
+  assert.ok(Math.abs(camera.fov - 60) < 1e-6);
+  flight.zoomFov(camera, 180);
+  flight.resetOrbitFov();
+  flight.stepFov(camera, .1);
+  assert.ok(Math.abs(camera.fov - 60) < 1e-6);
 });
 
 test("tactical pan is relative to the focus and a return to orbit restores the previous distance", () => {

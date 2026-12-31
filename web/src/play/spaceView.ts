@@ -143,7 +143,7 @@ import { legacyCaptionWidth } from "./legacyHudPosition.ts";
 import { squadronOnGrid } from "./legacyFighters.ts";
 import type { FighterPanel, FighterTube } from "../bridge/fighterControls.ts";
 import { StanceButtons } from "./stanceButtons.ts";
-import { alternateCamerasAllowed, cameraChoices, FlightCamera, type CameraMode } from "./flightCamera.ts";
+import { alternateCamerasAllowed, cameraChoices, FLIGHT_KEYS, FlightCamera, flightWheelDelta, TRACK_COMMAND, type CameraMode } from "./flightCamera.ts";
 import { PovInstrument } from "./povInstrument.ts";
 import type { ShipStances } from "../bridge/shipStance.ts";
 import { bloomFor, type Bloom } from "../three/bloom.ts";
@@ -374,11 +374,6 @@ function isInteractableEntity(groupID: number | null, categoryID: number | null)
   if (categoryID === 8 && !TACTICAL_BOMB_GROUPS.has(groupID)) return false;
   return !TACTICAL_FILTER_GROUPS.has(groupID);
 }
-
-/** flightControls.KeyboardControls.PrimeKeys: the four commands whose keys steer the ship. */
-const FLIGHT_KEYS: Readonly<Record<string, "up" | "down" | "left" | "right">> = {
-  CmdFlightControlsUp: "up", CmdFlightControlsDown: "down", CmdFlightControlsLeft: "left", CmdFlightControlsRight: "right",
-};
 
 export interface SpaceActions {
   gotoDirection(dx: number, dy: number, dz: number): Promise<void>;
@@ -1877,10 +1872,6 @@ export class SpaceView {
       const legacy = this.shipHud;
       legacy.rangeParts = options.rack?.rangeParts;
       this.radial.onRangePreview = metres => legacy.previewRange(metres);
-      this.cameraButton.addEventListener("contextmenu", e => {
-        e.preventDefault(); e.stopPropagation();
-        this.showCameras();
-      });
     }
     try { this.autoTracking = localStorage.getItem(this.trackingKey()) === "true"; } catch { /* session setting only */ }
     this.refreshCameraButton();
@@ -1928,6 +1919,7 @@ export class SpaceView {
     this.shipHud.onCommand = (cmd) => {
       const camera = cameraChoices.find(choice => choice.command === cmd);
       if (camera) this.switchCamera(camera.mode);
+      else if (cmd === TRACK_COMMAND) this.toggleAutoTracking();
       else if (cmd === "CmdZoomIn" || cmd === "CmdZoomOut") this.zoomStep(cmd);
       else if (cmd === "CmdToggleSensorOverlay") this.toggleSensorOverlay();
       else if (cmd === "ReleaseControl") {
@@ -2379,7 +2371,17 @@ export class SpaceView {
         e.stopImmediatePropagation();
         return;
       }
-      if (this.endExplosionCamera()) e.stopImmediatePropagation();
+      if (this.endExplosionCamera()) { e.stopImmediatePropagation(); return; }
+      if (e.altKey && this.controls.enabled && this.controls.enableZoom && e.deltaY) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        this.undockCam = null;
+        this.stopEntryCamera();
+        this.flightCamera.zoomFov(this.camera, flightWheelDelta(e));
+        if (e.isTrusted) this.zoomGesture?.(e.deltaY);
+      } else if (this.controls.enabled && this.controls.enableZoom && e.deltaY && gfx().dynamicCameraMovement) {
+        this.flightCamera.resetOrbitFov();
+      }
     }, { capture: true, passive: false });
     // a click in space: with a combat command loaded, on the object under it (its pick); else the selection cleared
     // navigation.CheckStartMoveCommand / OnMouseMove / OnMouseExit: the move command started with Approach held and no
@@ -3273,7 +3275,7 @@ export class SpaceView {
         run: () => this.switchCamera(choice.mode),
       })),
       null,
-      { label: label("Automatic tracking", "CmdToggleAutoTracking"), checked: this.autoTracking,
+      { label: label("Automatic tracking", TRACK_COMMAND), checked: this.autoTracking,
         checkbox: true, run: () => this.toggleAutoTracking() },
     ]);
   }
@@ -4545,7 +4547,7 @@ export class SpaceView {
     const scanFromSlider = scannerSliderCommand(cmd, t);
     if (!scanFromSlider && t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
     const camera = cameraChoices.find(choice => choice.command === cmd);
-    if (camera || cmd === "CmdToggleAutoTracking") {
+    if (camera || cmd === TRACK_COMMAND) {
       if (this.options.mapInFront?.() || this.systemMap?.isActive || e.defaultPrevented) return;
       e.preventDefault();
       if (e.repeat) return;
@@ -7750,6 +7752,7 @@ export class SpaceView {
       const e = active !== null ? this.snapshot?.entities.find((x) => x.itemID === active) : undefined;
       activeTargetName.set(e ? this.nameOf(e) : null);
     }
+    if (this.controls.enabled && !this.entryCam) this.flightCamera.stepFov(this.camera, dt);
     if (this.flightCamera.mode === "pov" && ego) {
       const holder = this.marks.get(ego.itemID);
       if (holder) {
@@ -7789,7 +7792,7 @@ export class SpaceView {
     const across = (this.camera.projectionMatrix.elements[0] ?? 1) * this.renderer.domElement.width;
     let culled = 0, boostersHidden = 0, boostersFar = 0, childMeshesHidden = 0, outOfView = 0;
     this.camera.updateMatrixWorld();
-    if (!this.attitude.root.hidden) this.attitude.draw(this.camera, h);
+    if (!this.attitude.root.hidden) this.attitude.draw(this.camera, w, h, settings.colorThemeID);
     const frustum = new THREE.Frustum().setFromProjectionMatrix(new THREE.Matrix4().multiplyMatrices(this.camera.projectionMatrix, this.camera.matrixWorldInverse));
     const lod = lodSettings(settings), ahead = this.camera.getWorldDirection(new THREE.Vector3()), centre = new THREE.Vector3();
     for (const [id, m] of this.marks) {

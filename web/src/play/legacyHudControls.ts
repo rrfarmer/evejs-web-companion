@@ -11,7 +11,7 @@ import {
   showLabelShortcutTooltip, tooltipDue, type TooltipValue,
 } from "./labelShortcutTooltip.ts";
 import { moduleTooltipDelay } from "./radialSettings.ts";
-import { cameraChoices, type CameraMode } from "./flightCamera.ts";
+import { CAMERA_WORDS, cameraChoices, cameraHints, TRACK_COMMAND, type CameraMode } from "./flightCamera.ts";
 import { shortcutOf } from "./shortcutKeys.ts";
 import { gaugeSpeedFraction, healthReadout } from "./legacyHudLayout.ts";
 import { LegacyHudPosition } from "./legacyHudPosition.ts";
@@ -35,6 +35,7 @@ const pools = ["Shield", "Armor", "Structure"] as const;
 const H = "UI/Inflight/HUDOptions/";
 const ABOVE_FULLSCREEN = "/Carbon/UI/Controls/Window/AlwaysAboveFullScreenViews";
 export const LEGACY_HUD_WORDS = [
+  ...CAMERA_WORDS,
   ...SAFETY_HINT_WORDS,
   ...GAUGE_LABELS,
   ...LEGACY_SPEED_WORDS,
@@ -92,7 +93,7 @@ export const LEGACY_CONTROL_STYLE = COMPASS_STYLE + SENSOR_FILTER_STYLE + SCANNE
 .ship-hud-root :is(.legacy-buttons,.flight-mining-control,.legacy-moon-drill) .legacy-button:enabled:hover:active {
   background-position: center calc(50% + 2px);
 }
-.ship-hud-root :is(.legacy-buttons,.flight-mining-control,.legacy-moon-drill) .legacy-button:enabled:hover:active :is(img,.load,.cargo-blink,.pulse),
+.ship-hud-root :is(.legacy-buttons,.flight-mining-control,.legacy-moon-drill) .legacy-button:enabled:hover:active :is(img,.load,.cargo-blink,.tracking-blink,.pulse),
 .ship-hud-root :is(.legacy-buttons,.flight-mining-control,.legacy-moon-drill) .legacy-button:enabled:hover:active::before,
 .ship-hud-root :is(.legacy-buttons,.flight-mining-control,.legacy-moon-drill) .legacy-button:enabled:hover:active::after { translate: 0 2px; }
 .ship-hud-root .legacy-button[aria-pressed="true"]::before {
@@ -117,12 +118,12 @@ export const LEGACY_CONTROL_STYLE = COMPASS_STYLE + SENSOR_FILTER_STYLE + SCANNE
 }
 .ship-hud-root .legacy-button.release:enabled:is(:hover,:focus-visible) { filter: none; }
 .ship-hud-root .legacy-button.release:enabled:is(:hover,:focus-visible)::after { opacity: 1; }
-.ship-hud-root .legacy-button :is(.load,.cargo-blink) {
+.ship-hud-root .legacy-button :is(.load,.cargo-blink,.tracking-blink) {
   position: absolute; inset: 0; opacity: 0; pointer-events: none;
   mask: url("${ship}utilbtnglow.png") center / contain no-repeat;
   background: var(--theme-focus, #58a7bf);
 }
-.ship-hud-root .legacy-button .cargo-blink { background: #fff; mix-blend-mode: screen; }
+.ship-hud-root .legacy-button :is(.cargo-blink,.tracking-blink) { background: #fff; mix-blend-mode: screen; }
 .ship-hud-root .health-readout { position: absolute; top: 22px; right: 755px; left: calc(606px - var(--hud-left-room, 600px)); min-width: max-content; font-size: 12px; line-height: 15px;
   text-align: right; color: #efefef; text-shadow: 0 1px 2px #000, 0 0 3px #000; white-space: nowrap; }
 .ship-hud-root .health-readout > div::after { content: ""; display: inline-block; vertical-align: middle;
@@ -158,8 +159,6 @@ export const LEGACY_CONTROL_STYLE = COMPASS_STYLE + SENSOR_FILTER_STYLE + SCANNE
 .ship-hud-root .legacy-buttons { position: absolute; right: 680px; top: 49px; width: 64px; height: 132px; }
 .ship-hud-root .legacy-buttons.zoom { width: 92px; }
 .ship-hud-root .legacy-buttons:not(.zoom) .zoom { display: none; }
-.ship-hud-root .legacy-button[data-tracking="true"]::after { content: ""; background: #68dfe8;
-  position: absolute; top: 5px; right: 5px; border-radius: 50%; width: 5px; height: 5px; }
 `;
 
 type Lines = readonly (string | TooltipValue)[];
@@ -185,6 +184,7 @@ export class LegacyHudControls {
   private readonly menu = new ContextMenu();
   private readonly scanner = new HudScannerMenu(cmd => this.onCommand(cmd), path => this.word(path));
   private readonly cameras = new Map<CameraMode, HTMLButtonElement>();
+  private readonly trackingBlink = document.createElement("span");
   private readonly off: (() => void)[] = [];
   private readonly readout = document.createElement("div");
   private readonly gaugeTip = new GaugeTooltip();
@@ -257,9 +257,10 @@ export class LegacyHudControls {
     return b;
   }
 
-  private tip(el: HTMLElement, title: string | (() => string), cmd = "", lines: () => Lines = () => []) {
+  private tip(el: HTMLElement, title: string | (() => string), cmd = "", lines: () => Lines = () => [], options: { pointer?: "right"; wrap?: boolean } = {}) {
     el.addEventListener("mouseenter", () => tooltipDue(el, () => {
-      showLabelShortcutTooltip(el, typeof title === "string" ? title : title(), cmd ? shortcutOf(cmd) : "", lines(), hudSettingNow("shipuialigntop") ? "top" : "bottom", true);
+      const pointer = options.pointer ?? (hudSettingNow("shipuialigntop") ? "top" : "bottom");
+      showLabelShortcutTooltip(el, typeof title === "string" ? title : title(), cmd ? shortcutOf(cmd) : "", lines(), pointer, !options.wrap);
     }));
     el.addEventListener("mouseleave", hideLabelShortcutTooltip);
   }
@@ -315,11 +316,31 @@ export class LegacyHudControls {
 
     this.buttons.className = "legacy-buttons";
     this.root.append(this.buttons);
-    cameraChoices.forEach(({ mode, command, name }, i) => {
+    cameraChoices.forEach(({ mode, command, name, path }, i) => {
       const icon = ["Grid", "Orbit", "FirstPerson"][i];
       const b = this.button(this.buttons, 0, 16 + 32 * i, name, ship + "iconcamera" + icon!.toLowerCase() + ".png", () => this.onCommand(command));
       this.cameras.set(mode, b);
-      this.tip(b, name, command);
+      this.tip(b, () => this.word(path) ?? name, command, () => {
+        const description = this.word(path + "_description");
+        return [
+          ...(description ? [description] : []),
+          ...cameraHints(mode, this.word, shortcutOf).map(row => ({ ...row, shortcut: true })),
+        ];
+      }, { pointer: "right", wrap: true });
+    });
+    this.trackingBlink.className = "tracking-blink";
+    this.cameraButton.append(this.trackingBlink);
+    this.cameraButton.setAttribute("aria-haspopup", "menu");
+    this.cameraButton.setAttribute("aria-expanded", "false");
+    this.cameraButton.addEventListener("click", () => this.menu.close());
+    this.cameraButton.addEventListener("contextmenu", e => {
+      e.preventDefault(); e.stopPropagation();
+      hideLabelShortcutTooltip();
+      this.menu.open(e.clientX, e.clientY, [{
+        label: this.word("UI/Commands/" + TRACK_COMMAND) ?? "Toggle automatic tracking",
+        checked: this.cameraButton.dataset.tracking === "true", checkbox: true,
+        run: () => this.onCommand(TRACK_COMMAND),
+      }], this.cameraButton);
     });
     this.cargo = this.button(this.buttons, 28, 0, "Holds & Bays", icons + "44_32_10.png", () =>
       this.onCommand("OpenCargoHoldOfActiveShip"));
@@ -362,7 +383,7 @@ export class LegacyHudControls {
       this.scanner.open(scan, e.pointerId);
     });
     this.tip(scan, () => this.word("Tooltips/Hud/Scanners") ?? "Scanners", "", () =>
-      scannerActions.map(a => ({ label: this.word(a.path) ?? a.name, value: shortcutOf(a.command) ?? "" })));
+      scannerActions.map(a => ({ label: this.word(a.path) ?? a.name, value: shortcutOf(a.command), shortcut: true })));
     this.autopilot = this.button(this.buttons, 28, 96, "Autopilot", icons + "44_32_12.png", () => this.onCommand("CmdToggleAutopilot"));
     this.tip(this.autopilot, "Autopilot", "CmdToggleAutopilot");
     for (const [name, command, icon, y] of [["Zoom in", "CmdZoomIn", 43, 16], ["Zoom out", "CmdZoomOut", 44, 48]] as const) {
@@ -474,7 +495,17 @@ export class LegacyHudControls {
       button.setAttribute("aria-pressed", String(id === mode));
       button.disabled = !alternates && id !== "orbit";
     }
-    this.cameraButton.dataset.tracking = String(tracking && mode === "orbit");
+    const orbit = this.cameraButton;
+    const previous = orbit.dataset.tracking;
+    if (previous === String(tracking)) return;
+    orbit.dataset.tracking = String(tracking);
+    orbit.querySelector("img")!.src = ship + (tracking ? "iconcameratracking.png" : "iconcameraorbit.png");
+    if (previous === undefined || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    for (const pulse of this.trackingBlink.getAnimations()) pulse.cancel();
+    this.trackingBlink.animate([
+      { opacity: 0 }, { opacity: .9, offset: 1 / 7 }, { opacity: 0, offset: 1 / 7 },
+      { opacity: .9, offset: 2 / 7 }, { opacity: 0, offset: 2 / 7 }, { opacity: .9, offset: 3 / 7 }, { opacity: 0 },
+    ], { duration: 1050 });
   }
 
   setSafetyLevel(level: 0 | 1 | 2 | null, reason: SafetyLockReason = null): void {

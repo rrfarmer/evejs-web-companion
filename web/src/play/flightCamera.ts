@@ -4,15 +4,51 @@ import { isEmptySystem, ZARZAKH } from "../bridge/systemRestrictions.ts";
 import { setCameraDistance, setCameraPose } from "./spaceCameraPose.ts";
 
 export const cameraChoices = [
-  { mode: "tactical", command: "CmdSetCameraTactical", name: "Tactical camera", icon: "tactical" },
-  { mode: "orbit", command: "CmdSetCameraOrbit", name: "Orbit camera", icon: "orbit" },
-  { mode: "pov", command: "CmdSetCameraPOV", name: "First person camera", icon: "first_person" },
+  { mode: "tactical", command: "CmdSetCameraTactical", path: "Tooltips/Hud/TacticalCamera", name: "Tactical camera", icon: "tactical" },
+  { mode: "orbit", command: "CmdSetCameraOrbit", path: "Tooltips/Hud/OrbitCamera", name: "Orbit camera", icon: "orbit" },
+  { mode: "pov", command: "CmdSetCameraPOV", path: "Tooltips/Hud/POVCamera", name: "First person camera", icon: "first_person" },
 ] as const;
 export type CameraMode = typeof cameraChoices[number]["mode"];
+
+/** flightControls.KeyboardControls.PrimeKeys: the four commands whose keys steer the ship. */
+export const FLIGHT_KEYS: Readonly<Record<string, "up" | "down" | "left" | "right">> = {
+  CmdFlightControlsUp: "up", CmdFlightControlsDown: "down", CmdFlightControlsLeft: "left", CmdFlightControlsRight: "right",
+};
+
+export const TRACK_COMMAND = "CmdToggleAutoTracking";
+export const CAMERA_WORDS = [
+  ...cameraChoices.flatMap(({ path }) => [path, path + "_description"]),
+  ...Object.keys(FLIGHT_KEYS).map(command => "UI/Commands/" + command),
+  "UI/Commands/" + TRACK_COMMAND, "Tooltips/Hud/FOVZoom", "Tooltips/Hud/AltPlusZoom",
+  "Tooltips/Hud/Pan", "Tooltips/Hud/RightMouse",
+];
+
+/** Resolve shortcuts when the pilot opens a hint. The same bindings drive steering in SpaceView. */
+export function cameraHints(mode: CameraMode, word: (key: string) => string | null, shortcut: (command: string) => string) {
+  switch (mode) {
+    case "tactical": return [
+      { label: word("Tooltips/Hud/Pan") ?? "Pan", value: word("Tooltips/Hud/RightMouse") ?? "Right mouse button" },
+    ];
+    case "orbit": return [
+      { label: word("Tooltips/Hud/FOVZoom") ?? "Field of view", value: word("Tooltips/Hud/AltPlusZoom") ?? "Alt + Zoom" },
+      { label: word("UI/Commands/" + TRACK_COMMAND) ?? "Toggle automatic tracking", value: shortcut(TRACK_COMMAND) },
+    ];
+    case "pov": return Object.entries(FLIGHT_KEYS).map(([cmd, direction]) => ({
+      label: word("UI/Commands/" + cmd) ?? "Steer " + direction, value: shortcut(cmd),
+    }));
+  }
+}
 
 // eveuniverse.solar_systems suppresses tactical and POV in empty and hazard systems.
 export function alternateCamerasAllowed(system: number | null): boolean {
   return system !== null && system !== ZARZAKH && !isEmptySystem(system);
+}
+
+/** GetZoomDz uses signed wheel units. One standard notch is 120 units. */
+export function flightWheelDelta(event: Pick<WheelEvent, "deltaY" | "deltaMode">) {
+  const { deltaMode, deltaY } = event;
+  const dz = deltaY * (deltaMode === 1 ? 40 : deltaMode === 2 ? 120 : 1.2);
+  return Math.sign(dz) * Math.abs(dz) ** 1.1;
 }
 
 const ZOOM = [1, 0.625, 0.25] as const;
@@ -32,15 +68,20 @@ export class FlightCamera {
   private readonly turn = new Quaternion();
   private readonly axis = new Vector3();
   private zoom = 0;
+  private fovTarget: number | null = null;
+  private orbitFovBeforeZoom: number | null = null;
   private yaw = 0;
   private pitch = 0;
 
   change(next: CameraMode, camera: PerspectiveCamera, controls: Controls) {
+    const orbitAgain = this.mode === "orbit" && next === "orbit";
     if (this.mode === "orbit" && next !== "orbit") this.orbit = {
       eye: camera.position.clone().sub(controls.target), fov: camera.fov, near: controls.minDistance, far: controls.maxDistance,
     };
     this.mode = next;
     this.zoom = this.yaw = this.pitch = 0;
+    this.fovTarget = null;
+    if (orbitAgain) this.resetOrbitFov();
     this.previousFocus.set(0, 0, 0);
     controls.enablePan = next === "tactical";
     controls.enableRotate = controls.enableZoom = next !== "pov";
@@ -69,6 +110,35 @@ export class FlightCamera {
     const delta = focus.clone().sub(this.mode === "tactical" && !refocus ? this.previousFocus : pivot);
     this.previousFocus.copy(focus);
     return delta;
+  }
+
+  /** Holding Alt changes the field of view at a fixed eye position. Queue fast
+   * wheel events against the pending angle, even between rendered frames. */
+  zoomFov(camera: PerspectiveCamera, delta: number) {
+    if (this.mode === "pov" || !Number.isFinite(delta) || !delta) return;
+    if (this.mode === "orbit") this.orbitFovBeforeZoom ??= MathUtils.degToRad(camera.fov);
+    const prior = this.fovTarget ?? MathUtils.degToRad(camera.fov);
+    this.fovTarget = MathUtils.clamp(prior + 0.0005 * delta, 0.3, this.mode === "orbit" ? 1.3 : 1);
+  }
+
+  resetOrbitFov() {
+    if (this.mode !== "orbit" || this.orbitFovBeforeZoom === null) return;
+    this.fovTarget = this.orbitFovBeforeZoom;
+    this.orbitFovBeforeZoom = null;
+  }
+
+  stepFov(camera: PerspectiveCamera, seconds: number) {
+    if (this.fovTarget === null || !(seconds > 0)) return;
+    const current = MathUtils.degToRad(camera.fov);
+    const remaining = this.fovTarget - current;
+    const step = Math.max(Math.abs(remaining), .001) * 10 * seconds;
+    if (step >= Math.abs(remaining)) {
+      camera.fov = MathUtils.radToDeg(this.fovTarget);
+      this.fovTarget = null;
+    } else {
+      camera.fov = MathUtils.radToDeg(current + Math.sign(remaining) * step);
+    }
+    camera.updateProjectionMatrix();
   }
 
   zoomPOV(camera: PerspectiveCamera, delta: number) {

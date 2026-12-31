@@ -118,9 +118,10 @@ export interface TooltipValue {
   readonly label: string;
   readonly value: string;
   readonly color?: string;
+  readonly shortcut?: boolean;
 }
 
-export function showLabelShortcutTooltip(anchor: HTMLElement, label: string, shortcut: string, lines: readonly (string | { text: string; color: string } | TooltipValue)[] = [], pointer: "top" | "left" | "bottom" = "top", plain: boolean | "wrap" = false): void {
+export function showLabelShortcutTooltip(anchor: HTMLElement, label: string, shortcut: string, lines: readonly (string | { text: string; color: string } | TooltipValue)[] = [], pointer: "top" | "left" | "bottom" | "right" = "top", plain: boolean | "wrap" = false): void {
   if (!tip) {
     tip = document.createElement("div");
     tip.className = "label-shortcut-tooltip";
@@ -139,21 +140,30 @@ export function showLabelShortcutTooltip(anchor: HTMLElement, label: string, sho
   // LoadGeneric2/3ColumnTemplate: LoadStandardSpacingOld - margin 16, no cell padding, cell spacing (8, 8); EveLabelMedium lines
   // 18 high (measured on the live client: the Neocom Inventory panel, 188 x 112)
   Object.assign(grid.style, { position: "relative", display: "grid", gridTemplateColumns: "auto auto", columnGap: "8px", rowGap: "8px", alignItems: "center", lineHeight: "18px" });
-  const head = document.createElement("div");
-  head.textContent = label;
-  // AddLabelShortcut: a bold EveLabelMedium in the normal colour (0.75 on the live client, gridcheck g231 / g239)
-  Object.assign(head.style, { fontWeight: "bold", color: "rgba(255,255,255,0.75)" });
-  const hint = document.createElement("div");
-  if (shortcut) {
-    hint.textContent = shortcut;
-    // ShortcutHint: the bold label centred on a fill (1, 1, 1, 0.1), its width the label's + 8 rounded up past the next 16
-    // (AdjustSize: width - width % 16 + 16; "Alt-C" 34 -> 48), its height the label's
-    Object.assign(hint.style, { justifySelf: "end", padding: "0", height: "18px", lineHeight: "18px", textAlign: "center", background: "rgba(255,255,255,0.1)", color: "rgba(255,255,255,0.5)", fontWeight: "bold", whiteSpace: "nowrap" });
+  const hints: HTMLDivElement[] = [];
+  function addCommand(name: string, keys: string) {
+    const head = document.createElement("div");
+    head.textContent = name;
+    // AddLabelShortcut: a bold EveLabelMedium in the normal colour (0.75 on the live client, gridcheck g231 / g239)
+    Object.assign(head.style, { fontWeight: "bold", color: "rgba(255,255,255,0.75)" });
+    const hint = document.createElement("div");
+    if (keys) {
+      hint.textContent = keys;
+      hints.push(hint);
+      // ShortcutHint: the bold label centred on a fill (1, 1, 1, 0.1), its width the label's + 8 rounded up past the next 16
+      // (AdjustSize: width - width % 16 + 16; "Alt-C" 34 -> 48), its height the label's
+      Object.assign(hint.style, { justifySelf: "end", padding: "0", height: "18px", lineHeight: "18px", textAlign: "center", background: "rgba(255,255,255,0.1)", color: "rgba(255,255,255,0.5)", fontWeight: "bold", whiteSpace: "nowrap" });
+    }
+    grid.append(head, hint);
   }
-  grid.append(head, hint);
+  addCommand(label, shortcut);
   const wrapped: HTMLElement[] = [];
   for (const entry of lines) {
     if (typeof entry === "object" && "value" in entry) {
+      if (entry.shortcut) {
+        addCommand(entry.label, entry.value);
+        continue;
+      }
       const name = document.createElement("div");
       name.textContent = entry.label;
       // TooltipPanel.AddLabelValue: the label bold with 16 px after it, the value right-aligned in COLOR_NUMBERVALUE - both white
@@ -190,7 +200,7 @@ export function showLabelShortcutTooltip(anchor: HTMLElement, label: string, sho
     const widest = Math.max(0, ...[...range.getClientRects()].map((q) => q.width));
     if (widest > 0) d.style.width = `${Math.ceil(widest)}px`;
   }
-  if (shortcut) {
+  for (const hint of hints) {
     const r = document.createRange();
     r.selectNodeContents(hint);
     // the label's whole width to the nearest pixel: 18 of the 20 client hint boxes read (g231-g243), against 16 rounding up
@@ -199,8 +209,8 @@ export function showLabelShortcutTooltip(anchor: HTMLElement, label: string, sho
   }
   // PointerPanel.ShowPanel: from nothing to full over 0.05 s (ANIM_SMOOTH)
   tip.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 50, easing: "cubic-bezier(0.3333, 0, 0.6667, 1)" });
-  // POINT_TOP_2: the panel below its anchor; POINT_LEFT_2: to its right
-  placeTip(tip, anchor, pointer === "top" ? POINT.TOP_2 : pointer === "bottom" ? POINT.BOTTOM_2 : POINT.LEFT_2);
+  const direction = { top: POINT.TOP_2, bottom: POINT.BOTTOM_2, left: POINT.LEFT_2, right: POINT.RIGHT_2 };
+  placeTip(tip, anchor, direction[pointer]);
 }
 
 /** What ButtonSkillsTooltipPanel shows of the skill in training. */

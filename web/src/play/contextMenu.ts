@@ -190,7 +190,7 @@ export class ContextMenu {
     if (anchor) {
       anchor.setAttribute("aria-expanded", "true");
       panel.setAttribute("role", "menu");
-      panel.setAttribute("aria-label", anchor.textContent?.trim() ?? "");
+      panel.setAttribute("aria-label", anchor.getAttribute("aria-label") ?? anchor.textContent?.trim() ?? "");
       const rows = this.focusableRows();
       (rows.find(row => row.getAttribute("aria-checked") === "true") ?? rows[0])?.focus();
     }

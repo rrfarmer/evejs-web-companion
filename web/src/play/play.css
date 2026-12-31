@@ -457,7 +457,10 @@ button { font: inherit; color: inherit; }
 .pov-instrument {
   position: absolute; left: 50%; top: 50%; transform: translate(-50%,-50%);
   width: 260px; height: 220px; pointer-events: none; filter: drop-shadow(0 1px 1px #040f16);
+  animation: pov-enter 600ms ease-out;
 }
+@keyframes pov-enter { from { opacity: 0; } to { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .pov-instrument { animation: none; } }
 .tactical-modes button {
   display: flex; align-items: center; justify-content: center; gap: 4px;
   width: 77px; min-height: 0; height: 29px; padding: 0; border: 1px solid transparent;
