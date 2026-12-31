@@ -12,6 +12,7 @@ declare module "virtual:destiny" {
     constructor(options?: { ballpark?: Ballpark; [k: string]: unknown });
     ballpark: Ballpark;
     slimItems: Map<number | bigint, ReadonlyMap<unknown, unknown>>;
+    damageSeen: Map<number | bigint, number>;
     history: unknown[];
     currentTime: number;
     ego: number | bigint | null;

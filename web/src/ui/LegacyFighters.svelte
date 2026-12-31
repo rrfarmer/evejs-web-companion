@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { getContext, onDestroy } from "svelte";
+  import { getContext, onDestroy, untrack } from "svelte";
   import type { AppFlow } from "../app/flow.ts";
   import type { ClientStore } from "../store/clientStore.ts";
   import { hudSetting, setHudSetting } from "../store/hudSettings.ts";
@@ -7,7 +7,7 @@
   import { ATTRIBUTE_FIGHTER_SQUADRON_MAX_SIZE as MAX_SIZE, type FighterAbilitySlot } from "../bridge/dogma/fighters.ts";
   import { cooldownRemaining, cycleRemaining, restrictedAbility, slotKey } from "../bridge/fighterAbilities.ts";
   import { reactivationDial } from "../play/legacyTimers.ts";
-  import { fighterDashes, fighterGeometry, fighterInSpace, fighterPosition, sameTube, tubeProgress, type FighterPosition } from "../play/legacyFighters.ts";
+  import { fighterDashes, fighterReading, type FighterReading, fighterGeometry, fighterInSpace, fighterPosition, sameTube, tubeProgress, type FighterPosition } from "../play/legacyFighters.ts";
   import type { SpaceView } from "../play/spaceView.ts";
   import type { ModuleTooltipRow } from "../play/moduleTooltip.ts";
   import { safetyWarningRow } from "../play/targetSafety.ts";
@@ -100,12 +100,14 @@
     if (ctrl) controls.command("CmdToggleShipSelection");
     else controls.selectObject($panel.shipID, false);
   }
+  // Changes to a single flight must not unbind the tray or dismiss its tooltip.
+  const flightHost = $derived($panel.inSpace ? host : null);
   $effect(() => {
-    if (!hud || !$panel.inSpace || !$panel.shipID) return;
+    if (!hud || !flightHost) return;
     return hud.bindFighters(toggle, selectShip, resetPosition);
   });
   $effect(() => {
-    if (!hud || !$panel.inSpace || !$panel.shipID) return;
+    if (!hud || !flightHost) return;
     hud.showFighters(visible && !$detached, visible && $panel.shipSelected);
     if (!visible) {
       risk = null;
@@ -148,13 +150,20 @@
   onDestroy(() => { menu.close(); hideLabelShortcutTooltip(); });
 
   const flying = $derived($panel.tubes.flatMap(t => t.squadron && fighterInSpace(t.task) ? [t.squadron.itemID] : []).join(","));
-  let readings = $state.raw<Record<number, { shield: number | null; distance: number; speed: number } | null>>({});
+  let readings = $state.raw<Record<number, FighterReading | null>>({});
   let showDistance = $state(false);
   $effect(() => {
     if (!visible || !flying) { readings = {}; return; }
-    const ids = flying.split(",").map(Number);
-    const tick = () => readings = Object.fromEntries(ids.map(id => [id, view()?.fighterTelemetry(id) ?? null]));
-    tick();
+    const tick = () => {
+      const next: Record<number, FighterReading | null> = {};
+      for (const { task, squadron } of controls.state.get().tubes) {
+        if (!squadron || !fighterInSpace(task)) continue;
+        const { itemID, squadronSize } = squadron;
+        next[itemID] = fighterReading(squadronSize, view()?.fighterTelemetry(itemID) ?? null, readings[itemID]);
+      }
+      readings = next;
+    };
+    untrack(tick);
     showDistance = false;
     const read = setInterval(() => { checkMenu(); tick(); }, 1000);
     const change = setInterval(() => showDistance = !showDistance, 3000);
@@ -213,7 +222,8 @@
       return fighterTooltipRows({
         name: typeName(typeID), icon: typeIconUrl(typeID), count: current.squadron.squadronSize, shortcut: shortcutOf(cmd),
         status: taskText[current.task], figures,
-        telemetry: space?.squadronOnGrid(shipID, current) ? space.fighterTelemetry(itemID) : null,
+        telemetry: space?.squadronOnGrid(shipID, current)
+          ? fighterReading(current.squadron.squadronSize, space.fighterTelemetry(itemID), readings[itemID]) : null,
         abilityName: (slot, abilityID) => {
           const spec = panel.slots.get(typeID)?.[slot];
           return spec?.abilityID === abilityID ? label(spec.displayNameID) : null;
@@ -403,7 +413,7 @@
                 {#if icon}<img alt="" src={icon} draggable="false" class="hull" />{/if}
                 <span class="rim"></span>
                 <svg class="health" aria-hidden="true" viewBox="0 0 86 86">
-                  {#each fighterDashes(squad.squadronSize, maximum, flying, reading?.shield ?? null) as dash}
+                  {#each fighterDashes(squad.squadronSize, maximum, flying, reading?.membersAtHit === squad.squadronSize ? reading.shield : null) as dash}
                     <circle cx="43" cy="43" r="30" pathLength="360" stroke-width="2.5" fill="none" stroke={dash.tint}
                       stroke-dasharray={dash.span + " 360"} transform={"rotate(" + dash.start + " 43 43)"} />
                   {/each}

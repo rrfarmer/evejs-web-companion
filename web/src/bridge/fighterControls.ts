@@ -95,6 +95,9 @@ export class FighterControls {
   private generation = 0;
   private readVersion = 0;
   private rearmRead: number | null = null;
+  // The roster and ability definitions arrive separately. Keep newer member
+  // counts only until the current roster is published, scoped to this ship.
+  private sizesDuringRead: Map<number, number> | null = null;
   private refreshTimer: ReturnType<typeof setTimeout> | undefined;
   private readonly confirmations = new Set<ReturnType<typeof setTimeout>>();
   private readonly released = new Map<number, number>();
@@ -143,6 +146,7 @@ export class FighterControls {
     if (s.structure === structure && s.shipID === shipID && s.tubes.length === count && (!shipID || s.inSpace === inSpace)) return;
     ++this.generation;
     ++this.readVersion;
+    this.sizesDuringRead = null;
     clearTimeout(this.refreshTimer);
     for (const timer of this.confirmations) clearTimeout(timer);
     this.confirmations.clear();
@@ -188,6 +192,8 @@ export class FighterControls {
     if (!shipID) return;
     clearTimeout(this.refreshTimer);
     const version = ++this.readVersion;
+    const sizes = new Map<number, number>();
+    this.sizesDuringRead = sizes;
     this.update({ loading: true });
     try {
       const [answer, stock] = await Promise.all([
@@ -210,9 +216,13 @@ export class FighterControls {
       }
       const controlled = read.inSpace.filter(r => this.released.get(r.tubeFlagID) !== r.itemID);
       const tubes = state.tubes.map(({ flag }): FighterTube => {
-        const squadron = rows.find(r => r.tubeFlagID === flag && this.released.get(flag) !== r.itemID) ?? null;
+        let squadron = rows.find(r => r.tubeFlagID === flag && this.released.get(flag) !== r.itemID) ?? null;
         const status = this.tasks.get(flag);
         const inSpace = squadron !== null && controlled.includes(squadron);
+        if (squadron && inSpace) {
+          const size = sizes.get(squadron.itemID);
+          if (size !== undefined) squadron = { ...squadron, squadronSize: size };
+        }
         if (status) {
           const { task } = status;
           // Status notifications can race a roster read, including a controller release on landing.
@@ -231,7 +241,10 @@ export class FighterControls {
     } catch {
       if (version === this.readVersion) this.update({ error: "Could not read squadron assignments. Refresh to try again." });
     } finally {
-      if (version === this.readVersion) this.update({ loading: false });
+      if (version === this.readVersion) {
+        this.sizesDuringRead = null;
+        this.update({ loading: false });
+      }
     }
   }
 
@@ -311,10 +324,16 @@ export class FighterControls {
     }
     if (method === "OnInSpaceSquadronSizeChanged" && state.inSpace) {
       const id = Number(unwrapLong(args[0])), squadronSize = Number(unwrapLong(args[1]));
-      if (!state.tubes.some(t => t.squadron?.itemID === id)) return;
-      if (!positive(squadronSize) || squadronSize > 12) return this.invalidate();
-      this.update({ tubes: state.tubes.map(t => t.squadron?.itemID === id
-        ? { ...t, squadron: { ...t.squadron, squadronSize } } : t) });
+      if (!positive(id)) return;
+      const current = state.tubes.find(t => deployed(t) && t.squadron?.itemID === id);
+      if (!positive(squadronSize) || squadronSize > 12) {
+        if (current) this.invalidate();
+        return;
+      }
+      this.sizesDuringRead?.set(id, squadronSize);
+      if (!current?.squadron) return;
+      const squadron = { ...current.squadron, squadronSize };
+      this.update({ tubes: state.tubes.map(t => t === current ? { ...t, squadron } : t) });
       return;
     }
     if (method === "OnFighterTubeTaskStatus") {
@@ -328,6 +347,9 @@ export class FighterControls {
     }
     if (method === "OnFighterTubeContentUpdate" || method === "OnFighterTubeContentEmpty" ||
         method === "OnFighterAddedToController" || method === "OnFighterRemovedFromController") {
+      if (method === "OnFighterAddedToController" || method === "OnFighterRemovedFromController") {
+        this.sizesDuringRead?.delete(Number(unwrapLong(args[0])));
+      }
       if (method === "OnFighterRemovedFromController") this.release(Number(unwrapLong(args[0])), Number(unwrapLong(args[1])));
       if (method === "OnFighterAddedToController") {
         const flag = Number(unwrapLong(args[2]));

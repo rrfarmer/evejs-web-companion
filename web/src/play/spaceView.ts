@@ -6931,7 +6931,7 @@ export class SpaceView {
   fighterTelemetry(itemID: number) {
     const e = this.snapshot?.entities.find(row => row.itemID === itemID);
     if (!e || !this.snapshot?.ship) return null;
-    return { shield: e.shieldRatio ?? null, distance: this.distanceTo(e), speed: Math.hypot(e.velocity.x, e.velocity.y, e.velocity.z) };
+    return { damageTick: this.live.park.damageSeen.get(itemID), shield: e.shieldRatio ?? null, distance: this.distanceTo(e), speed: Math.hypot(e.velocity.x, e.velocity.y, e.velocity.z) };
   }
 
   private distanceTo(e: Entity): number {

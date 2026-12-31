@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import type { FighterPanel } from "../bridge/fighterControls.ts";
 import { slotKey, type AbilityState } from "../bridge/fighterAbilities.ts";
-import { fighterDashes, fighterGeometry, fighterRackPlan, fighterPosition, sameTube, squadronOnGrid, tubeProgress } from "./legacyFighters.ts";
+import { fighterDashes, fighterReading, fighterGeometry, fighterRackPlan, fighterPosition, sameTube, squadronOnGrid, tubeProgress } from "./legacyFighters.ts";
 
 test("the loading ring follows simulation time and can resume in the middle of refuelling", () => {
   const period = [1000, 6000] as const;
@@ -33,6 +33,21 @@ test("detached location is kept inside the desktop and ignores damaged preferenc
   for (const raw of [null, "bad", "[]", "null", '{"x":1,"y":"4"}']) assert.equal(fighterPosition(raw), null);
   const where = fighterPosition('{"x":-8,"y":1400}');
   assert.deepEqual(fighterGeometry(2, screen, null, where), { ...initial, x: 0, y: 634 });
+});
+
+test("a survivor inherits the flight's position but never its dead wingmate's health reading", () => {
+  const live = { shield: .044, distance: 1817, speed: 0, damageTick: 104 };
+  const critical = fighterReading(6, live);
+  assert.equal(critical?.shield, .044);
+  const loss = fighterReading(5, { ...live, distance: 1818 }, critical);
+  assert.equal(loss?.distance, 1818);
+  assert.equal(loss?.shield, null);
+  assert.equal(fighterReading(5, live, loss)?.shield, null);
+  const survivor = fighterReading(5, { ...live, damageTick: 105, shield: .918 }, loss);
+  assert.equal(survivor?.shield, .918);
+  assert.equal(fighterReading(5, { ...live, damageTick: 106, shield: 0 }, survivor)?.shield, 0);
+  assert.equal(fighterReading(5, null, survivor), null);
+  assert.equal(fighterReading(6, live)?.shield, .044);
 });
 
 test("each fighter has a dash, with a damage band on the last live fighter only", () => {

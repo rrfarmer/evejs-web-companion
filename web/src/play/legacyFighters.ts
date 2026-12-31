@@ -64,6 +64,26 @@ export function sameTube(panel: FighterPanel, shipID: number | null, tube: Fight
     now.squadron?.typeID === tube.squadron?.typeID;
 }
 
+interface FighterTelemetry {
+  readonly shield: number | null;
+  readonly distance: number;
+  readonly speed: number;
+  readonly damageTick: number | undefined;
+}
+
+export interface FighterReading extends FighterTelemetry {
+  readonly membersAtHit: number;
+}
+
+/** A squadron keeps its ball when a member dies. The size notice can arrive
+ * before the next damage sample. Never move that member's wound onto a survivor. */
+export function fighterReading(size: number, live: FighterTelemetry | null, previous?: FighterReading | null): FighterReading | null {
+  if (!live) return null;
+  const sameHit = live.damageTick !== undefined && previous?.damageTick === live.damageTick;
+  const membersAtHit = sameHit ? previous.membersAtHit : size;
+  return { ...live, membersAtHit, shield: size === membersAtHit ? live.shield : null };
+}
+
 /** The health line spans 265 degrees at radius 30. A missing fighter leaves an unlit dash.
  * Damage applies to the last live fighter. Zero shield is a valid reading. */
 export function fighterDashes(count: number, maximum: number | undefined, deployed: boolean, shield: number | null) {

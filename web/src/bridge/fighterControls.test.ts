@@ -44,6 +44,36 @@ test("fitting reads no roster for a hull without tubes and shares the carrier's 
   assert.equal(reads(), 1);
 });
 
+test("losses during the first roster or a refresh reach the tray and fitting without a second read", async () => {
+  const { ctrl, reads } = make();
+  const attaching = ctrl.attach(ship, 3, true);
+  ctrl.notice("OnInSpaceSquadronSizeChanged", [deployed, 4]);
+  await attaching;
+  const size = () => ctrl.state.get().tubes[1]?.squadron?.squadronSize;
+  assert.equal(size(), 4);
+  const refresh = ctrl.refresh();
+  const fitting = ctrl.fittingSquadrons(ship);
+  ctrl.notice("OnInSpaceSquadronSizeChanged", [deployed, 3]);
+  ctrl.notice("OnInSpaceSquadronSizeChanged", [deployed, 2]);
+  assert.equal(size(), 2);
+  await refresh;
+  assert.equal(size(), 2);
+  assert.equal((await fitting)[1]?.squadronSize, 2);
+  assert.equal(reads(), 2);
+});
+
+test("a delayed casualty never changes a returned stack or a replacement on another carrier", async () => {
+  const { ctrl } = make();
+  await ctrl.attach(ship, 3, true);
+  ctrl.notice("OnInSpaceSquadronSizeChanged", [id, 1]);
+  assert.equal(ctrl.state.get().tubes[0]?.squadron?.squadronSize, 9);
+  const old = ctrl.refresh();
+  ctrl.notice("OnInSpaceSquadronSizeChanged", [deployed, 1]);
+  await ctrl.attach(ship + 1, 2, true);
+  await old;
+  assert.equal(ctrl.state.get().tubes[1]?.squadron?.squadronSize, 5);
+});
+
 test("fitting discards an old carrier read after boarding a different ship", async () => {
   let complete!: (answer: JsonValue) => void;
   const { ctrl } = make({ ask: () => new Promise(resolve => { complete = resolve; }) });
