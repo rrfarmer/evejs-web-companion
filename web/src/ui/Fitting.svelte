@@ -5646,8 +5646,6 @@
   .wheel :global(.fit-rack-menu:hover) { opacity: 1; }
   .wheel :global(.fit-rack-menu img) { display: block; width: 22px; height: 22px; }
   :global(.radial.no-title .radial-label) { display: none; }
-  /* (the page's own `.empty` box is not the ring's empty slice) */
-  :global(.radial.no-title .radial-slot.empty) { padding: 0; border: 0; background: none; }
   .wheel :global(.fit-slot-button) { position: absolute; z-index: 5; width: 16px; height: 16px; transform: translate(-50%, -50%); opacity: 0.75; }
   .wheel :global(.fit-slot-button:hover) { opacity: 1; }
   .wheel :global(.fit-slot-button img) { display: block; width: 16px; height: 16px; }

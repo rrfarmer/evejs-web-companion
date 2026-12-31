@@ -141,7 +141,7 @@ function makeFakeEventSource(): {
 
 function itemsChangedFrame(sequence: number, method = "OnItemsChanged", args: unknown[] = []) {
   return {
-    source: "evejs-web-gateway",
+    source: "game-port",
     apiVersion: 1,
     type: "event",
     cursor: { epoch: "epoch-1", sequence },
@@ -245,7 +245,7 @@ async function onlineFlow() {
   const store = createClientStore();
   const world = makeWorld();
   const { factory, sources } = makeFakeEventSource();
-  const flow = createAppFlow(store, { fetch: world.fetch, eventSource: factory });
+  const flow = createAppFlow(store, { fetch: world.fetch, eventSource: factory, gamePortStreamOnly: true });
   await flow.selectCharacter(CHARACTER_ID);
   const source = sources[0];
   assert.ok(source, "coming online must open the live event channel");

@@ -1,4 +1,5 @@
 import { BOARDING_DISTANCE } from "../bridge/flex.ts";
+import { SCOOP_CARGO_LABEL } from "./containerInteraction.ts";
 import type { ContextEntry } from "./contextMenu.ts";
 import type { RadialOption } from "./radialMenu.ts";
 
@@ -106,4 +107,26 @@ export function radialCommand(menu: ObjectMenu, refresh: () => ObjectMenu | unde
     }
     return { label, icon, run: () => refresh()?.get(path)?.run?.() };
   };
+}
+
+/** spaceRadialMenuFunctions.secondaryCategoryActions[categoryDrone]. Keep the gap before Scoop to Drone Bay.
+ * Each slice resolves the same offer again on release, including when control changes under an open wheel. */
+export function droneRadialOptions(
+  groupID: number | null, command: ReturnType<typeof radialCommand>,
+  lookAt: RadialOption, track: RadialOption, texture: (path: string) => string,
+  word: (path: string, fallback: string) => string,
+) {
+  const option = (path: string, label: string, icon: number | string) =>
+    command(path, word(path, label), texture(typeof icon === "number" ? `res:/UI/Texture/Icons/44_32_${icon}.png` : icon));
+  const primary = groupID === 101 ? option("UI/Drones/MineWithDrone", "Mine", 5)
+    : groupID === 1159 ? option("UI/Drones/Salvage", "Salvage", 4)
+    : option("UI/Drones/EngageTarget", "Engage Target", 11);
+  return { primary, more: [
+    lookAt, track,
+    option("UI/Drones/ReturnDroneAndOrbit", "Return and Orbit", 3),
+    option(SCOOP_CARGO_LABEL, "Scoop to Cargo Hold", "res:/UI/Texture/Icons/scoopcargo.png"),
+    option("UI/Drones/ReturnDroneToBay", "Return to Drone Bay", 1),
+    null,
+    option("UI/Drones/ScoopDroneToBay", "Scoop to Drone Bay", "res:/UI/Texture/classes/RadialMenuActions/scoopDrone.png"),
+  ] };
 }

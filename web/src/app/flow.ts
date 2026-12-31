@@ -3757,9 +3757,9 @@ export interface AppFlow {
   /** menuFunctions.SetName for a thing in space: SetLabel(itemID, name) with its line breaks made spaces. */
   renameSpaceItem(itemID: number, name: string): Promise<void>;
   /** menusvc.Scoop: flown to within reach (GetCloseAndTryCommand), then ship.Scoop(itemID); the holds read again. */
-  scoopToCargo(itemID: number): Promise<void>;
+  scoopToCargo(items: number | readonly number[]): Promise<void>;
   /** menusvc.RealScoopToFleetHangar: ship.ScoopToFleetHangar(objectID), flown to within reach. */
-  scoopToFleetHangar(itemID: number): Promise<void>;
+  scoopToFleetHangar(items: number | readonly number[]): Promise<void>;
   scoopToMaintenance(itemID: number, activeShipID: number): Promise<void>;
   scoopFighter(itemID: number, flag: 5 | 155 | 158): Promise<void>;
   /** deploy.DeployAction: LaunchFromShip(items, charID, maxQty=1) - ship.Drop of one of each stack; the holds read again. */
@@ -5450,7 +5450,7 @@ export interface AppFlow {
    * for an orphaned drone, which Recall and Engage cannot reach.
    */
   reconnectDrones(droneIDs: readonly number[]): Promise<void>;
-  /** Scoop drones straight into the bay; needs no control, only range. */
+  /** Scoop to Drone Bay approaches one drone or submits a group together at the current range. */
   scoopDrones(droneIDs: readonly number[]): Promise<void>;
   /** Sends one Operator line. EveSharper returns the command result or raises a user error. */
   runGmCommand(command: string): Promise<string>;
@@ -10313,7 +10313,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     }
     // MultiFitWnd.OnItemChange and OnMultipleItemChange (530 to 557): a ship fitted counted while the window fits, and
     // the window's reckoning made again (at most twice a second) while it does not.
-    // droneRuntime: a drone's activity told as a notification where it could not ride the destiny update.
+    // Activity updates can arrive separately from the regular grid tick.
     if (method === "OnDroneActivityChange") scheduleDroneRefresh();
     if (method === "OnItemsChanged" || method === "OnItemChange") multiFitItemsChanged(method, args);
     if (method === "OnItemsChanged" || method === "OnItemChange") {
@@ -24433,17 +24433,61 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
   async function renameSpaceItem(itemID: number, name: string): Promise<void> {
     await setLabelCall(bridgeDo, itemID, name);
   }
-  async function scoopToCargo(itemID: number): Promise<void> {
+  // menusvc.GetCloseAndTryCommand. Recheck the grid after every navigation read.
+  // A hull switch, a replacement target or another flight order ends the sequence.
+  async function approachForScoop(itemID: number, bay: boolean, collect: () => Promise<void>): Promise<boolean> {
+    const start = store.flight.get().status;
+    const pilot = store.station.get().online?.characterID;
+    const generation = hullGeneration;
+    const initial = store.space.get().snapshot?.entities.find(row => row.itemID === itemID);
+    if (!initial || !start?.shipID || !start.solarSystemID || start.structureID) return false;
+    const shipID = start.shipID;
+    const sameShip = () => generation === hullGeneration && flyingShip(shipID, pilot) &&
+      store.flight.get().status?.solarSystemID === start.solarSystemID;
+    const eligible = (current: FlightStatus) => {
+      const { snapshot, error } = store.space.get();
+      const target = snapshot?.entities.find(row => row.itemID === itemID);
+      if (!sameShip() || current.shipID !== shipID || current.solarSystemID !== start.solarSystemID ||
+          !current.inSpace || current.structureID || error || !snapshot?.inSpace || snapshot.stateValid === false ||
+          snapshot.shipID !== shipID || snapshot.solarSystemID !== start.solarSystemID ||
+          !target || target.isSelf || target.isMoribund || target.geometryAvailable === false ||
+          target.typeID !== initial.typeID || target.categoryID !== initial.categoryID) return false;
+      return !bay || ((target.categoryID === 18 || target.kind === "drone") && target.controllerID == null && target.droneActivity == null);
+    };
+    if (!eligible(start)) return false;
+    let arrived: number | undefined;
     await navigateSystemTo(itemID, CARGO_INTERACTION_RANGE_M, async () => {
-      await bridgeDo("ship", "Scoop", [itemID]);
-      await loadMiningHolds().catch(() => {});
-    });
+      arrived = systemNavigation;
+      await collect();
+    }, eligible);
+    return arrived === systemNavigation && sameShip();
   }
-  async function scoopToFleetHangar(itemID: number): Promise<void> {
-    await navigateSystemTo(itemID, CARGO_INTERACTION_RANGE_M, async () => {
-      await bridgeDo("ship", "ScoopToFleetHangar", [itemID]);
-      await loadMiningHolds().catch(() => {});
-    });
+
+  // Cargo and fleet hangar take one item ID per call. Starting all approaches together would
+  // cancel every order except the last. Stop or a new destination must also cancel the rest.
+  async function scoopToHold(items: number | readonly number[], collect: (id: number) => Promise<unknown>): Promise<void> {
+    const generation = hullGeneration;
+    let changed = false;
+    try {
+      for (const id of new Set(typeof items === "number" ? [items] : items)) {
+        const next = await approachForScoop(id, false, async () => {
+          await collect(id);
+          changed = true;
+        });
+        if (!next) break;
+      }
+    } finally {
+      if (changed && generation === hullGeneration) {
+        await Promise.allSettled([loadInventory(), loadMiningHolds(), loadSpaceSnapshot()]);
+        scheduleDroneRefresh();
+      }
+    }
+  }
+  function scoopToCargo(items: number | readonly number[]): Promise<void> {
+    return scoopToHold(items, id => bridgeDo("ship", "Scoop", [id]));
+  }
+  function scoopToFleetHangar(items: number | readonly number[]): Promise<void> {
+    return scoopToHold(items, id => bridgeDo("ship", "ScoopToFleetHangar", [id]));
   }
   async function scoopToMaintenance(itemID: number, activeShipID: number): Promise<void> {
     const start = store.flight.get().status;
@@ -36502,7 +36546,8 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     // total. Raised as a UserError, so it is put up as the client puts one up, and not listed in the window as well.
     const said = multi ? sayMultipleCallError(multi.droneIDs, decodeDroneOrderErrors(result.result), multi.messageName, reports[0]?.text ?? `${label} refused.`) : false;
     store.apply({ type: "drones/order-reports", reports: said ? [] : reports });
-    const complaint = verify(inSpace, decodeDronesInSpace(result.launched), reports);
+    // A named UserError can have parameters without any CustomNotify text.
+    const complaint = said ? null : verify(inSpace, decodeDronesInSpace(result.launched), reports);
     if (complaint !== null) {
       store.apply({ type: "drones/silent-decline", message: complaint });
     }
@@ -36675,10 +36720,8 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     const result = await engageWithDrones(bridgeDo, droneIDs, targetID);
     let read = await api.getDrones(callOptions, targetID);
     let outcome = decodeDroneEngageOutcome(result, read.inSpace, droneIDs, targetID);
-    // A drone's new target reaches the pilot's park with the server's next tick (OnDroneStateChange is queued into
-    // the tick's update, droneRuntime.js queueDroneGameplayEvent), and the read just after the answer is often ahead
-    // of it: every drone taken still shows its old target or none. So while an unconfirmed drone is read in space
-    // under this ship and not yet on the target, the drones are read again.
+    // The next OnDroneStateChange can arrive after the command reply.
+    // Keep reading while the ship still controls a drone awaiting the target.
     //
     // Issue #177: for how long is not a number of seconds. A server that stops for a few seconds (a site being
     // cleaned up does) sends nothing, and the park's own clock runs on through it, so a wait of three seconds of
@@ -36835,20 +36878,22 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     );
   }
 
-  /**
-   * Scoop drones into the bay (ship.ScoopDrone).
-   *
-   * Success is the drone LEAVING space. A drone still out there was not
-   * scooped — unlike a recall, there is no in-flight middle state to allow for.
-   */
+  /** menusvc.ScoopToDroneBay approaches a single drone. A group goes straight to one ScoopDrone call. */
   async function scoopDrones(droneIDs: readonly number[]): Promise<void> {
+    if (!droneIDs.length) return;
+    if (droneIDs.length > 1) return collectDrones(droneIDs);
+    await approachForScoop(droneIDs[0]!, true, () => collectDrones(droneIDs));
+  }
+
+  /** Check for departures after the call. A recall can still be in flight, a scoop cannot. */
+  async function collectDrones(droneIDs: readonly number[]): Promise<void> {
     await runDroneAction(
       "Scoop",
       // The page's own call (bridge/boundEntityWrites.ts), and then the drones as they are read again. What the
       // server says of each drone it would not scoop is the call's own answer.
       async () => {
         const result = await scoopDronesCall(bridgeDo, droneIDs);
-        const refused = new Set(decodeDroneOrderRefusals(result).map((refusal) => refusal.droneID));
+        const refused = new Set(decodeDroneOrderErrors(result).map((refusal) => refusal.droneID));
         const awaited = new Set(droneIDs.filter((id) => !refused.has(id)));
         const read = await readDroneUpdate((rows) => rows.some((drone) => awaited.has(drone.itemID)), options.scoopLeaveWaitMs);
         return { read, launched: null, result };

@@ -317,27 +317,7 @@
   {#if $drones.silentDecline}
     <p class="error">{$drones.silentDecline}</p>
   {/if}
-  <!--
-    R34 — WHAT THE SERVER ITSELF SAID, ONE LINE PER DRONE.
-
-    ⚠ THESE ARE NOT OUR WORDS. `droneRuntime.js` refuses a drone order one drone
-    at a time and writes a plain-language sentence for each — thirteen of them
-    across engage, mine, salvage, scoop and recall. The BFF used to forward only
-    the notifications, so every one of those sentences was thrown away and a
-    refused order looked, to the player, exactly like a successful one. This is
-    the recovered text, unedited.
-
-    ⚠ AND IT IS A LIST FOR R30'S REASON. An order fans out over the whole flight
-    and each drone answers separately; the error paragraphs above are single
-    slots, and R30 measured what a single slot does to a fan-out — with two Strip
-    Miner Is, a later success cleared the slot and the earlier refusal vanished.
-    One drone, one line, no merging, no deduplication.
-
-    ⚠ NAMES ONLY (R7d). The server keys these by droneID; `flow.ts` spends that
-    key on a name lookup and the report type has no id field at all, so there is
-    nothing here for this markup to leak. A drone we cannot name reads "One of
-    your drones" — never the number.
-  -->
+  <!-- Keep each refusal with its own drone name, even when two names are identical. -->
   {#if $drones.orderReports.length > 0}
     <ul class="drone-reports">
       {#each $drones.orderReports as report}
@@ -415,19 +395,7 @@
       {/each}
     </ul>
     <p class="controls">
-      <!--
-        Acting on the LOCKED target, reusing R23's auto-target default: locking
-        something makes it what your equipment acts on, and drones are no
-        different. (The server does not actually require a lock for CmdEngage —
-        this is a UI choice, so a player only ever sends drones at something they
-        deliberately picked.)
-
-        R33 — all three group orders carry the SAME server gate. eve.js refuses
-        recall, engage and mine alike unless the drone's controllerID is this
-        hull, so all three act on `allDroneIDs`, which has already dropped the
-        drones we know are not ours to fly — and kept every drone we could not
-        check.
-      -->
+      <!-- Group orders use the active target and exclude drones known to be under another hull's control. -->
       <button
         type="button"
         disabled={busy || targetOrderUnavailable !== null}

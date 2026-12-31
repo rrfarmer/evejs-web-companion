@@ -1307,6 +1307,23 @@ test("a drone's state is kept as it is told, and forgotten when the drone is nei
   assert.deepEqual([...alone.stateByDroneID.keys()], [DRONE.itemID]);
 });
 
+test("an abandonment or recall clears the browser's drone state even when pilot or hull is unknown", () => {
+  for (const pilot of [null, () => ({ charID: DRONE.ownerID }), pilotOfTheDrone]) {
+    const park = new Park({ pilot });
+    park.ego = DRONE.shipID;
+    park._notSimulation("OnDroneStateChange", droneEntry());
+    park.OnDroneActivityChange(DRONE.itemID, 3, "assisting");
+    assert.ok(park.stateByDroneID.has(DRONE.itemID));
+    // DestinyGrid sends the ID and six None fields. An abandoned ball can remain visible.
+    park._notSimulation("OnDroneStateChange", { type: "list", items: [BigInt(DRONE.itemID), null, null, null, null, null, null] });
+    assert.equal(park.stateByDroneID.size, 0);
+    assert.equal(park.activityByDrone.size, 0);
+  }
+  const empty = new Park();
+  empty.OnDroneStateChange(DRONE.itemID, null, null, null, null, null, null);
+  assert.equal(empty.stateByDroneID.size, 0);
+});
+
 test("a whole state brings the drones' states with it and empties what each was busy with; the recorded one has none", () => {
   // The recording's own state, off the server: a rowset of the seven columns, with no drone in it.
   const recorded = undockedPark();

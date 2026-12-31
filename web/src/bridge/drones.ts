@@ -154,31 +154,9 @@ export function decodeDronesInSpace(raw: JsonValue | undefined): readonly DroneI
   return drones;
 }
 
-// --- R34: the reason the server already wrote, per drone ---------------------
-//
-// ⚠ THE SERVER WAS NEVER SILENT. `droneRuntime.js` refuses a drone order one
-// drone at a time and writes its reason into the call RESULT dict as it goes —
-// `appendDroneError(response, droneID, "<sentence>")`, thirteen distinct
-// sentences across engage / mine / salvage / scoop / recall, every one of them
-// already plain player language. The BFF used to forward only the
-// notifications, so all thirteen were thrown away before the browser ever saw
-// them. R33's client-side prediction exists because of that loss, not because
-// the server had nothing to say.
-//
-// The wire shape, captured live from the running emulator:
-//
-//   result: {"entries":[[9988400023314,["CustomNotify",{"entries":[["notify",
-//      "That drone is not currently under this ship's control."]]}]]]}
-//
-// — a marshal dict keyed by droneID, each value the `["CustomNotify", {notify}]`
-// tuple `buildDroneErrorTuple` makes.
-//
-// ⚠ WHAT THIS DECODER DOES NOT DO: it does not interpret, match, rank or
-// reword. It hands the server's sentence back verbatim. Turning it into what
-// the player reads is `describeRefusal`'s job (R31 — the one seam where a
-// refusal becomes words), and the sentences pass through it untouched because
-// they are already prose. A THIRTEEN-ENTRY LOOKUP TABLE HERE WOULD BE A BUG:
-// it would silently swallow the fourteenth sentence the server adds.
+// Drone commands can return a UserError for each drone. CustomNotify supplies prose,
+// while named errors such as NotEnoughDroneBaySpace carry localization parameters.
+// Keep the ordered errors and any free text available separately.
 
 /** One drone the server refused, and the exact words it refused with. */
 export interface DroneOrderRefusal {
@@ -198,11 +176,8 @@ const NOTIFY_KEYS: ReadonlySet<string> = new Set(["notify", "info"]);
 /**
  * Pull the sentence out of one drone's error value.
  *
- * Deliberately a search rather than a fixed path: the runtime writes a bare
- * tuple for the three in-space orders and a LIST of tuples on the launch path
- * (`appendLaunchError`), and a decoder that hard-coded `value[1].entries[0][1]`
- * would decode one and silently return nothing for the other. Depth is capped
- * so a malformed payload cannot spin.
+ * Orders can return a tuple or a list of tuples. Bound the search
+ * and retain the first nonempty message for each drone.
  */
 function findNotifyText(value: JsonValue | undefined, depth = 0): string | null {
   if (depth > 6 || value === undefined || value === null) {

@@ -538,22 +538,8 @@ test("R7d: no numeric ID reaches the rendered drone or threat markup", () => {
   }
 });
 
-// --- R33: a control that cannot work must not look like one -----------------
-//
-// THE CASE, MEASURED LIVE, NOT IMAGINED. An abandoned `Ice Harvesting Drone II`
-// (`controllerID: null`) was left in Perimeter II - Asteroid Belt 1.
-// `entity.CmdReturnBay` on it answers 200, and the drone does not move — the
-// ninth confirmed silent decline on this server. eve.js DOES refuse it, with a
-// reason ("That drone is not currently under this ship's control."), but the
-// reason is an entry in the call RESULT dict and the BFF forwards only
-// `notifications`, so nothing whatsoever reaches the player.
-//
-// So R31 cannot save this one: there is no refusal to render. The client has to
-// see it coming, and it can — `controllerID` is decoded and sitting there.
-//
-// ⚠ THE OTHER HALF OF THE RULE IS TESTED JUST AS HARD. Where the client CANNOT
-// source the reason it must leave the control alone. Three of the tests below
-// exist only to stop this fix over-correcting into a guess.
+// Disable orders for a drone known to be outside this hull's control.
+// If observation is incomplete, defer to the command result.
 
 const ABANDONED_DRONE_ID = 9500002;
 const OTHER_SHIPS_DRONE_ID = 9500003;
@@ -614,8 +600,7 @@ test("R33: the drone is still LISTED, by name — honest is not hidden", () => {
 });
 
 test("R33: the gate is THIS HULL, not merely 'has a controller'", () => {
-  // A drone under ANOTHER ship's control fails eve.js's check exactly as an
-  // abandoned one does. A `controllerID !== null` test would wave it through.
+  // Another controller does not grant this hull control.
   const body = droneScene({
     inSpace: [{ ...AN_ABANDONED_DRONE, itemID: OTHER_SHIPS_DRONE_ID, name: "Someone's Warrior" }],
     droneEntities: [
@@ -726,32 +711,11 @@ test("R33: R9a — the reason is a sentence, and names no id and no remedy we la
     // worse than none: it reads as proof.
     assert.doesNotMatch(text, new RegExp(`\\b${id}\\b`), `id ${id} leaked to the player`);
   }
-  // ⚠ NO INVENTED REMEDY. Regaining control is `CmdReconnectToDrones`, which is
-  // NOT in the gateway's allowlist — this client cannot dispatch it, so the
-  // sentence must not send a player looking for a button that is not there.
+  // Missing control alone does not establish that a drone is eligible for reconnect.
   assert.doesNotMatch(text, /reconnect|regain control|take control/i);
 });
 
-// --- R34: the reason the SERVER wrote, per drone ----------------------------
-//
-// R33 predicted one refusal because the BFF was throwing the server's own
-// answer away. R34 stopped throwing it away, and these tests are about the
-// difference between the two — which is not cosmetic:
-//
-//   R33's PREDICTION fires BEFORE a call, on a control the client can already
-//   tell will fail. It is a button LABEL and its job is to stop a press that
-//   would go nowhere. It covers exactly ONE of the thirteen cases.
-//
-//   R34's SENTENCE arrives AFTER a call the server actually refused. It is the
-//   server's own words, per drone, and it covers all thirteen — including the
-//   twelve no client could ever predict.
-//
-// They cannot contradict each other because they cannot both describe the same
-// event: a control R33 disables is never pressed, so the server is never asked
-// and there is no sentence to conflict with. The tests below pin that, and pin
-// that where the server HAS spoken it is the server that is quoted.
-
-/** The exact bytes the emulator sent for the abandoned drone (R33's capture). */
+// A disabled order and a per-drone response are different messages.
 const SERVERS_OWN_SENTENCE = "That drone is not currently under this ship's control.";
 /** R33's client-side prediction of the same fact, worded for a button. */
 const R33_PREDICTION = "Your ship is not flying this drone";
@@ -840,8 +804,7 @@ test("R34: drones refused for DIFFERENT reasons each keep their own reason", () 
 });
 
 test("R34: an UNKNOWN sentence is shown, not swallowed and not genericised", () => {
-  // The fourteenth sentence eve.js adds must reach the player as written. A
-  // lookup table would have blanked it; the pass-through shows it.
+  // Preserve newly introduced server messages.
   const novel = "That drone has run out of something this client has never heard of.";
   const text = visibleText(
     droneScene({ inSpace: [A_SPACE_DRONE], orderReports: [{ label: "Hobgoblin I", text: novel }] }),

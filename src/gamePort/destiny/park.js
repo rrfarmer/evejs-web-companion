@@ -526,7 +526,10 @@ class Park {
     const who = typeof this.pilot === "function" ? this.pilot() : null;
     const charID = who && who.charID !== undefined && who.charID !== null ? ballId(who.charID) : null;
     const shipID = who && who.shipID !== undefined && who.shipID !== null ? ballId(who.shipID) : this.ego;
-    if (charID !== ballId(ownerID) && shipID !== ballId(controllerID)) {
+    // A release carries None for owner and controller. A missing identity cannot match it.
+    const owned = charID > 0 && charID === ballId(ownerID);
+    const controlled = shipID > 0 && shipID === ballId(controllerID);
+    if (!owned && !controlled) {
       this.stateByDroneID.delete(droneID);
       this.activityByDrone.delete(droneID);
       return;

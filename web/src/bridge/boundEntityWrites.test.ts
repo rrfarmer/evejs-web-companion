@@ -1,41 +1,37 @@
-// R102 Phase-4 bound entity drone-command write-ack decoder tests — WB-ENTITY
-// (CmdReturnHome / CmdSalvage / CmdAbandonDrone / CmdReconnectToDrones). PLUMBING
-// ONLY. None fired live.
-
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { decodeEntityDroneWriteAck, salvageWithDrones, scoopDrones } from "./boundEntityWrites.ts";
+import { abandonDrones, reconnectToDrones, returnDronesHome, returnDronesToBay, salvageWithDrones, scoopDrones } from "./boundEntityWrites.ts";
 import type { JsonValue } from "./wire.ts";
 
-function plainAck(fields: Record<string, JsonValue>): JsonValue {
-  return { ...fields };
-}
-
-test("R102 — a per-drone multi-result dict is carried through untouched", () => {
-  const multi: JsonValue = {
-    type: "object",
-    name: "util.KeyVal",
-    args: {
-      type: "dict",
-      entries: [["9000000001", { type: "list", items: ["returned"] }]],
-    },
-  };
-  const ack = decodeEntityDroneWriteAck(plainAck({ ok: true, applied: true, result: multi }));
-  assert.equal(ack.applied, true);
-  assert.deepEqual(ack.result, multi);
+test("orbit, recall and abandonment each send a list and preserve per-drone refusals", async () => {
+  const ids = [9988400023500, 9988400023501];
+  const result: JsonValue = { type: "dict", entries: [[ids[0]!, ["CustomNotify",
+    { type: "dict", entries: [["notify", "That drone is not under this ship's control."]] }]]] };
+  const calls: unknown[] = [];
+  for (const order of [returnDronesHome, returnDronesToBay, abandonDrones]) {
+    const value = await order(async (service, method, args) => { calls.push([service, method, args]); return result; }, ids);
+    assert.equal(value, result);
+  }
+  assert.deepEqual(calls, ["CmdReturnHome", "CmdReturnBay", "CmdAbandonDrone"].map(method => ["entity", method, [ids]]));
 });
 
-test("R102 — a null-returning drone command decodes to {ok, applied, result:null}", () => {
-  const ack = decodeEntityDroneWriteAck(plainAck({ ok: true, applied: true, result: null }));
-  assert.deepEqual(ack, { ok: true, applied: true, result: null });
+test("a reconnect names at most 25 candidates on the bound entity service", async () => {
+  const ids = Array.from({ length: 27 }, (_, index) => 9988400023500 + index);
+  const calls: unknown[] = [];
+  await reconnectToDrones(async (service, method, args) => { calls.push([service, method, args]); return null; }, ids);
+  assert.deepEqual(calls, [["entity", "CmdReconnectToDrones", [ids.slice(0, 25)]]]);
 });
 
-test("R102 — a refused (unconfirmed) drone command is not-applied, not a throw", () => {
-  const ack = decodeEntityDroneWriteAck(plainAck({ ok: true, applied: false }));
-  assert.equal(ack.ok, true);
-  assert.equal(ack.applied, false);
-  assert.equal(ack.result, null);
+test("no drones send no orders and a rejected command is never retried", async () => {
+  for (const order of [returnDronesHome, returnDronesToBay, abandonDrones, reconnectToDrones]) {
+    let calls = 0;
+    const refuse = async () => { calls++; throw new Error("UnMachoDestination"); };
+    assert.equal(await order(refuse, []), null);
+    assert.equal(calls, 0);
+    await assert.rejects(order(refuse, [9988400023500]), /UnMachoDestination/);
+    assert.equal(calls, 1);
+  }
 });
 
 // droneFunctions.py 156 to 161: Salvage(droneIDs) is eveMoniker.GetEntityAccess().CmdSalvage(droneIDs, targetID),

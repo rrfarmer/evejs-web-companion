@@ -278,7 +278,7 @@ export class RadialMenu {
       const option = options[i] ?? null;
       const degree = optionDegree(i, start, alternate);
       const el = document.createElement("div");
-      el.className = `radial-slot${option ? "" : " empty"}${option?.disabled ? " disabled" : ""}`;
+      el.className = `radial-slot${option ? "" : " radial-empty"}${option?.disabled ? " disabled" : ""}`;
       el.style.transform = `rotate(${degree}deg)`;
       el.innerHTML = `<div class="radial-slice" style="--tex:url(${TEX(option ? "slice_45.png" : "emptySlice_45.png")}); --sel:url(${TEX("selected_45.png")})"></div>
         <div class="radial-hilite" style="--tex:url(${TEX("mouseOver_45.png")})"></div>
@@ -438,11 +438,11 @@ export const RADIAL_CSS = `
 .radial-slot > div { position: absolute; left: 0; top: 0; width: 100px; height: 70px;
   -webkit-mask: var(--tex) center / 100% 100% no-repeat; mask: var(--tex) center / 100% 100% no-repeat; }
 .radial-slice { background: var(--radial-slice, rgba(28, 33, 38, 0.82)); }
-.radial-slot.empty .radial-slice { background: rgba(160, 170, 180, 0.35); }
+.radial-slot.radial-empty .radial-slice { background: rgba(160, 170, 180, 0.35); }
 .radial-hilite { background: rgba(170, 210, 240, 0.0); transition: background 0.12s; }
 /* SelectButtonSlice -> ShowSelectionSlice: the slice's own texture swapped for selected_45 (opacity 0.9) */
 .radial-slot.selected .radial-slice { -webkit-mask-image: var(--sel); mask-image: var(--sel); background: var(--radial-sel, rgba(170, 210, 240, 0.9)); }
-.radial-slot.hover:not(.disabled):not(.empty) .radial-hilite { background: rgba(170, 210, 240, 0.55); }
+.radial-slot.hover:not(.disabled):not(.radial-empty) .radial-hilite { background: rgba(170, 210, 240, 0.55); }
 .radial-arrow { left: 41px !important; top: 1px !important; width: 18px !important; height: 12px !important; background: rgba(255,255,255,0.9); }
 .radial-slot.disabled .radial-arrow { background: rgba(255,255,255,0.35); }
 .radial-icon { position: absolute; left: 34px; top: 22px; width: 32px; height: 32px; }

@@ -1,26 +1,34 @@
-// Drone RECOVERY through the page controller: reconnect and scoop, the two
-// verbs that reach a drone this hull cannot fly.
-//
-// An orphaned drone — one this character owns after a lost session, a ship swap
-// or a pod and reboard — used to be unreachable from the web client entirely.
-// Recall and Engage both need control the ship does not have, so the panel
-// could show the drone and do nothing about it.
-//
-// The other claim here is about HONESTY, and it is the one that bit: a scoop
-// the server declines answers with a per-drone CustomNotify ("That drone cannot
-// currently be scooped into the drone bay" — captured live from Farmer's
-// Warrior II). Those sentences render as order reports, so a verifier that also
-// says "and the server gave no reason" is contradicting what is on screen a
-// line above.
+// Drone recovery uses pilot commands. Verify arrivals and refusals against the refreshed grid and bay.
 
 import test from "node:test";
 import assert from "node:assert/strict";
 
 import { createAppFlow } from "./flow.ts";
 import { createClientStore } from "../store/clientStore.ts";
+import { decodeSpaceSnapshot } from "../bridge/space.ts";
 
 const DRONE_ID = 9500001;
 const OTHER_DRONE_ID = 9500002;
+
+const flight = { inSpace: true, docked: false, solarSystemID: 30000142, stationID: null, structureID: null,
+  shipID: 9001, shipTypeID: 28352, shipMode: "STOP", shipSpeedFraction: 0, shipIsCapsule: false };
+const carrier = { itemID: flight.shipID, typeID: flight.shipTypeID, groupID: 883, categoryID: 6, isSelf: true,
+  position: { x: 0, y: 0, z: 0 }, radius: 1000 };
+const lost = { itemID: DRONE_ID, typeID: 2488, groupID: 100, categoryID: 18, kind: "drone",
+  position: { x: 3509, y: 0, z: 0 }, radius: 10 };
+const second = { ...lost, itemID: OTHER_DRONE_ID };
+const scene = { ...flight, entities: [carrier, lost, second] };
+
+function flying() {
+  const store = createClientStore();
+  store.apply({ type: "character/online", station: null, character: {
+    characterID: 140000001, characterName: "Pilot", stationID: null, structureID: null,
+    solarSystemID: flight.solarSystemID, corporationID: 98000000,
+  } });
+  store.apply({ type: "flight/status", status: flight });
+  store.apply({ type: "space/snapshot", snapshot: decodeSpaceSnapshot(scene), gateLinks: [] });
+  return store;
+}
 
 function droneRow(itemID: number, controlled: boolean) {
   return {
@@ -47,6 +55,7 @@ interface Recorded {
  */
 function makeFakeBff(options: {
   inSpaceAfter: unknown[];
+  change?: "approach" | "switch" | "invalid" | "gone" | "controlled" | "replaced";
   firstRead?: unknown[];
   bayAfter?: unknown[];
   failedReads?: number;
@@ -66,6 +75,25 @@ function makeFakeBff(options: {
         return payload;
       },
     });
+    if (path === "/api/bridge/flight/status") {
+      const swapped = options.change === "switch" && requests.some(r => r.body.method === "CmdFollowBall");
+      return respond({ ok: true, flight: swapped ? { ...flight, shipID: 9999 } : flight });
+    }
+    if (path === "/api/bridge/space/snapshot") {
+      const approaching = options.change === "approach" || options.change === "switch";
+      const far = approaching && !requests.some(r => r.body.method === "CmdFollowBall");
+      const target = far ? { ...lost, position: { ...lost.position, x: 5100 } } :
+        options.change === "controlled" ? { ...lost, controllerID: flight.shipID, droneActivity: "idle" } :
+        options.change === "replaced" ? { ...lost, typeID: 2454 } : lost;
+      const entities = options.change === "gone" ? [carrier] : [carrier, target, second];
+      return respond({ ok: true, space: { ...flight, entities, stateValid: options.change !== "invalid" } });
+    }
+    if (path === "/api/bridge/call" && ["CmdFollowBall", "CmdStop", "Scoop", "ScoopToFleetHangar"].includes(String(body.method))) {
+      return respond({ ok: true, service: body.service, method: body.method, result: null, notifications: [] });
+    }
+    if (path === "/api/bridge/inventory" || path === "/api/bridge/ship/ore-hold") {
+      return respond({ ok: true, activeShipID: flight.shipID, holds: [] });
+    }
     if (path === "/api/login") {
       return respond({ ok: true, account: { accountID: 2, username: "test2" } });
     }
@@ -192,8 +220,70 @@ test("⚠ reconnect judges by CONTROL, not by presence — the drone was never m
   assert.match(store.drones.get().silentDecline ?? "", /none of them answered/i);
 });
 
+test("cargo and fleet hangar scoop each distinct ID once in order, then refresh inventory and holds", async () => {
+  for (const method of ["Scoop", "ScoopToFleetHangar"]) {
+    const store = flying();
+    const bff = makeFakeBff({ inSpaceAfter: [] });
+    const flow = createAppFlow(store, { fetch: bff.fetch });
+    const ids = [DRONE_ID, OTHER_DRONE_ID, DRONE_ID];
+    if (method === "Scoop") await flow.scoopToCargo(ids);
+    else await flow.scoopToFleetHangar(ids);
+    assert.deepEqual(bff.requests.filter(r => r.path === "/api/bridge/call").map(r => r.body),
+      [DRONE_ID, OTHER_DRONE_ID].map(id => ({ service: "ship", method, args: [id], kwargs: null, pilot: true, confirm: true })));
+    for (const path of ["/api/bridge/inventory", "/api/bridge/ship/ore-hold"]) {
+      assert.equal(bff.requests.filter(r => r.path === path).length, 1, path);
+    }
+  }
+});
+
+test("an invalid grid, departure, replacement or restored drone control cancels a bay scoop", async () => {
+  for (const change of ["gone", "invalid", "replaced", "controlled"] as const) {
+    const bff = makeFakeBff({ inSpaceAfter: [], change });
+    const flow = createAppFlow(flying(), { fetch: bff.fetch });
+    await flow.scoopDrones([DRONE_ID]);
+    if (change !== "controlled") await createAppFlow(flying(), { fetch: bff.fetch }).scoopToCargo(DRONE_ID);
+    assert.equal(bff.requests.some(r => r.path === "/api/bridge/call"), false, change);
+  }
+});
+
+test("a single pickup approaches once, Stop and a hull change cancel the remaining pickups", { timeout: 10000 }, async () => {
+  await Promise.all((["bay", "cargo", "stop", "switch"] as const).map(async outcome => {
+    const bff = makeFakeBff({ inSpaceAfter: [], change: outcome === "switch" ? "switch" : "approach" });
+    const flow = createAppFlow(flying(), { fetch: bff.fetch });
+    const commands = () => bff.requests.filter(r => r.path === "/api/bridge/call" && r.body.method !== "GetCurrentDungeonForCharacter").map(r => [r.body.method, r.body.args]);
+    const move = outcome === "bay" ? flow.scoopDrones([DRONE_ID]) : flow.scoopToCargo([DRONE_ID, OTHER_DRONE_ID]);
+    if (outcome === "stop") {
+      for (let tick = 0; tick < 100 && !commands().length; tick++) await new Promise(resolve => setTimeout(resolve, 5));
+      await flow.stopShip();
+    }
+    await move;
+    const expected = outcome === "bay" ? [["ScoopDrone", [[DRONE_ID]]]] :
+      outcome === "cargo" ? [["Scoop", [DRONE_ID]], ["Scoop", [OTHER_DRONE_ID]]] :
+      outcome === "stop" ? [["CmdStop", []]] : [];
+    assert.deepEqual(commands(), [["CmdFollowBall", [DRONE_ID, 50]], ...expected], outcome);
+  }));
+});
+
+test("an EveSharper bay or range refusal ends the wait and produces one dialog with its parameters", async () => {
+  for (const [key, entries] of [
+    ["NotEnoughDroneBaySpace", [["volume", 5], ["available", 0]]],
+    ["TargetNotWithinRangeGeneric", [["desiredRange", 2500], ["actualDistance", 2600], ["targetName", [4, 2488]]]],
+  ] as const) {
+    const store = flying();
+    const values = { type: "dict", entries };
+    const bff = makeFakeBff({ inSpaceAfter: [droneRow(DRONE_ID, false)],
+      result: { type: "dict", entries: [[DRONE_ID, [key, values]]] } });
+    const flow = createAppFlow(store, { fetch: bff.fetch, scoopLeaveWaitMs: 600 });
+    await flow.scoopDrones([DRONE_ID]);
+    assert.equal(bff.requests.filter(r => r.path === "/api/bridge/drones").length, 1);
+    assert.deepEqual(flow.dialogsSaid.get().map(d => [d.dialog, d.values]), [[key, values]]);
+    assert.equal(store.drones.get().silentDecline, null);
+    assert.equal(store.drones.get().orderReports.length, 0);
+  }
+});
+
 test("scoop judges by the drone LEAVING space", async () => {
-  const store = createClientStore();
+  const store = flying();
   const bayAfter = [{ itemID: DRONE_ID, typeID: 2488, quantity: 1 }];
   const bff = makeFakeBff({ inSpaceAfter: [], bayAfter });
   const flow = createAppFlow(store, { fetch: bff.fetch });
@@ -201,15 +291,16 @@ test("scoop judges by the drone LEAVING space", async () => {
   await flow.scoopDrones([DRONE_ID]);
 
   // droneFunctions.py 195: ship.ScoopDrone(objectIDs), as a pilot's write the page means; and then the drones, read.
-  assert.deepEqual(bff.requests.map((r) => [r.path, r.path === "/api/bridge/call" ? r.body : null]),
-    [["/api/bridge/call", { service: "ship", method: "ScoopDrone", args: [[DRONE_ID]], kwargs: null, pilot: true, confirm: true }], ["/api/bridge/drones", null]]);
+  assert.deepEqual(bff.requests.filter(r => r.path.startsWith("/api/bridge/")).map((r) => [r.path, r.path === "/api/bridge/call" ? r.body : null]),
+    [["/api/bridge/flight/status", null], ["/api/bridge/space/snapshot", null],
+      ["/api/bridge/call", { service: "ship", method: "ScoopDrone", args: [[DRONE_ID]], kwargs: null, pilot: true, confirm: true }], ["/api/bridge/drones", null]]);
   assert.deepEqual(store.drones.get().bay, bayAfter);
   assert.equal(store.drones.get().silentDecline, null);
   assert.equal(store.drones.get().lastAction, "Scoop");
 });
 
 test("a missing grid reply after a scoop is recovered by reading, without another order", async () => {
-  const store = createClientStore();
+  const store = flying();
   const bff = makeFakeBff({ inSpaceAfter: [], failedReads: 1 });
   await createAppFlow(store, { fetch: bff.fetch }).scoopDrones([DRONE_ID]);
   assert.equal(bff.requests.filter(r => r.body.method === "ScoopDrone").length, 1);
@@ -238,12 +329,14 @@ test("a scoop that moved only some of them counts the ones left behind", async (
   await flow.scoopDrones([DRONE_ID, OTHER_DRONE_ID]);
 
   assert.match(store.drones.get().silentDecline ?? "", /1 of 2 stayed in space/i);
+  assert.deepEqual(bff.requests.map(r => r.body.method ?? r.path), ["ScoopDrone", "/api/bridge/drones"]);
+  assert.deepEqual(bff.requests[0]?.body.args, [[DRONE_ID, OTHER_DRONE_ID]]);
 });
 
 // ⚠ THE REGRESSION THIS PINS. The server's own sentence and "gave no reason"
 // cannot both be true, and they would have rendered one line apart.
 test("⚠ when the server DID explain, the decline stays silent about silence", async () => {
-  const store = createClientStore();
+  const store = flying();
   const bff = makeFakeBff({
     inSpaceAfter: [droneRow(DRONE_ID, true)],
     // The exact retail shape captured live from a refused scoop.

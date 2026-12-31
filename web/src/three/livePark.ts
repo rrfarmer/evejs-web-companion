@@ -20,7 +20,7 @@ export class LivePark {
   readonly tethers = new Tethers();
   readonly cloaks = new CloakTransitions();
   readonly missileFrames = new MissileFrames(kindOf);
-  park = this.wire(new Park({ ballpark: new Ballpark() }));
+  park = this.createPark();
   /** The hull whose SetState, including replayed effects, has been applied. */
   readonly readyHull = createSignal<number | null>(null);
   /** Who hears the park's special effects (michelle.OnSpecialFX: weapons fire, warping, repairs...), each its arguments. */
@@ -54,7 +54,7 @@ export class LivePark {
         this.tethers.reset();
         this.cloaks.reset();
         this.missileFrames.clear();
-        this.park = this.wire(new Park({ ballpark: new Ballpark() }));
+        this.park = this.createPark();
         this.items = 0;
         this.resets++;
       } else if (this.hello.shipID) {
@@ -91,8 +91,9 @@ export class LivePark {
     source.onerror = () => { if (this.status !== "ended") { this.status = "error"; this.changed(); } };
   }
 
-  /** A park whose special effects go to the listeners (Park.onEvent, as the BFF's own park hands them on). */
-  private wire(park: Park): Park {
+  private createPark(): Park {
+    // The feed names the pilot. Park follows the current ego across in-space ship changes.
+    const park = new Park({ ballpark: new Ballpark(), pilot: () => ({ charID: this.hello?.characterID }) });
     // A fresh SetState can replace an observation without changing solar systems.
     // Clear the previous phases before Park replays the ones still on grid.
     park.onBallClear = () => {

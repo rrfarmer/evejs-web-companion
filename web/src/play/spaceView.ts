@@ -165,7 +165,7 @@ import { DynamicExposure } from "../three/exposure.ts";
 import { CombatMessage } from "./combatMessage.ts";
 import { bracketListCompact, bracketListDelay } from "./radialSettings.ts";
 import { RadialMenu, RADIAL_CSS, RADIAL_ICON, WARP_RANGES, holdToOpen, radialRanges, type RadialOption } from "./radialMenu.ts";
-import { ACTION, canBoardInSpace, keepRestricted, lockAction, movementOffers, objectMenu, radialCommand, type ObjectMenu } from "./spaceRadialActions.ts";
+import { ACTION, canBoardInSpace, droneRadialOptions, keepRestricted, lockAction, movementOffers, objectMenu, radialCommand, type ObjectMenu } from "./spaceRadialActions.ts";
 import { canBoardFlex } from "../bridge/flex.ts";
 import { isFlexStructure } from "../bridge/structureBrowserFilters.ts";
 import { METENOX_DEPOSIT_RANGE, METENOX_MATERIAL_RANGE, METENOX_TYPE_ID } from "../bridge/autoMoonMining.ts";
@@ -192,6 +192,8 @@ export interface Entity {
   /** Its slim item's corporation (spaceProjection), or null. */
   corporationID?: number | null;
   ownerID?: number | null;
+  controllerID?: number | null;
+  droneActivity?: string | null;
   planetID?: number | null;
   characterID?: number | null;
   allianceID?: number | null;
@@ -457,9 +459,9 @@ export interface SpaceActions {
   /** menusvc.OpenCargo on a wreck or a can: flown to within reach, opened, and the inventory window shown on it. */
   openCargo?(itemID: number): Promise<void>;
   /** menusvc.Scoop: flown to within reach, then ship.Scoop(itemID). */
-  scoopToCargo?(itemID: number): Promise<void>;
+  scoopToCargo?(items: number | readonly number[]): Promise<void>;
   /** menusvc.RealScoopToFleetHangar: ship.ScoopToFleetHangar(objectID), flown to within reach. */
-  scoopToFleetHangar?(itemID: number): Promise<void>;
+  scoopToFleetHangar?(items: number | readonly number[]): Promise<void>;
   scoopToMaintenance?(itemID: number, activeShipID: number): Promise<void>;
   canRecoverFighter?(itemID: number): boolean;
   scoopFighter?(itemID: number, flag: 5 | 155 | 158): Promise<void>;
@@ -897,9 +899,9 @@ export class SpaceView {
     if (typeID !== null && NON_SCOOPABLE_TYPES.has(typeID)) return false;
     if (e.isSelf) return false;
     const group = e.groupID ?? null, category = (e as Entity & { categoryID?: number | null }).categoryID ?? null;
-    if (group === 14 || category === 18) return true;
-    if (category === 65 && e.isFree) return true;
     if (e.isMoribund) return false;
+    if (group === 14 || category === 18 || e.kind === "drone") return true;
+    if (category === 65 && e.isFree) return true;
     if (typeID !== null && comps.scoop.has(typeID) && isActiveComponent(comps, typeID, e.componentActive)) {
       return e.ownerID != null && e.ownerID === this.snapshot?.ship?.ownerID;
     }
@@ -3572,7 +3574,7 @@ export class SpaceView {
     // a drone: Scoop to Drone Bay (selectedItemScoopToDroneBay, ICON_DRONE_RETURN 44_32_1), greyed where the menu has it not (one
     // under the pilot's control, droneCheckers.IsScoopableDrone)
     if (e.categoryID === 18) out.push({ key: "scoop", title: this.actions.word?.("UI/Drones/ScoopDroneToBay") ?? "Scoop to Drone Bay", icon: clientTexture("res:/UI/Texture/eveicon/control_icons/recall_drones_32px.png"),
-      run: async () => this.actions.droneOrder?.("scoop", [id]) });
+      run: async () => this.currentObjectMenu(e)?.get("UI/Drones/ScoopDroneToBay")?.run?.() });
     const portal = this.portalEntry(e);
     if (portal) out.push(portal);
     else if (e.categoryID === 6 || e.isSelf) out.push({ key: "board", title: this.actions.word?.("UI/Inflight/BoardShip") ?? "Board Ship", icon: icon("board"), run: async () => this.currentObjectMenu(e)?.get(ACTION.board)?.run?.() });
@@ -5387,11 +5389,8 @@ export class SpaceView {
     } else {
       const dist = this.distanceTo(e);
       const drill = this.autoMoonMinerEntry(e);
-      // a drone (spaceRadialMenuFunctions: primaryCategoryActions / primaryGroupActions, secondaryCategoryActions): its
-      // order at the top - Mine (44_32_5) for a mining drone, Salvage (44_32_4) a salvage drone, else Engage Target
-      // (44_32_11) - and in the more ring Look At, Set Interest, Return and Orbit (44_32_3), Scoop to Cargo Hold, Return to
-      // Drone Bay (44_32_1), a gap, Scoop to Drone Bay (scoopDrone.png), each offered as the drone menu offers it
-      const droneRadial = (e as Entity & { categoryID?: number | null }).categoryID === 18 || e.kind === "drone" ? this.droneRadial(e, dist, icon, lookAt, setInterest) : null;
+      const droneRadial = e.categoryID === 18 || e.kind === "drone"
+        ? droneRadialOptions(e.groupID, command, lookAt, setInterest, RADIAL_ICON, say) : null;
       // secondaryCategoryActions: Look At, Save Location and Set as Camera Interest for an asteroid, station, structure,
       // starbase, sovereignty structure, celestial, orbital or deployable; Look At and Set Interest for an entity, ship
       // or fighter
@@ -5473,38 +5472,6 @@ export class SpaceView {
   }
 
   /** A Sov Hub's entries (typeInfrastructureHub 32458): Deposit Reagents within transfer range, the config window for its owner's station manager. */
-  /** The radial's drone entries (see openRadial), offered as menusvc._DroneMenu's DroneChecker offers them. */
-  private droneRadial(e: Entity, dist: number, icon: (n: number) => string, lookAt: RadialOption, setInterest: RadialOption): { primary: RadialOption; more: (RadialOption | null)[] } {
-    const id = e.itemID;
-    const ship = this.snapshot?.ship ?? null;
-    const ego = this.snapshot?.entities.find((x) => x.isSelf) ?? null;
-    const me = (ego as (Entity & { characterID?: number | null }) | null)?.characterID ?? ego?.ownerID ?? null;
-    const d = e as Entity & { controllerID?: number | null; droneActivity?: string | null };
-    const owned = me !== null && e.ownerID === me;
-    const hasState = d.droneActivity !== undefined && d.droneActivity !== null;
-    const controlled = hasState && ship !== null && d.controllerID === ship.itemID;
-    const group = e.groupID ?? null;
-    const mining = group === 101, salvage = group === 1159;
-    const order = (kind: "primary" | "orbit" | "bay" | "scoop") => () => this.actions.droneOrder?.(kind, [id]);
-    const can = !!this.actions.droneOrder;
-    const word = (label: string, own: string) => this.actions.word?.(label) ?? own;
-    const primary: RadialOption = mining ? { label: word("UI/Drones/MineWithDrone", "Mine"), icon: icon(5), disabled: !(can && controlled), run: order("primary") }
-      : salvage ? { label: word("UI/Drones/Salvage", "Salvage"), icon: icon(4), disabled: !(can && controlled), run: order("primary") }
-      : { label: word("UI/Drones/EngageTarget", "Engage Target"), icon: icon(11), disabled: !(can && controlled), run: order("primary") };
-    const more: (RadialOption | null)[] = [
-      // secondaryCategoryActions[categoryDrone]: lookAtOption, setInterestOption (SetAsCameraInterest, 44_32_65), then the
-      // drone's own
-      lookAt,
-      setInterest,
-      { label: word("UI/Drones/ReturnDroneAndOrbit", "Return and Orbit"), icon: icon(3), disabled: !(can && controlled && owned), run: order("orbit") },
-      { label: word("UI/Inflight/ScoopToCargoHold", "Scoop to Cargo Hold"), icon: clientTexture("res:/UI/Texture/Icons/scoopcargo.png"), disabled: true },
-      { label: word("UI/Drones/ReturnDroneToBay", "Return to Drone Bay"), icon: icon(1), disabled: !(can && hasState && owned), run: order("bay") },
-      null,
-      { label: word("UI/Drones/ScoopDroneToBay", "Scoop to Drone Bay"), icon: clientTexture("res:/UI/Texture/classes/RadialMenuActions/scoopDrone.png"), disabled: !(can && !(owned && hasState) && dist <= 150_000), run: order("scoop") },
-    ];
-    return { primary, more };
-  }
-
   private sovHubEntries(e: Entity, dist: number): RadialOption[] {
     const hub = this.options.sovHub;
     if (!hub || e.typeID !== 32458) return [];
@@ -6506,8 +6473,8 @@ export class SpaceView {
       "UI/Drones/EngageTarget": order("primary"), "UI/Drones/MineWithDrone": order("primary"), "UI/Drones/Salvage": order("primary"),
       "UI/Drones/ReturnDroneAndOrbit": order("orbit"), "UI/Drones/ReturnDroneToBay": order("bay"), "UI/Drones/ScoopDroneToBay": order("scoop"),
       "UI/Drones/AbandonDrone": order("abandon"),
-      "UI/Inflight/ScoopToCargoHold": () => { for (const id of ids) void this.act("Scoop", () => this.actions.scoopToCargo!(id)); },
-      "UI/Inflight/ScoopToFleetHangar": () => { for (const id of ids) void this.act("Scoop", () => this.actions.scoopToFleetHangar!(id)); },
+      [SCOOP_CARGO_LABEL]: () => void this.act("Scoop", () => this.actions.scoopToCargo!(ids)),
+      "UI/Inflight/ScoopToFleetHangar": () => void this.act("Scoop", () => this.actions.scoopToFleetHangar!(ids)),
     };
     const merged = this.contextEntries(e, droneExtra)
       .filter((x) => x === null || x.path !== "UI/Commands/ShowInfo")
@@ -6680,14 +6647,13 @@ export class SpaceView {
     const droneFleet: ContextEntry[] = [];
     let droneAbandon: ContextEntry | null = null;
     // CelestialChecker.OfferDroneMenu (menusvc._DroneMenu, DroneChecker's offers)
-    if (category === 18 && this.actions.droneOrder) {
-      const ship = this.snapshot?.ship ?? null;
-      const ego = this.snapshot?.entities.find((x) => x.isSelf) ?? null;
-      const me = (ego as (Entity & { characterID?: number | null }) | null)?.characterID ?? ego?.ownerID ?? null;
-      const d = e as Entity & { controllerID?: number | null; droneActivity?: string | null };
-      const owned = me !== null && e.ownerID === me;
-      const hasState = d.droneActivity !== undefined && d.droneActivity !== null;
-      const controlled = hasState && ship !== null && d.controllerID === ship.itemID;
+    if ((category === 18 || e.kind === "drone") && !e.isMoribund && this.actions.droneOrder) {
+      const host = this.snapshot?.ship;
+      const ego = this.snapshot?.entities.find(x => x.isSelf);
+      const me = ego?.characterID ?? ego?.ownerID;
+      const owned = me != null && e.ownerID === me;
+      const hasState = e.droneActivity != null || e.controllerID != null;
+      const controlled = !!host && e.controllerID === host.itemID;
       const mining = group === 101, salvage = group === 1159, unanchoring = group === 470;
       const order = (kind: "primary" | "orbit" | "bay" | "scoop" | "abandon") => () => this.actions.droneOrder?.(kind, [id]);
       if (controlled && !mining && !unanchoring && !salvage) out.push({ path: "UI/Drones/EngageTarget", label: word("UI/Drones/EngageTarget", "Engage Target"), run: order("primary") });
@@ -6695,10 +6661,10 @@ export class SpaceView {
       else if (controlled && salvage) out.push({ path: "UI/Drones/Salvage", label: word("UI/Drones/Salvage", "Salvage"), run: order("primary") });
       if (controlled && owned) droneChanges.push({ path: "UI/Drones/ReturnDroneAndOrbit", label: word("UI/Drones/ReturnDroneAndOrbit", "Return and Orbit"), run: order("orbit") });
       if (hasState && owned) droneChanges.push({ path: "UI/Drones/ReturnDroneToBay", label: word("UI/Drones/ReturnDroneToBay", "Return to Drone Bay"), run: order("bay") });
-      // OfferScoopDroneToBay: in space, within minWarpDistance (150 km), and IsScoopableDrone - no drone state in the
-      // pilot's michelle (GetDroneState holds the pilot's own drones only: another pilot's drone has none, one's own
-      // abandoned or left behind has none; seen on the live client for the page pilot's drone)
-      if (ship && !(owned && hasState) && dist <= 150_000) droneChanges.push({ path: "UI/Drones/ScoopDroneToBay", label: word("UI/Drones/ScoopDroneToBay", "Scoop to Drone Bay"), run: order("scoop") });
+      // DroneChecker requires an in-space ship within warp distance and no state for this drone.
+      if (ship && host && !hasState && dist >= 0 && dist <= 150_000) {
+        droneChanges.push({ path: "UI/Drones/ScoopDroneToBay", label: word("UI/Drones/ScoopDroneToBay", "Scoop to Drone Bay"), run: order("scoop") });
+      }
       // OfferDroneAssist / OfferDroneGuard: one's own drone under the active ship's control, in a fleet - each a
       // submenu of GetFleetMemberMenu (the members in the ballpark save the pilot, by name; the watchlist's first under
       // Watch List; past 20, by letters; none, No Valid Options)
@@ -6982,9 +6948,8 @@ export class SpaceView {
     if (shipID === null) return null;
     const byType = new Map<number, number>();
     for (const x of this.snapshot?.entities ?? []) {
-      const d = x as Entity & { controllerID?: number | null; droneActivity?: string | null; targetEntityID?: number | null };
-      if (d.controllerID !== shipID || d.targetEntityID !== targetID || x.typeID == null) continue;
-      if (!["fighting", "repairing", "mining", "salvaging"].includes(d.droneActivity ?? "")) continue;
+      if (x.controllerID !== shipID || x.targetEntityID !== targetID || x.typeID == null) continue;
+      if (!["fighting", "repairing", "mining", "salvaging"].includes(x.droneActivity ?? "")) continue;
       byType.set(x.typeID, (byType.get(x.typeID) ?? 0) + 1);
     }
     if (byType.size === 0) return null;

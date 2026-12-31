@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { ACTION, canBoardInSpace, lockAction, movementOffers, objectMenu, radialCommand } from "./spaceRadialActions.ts";
+import { ACTION, canBoardInSpace, droneRadialOptions, lockAction, movementOffers, objectMenu, radialCommand } from "./spaceRadialActions.ts";
 import type { ContextEntry } from "./contextMenu.ts";
 
 const pilot = { categoryID: 6, groupID: 25, kind: "ship", isSelf: false };
@@ -129,4 +129,40 @@ test("Cancel Locking Attempt uses the live callback and cannot change to Unlock 
   radialCommand(menu, () => menu)(lockAction(menu), "Unlock", "icon").run?.();
   assert.equal(unlocked, 1);
   assert.equal(lockAction(objectMenu([])), ACTION.lock);
+});
+
+test("a drone wheel keeps cargo, recall and bay recovery separate and rechecks control at release", () => {
+  const used: string[] = [];
+  const use = (path: string, label = path) => entry(path, () => { used.push(path); }, label);
+  const cargo = "UI/Inflight/ScoopToCargoHold";
+  const scoop = "UI/Drones/ScoopDroneToBay";
+  const recall = "UI/Drones/ReturnDroneToBay";
+  const engage = "UI/Drones/EngageTarget";
+  const lost = objectMenu([use(cargo, "Load cargo"), use(scoop)]);
+  const controlled = objectMenu([use(engage), use("UI/Drones/ReturnDroneAndOrbit"), use(recall), use(cargo)]);
+  let current: ReturnType<typeof objectMenu> | undefined = lost;
+  const wheel = (group = 100) => droneRadialOptions(group, radialCommand(current!, () => current),
+    { label: "Look", icon: "" }, { label: "Track", icon: "" }, value => value, (_path, label) => label);
+  const free = wheel();
+  assert.equal(free.primary.disabled, true);
+  assert.deepEqual(free.more.map(item => item?.label ?? null),
+    ["Look", "Track", "Return and Orbit", "Load cargo", "Return to Drone Bay", null, scoop]);
+  assert.equal(free.more[2]?.disabled, true);
+  assert.equal(free.more[4]?.disabled, true);
+  free.more[3]!.run!();
+  free.more[6]!.run!();
+  current = controlled;
+  free.more[6]!.run!();
+  const active = wheel();
+  assert.equal(active.more[6]?.disabled, true);
+  active.more[4]!.run!();
+  active.primary.run!();
+  current = undefined;
+  active.primary.run!();
+  active.more[3]!.run!();
+  assert.deepEqual(used, [cargo, scoop, recall, engage]);
+  current = objectMenu([use("UI/Drones/MineWithDrone"), use("UI/Drones/Salvage")]);
+  assert.equal(wheel(101).primary.label, "UI/Drones/MineWithDrone");
+  assert.equal(wheel(1159).primary.label, "UI/Drones/Salvage");
+  assert.equal(wheel(101).more[3]?.disabled, true);
 });

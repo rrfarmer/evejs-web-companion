@@ -200,32 +200,8 @@ test("an unknown activity sorts with the drones you might give a job to", () => 
   assert.equal(droneIsBusy(null), false);
 });
 
-// --- R34: the thirteen sentences the server already wrote --------------------
-//
-// ⚠ THE SERVER WAS NEVER SILENT ABOUT ANY OF THIS. `droneRuntime.js` refuses a
-// drone order one drone at a time and writes its reason into the call RESULT
-// dict as it goes. The BFF forwarded only `outcome.notifications` and dropped
-// `outcome.result`, so all thirteen sentences were destroyed in our own code
-// before the browser ever had a chance to read one. These tests pin the
-// recovery, and they pin it against the EXACT bytes the running emulator
-// produced rather than a shape invented here.
-
-/**
- * The live capture — the EXACT body `POST /api/bridge/drones/recall` returned
- * for the abandoned `Ice Harvesting Drone II` (`9988400023314`), measured by
- * R34 against the running emulator.
- *
- * ⚠ THE `type` TAGS ARE REAL AND THE FIXTURE MUST CARRY THEM. R33's writeup
- * quoted this payload WITHOUT them, and a decoder built to that quote would
- * have been tested against a shape the server does not send. The measured wire
- * keeps `{"type":"dict"}` on both dicts. The decoder ignores the tag and reads
- * `entries` either way — which is why the untagged variant is pinned
- * separately below rather than assumed to be the only shape.
- *
- * ⚠ AND THE CALL ANSWERED 200 WITH ZERO NOTIFICATIONS. That is the whole
- * defect in one line: the only channel the BFF forwarded was empty, and the
- * reason was sitting in the channel it discarded.
- */
+// A per-drone refusal can arrive without a separate notification. Exercise the
+// tagged dictionary and the equivalent plain representation independently.
 const LIVE_ABANDONED_DRONE_RESULT: JsonValue = {
   type: "dict",
   entries: [
@@ -255,8 +231,11 @@ const UNTAGGED_ABANDONED_DRONE_RESULT: JsonValue = {
   ],
 };
 
-/** Every sentence `appendDroneError` can write, read straight out of eve.js. */
-const THE_THIRTEEN: readonly string[] = [
+// Free text can change independently of the client.
+const droneMessages: readonly string[] = [
+  "You can't scoop that drone right now.",
+  "That drone is not under this ship's control.",
+  "Your safety setting prevents this attack.",
   "Drone is too far away to scoop into the bay.",
   "No owned salvageable wreck is available.",
   "That drone cannot currently be scooped into the drone bay.",
@@ -272,7 +251,7 @@ const THE_THIRTEEN: readonly string[] = [
   "Unable to scoop that drone.",
 ];
 
-/** One drone's error, in the tuple shape `buildDroneErrorTuple` makes. */
+/** The message carried by a CustomNotify tuple. */
 function droneError(droneID: JsonValue, message: string): JsonValue {
   return [droneID, ["CustomNotify", { entries: [["notify", message]] }]];
 }
@@ -382,13 +361,8 @@ test("R34: a malformed entry is skipped, and never costs the other drones", () =
 
 // --- R34: the wording is the SERVER'S, and stays the server's ----------------
 
-test("R34: all thirteen sentences pass R9a AS WRITTEN — no translation needed", () => {
-  // ⚠ THE WHOLE JUSTIFICATION FOR PASSING THEM THROUGH. R31's table exists to
-  // turn CODES into prose; these are already prose, and re-spelling them would
-  // be this client talking over a server that said it better. If this ever
-  // fails, a sentence has changed on the server side and the pass-through has
-  // to be re-argued — not silently patched with a lookup table.
-  for (const sentence of THE_THIRTEEN) {
+test("free text from a drone order is already player language", () => {
+  for (const sentence of droneMessages) {
     assert.equal(
       isPlainPlayerLanguage(sentence),
       true,
@@ -397,8 +371,8 @@ test("R34: all thirteen sentences pass R9a AS WRITTEN — no translation needed"
   }
 });
 
-test("R34: every one of the thirteen reaches the player VERBATIM", () => {
-  for (const sentence of THE_THIRTEEN) {
+test("each drone refusal reaches the player unchanged", () => {
+  for (const sentence of droneMessages) {
     const refusal = describeRefusal(sentence);
     assert.equal(refusal.text, sentence, "the server's sentence must not be reworded");
     // No detail, because nothing was translated and nothing was lost.
@@ -406,10 +380,7 @@ test("R34: every one of the thirteen reaches the player VERBATIM", () => {
   }
 });
 
-test("R34: an UNKNOWN sentence survives — it is not swallowed or genericised", () => {
-  // ⚠ THE FOURTEENTH SENTENCE IS THE POINT. A thirteen-entry lookup table would
-  // have looked correct today and silently blanked whatever eve.js adds next.
-  // A sentence we have never seen is still a sentence, and the player gets it.
+test("an unfamiliar drone refusal reaches the player", () => {
   const novel = "That drone has run out of something this client has never heard of.";
   const refusals = decodeDroneOrderRefusals({ entries: [droneError(401, novel)] });
   assert.equal(at(refusals, 0).raw, novel);
