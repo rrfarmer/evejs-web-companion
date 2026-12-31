@@ -342,6 +342,42 @@ test("the ship HUD combines GetAllInfo, local effect details and live changes wi
   assert.equal(loadedIcons, 1);
 });
 
+test("death zone updates follow the local system and active ship, with an explicit protected state", async () => {
+  const { flow, source } = await onlineFlow();
+  await flow.loadFlightStatus();
+  const system = IN_SPACE.solarSystemID;
+  const tracking = { type: "objectex2", header: [[{ type: "token", value: "deathzone.targetTrackingState.TargetTrackingState" }],
+    { type: "dict", entries: [
+      ["_trackedSinceTimestamp", { type: "long", value: "134430679180398015" }],
+      ["_safetyDuration", 8], ["_damageTickPeriod", 1], ["_peakHullDamageFractionPerTick", 0.4],
+      ["_hullDamageFractionIncreasePerTick", 0.01],
+    ] }] };
+  const zone = () => flow.buffBar.get().deathZone;
+  let sequence = 0;
+  const send = async (method: string, ...args: unknown[]) => {
+    source.emit(notificationFrame(method, args, ++sequence));
+    await settle();
+  };
+  assert.equal(zone(), null);
+  await send("OnDeathzoneStateUpdate", system, SHIP_ID, tracking);
+  const expected = { graceEndsMs: 1_798_594_326_039 };
+  assert.deepEqual(zone(), expected);
+  await send("OnDeathzoneStateUpdate", system + 1, SHIP_ID, null);
+  await send("OnDeathzoneStateUpdate", system, RAT_ID, null);
+  await send("OnDeathzoneStateUpdate", system, SHIP_ID);
+  await send("OnDeathzoneStateUpdate", system, SHIP_ID, {});
+  await send("OnSessionChanged", { corpid: [10, 11] });
+  assert.deepEqual(zone(), expected);
+  await send("OnDeathzoneStateUpdate", system, SHIP_ID, null);
+  assert.equal(zone(), "protected");
+  await send("OnSessionChanged", { solarsystemid2: [system, system + 1] });
+  assert.equal(zone(), null);
+  await send("OnDeathzoneStateUpdate", system, SHIP_ID, tracking);
+  assert.deepEqual(zone(), expected);
+  await send("OnSessionChanged", { shipid: [SHIP_ID, SHIP_ID + 1] });
+  assert.equal(zone(), null);
+});
+
 test("the effect bar receives Breacher Pod sets before the grid, ignores unrelated changes and resets on a new ship", async () => {
   const { flow, source } = await onlineFlow();
   await flow.loadFlightStatus();

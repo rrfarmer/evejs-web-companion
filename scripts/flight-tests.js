@@ -181,6 +181,7 @@ const tests = [
   "web/src/bridge/pointWeapons.test.ts",
   "web/src/bridge/mountedEffects.test.ts",
   "web/src/bridge/buffBar.test.ts",
+  "web/src/bridge/deathzone.test.ts",
   "web/src/ui/dotWeaponHints.test.ts",
   "web/src/store/spaceJamSlice.test.ts",
   "test/gamePortPilotTargets.test.js",

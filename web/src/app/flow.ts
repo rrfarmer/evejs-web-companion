@@ -1042,6 +1042,7 @@ import * as api from "./api.ts";
 import { BUFF_SLOTS } from "../bridge/dbuffs.ts";
 import { BUFF_BAR_FX_GUIDS, decodeDbuffUpdate, decodeEwarNotice, decodeSpecialFx, ewarNoticed, jamNoticed, jammersReset, jammersWithout, NO_BUFFS, shipEffectNoticed, shipEffectsReset, type BuffBarState } from "../bridge/buffBar.ts";
 import { dotVictimUpdated } from "../bridge/dotWeapons.ts";
+import { decodeDeathZone } from "../bridge/deathzone.ts";
 import { buyUseCorp, setBuyUseCorp } from "./buyUseCorp.ts";
 import type { ClientStore } from "../store/clientStore.ts";
 import type { DroneLimits, FittingResources, IndustryCorporation, MarketEscrow, MarketOrderRow, MarketOwnOrderRow, MarketPriceHistoryRow } from "../store/types.ts";
@@ -9721,12 +9722,15 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       corpWalletSharesGeneration++;
       corpWalletSharesSignal.set(NO_WALLET_SHARES);
     }
-    // The DBuff and damage-over-time trackers reset on a ship or location change.
-    if (sessionNames?.some(name => ["shipid", "locationid", "structureid", "stationid", "solarsystemid"].includes(name))) {
+    // The general trackers reset when changing ships or locations. The death zone
+    // service also resets on solarsystemid2, including a change while docked.
+    if (sessionNames?.some(name => ["charid", "shipid", "locationid", "structureid", "stationid", "solarsystemid"].includes(name))) {
       const bar = buffBarSignal.get();
-      if (bar.incoming.size || bar.dotByTarget.size) {
-        buffBarSignal.set({ ...bar, incoming: new Map(), dotByTarget: new Map() });
+      if (bar.incoming.size || bar.dotByTarget.size || bar.deathZone !== null) {
+        buffBarSignal.set({ ...bar, incoming: new Map(), dotByTarget: new Map(), deathZone: null });
       }
+    } else if (sessionNames?.includes("solarsystemid2") && buffBarSignal.get().deathZone !== null) {
+      buffBarSignal.set({ ...buffBarSignal.get(), deathZone: null });
     }
     // tactical.ProcessSessionChange: another station, system or ship, and its jammers are reset (ResetJammers); and the
     // ship's effects with the balls they were on (another ship, or the ballpark cleared: DoBallClear).
@@ -10101,6 +10105,16 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     }
     if (method === "OnAbyssalContentFinished") {
       abyssalContentFinished();
+      return;
+    }
+    if (method === "OnDeathzoneStateUpdate") {
+      const pilot = store.flight.get().status;
+      if (!pilot?.inSpace) return;
+      const deathZone = decodeDeathZone(args, pilot.solarSystemID ?? null, pilot.shipID ?? null);
+      if (deathZone !== null) {
+        buffBarSignal.set({ ...buffBarSignal.get(), deathZone, clockOffsetMs: serverNow() - Date.now() });
+        readBuffBarFacts([]);
+      }
       return;
     }
     // subwaySvc.OnSpecialFX (417 to 438): a travel effect played on the pilot's own ship (the game port hands on no

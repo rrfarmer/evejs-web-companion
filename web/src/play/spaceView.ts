@@ -1814,6 +1814,11 @@ export class SpaceView {
     this.renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.root.appendChild(this.renderer.domElement);
+    // Keep the environmental warning over the scene and below the brackets, toolbar and HUD.
+    const hazard = document.createElement("div");
+    hazard.className = "fly-zone-vignette";
+    hazard.setAttribute("aria-hidden", "true");
+    this.root.append(hazard);
     this.root.appendChild(this.attitude.root);
     // HANDEDNESS: the image mirrored into the client's
     this.renderer.domElement.style.transform = "scaleX(-1)";

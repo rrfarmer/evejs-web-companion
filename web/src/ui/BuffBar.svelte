@@ -92,7 +92,7 @@
   $effect(() => {
     const state = $buffBar;
     // (Read again as time goes: an effect's run ends with no notice, CheckForStopCandidates.)
-    layout = relaidBuffBar(untrack(() => layout), state, nowMs, dots);
+    layout = relaidBuffBar(untrack(() => layout), state, nowMs, dots, simNow);
   });
   const order = $derived(shownBuffSlots(layout, $buffBar.systemEffects.length > 0));
 
@@ -118,6 +118,7 @@
 
   let tip = $state.raw<{ readonly slot: string; readonly anchor: HTMLElement } | null>(null);
   $effect(() => {
+    if (tip && !order.includes(tip.slot)) tip = null;
     if (order.length === 0 && tip === null) return;
     const handle = setInterval(() => { nowMs = Date.now(); }, 250);
     return () => clearInterval(handle);

@@ -8702,6 +8702,12 @@
   .fly-legacy.foreground, .fly-buffs.foreground { z-index: 22; }
   .fly-buffs { position: fixed; bottom: 200px; left: 50%; transform: translateX(-50%); pointer-events: none; }
   .fly-buffs :global(.buff-slot) { pointer-events: auto; }
+  /* The visible slot follows grid time. Fade behind the controls and leave space clicks untouched. */
+  .fly-space :global(.fly-zone-vignette) { position: absolute; inset: 0; pointer-events: none; opacity: 0;
+    background: radial-gradient(ellipse at center, transparent 45%, rgba(255, 0, 0, .12) 68%, #f00 100%);
+    transition: opacity 1s linear; }
+  .fly-space:has(~ .fly-buffs :global([data-buff-slot="deathZoneGracePeriod"])) :global(.fly-zone-vignette) { opacity: .32; }
+  .fly-space:has(~ .fly-buffs :global([data-buff-slot="deathZoneDamage"])) :global(.fly-zone-vignette) { opacity: .6; }
   /* band 1182 wide, 300 right of centre, its medallion 175 in: the medallion 116 left of the screen's centre; 200 + 20 up */
   .fly-buffs.new-hud { bottom: 220px; left: calc(50% - 116px); }
   .fly-buffs.hud-top { bottom: auto; top: 200px; }
