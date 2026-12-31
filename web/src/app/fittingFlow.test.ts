@@ -162,7 +162,7 @@ async function dockedFlow(responder: Parameters<typeof makeFakeFetch>[0], statio
 const inventoryCalls = (requests: readonly Recorded[]) =>
   requests.filter((r) => r.path === "/api/bridge/call" && r.body.service === "invbroker").map((r) => r.body);
 
-async function rackFlow(groupID = 28) {
+async function rackFlow(groupID = 28, loaded = false, forbidden = false) {
   const flight = { inSpace: true, docked: false, solarSystemID: 30000142, stationID: null, structureID: null,
     shipID: 9001, shipMode: null, shipSpeedFraction: null, shipTypeID: 651, shipGroupID: groupID, shipIsCapsule: false };
   const ammo = [{ itemID: 111, typeID: 185, groupID: 83, categoryID: 8, quantity: 50 },
@@ -175,8 +175,10 @@ async function rackFlow(groupID = 28) {
       484: { groupID: 55, categoryID: 7, effects: [12], attributes: [[604, 83], [128, 1], [38, 1]], requiredSkills: [] },
       185: { groupID: 83, categoryID: 8, effects: [], attributes: [[128, 1], [161, .01]], requiredSkills: [] },
     } } };
+    if (path.startsWith("/api/types/type-lists?")) return { status: 200, body: { ok: true, lists: { 185: [], 484: forbidden ? [338] : [] } } };
     if (path === "/api/bridge/fitting") return { status: 200, body: fittingPanel({
-      stationID: null, slots: { type: "list", items: [packedRow({ ...hardware, itemID: 5001, flagID: 27 })] },
+      stationID: null, slots: { type: "list", items: [packedRow({ ...hardware, itemID: 5001, flagID: 27 }),
+        ...(loaded ? [packedRow({ ...ammo[0], itemID: 6010, flagID: 27, locationID: 9001 })] : [])] },
     }) };
     if (path.startsWith("/api/bridge/ship/9001/bays?keys=")) {
       const key = path.split("=")[1];
@@ -304,6 +306,46 @@ test("a flag cruiser uses the pilot's specialized ammunition hold when unloading
   const { flow, writes } = await rackFlow(1972);
   await flow.unloadRackCharge(5001);
   assert.deepEqual(writes().map(r => [r.method, r.args]), [["UnloadAmmo", [9001, 5001, [9001, 90000001, 143], null]]]);
+});
+
+const fromRack = { shipID: 9001, moduleID: 5001, moduleTypeID: 484, flag: 27, charge: null };
+const withAmmo = { ...fromRack, charge: { itemID: 6010, typeID: 185 } };
+
+test("a fitted ammunition drop addresses the selected hold and keeps its module fitted", async () => {
+  const { flow, writes } = await rackFlow(1972, true);
+  await flow.dropRackOnInventory(withAmmo, { kind: "cargo" });
+  await flow.dropRackOnInventory(withAmmo, { kind: "shipBay", bay: "ammo" });
+  assert.deepEqual(writes().map(r => [r.method, r.args]), [
+    ["UnloadAmmo", [9001, 5001, [9001, 90000001, 5], null]],
+    ["UnloadAmmo", [9001, 5001, [9001, 90000001, 143], null]],
+  ]);
+  assert.equal(flow.quantityAsked.get(), null);
+});
+
+test("a drop from an empty rack button asks to unload the hardware with the fitted item's identity", async () => {
+  const { flow, writes } = await rackFlow();
+  await flow.dropRackOnInventory(fromRack, { kind: "cargo" });
+  assert.deepEqual(writes().map(r => [r.method, r.args, r.kwargs ?? null, r.of ?? null]), [
+    ["UnloadAmmo", [9001, 5001, 9001], null, null],
+    ["Add", [5001, 9001], { qty: null, flag: 5 }, 9001],
+  ]);
+});
+
+test("the fitted item and destination must survive validation and the unfit restriction", async () => {
+  const { flow, writes } = await rackFlow(28, true);
+  const cargo = { kind: "cargo" } as const;
+  await flow.dropRackOnInventory(fromRack, cargo);
+  await flow.dropRackOnInventory({ ...withAmmo, flag: 28 }, cargo);
+  await flow.dropRackOnInventory({ ...withAmmo, moduleID: 5002 }, cargo);
+  await flow.dropRackOnInventory({ ...withAmmo, shipID: 9002 }, cargo);
+  await flow.dropRackOnInventory({ ...withAmmo, charge: { itemID: 6020, typeID: 185 } }, cargo);
+  await flow.dropRackOnInventory(withAmmo, { kind: "hangar" });
+  let exists = true;
+  await flow.dropRackOnInventory(withAmmo, cargo, () => { const here = exists; exists = false; return here; });
+  assert.deepEqual(writes(), []);
+  const blocked = await rackFlow(28, false, true);
+  await blocked.flow.dropRackOnInventory(fromRack, cargo);
+  assert.deepEqual(blocked.writes(), []);
 });
 
 // --- the read ---------------------------------------------------------------

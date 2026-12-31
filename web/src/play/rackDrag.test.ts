@@ -4,6 +4,8 @@ import { LINK_DRAG_TYPE } from "../bridge/skillPlanLink.ts";
 import { DRAG_MIME } from "../ui/dragDrop.ts";
 import { INV_FROM_DRAG_TYPE, INV_ITEMS_DRAG_TYPE } from "../ui/droneGroups.ts";
 import { carriesRackLink, HUD_SLOT_DRAG_TYPE, rackLink, startRackDrag } from "./rackDrag.ts";
+import { rackUnloadDrag } from "./rackUnload.ts";
+import { sameRackItem } from "../bridge/rackCharges.ts";
 
 function transfer() {
   const values = new Map<string, string>();
@@ -61,4 +63,72 @@ test("a link alone, an unfamiliar flag, owner fields and malformed item IDs are 
   }
   data.setData(LINK_DRAG_TYPE, "{");
   assert.equal(rackLink(data), null);
+});
+
+test("only an active drag from the same ship offers the fitted ammunition, once", () => {
+  const drag = rackUnloadDrag(), data = transfer();
+  const loaded = { ...gun, charge: stack };
+  startRackDrag(data, 27, loaded);
+  assert.equal(drag.take(data, 44), null);
+  drag.start(44, 27, loaded);
+  assert.equal(drag.preview(data, 43), null);
+  assert.deepEqual(drag.preview(data, 44)?.stacks, [{ typeID: 222, quantity: 200 }]);
+  const source = drag.take(data, 44);
+  assert.ok(source);
+  assert.equal(source.flag, 27);
+  assert.equal(source.moduleID, gun.itemID);
+  assert.equal(sameRackItem(source, { ...gun, charge: { ...stack, quantity: 160 } }), true);
+  assert.equal(sameRackItem(source, { ...gun, charge: null }), false);
+  assert.equal(sameRackItem(source, { ...loaded, itemID: 92 }), false);
+  assert.equal(sameRackItem(source, { ...gun, charge: { ...stack, itemID: [44, 28, 222] } }), false);
+  assert.equal(drag.take(data, 44), null);
+});
+
+test("the rack cannot turn a missing or mismatched sublocation into an unfit", () => {
+  const drag = rackUnloadDrag(), data = transfer();
+  for (const itemID of [undefined, [45, 27, 222], [44, 27, 223], [44, 29, 222]] as const) {
+    const loaded = { ...gun, charge: { ...stack, itemID } };
+    startRackDrag(data, 27, loaded);
+    drag.start(44, 27, loaded);
+    assert.equal(drag.preview(data, 44), null);
+    assert.equal(drag.take(data, 44), null);
+  }
+  drag.start(null, 27, gun);
+  assert.equal(drag.preview(data, 44), null);
+});
+
+test("a crystal can only be unloaded by the button still holding that crystal", () => {
+  const drag = rackUnloadDrag(), data = transfer();
+  const crystal = { ...stack, itemID: 78, quantity: 1, crystal: true };
+  const loaded = { ...gun, charge: crystal };
+  startRackDrag(data, 27, loaded);
+  drag.start(44, 27, loaded);
+  const source = drag.take(data, 44);
+  assert.ok(source);
+  assert.ok(sameRackItem(source, loaded));
+  assert.equal(sameRackItem(source, { ...gun, charge: { ...crystal, itemID: 79 } }), false);
+  assert.equal(sameRackItem(source, { ...gun, charge: stack }), false);
+});
+
+test("an empty weapon drag ends on cancellation, changed link, slot swap or a take", () => {
+  const drag = rackUnloadDrag(), data = transfer();
+  startRackDrag(data, 27, gun);
+  const cancel = drag.start(44, 27, gun);
+  cancel?.();
+  assert.equal(drag.take(data, 44), null);
+  drag.start(44, 27, gun);
+  startRackDrag(data, 28, gun);
+  assert.equal(drag.take(data, 44), null);
+  drag.start(44, 28, gun);
+  startRackDrag(data, 28, { ...gun, itemID: 92 });
+  assert.equal(drag.take(data, 44), null);
+  startRackDrag(data, 28, gun);
+  drag.start(44, 28, gun);
+  cancel?.();
+  assert.deepEqual(drag.preview(data, 44)?.stacks, [{ typeID: 561, quantity: 1, singleton: true }]);
+  const source = drag.take(data, 44);
+  assert.ok(source);
+  assert.equal(source.charge, null);
+  assert.equal(sameRackItem(source, { ...gun, charge: stack }), false);
+  assert.equal(sameRackItem(source, { ...gun, charge: null }), true);
 });

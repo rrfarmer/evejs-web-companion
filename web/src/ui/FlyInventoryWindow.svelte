@@ -94,6 +94,7 @@
   import { addType } from "../bridge/marketQuickbar.ts";
   import { compressItemsInSpace } from "./compressInSpace.ts";
   import { DRAG_MIME, encodeDrag, MARKET_ITEM_DRAG_MIME } from "./dragDrop.ts";
+  import { rackUnload } from "../play/rackUnload.ts";
   import type { InventoryPlace, ShipBay } from "../store/types.ts";
 
   /**
@@ -1113,9 +1114,20 @@
     void activeShipOpened(current).catch(() => {});
     e.dataTransfer.setData(DRAG_MIME, encodeDrag({ kind: "inventoryItem", itemID: id, typeID: item.typeID, itemIDs: ids, from: source }));
   }
+  function rackDestination(key: string) {
+    if (docked || !ship) return null;
+    if (key === "container" || key.startsWith("temp:")) {
+      const place = placeOf(key);
+      if (place.kind !== "container" || !place.itemID || place.sharedBay) return null;
+      if (key !== "container" && !locations.some(t => t.inRange && t.key === key)) return null;
+      return place;
+    }
+    return key === "cargo" || shipBays.some(b => b.key === key) ? placeOf(key) : null;
+  }
   const dragOver = (key: string) => (e: DragEvent) => {
     const drag = windowDrag.preview(e.dataTransfer);
-    if (drag && drag.from !== key) { e.preventDefault(); dropKey = key; }
+    const rack = rackUnload.preview(e.dataTransfer, ship?.itemID);
+    if ((drag && drag.from !== key) || (rack && rackDestination(key))) { e.preventDefault(); dropKey = key; }
   };
   /**
    * The shown container takes a drop as the client's invCont does (OnDropData), and while items from elsewhere are over
@@ -1132,10 +1144,12 @@
   const areaKey = $derived(containerMode ? "container" : current);
   function areaDragOver(e: DragEvent): void {
     const dragging = windowDrag.preview(e.dataTransfer);
-    if (!dragging || dragging.from === areaKey) return;
+    const rack = rackUnload.preview(e.dataTransfer, ship?.itemID);
+    const incoming = dragging && dragging.from !== areaKey ? dragging : rack && rackDestination(areaKey) ? rack : null;
+    if (!incoming) return;
     e.preventDefault();
-    if (addStacks !== dragging.stacks) {
-      addStacks = dragging.stacks;
+    if (addStacks !== incoming.stacks) {
+      addStacks = incoming.stacks;
       const types = [...new Set(addStacks.map((x) => x.typeID))].filter((t) => volumes[String(t)] === undefined);
       if (types.length) void flow.typeVolumes(types, true).then((v) => { volumes = { ...volumes, ...v }; }).catch(() => {});
     }
@@ -1576,6 +1590,21 @@
   }
   async function dropOn(key: string, e: DragEvent): Promise<void> {
     dropKey = null;
+    const rack = rackUnload.take(e.dataTransfer, ship?.itemID);
+    if (rack) {
+      e.preventDefault();
+      const to = rackDestination(key);
+      if (!to) return;
+      const current = () => {
+        const now = rackDestination(key);
+        return ship?.itemID === rack.shipID && now?.kind === to.kind &&
+          (to.kind !== "container" || now.kind === "container" && now.itemID === to.itemID);
+      };
+      moveError = "";
+      try { await flow.dropRackOnInventory(rack, to, current); }
+      catch (cause) { moveError = cause instanceof Error ? cause.message : String(cause); }
+      return;
+    }
     const d = windowDrag.take(e.dataTransfer);
     if (!d || d.from === key) return;
     e.preventDefault();

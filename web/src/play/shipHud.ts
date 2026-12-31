@@ -41,6 +41,7 @@ import { capacitorLayout, CapacitorLayers } from "./legacyCapacitor.ts";
 import { fadeOldRack, RackReveal } from "./legacyRackMotion.ts";
 import { rackInventoryDrop, type RackInventoryDrop } from "../bridge/rackCharges.ts";
 import { HUD_SLOT_DRAG_TYPE, startRackDrag } from "./rackDrag.ts";
+import { rackUnload } from "./rackUnload.ts";
 import { INV_FROM_DRAG_TYPE, INV_ITEMS_DRAG_TYPE } from "../ui/droneGroups.ts";
 import { LEGACY_RACK_WIDTH } from "./legacyHudPosition.ts";
 import { groupDragRole, legacySlots, rackCommand, withinModuleRange, type RackCounts } from "./legacyHudLayout.ts";
@@ -1050,13 +1051,14 @@ export class ShipHud extends LegacyHudControls {
 
   private drag: {
     box: HTMLElement; source: HTMLElement; flag: number; rings: HTMLElement[]; start: RackClock; sampled: number;
+    finishUnload?: () => void;
   } | null = null;
 
   private startReorder(box: HTMLElement, source: HTMLElement, flag: number, module: HudModule): void {
     this.endReorder();
     const rings: HTMLElement[] = [];
     const start = { wall: Date.now(), sim: this.effectSimNow?.() };
-    this.drag = { box, source, flag, rings, start, sampled: start.wall };
+    this.drag = { box, source, flag, rings, start, finishUnload: rackUnload.start(this.rackShipID, flag, module), sampled: start.wall };
     box.classList.add("dragging");
     for (const { module: other } of this.overloadButtons.values()) {
       const role = groupDragRole(module, other);
@@ -1076,6 +1078,7 @@ export class ShipHud extends LegacyHudControls {
   private readonly endReorder = (): void => {
     if (!this.drag) return;
     const { box, source, rings } = this.drag;
+    this.drag.finishUnload?.();
     this.drag = null;
     window.removeEventListener("blur", this.endReorder);
     box.classList.remove("dragging");

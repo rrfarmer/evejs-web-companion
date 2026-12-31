@@ -218,6 +218,7 @@
   import { deliveryAccess, dockedInventoryCommand, type DockedInventoryTarget } from "../play/dockedInventory.ts";
   import { activeHoldCommand, holdAccess, hudBayReadings, type HoldTarget } from "../play/activeHolds.ts";
   import { dropOnShipCargo } from "../play/cargoDrop.ts";
+  import { rackUnload } from "../play/rackUnload.ts";
   import { isModularShip } from "../bridge/fittingLoad.ts";
   import { stanceCommands } from "../bridge/shipStance.ts";
   import { UNDOCK_STEPS, waitForDeparture } from "../play/undock.ts";
@@ -7397,7 +7398,11 @@
           return disposed || session !== s || !now?.inSpace || fixed() || now.shipID !== flight.shipID ||
             now.solarSystemID !== flight.solarSystemID ? null : s.store.inventory.get();
         };
-        void dropOnShipCargo(s.flow, flight.shipID, current, data.getData(INV_ITEMS_DRAG_TYPE), data.getData(INV_FROM_DRAG_TYPE), shift)
+        const rack = rackUnload.take(data, flight.shipID);
+        const moving = rack
+          ? s.flow.dropRackOnInventory(rack, { kind: "cargo" }, () => !!current())
+          : dropOnShipCargo(s.flow, flight.shipID, current, data.getData(INV_ITEMS_DRAG_TYPE), data.getData(INV_FROM_DRAG_TYPE), shift);
+        void moving
           .then(detail => {
             if (detail && current()) notify({ kind: "info", title: "Cargo hold", detail });
           }).catch(error => {

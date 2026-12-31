@@ -1259,7 +1259,7 @@ import { applySiteSignals, readScanFullState } from "../bridge/scanFullState.ts"
 import type { ScanFullState } from "../bridge/boundSmallServices.ts";
 import { createFlightSensors } from "./flightSensors.ts";
 import { ammoMenu, AMMO_MENU_ATTRIBUTES, ATTRIBUTE as AMMO_ATTRIBUTE, chargePortion, isChargeCompatibleWithLauncher, roomForReload, type AmmoMenuEntry } from "../bridge/ammoMenu.ts";
-import { cargoModule, rackChargePortion, rackChargeStacks, rackDestination, rackOrigin, type RackInventoryDrop } from "../bridge/rackCharges.ts";
+import { cargoModule, rackChargePortion, rackChargeStacks, rackDestination, rackOrigin, sameRackItem, type RackInventoryDrop, type RackUnload } from "../bridge/rackCharges.ts";
 import { reloadRefreshes } from "./reloadRefreshes.ts";
 import { droneRefreshes } from "./droneRefreshes.ts";
 import { applyFitting, CHARGEABLE_GROUP_IDS, destroyRig as destroyRigCall, stripFitting as stripFittingCall, fitModule as fitModuleCall, GROUPABLE_GROUP_IDS, linkWeapons as linkWeaponsCall, unfitModule as unfitModuleCall, unloadChargeToCargo as unloadChargeToCargoCall, unloadChargeToContainer as unloadChargeToContainerCall, unloadModuleToCargo as unloadModuleToCargoCall, unloadModuleToContainer as unloadModuleToContainerCall, THE_HANGAR, type FittingPlace, type ModuleDestination, type WeaponBanks } from "../bridge/fitModule.ts";
@@ -2819,6 +2819,8 @@ export interface AppFlow {
    */
   dropChargeOnRackModule(charge: { readonly itemID: number; readonly typeID: number; readonly quantity: number; readonly from: AmmoPlace; readonly flagID: number }, moduleID: number, shift: boolean): Promise<void>;
   dropInventoryOnRack(flag: number, moduleID: number | null, drop: RackInventoryDrop, shift: boolean): Promise<void>;
+  /** ShipUIModule dropped on a cargo button, inventory tree node or open bay. */
+  dropRackOnInventory(source: RackUnload, place: InventoryPlace, stillHere?: () => boolean): Promise<void>;
   /**
    * A module from the cargo dropped on a slot's place on the HUD (ShipSlot.OnDropData): the ship's inventory's Add of
    * it, from where it lies, into that slot's flag, quantity None.
@@ -8221,6 +8223,52 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
   /** ClearGroupModule (fittingSlotController.UnfitModule, clientDogmaLocation.UnloadModuleToContainer): Yes to break the bank up. */
   const askClearGroup = (): Promise<boolean> =>
     askDialog("ClearGroupModule", { type: "dict", entries: [] }, "This module is grouped with other weapons, and taking it off splits the group up. Carry on?");
+
+  async function moveFittedToPlace(itemID: number, place: InventoryPlace, current = () => true) {
+    if (structureService(store.fitting.get().slots, itemID)) return removeStructureService(itemID, place.kind);
+    if (place.kind === "corp" && !(await askOneWayMove())) return;
+    const destination = await moduleDestinationOf(place);
+    if (!current()) return;
+    const confirmGroup = async () => await askClearGroup() && current();
+    await runFittingAction(() => unloadModuleToContainerCall(bridgeDo, fittedNow, ammoSession(), itemID, heldWeaponBanks(), confirmGroup, destination));
+    await refreshOpenPlaces();
+  }
+
+  async function moveChargeToPlace(moduleID: number, place: InventoryPlace, current = () => true) {
+    if (place.kind === "corp" && !(await askOneWayMove())) return;
+    const destination = await chargeDestinationOf(place);
+    if (!current()) return;
+    await runFittingAction(async () => {
+      const outcome = await unloadChargeToContainerCall(bridgeDo, ammoSession(), moduleID, heldWeaponBanks(),
+        error => refusalDialogOf(error)?.dialog === "NotEnoughCargoSpace", destination);
+      if (outcome.kind === "bankWithoutRoom") sayDialog("NotEnoughCargoSpaceToUnloadBank", null, "That place has too little room left for the charges of every weapon in the bank.");
+    });
+    await refreshOpenPlaces();
+  }
+
+  async function dropRackOnInventory(source: RackUnload, place: InventoryPlace, stillHere = () => true) {
+    const status = store.flight.get().status;
+    if (!status?.inSpace || status.shipID !== source.shipID || controlledRack() !== null) return;
+    if (place.kind !== "cargo" && place.kind !== "shipBay" && place.kind !== "container") return;
+    if (place.kind === "container" && (place.sharedBay || place.itemID <= 0 || place.itemID === source.shipID)) return;
+    const sameHull = hullSession();
+    const current = () => sameHull() && stillHere() && controlledRack() === null &&
+      store.flight.get().status?.solarSystemID === status.solarSystemID && store.fitting.get().activeShipID === source.shipID &&
+      slotWithFlag(source.flag)?.present !== false && sameRackItem(source, rackButtonModule(source.flag));
+    if (!current()) return;
+    // BaseInvContainer._ValidateMove checks the displayed item before asking
+    // to break up a group. The whole fitted stack goes through UnloadAmmo.
+    const typeID = source.charge?.typeID ?? source.moduleTypeID;
+    const lists = await api.loadTypeListsHolding([typeID], [338], callOptions);
+    if (!current()) return;
+    if (lists[typeID]?.includes(338)) {
+      sayDialog("CannotUnfitItem", { type: "dict", entries: [["itemList", [29, { type: "list", items: [typeID] }]]] }, "This fitted item cannot be removed.");
+      return;
+    }
+    if (source.charge) await moveChargeToPlace(source.moduleID, place, current);
+    else await moveFittedToPlace(source.moduleID, place, current);
+    if (sameHull()) await loadMiningHolds();
+  }
   /** Charges put into modules from the ship's own hold or the hangar, by the client's own call (bridge/dogmaWrites.ts). */
   const loadAmmoFrom = async (moduleIDs: readonly number[], chargeItemIDs: readonly number[], source: AmmoPlace): Promise<void> =>
     loadAmmoCall(bridgeDo, ammoSession(), moduleIDs, chargeItemIDs, source);
@@ -45403,26 +45451,12 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       await unloadChargeInSlot(flagID);
     },
 
-    async unloadModuleToPlace(itemID, place) {
-      if (structureService(store.fitting.get().slots, itemID)) return removeStructureService(itemID, place.kind);
-      // (The corporation's hangar asks first, AddItems 505 to 509.)
-      if (place.kind === "corp" && !(await askOneWayMove())) return;
-      const destination = await moduleDestinationOf(place);
-      await runFittingAction(() => unloadModuleToContainerCall(bridgeDo, fittedNow, ammoSession(), itemID, heldWeaponBanks(), askClearGroup, destination));
-      // The place it went into is on screen (an open container, the open ship's bays): every open place is re-read.
-      await refreshOpenPlaces();
-    },
+    unloadModuleToPlace: (itemID, place) => moveFittedToPlace(itemID, place),
 
     async unloadChargeToPlace(flagID, place) {
       const moduleID = store.fitting.get().slots.find((slot) => slot.module !== null && slotFlagOf(slot.family, slot.index) === flagID)?.module?.itemID ?? null;
       if (moduleID === null) throw new Error("No module holds a charge in that slot.");
-      if (place.kind === "corp" && !(await askOneWayMove())) return;
-      const destination = await chargeDestinationOf(place);
-      await runFittingAction(async () => {
-        const outcome = await unloadChargeToContainerCall(bridgeDo, ammoSession(), moduleID, heldWeaponBanks(), (error) => refusalDialogOf(error)?.dialog === "NotEnoughCargoSpace", destination);
-        if (outcome.kind === "bankWithoutRoom") sayDialog("NotEnoughCargoSpaceToUnloadBank", null, "That place has too little room left for the charges of every weapon in the bank.");
-      });
-      await refreshOpenPlaces();
+      await moveChargeToPlace(moduleID, place);
     },
 
     async targetLockRadii(typeID) {
@@ -45688,6 +45722,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     },
 
     dropInventoryOnRack,
+    dropRackOnInventory,
     async dropChargeOnRackModule(charge, moduleID, shift) {
       // The button's own drop goes to DropLoadChargeToModule whatever the module (the server judges it): no IsChargeable.
       const module = store.fitting.get().slots.find((slot) => slot.module?.itemID === moduleID)?.module ?? null;

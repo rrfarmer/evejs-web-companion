@@ -210,6 +210,7 @@ export class LegacyHudControls {
   private reading: HudHold | undefined;
   private state: ShipHudState | null = null;
   protected get controllingStructure(): boolean { return !!this.state?.controllingStructure; }
+  protected get rackShipID(): number | null { return this.controllingStructure ? null : this.state?.shipID ?? null; }
 
   private fighters: { toggle: () => void; selectShip: (ctrl: boolean) => void; reset: () => void } | null = null;
   private fighterButton!: HTMLButtonElement;

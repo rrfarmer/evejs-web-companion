@@ -1,4 +1,4 @@
-import type { InventoryItemRow } from "../store/types.ts";
+import type { FittedModule, InventoryItemRow, LoadedCharge } from "../store/types.ts";
 import { BAY_FLAGS } from "./inventoryWrites.ts";
 import { inventoryDrag, type DragItem as Identity } from "./inventoryDrag.ts";
 
@@ -8,6 +8,31 @@ export interface RackInventoryDrop {
   readonly items: readonly Identity[];
 }
 const itemNumber = (id: unknown): id is number => typeof id === "number" && Number.isSafeInteger(id) && id > 0;
+
+/** The fitted item held by a ship button when its drag started. Quantity may
+ * change while firing. A different crystal or a different slot must not move. */
+export interface RackUnload {
+  readonly shipID: number;
+  readonly flag: number;
+  readonly moduleID: number;
+  readonly moduleTypeID: number;
+  readonly charge: Pick<LoadedCharge, "itemID" | "typeID"> | null;
+}
+
+export function validRackCharge(shipID: number, flag: number, charge: NonNullable<RackUnload["charge"]>): boolean {
+  const id = charge.itemID;
+  return typeof id === "number" ? itemNumber(id) : id[0] === shipID && id[1] === flag && id[2] === charge.typeID;
+}
+
+export function sameRackItem(source: RackUnload, module: Pick<FittedModule, "itemID" | "typeID" | "charge"> | null): boolean {
+  if (!module || module.itemID !== source.moduleID || module.typeID !== source.moduleTypeID) return false;
+  const held = module.charge && module.charge.quantity > 0 ? module.charge : null;
+  const charge = source.charge;
+  if (!held || !charge) return held === null && charge === null;
+  if (held.typeID !== charge.typeID || !validRackCharge(source.shipID, source.flag, charge)) return false;
+  if (typeof charge.itemID === "number") return charge.itemID === held.itemID;
+  return typeof held.itemID !== "number" && validRackCharge(source.shipID, source.flag, held);
+}
 
 /** The drag names inventory rows. Only the hold read supplies category, quantity and custody. */
 export function rackInventoryDrop(rawItems: string, rawSource: string): RackInventoryDrop | null {
