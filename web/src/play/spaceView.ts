@@ -144,6 +144,8 @@ import { squadronOnGrid } from "./legacyFighters.ts";
 import type { FighterPanel, FighterTube } from "../bridge/fighterControls.ts";
 import { StanceButtons } from "./stanceButtons.ts";
 import { alternateCamerasAllowed, cameraChoices, FlightCamera, flightWheelDelta, TRACK_COMMAND, type CameraMode } from "./flightCamera.ts";
+import { cameraMultiplier } from "./cameraSettings.ts";
+import { DistanceZoom, orbitAngle } from "./flightCameraMotion.ts";
 import { FLIGHT_KEYS, FlightSteering, steeringDirection } from "./flightSteering.ts";
 import { PovInstrument } from "./povInstrument.ts";
 import type { ShipStances } from "../bridge/shipStance.ts";
@@ -742,6 +744,7 @@ export class SpaceView {
   }
   private readonly controls: OrbitControls;
   private readonly flightCamera = new FlightCamera();
+  private readonly distanceZoom = new DistanceZoom();
   private readonly attitude = new PovInstrument();
   private readonly cameraButton: HTMLButtonElement;
   private autoTracking = false;
@@ -2015,9 +2018,11 @@ export class SpaceView {
     // HANDEDNESS: on the mirrored canvas a sideways drag turns the view the other way round, so the scene still
     // follows the pointer
     {
-      const controls = this.controls as unknown as { _rotateLeft(angle: number): void };
+      const controls = this.controls as unknown as { _rotateLeft(angle: number): void; _rotateUp(angle: number): void };
       const rotateLeft = controls._rotateLeft.bind(controls);
-      controls._rotateLeft = (angle: number) => rotateLeft(-angle);
+      controls._rotateLeft = angle => rotateLeft(-orbitAngle(angle, this.renderer.domElement.clientHeight, false));
+      const rotateUp = controls._rotateUp.bind(controls);
+      controls._rotateUp = angle => rotateUp(orbitAngle(angle, this.renderer.domElement.clientHeight, true, gfx().cameraInvertY));
     }
     this.controls.enablePan = false;
     this.controls.enableDamping = true;
@@ -2025,6 +2030,7 @@ export class SpaceView {
     this.controls.maxDistance = 1e6;
     this.controls.zoomSpeed = 1.2;
     this.controls.addEventListener("start", () => {
+      this.distanceZoom.cancel();
       this.undockCam = null;
       this.trackedObjective = null;
       this.stopEntryCamera();
@@ -2357,26 +2363,24 @@ export class SpaceView {
     });
     this.renderer.domElement.addEventListener("lostpointercapture", () => this.flightCamera.center());
     this.renderer.domElement.addEventListener("pointermove", e => {
-      if (this.flightCamera.mode === "pov" && (e.buttons & 1)) this.flightCamera.freeLook(this.camera, e.movementX, e.movementY);
+      if (this.flightCamera.mode === "pov" && (e.buttons & 1)) {
+        const scale = this.controls.rotateSpeed;
+        this.flightCamera.freeLook(this.camera, e.movementX * scale, e.movementY * (gfx().cameraInvertY ? -scale : scale));
+      }
       if (e.buttons & 1) this.endExplosionCamera();
     });
     this.renderer.domElement.addEventListener("wheel", e => {
+      if (!e.deltaY) return;
+      if (this.endExplosionCamera()) { e.preventDefault(); e.stopImmediatePropagation(); return; }
+      if (!this.controls.enabled || (!this.controls.enableZoom && this.flightCamera.mode !== "pov")) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      const delta = flightWheelDelta(e, gfx().invertCameraZoom);
       if (this.flightCamera.mode === "pov") {
-        e.preventDefault();
-        this.flightCamera.zoomPOV(this.camera, e.deltaY);
-        e.stopImmediatePropagation();
-        return;
-      }
-      if (this.endExplosionCamera()) { e.stopImmediatePropagation(); return; }
-      if (e.altKey && this.controls.enabled && this.controls.enableZoom && e.deltaY) {
-        e.preventDefault();
-        e.stopImmediatePropagation();
-        this.undockCam = null;
-        this.stopEntryCamera();
-        this.flightCamera.zoomFov(this.camera, flightWheelDelta(e));
-        if (e.isTrusted) this.zoomGesture?.(e.deltaY);
-      } else if (this.controls.enabled && this.controls.enableZoom && e.deltaY && gfx().dynamicCameraMovement) {
-        this.flightCamera.resetOrbitFov();
+        this.zoomFirstPerson(delta, true);
+      } else {
+        this.zoomSpace(delta, e.altKey);
+        if (e.isTrusted) this.zoomGesture?.(delta);
       }
     }, { capture: true, passive: false });
     // a click in space: with a combat command loaded, on the object under it (its pick); else the selection cleared
@@ -2428,8 +2432,13 @@ export class SpaceView {
     const resize = () => this.resize();
     addEventListener("resize", resize);
     this.unhold.push(() => removeEventListener("resize", resize));
+    const applyMotion = (settings: ReturnType<typeof gfx>) => {
+      this.controls.rotateSpeed = this.controls.panSpeed = cameraMultiplier(settings.cameraSensitivity);
+    };
+    applyMotion(gfx());
     let center = gfx().cameraOffset;
     this.unhold.push(onGfx(settings => {
+      applyMotion(settings);
       if (center === settings.cameraOffset) return;
       center = settings.cameraOffset;
       this.updateCameraCenter();
@@ -2544,9 +2553,6 @@ export class SpaceView {
       else gestures.endOrbit();
     };
     this.controls.addEventListener("change", cameraChanged);
-    canvas.addEventListener("wheel", event => {
-      if (event.isTrusted && active() && this.controls.enableZoom) gestures.zoom(event.deltaY);
-    }, { ...listener, passive: true });
     this.zoomGesture = (delta) => { if (active()) gestures.zoom(delta); };
     this.unhold.push(() => {
       input.abort();
@@ -3263,6 +3269,7 @@ export class SpaceView {
     if (mode !== "orbit" && !alternateCamerasAllowed(this.live.hello?.solarSystemID ?? null)) return;
     this.endExplosionCamera();
     this.stopEntryCamera();
+    this.distanceZoom.cancel();
     this.undockCam = null;
     this.trackedObjective = null;
     if (mode === "orbit" && this.lookAt !== null) this.framedFor = null;
@@ -3741,6 +3748,7 @@ export class SpaceView {
   private beginExplosionCamera(entity: Entity, start: Promise<number | null>): void {
     if (this.flightCamera.mode !== "orbit") this.switchCamera("orbit");
     this.stopEntryCamera();
+    this.distanceZoom.cancel();
     this.undockCam = null;
     this.trackedObjective = null;
     const p = entity.position, origin = this.lastOrigin;
@@ -3913,6 +3921,7 @@ export class SpaceView {
 
   private frameShip(radius: number, keepZoom = false): void {
     if (!Number.isFinite(radius) || radius < 0) return;
+    this.distanceZoom.cancel();
     // the farthest the camera goes: 800 km, or ten times what it looks at where that is larger (a planet looked at)
     const farthest = Math.max(800000, radius * 10);
     const nearest = (radius + this.camera.near) * 1.5 + 2;
@@ -3930,6 +3939,7 @@ export class SpaceView {
     if (this.flightCamera.mode !== "orbit") this.switchCamera("orbit");
     this.endExplosionCamera();
     this.stopEntryCamera();
+    this.distanceZoom.cancel();
     const eye = this.camera.position, target = this.controls.target;
     // JumpCamera.OnActivated copies the orbit pose only when both points are valid.
     if (!setCameraPose(eye, target, eye, target, MAX_JUMP_CAMERA_COORDINATE)) {
@@ -4483,16 +4493,37 @@ export class SpaceView {
   /** The types of the balls seen (for a ball blown up after it has left the snapshot). */
   private readonly typeOfID = new Map<number, number>();
 
+  private zoomFirstPerson(delta: number, wheel: boolean): void {
+    const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const moved = wheel ? this.flightCamera.wheelPOV(this.camera, delta, reduce)
+      : this.flightCamera.zoomPOV(this.camera, delta, reduce);
+    if (moved) void playUiEvent("ship_interior_cam_zoom_play");
+  }
+
+  private zoomSpace(delta: number, fieldOfView: boolean): void {
+    this.undockCam = null;
+    this.trackedObjective = null;
+    this.stopEntryCamera();
+    if (fieldOfView) {
+      this.distanceZoom.cancel();
+      this.flightCamera.zoomFov(this.camera, delta);
+    } else {
+      if (gfx().dynamicCameraMovement) this.flightCamera.resetOrbitFov();
+      this.distanceZoom.add(this.camera, this.controls, .0005 * delta);
+    }
+  }
+
   private zoomStep(cmd: "CmdZoomIn" | "CmdZoomOut"): void {
     // (with the star map in front its view takes the zoom: the page's own handler)
     if (this.options.mapInFront?.()) return;
     const direction = cmd === "CmdZoomIn" ? -1 : 1;
     if (this.systemMap?.isActive) { this.systemMap.zoomStep(direction); return; }
-    if (this.flightCamera.mode === "pov") { this.flightCamera.zoomPOV(this.camera, direction); return; }
-    if (!this.controls.enabled || !this.controls.enableZoom) return;
-    const r = this.renderer.domElement.getBoundingClientRect();
-    this.renderer.domElement.dispatchEvent(new WheelEvent("wheel", { deltaY: direction * 100, deltaMode: 0, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2, bubbles: true, cancelable: true }));
-    this.zoomGesture?.(direction * 100);
+    if (this.endExplosionCamera() || !this.controls.enabled) return;
+    if (this.flightCamera.mode === "pov") { this.zoomFirstPerson(direction, false); return; }
+    if (!this.controls.enableZoom) return;
+    // Navigation.ZoomBy uses a fixed 0.12 step regardless of the wheel preference.
+    this.zoomSpace(direction * 240, false);
+    this.zoomGesture?.(direction * 240);
   }
 
   private toggleSensorOverlay(): void {
@@ -4627,7 +4658,7 @@ export class SpaceView {
     }
     // CmdZoomIn / CmdZoomOut (Ctrl-Shift-A / Ctrl-Shift-Z): eveCommands._Zoom - a mouse scroll of direction x 120 (one
     // notch) simulated: the active window's CmdZoomInOut where it has one (the solar system map's), else the view's
-    // ZoomBy; in space OnClientMouseZoomIn/OutSpace (the camera tasks' zoom). Here a notch is the wheel's 100.
+    // ZoomBy and the in-space zoom tasks share the HUD's zoom commands.
     if (cmd === "CmdZoomIn" || cmd === "CmdZoomOut") {
       e.preventDefault();
       this.zoomStep(cmd);
@@ -7733,7 +7764,12 @@ export class SpaceView {
       const e = active !== null ? this.snapshot?.entities.find((x) => x.itemID === active) : undefined;
       activeTargetName.set(e ? this.nameOf(e) : null);
     }
-    if (this.controls.enabled && !this.entryCam) this.flightCamera.stepFov(this.camera, dt);
+    if (this.controls.enabled && !this.entryCam) {
+      const inertia = cameraMultiplier(settings.cameraInertia);
+      this.controls.dampingFactor = Math.min(1, 5 * inertia * dt);
+      this.flightCamera.stepFov(this.camera, dt, inertia);
+      this.distanceZoom.step(this.camera, this.controls, dt, inertia);
+    }
     if (this.flightCamera.mode === "pov" && ego) {
       const holder = this.marks.get(ego.itemID);
       if (holder) {

@@ -3,6 +3,7 @@ import type { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { isEmptySystem, ZARZAKH } from "../bridge/systemRestrictions.ts";
 import { setCameraDistance, setCameraPose } from "./spaceCameraPose.ts";
 import { FLIGHT_KEYS } from "./flightSteering.ts";
+import { approachCamera, povZoomProgress } from "./flightCameraMotion.ts";
 
 export const cameraChoices = [
   { mode: "tactical", command: "CmdSetCameraTactical", path: "Tooltips/Hud/TacticalCamera", name: "Tactical camera", icon: "tactical" },
@@ -41,10 +42,10 @@ export function alternateCamerasAllowed(system: number | null): boolean {
 }
 
 /** GetZoomDz uses signed wheel units. One standard notch is 120 units. */
-export function flightWheelDelta(event: Pick<WheelEvent, "deltaY" | "deltaMode">) {
+export function flightWheelDelta(event: Pick<WheelEvent, "deltaY" | "deltaMode">, invert = false) {
   const { deltaMode, deltaY } = event;
   const dz = deltaY * (deltaMode === 1 ? 40 : deltaMode === 2 ? 120 : 1.2);
-  return Math.sign(dz) * Math.abs(dz) ** 1.1;
+  return (invert ? -1 : 1) * Math.sign(dz) * Math.abs(dz) ** 1.1;
 }
 
 const ZOOM = [1, 0.625, 0.25] as const;
@@ -64,6 +65,8 @@ export class FlightCamera {
   private readonly turn = new Quaternion();
   private readonly axis = new Vector3();
   private zoom = 0;
+  private wheel = 0;
+  private povTransition: { initial: number; target: number; elapsed: number } | null = null;
   private fovTarget: number | null = null;
   private orbitFovBeforeZoom: number | null = null;
   private yaw = 0;
@@ -75,6 +78,8 @@ export class FlightCamera {
       eye: camera.position.clone().sub(controls.target), fov: camera.fov, near: controls.minDistance, far: controls.maxDistance,
     };
     this.mode = next;
+    this.povTransition = null;
+    this.wheel = 0;
     this.zoom = this.yaw = this.pitch = 0;
     this.fovTarget = null;
     if (orbitAgain) this.resetOrbitFov();
@@ -123,25 +128,47 @@ export class FlightCamera {
     this.orbitFovBeforeZoom = null;
   }
 
-  stepFov(camera: PerspectiveCamera, seconds: number) {
-    if (this.fovTarget === null || !(seconds > 0)) return;
-    const current = MathUtils.degToRad(camera.fov);
-    const remaining = this.fovTarget - current;
-    const step = Math.max(Math.abs(remaining), .001) * 10 * seconds;
-    if (step >= Math.abs(remaining)) {
-      camera.fov = MathUtils.radToDeg(this.fovTarget);
-      this.fovTarget = null;
-    } else {
-      camera.fov = MathUtils.radToDeg(current + Math.sign(remaining) * step);
-    }
+  stepFov(camera: PerspectiveCamera, seconds: number, inertia = 1) {
+    if (!(seconds > 0)) return;
+    const move = this.povTransition;
+    if (move) {
+      move.elapsed += seconds;
+      if (move.elapsed >= .35) {
+        camera.fov = move.target;
+        this.povTransition = null;
+      } else {
+        camera.fov = MathUtils.lerp(move.initial, move.target, povZoomProgress(move.elapsed));
+      }
+    } else if (this.fovTarget !== null) {
+      const next = approachCamera(MathUtils.degToRad(camera.fov), this.fovTarget, seconds, 10 * inertia, .001);
+      camera.fov = MathUtils.radToDeg(next);
+      if (next === this.fovTarget) this.fovTarget = null;
+    } else return;
     camera.updateProjectionMatrix();
   }
 
-  zoomPOV(camera: PerspectiveCamera, delta: number) {
-    if (this.mode !== "pov" || !delta) return;
-    this.zoom = MathUtils.clamp(this.zoom - Math.sign(delta), 0, ZOOM.length - 1);
-    camera.fov = MathUtils.radToDeg(ZOOM[this.zoom]!);
-    camera.updateProjectionMatrix();
+  /** Accumulate small wheel movements, including reversals. A key or HUD
+   * button requests a whole step, independent of the wheel preference. */
+  wheelPOV(camera: PerspectiveCamera, delta: number, reducedMotion = false) {
+    if (this.mode !== "pov" || !Number.isFinite(delta)) return false;
+    this.wheel += delta;
+    if (Math.abs(this.wheel) <= 120) return false;
+    return this.zoomPOV(camera, this.wheel, reducedMotion);
+  }
+
+  zoomPOV(camera: PerspectiveCamera, direction: number, reducedMotion = false) {
+    if (this.mode !== "pov" || !Number.isFinite(direction) || !direction) return false;
+    this.wheel = 0;
+    const next = MathUtils.clamp(this.zoom - Math.sign(direction), 0, ZOOM.length - 1);
+    if (this.zoom === next) return false;
+    this.zoom = next;
+    const target = MathUtils.radToDeg(ZOOM[next]!);
+    this.povTransition = reducedMotion ? null : { initial: camera.fov, target, elapsed: 0 };
+    if (reducedMotion) {
+      camera.fov = target;
+      camera.updateProjectionMatrix();
+    }
+    return true;
   }
 
   freeLook(camera: PerspectiveCamera, dx: number, dy: number) {

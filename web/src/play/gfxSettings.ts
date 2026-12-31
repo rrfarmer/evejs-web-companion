@@ -5,6 +5,7 @@
 // reading them each frame. Defaults as a high-classification device gets them.
 
 import { cameraCenterPercent } from "./cameraCenter.ts";
+import { normalizeCameraSliders } from "./cameraSettings.ts";
 import { colorTheme, DEFAULT_COLORTHEMEID, highlightGlow, lighten, scaleSaturation } from "./colorThemes.ts";
 import { applyHudTints, hudHueMask, ORIGINAL_COLORS, validHudColors, type HudColorSettings } from "./hudColors.ts";
 
@@ -30,6 +31,10 @@ export interface GfxSettings extends HudColorSettings {
   droneModelsEnabled: boolean;
   cameraShakeEnabled: boolean;
   cameraOffset: number;
+  cameraSensitivity: number;
+  cameraInertia: number;
+  cameraInvertY: boolean;
+  invertCameraZoom: boolean;
   dynamicCameraMovement: boolean;
   /** uiColorSettings.show_window_bg_blur_setting (enableWindowBlur, default on). */
   windowBlur: boolean;
@@ -61,6 +66,7 @@ export const GFX_DEFAULTS: Readonly<GfxSettings> = {
   shaderQuality: 3, postProcessingQuality: 2, textureQuality: 0, lodQuality: 3, shadowQuality: 2, aoQuality: 3,
   volumetricQuality: 3, reflectionQuality: 3, turretsEnabled: true, effectsEnabled: true, missilesEnabled: true,
   explosionEffectsEnabled: true, droneModelsEnabled: true, cameraShakeEnabled: true, cameraOffset: 0, dynamicCameraMovement: true,
+  cameraSensitivity: 0, cameraInertia: 0, cameraInvertY: false, invertCameraZoom: false,
   windowBlur: true, windowTransparency: 1, windowTransparencyNoBlur: 0.05, windowTransparencyLightMode: 1, colorThemeID: DEFAULT_COLORTHEMEID,
   audioEnabled: true, useCombatMusic: true, suppressTurret: false, useOldJukeboxOverride: false, masterVolume: 0.8, uiGain: 0.5, eveampGain: 0.5, evevoiceGain: 0.7, worldVolume: 0.7,
 };
@@ -82,6 +88,7 @@ function load(): GfxSettings {
         if (typeof v === typeof (GFX_DEFAULTS as Record<string, unknown>)[k]) merged[k] = v;
       }
       const ready = merged as unknown as GfxSettings;
+      normalizeCameraSliders(ready);
       return { ...ready, cameraOffset: cameraCenterPercent(ready.cameraOffset), ...validHudColors(ready) };
     }
   } catch { /* storage refused: the defaults */ }
@@ -102,6 +109,7 @@ export function gfx(): Readonly<GfxSettings> {
 export function setGfx(change: Partial<GfxSettings>): void {
   current = { ...current, ...change };
   current.cameraOffset = cameraCenterPercent(current.cameraOffset);
+  normalizeCameraSliders(current);
   Object.assign(current, validHudColors(current));
   setMipLevelSkipCount(current.textureQuality);
   applyWindowAppearance(current);
@@ -109,11 +117,13 @@ export function setGfx(change: Partial<GfxSettings>): void {
   for (const l of listeners) l(current);
 }
 
-/** ResetGraphicsSettings: every setting to its default. */
+/** ResetGraphicsSettings resets camera center, pitch inversion and both sliders.
+ * Keep wheel inversion, camera shake and dynamic movement as the pilot chose. */
 export function resetGfx(): void {
   // (the graphics only: the window appearance is the User Interface panel's)
   const { windowBlur: _b, windowTransparency: _t, windowTransparencyNoBlur: _n, windowTransparencyLightMode: _l, colorThemeID: _c, audioEnabled: _a,
     colorBlindMode: _mode, colorBlindHueMask: _hues,
+    invertCameraZoom: _zoom, cameraShakeEnabled: _shake, dynamicCameraMovement: _movement,
     masterVolume: _m, uiGain: _u, eveampGain: _e, evevoiceGain: _v, worldVolume: _w, ...graphics } = GFX_DEFAULTS;
   setGfx(graphics);
 }

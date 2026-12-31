@@ -55,6 +55,7 @@ test("Alt-wheel adjusts only the viewing angle, accumulates between frames and r
   const shift = camera.projectionMatrix.elements[8]!;
   const notch = flightWheelDelta({ deltaY: -100, deltaMode: 0 });
   assert.equal(notch, -(120 ** 1.1));
+  assert.equal(flightWheelDelta({ deltaY: -100, deltaMode: 0 }, true), -notch);
   assert.equal(flightWheelDelta({ deltaY: -3, deltaMode: 1 }), notch);
   assert.equal(flightWheelDelta({ deltaY: 1, deltaMode: 2 }), -notch);
   const settle = () => { for (let frame = 0; frame < 90; frame++) flight.stepFov(camera, 1 / 60); };
@@ -141,6 +142,7 @@ test("POV follows the banked ship, supports spring return and three zoom levels,
   assert.ok(direction().distanceTo(ahead) < 1e-6);
   for (const [delta, fov] of [[-1, 0.625], [-1, 0.25], [-1, 0.25], [1, 0.625], [1, 1]] as const) {
     flight.zoomPOV(camera, delta);
+    flight.stepFov(camera, .35);
     assert.equal(camera.fov, MathUtils.radToDeg(fov));
   }
   const saved = camera.position.clone();
@@ -151,4 +153,43 @@ test("POV follows the banked ship, supports spring return and three zoom levels,
   assert.equal(controls.enableRotate && controls.enableZoom, true);
   assert.deepEqual(camera.up, new Vector3(0, 1, 0));
   assert.deepEqual(camera.position, new Vector3(0, 0, 600));
+});
+
+test("first-person wheel input crosses a signed threshold, plays once per actual step and cancels at bounds", () => {
+  const { camera, controls, flight } = setup();
+  flight.change("pov", camera, controls);
+  for (const dz of [-80, 20, -60, NaN]) assert.equal(flight.wheelPOV(camera, dz), false);
+  assert.equal(flight.wheelPOV(camera, -1), true);
+  assert.equal(camera.fov, MathUtils.radToDeg(1));
+  flight.stepFov(camera, .14);
+  assert.ok(Math.abs(MathUtils.degToRad(camera.fov) - .5875) < 1e-8);
+  flight.stepFov(camera, .21);
+  assert.equal(camera.fov, MathUtils.radToDeg(.625));
+  assert.equal(flight.wheelPOV(camera, -3000, true), true);
+  assert.equal(camera.fov, MathUtils.radToDeg(.25));
+  assert.equal(flight.wheelPOV(camera, -220), false);
+  assert.equal(flight.wheelPOV(camera, 121), true);
+  flight.stepFov(camera, .08);
+  const partial = camera.fov;
+  assert.equal(flight.zoomPOV(camera, -1), true);
+  assert.equal(camera.fov, partial);
+  flight.change("orbit", camera, controls);
+  flight.stepFov(camera, .4);
+  assert.equal(camera.fov, 60);
+  flight.change("pov", camera, controls);
+  flight.wheelPOV(camera, -110);
+  flight.change("pov", camera, controls);
+  assert.equal(flight.wheelPOV(camera, -11), false);
+});
+
+test("inertia changes the speed of Alt zoom while the eye stays still", () => {
+  const { camera, flight } = setup();
+  const eye = camera.position.clone();
+  const before = MathUtils.degToRad(camera.fov);
+  flight.zoomFov(camera, -200);
+  flight.stepFov(camera, .05, .25);
+  assert.ok(Math.abs(MathUtils.degToRad(camera.fov) - (before - .0125)) < 1e-8);
+  flight.stepFov(camera, .05, 4);
+  assert.ok(Math.abs(MathUtils.degToRad(camera.fov) - (before - .1)) < 1e-8);
+  assert.deepEqual(camera.position, eye);
 });

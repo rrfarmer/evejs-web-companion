@@ -6,11 +6,12 @@
   // (NAME_BY_PANELID, in GetPanelData's order) and the panel chosen at 32 beside it. Display & Graphics: Display Setup
   // (the window mode), Graphics Content Settings (its description, then the combos - label 300 wide, padBottom 8 -
   // anti-aliasing, post processing, shader, texture, LOD, shadow, ambient occlusion, volumetrics, reflection), the
-  // Brightness / Optimize Settings / Reset Graphic Settings buttons, Effects (the checkboxes). Camera: the camera
-  // shake. The settings are the play page's (gfxSettings.ts) and apply at once.
+  // Brightness / Optimize Settings / Reset Graphic Settings buttons and Effects. In-space camera controls apply
+  // immediately through gfxSettings.ts.
   import { onMount } from "svelte";
   import { formatTemplate, plainText } from "../bridge/clientWords.ts";
   import { gfx, setGfx, resetGfx, onGfx, type GfxSettings } from "../play/gfxSettings.ts";
+  import { CAMERA_SLIDERS } from "../play/cameraSettings.ts";
   import { CLIENT_SHORTCUTS } from "../play/clientShortcuts.ts";
   import { setWindowed } from "../play/displayCommands.ts";
   import { notify } from "./notices.ts";
@@ -31,6 +32,10 @@
   // svelte-ignore state_referenced_locally
   const words = store.words;
   const P = "UI/SystemMenu/DisplayAndGraphics/";
+  const cameraSliders = CAMERA_SLIDERS.map(s => {
+    const path = P + "CameraSettings/" + s.label;
+    return { ...s, path, words: [path, path + "Tooltip", path + s.low, path + s.high] };
+  });
   const G = `${P}GraphicContentSettings/`;
   const PANELS = [
     ["displayandgraphics", "UI/SystemMenu/DisplayAndGraphics/Header", "Display & Graphics"],
@@ -77,6 +82,9 @@
     fullScreen: "/Carbon/UI/Service/Device/FullScreen", contentHeader: `${G}Header`, contentDescription: `${G}Description`,
     antiAliasing: `${G}AntiAliasing`, brightness: `${G}Brightness`, optimize: `${G}OptimizeSettings`, reset: `${G}ResetGraphicSettings`,
     effects: `${P}Effects/Header`, cameraHeader: `${P}CameraSettings/InSpaceCameraSettings`, cameraShake: `${P}Effects/CameraShake`,
+    cameraShakeHint: `${P}Effects/CameraShakeTooltip`,
+    zoomInvert: `${P}Miscellaneous/InvertCameraZoom`, zoomInvertHint: `${P}Miscellaneous/InvertCameraZoomTooltip`,
+    invertY: `${P}DisplaySetup/IncarnaCamera/InvertY`, invertYHint: `${P}DisplaySetup/IncarnaCamera/InvertYTooltip`,
     dynamicCamera: `${P}CameraSettings/CameraDynamicMovement`, dynamicCameraHint: `${P}CameraSettings/CameraDynamicMovementTooltip`,
     center: `${P}DisplaySetup/CameraCenter`, centerHint: `${P}DisplaySetup/CameraCenterSliderTooltip`,
     centerLeft: `${P}DisplaySetup/CameraCenterSliderLeft`, centerRight: `${P}DisplaySetup/CameraCenterSliderRight`,
@@ -150,6 +158,7 @@
   let fullScreen = $state(typeof document !== "undefined" && document.fullscreenElement !== null);
   onMount(() => {
     flow.requestWords([...Object.values(WORDS), ...PANELS.map((p) => p[1]), ...SHORTCUT_PANELS.map((p) => p[1]), ...Object.values(Q),
+      ...cameraSliders.flatMap(s => s.words),
       ...HUD_COLOR_WORDS, ...COMBOS.map((c) => c.label), ...EFFECTS.map((e) => e.label), ...COLOR_THEMES.map((t) => t.id), ...VOLUMES.map((v) => v[1]), ...AUTO_TARGET_BACK_WORDS, ...RADIAL_SETTING_WORDS,
       "UI/SystemMenu/GeneralSettings/TooltipsHeader", "UI/SystemMenu/GeneralSettings/Tooltips/GeneralTooltipsDelay", "UI/SystemMenu/GeneralSettings/Tooltips/NoTooltipsDelay", "UI/SystemMenu/GeneralSettings/Tooltips/LongTooltipsDelay"]);
     const off = onGfx((s) => { settings = { ...s }; });
@@ -465,8 +474,18 @@
             onchange={(ev) => { const on = ev.currentTarget.checked; autoRejectDuels = on; void flow.saveCharacterSetting("autoRejectDuelInvitations", on ? "1" : "0").catch(() => { autoRejectDuels = !on; }); }} /> {word("UI/Crimewatch/Duel/AutoRejectDuelInvites", "Auto-reject duel invitations")}</label>
         {:else if panel === "camera"}
           <h3 class="first">{word(WORDS.cameraHeader, "In-Space Camera Settings")}</h3>
-          <label class="sm-check" title={word(WORDS.dynamicCameraHint, "")}><input type="checkbox" checked={settings.dynamicCameraMovement}
-            onchange={(ev) => setGfx({ dynamicCameraMovement: ev.currentTarget.checked })} /> {word(WORDS.dynamicCamera, "Dynamic Camera Movement")}</label>
+          {#each cameraSliders as s (s.key)}
+            <div class="sm-slider sm-camera-center" title={word(s.path + "Tooltip", s.hint)}>
+              <div class="sm-center-value">
+                <label for={s.key}>{word(s.path, s.fallback)}</label>
+                <output for={s.key}>{settings[s.key].toFixed(1)}</output>
+              </div>
+              <small>{word(s.path + s.low, s.low)}</small>
+              <input id={s.key} type="range" min={-s.limit} max={s.limit} step="0.1" value={settings[s.key]}
+                oninput={(ev) => setGfx({ [s.key]: ev.currentTarget.valueAsNumber })} />
+              <small>{word(s.path + s.high, s.high)}</small>
+            </div>
+          {/each}
           <div class="sm-slider sm-camera-center" title={word(WORDS.centerHint, "Move the camera center and the ship controls left or right.")}>
             <div class="sm-center-value">
               <label for="camera-center">{word(WORDS.center, "Camera Center")}</label>
@@ -477,8 +496,16 @@
               aria-valuetext={centerText} oninput={(ev) => setGfx({ cameraOffset: ev.currentTarget.valueAsNumber })} />
             <small>{word(WORDS.centerRight, "Right")}</small>
           </div>
-          <label class="sm-check"><input type="checkbox" checked={settings.cameraShakeEnabled}
+          <label class="sm-check" title={word(WORDS.cameraShakeHint, "")}><input type="checkbox" checked={settings.cameraShakeEnabled}
             onchange={(ev) => setGfx({ cameraShakeEnabled: ev.currentTarget.checked })} /> {word(WORDS.cameraShake, "Camera Shake")}</label>
+          <label class="sm-check" title={word(WORDS.zoomInvertHint, "Reverse the zoom wheel direction.")}>
+            <input id="invertCameraZoom" type="checkbox" checked={settings.invertCameraZoom}
+              onchange={(ev) => setGfx({ invertCameraZoom: ev.currentTarget.checked })} /> {word(WORDS.zoomInvert, "Invert Camera Zoom")}</label>
+          <label class="sm-check" title={word(WORDS.dynamicCameraHint, "")}><input type="checkbox" checked={settings.dynamicCameraMovement}
+            onchange={(ev) => setGfx({ dynamicCameraMovement: ev.currentTarget.checked })} /> {word(WORDS.dynamicCamera, "Dynamic Camera Movement")}</label>
+          <label class="sm-check" title={word(WORDS.invertYHint, "Reverse vertical camera rotation.")}>
+            <input id="cameraInvertY" type="checkbox" checked={settings.cameraInvertY}
+              onchange={(ev) => setGfx({ cameraInvertY: ev.currentTarget.checked })} /> {word(WORDS.invertY, "Invert Y Axis")}</label>
         {:else}
           <p class="sm-desc">Not on the play page yet.</p>
         {/if}
@@ -549,6 +576,8 @@
   .sm-slider input { flex: 0 1 220px; }
   .sm-slider small { opacity: 0.6; white-space: nowrap; }
   .sm-center-value { display: flex; align-items: baseline; flex: 0 1 300px; gap: 16px; flex-wrap: wrap; row-gap: 0; }
+  .sm-camera-center small { min-width: 46px; }
+  .sm-camera-center small:first-of-type { text-align: right; }
   .sm-camera-center input { min-width: 70px; }
   .sm-camera-center output { white-space: nowrap; font-variant-numeric: tabular-nums; opacity: 0.8; }
   .sm-buttons { display: flex; gap: 8px; margin-top: 32px; }
