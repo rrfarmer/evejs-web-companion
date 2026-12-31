@@ -303,6 +303,7 @@
   import { NewShipHud } from "../play/newShipHud.ts";
   import { LEGACY_HUD_WORDS } from "../play/legacyHudControls.ts";
   import { legacyHudInsets, moduleFlag, rackCommand, rackCounts } from "../play/legacyHudLayout.ts";
+  import { commandFit, flightHudSource } from "../play/flightHudSource.ts";
   import { sidePanelDefaults } from "../play/actionPanelDefaults.ts";
   import { WARP_SPEED_MULTIPLIER_ATTRIBUTE } from "../play/warpTunnel.ts";
   import { activeTargetID, activeTargetName } from "../play/activeTarget.ts";
@@ -6794,6 +6795,10 @@
     });
     // A gunner can give orders to squadrons. The structure itself has no propulsion.
     const fixed = () => hasControlSeat(s.store.flight.get().status);
+    const hudSource = () => flightHudSource(liveFeed.readyHull.get(), s.store.flight.get().status?.shipID,
+      s.store.fitting.get(), s.store.space.get().snapshot?.ship);
+    const rackFit = () => commandFit(hudSource().fit, liveFeed.hello?.shipID);
+    const fittedHere = (itemID: number) => rackFit()?.slots.some(slot => slot.module?.itemID === itemID);
     const v = new SpaceView(liveFeed, {
       gotoDirection: (x, y, z) => fixed() ? Promise.resolve() : act("beyonce", "CmdGotoDirection", [x, y, z]).then(() => undefined),
       steerDirection: (x, y, z) => fixed() ? Promise.resolve() : act("beyonce", "CmdSteerDirection", [x, y, z]).then(() => undefined),
@@ -6952,7 +6957,7 @@
         return typeof name === "string" && name !== "" ? name : null;
       },
       shipAttribute: (attributeID) => {
-        const value = s.store.fitting.get().shipAttributes?.[attributeID];
+        const value = hudSource().fit?.shipAttributes?.[attributeID];
         return typeof value === "number" && Number.isFinite(value) ? value : null;
       },
       word: (label, args) => {
@@ -6987,7 +6992,9 @@
       storageMenu: id => s.flow.storageMenu(id),
       openSharedBay: offer => s.flow.openSharedBay(offer),
       storeVessel: (offer, onSend) => { void s.flow.storeVessel(offer, onSend).catch(() => {}); },
-      moduleMenu: (moduleID, typeID, x, y) => void openModuleMenu(s, moduleID, typeID, x, y, id => attributeLook.get(id)?.icon ?? null),
+      moduleMenu: (moduleID, typeID, x, y) => {
+        if (fittedHere(moduleID)) void openModuleMenu(s, moduleID, typeID, x, y, id => attributeLook.get(id)?.icon ?? null);
+      },
       safeLogoff: () => startSafeLogoff(s),
       loggingOffSafely: () => !!s.flow.safeLogoff.get(),
       selfDestructShip: (id, capsule) => { void s.flow.selfDestructShip(id, capsule).catch(() => {}); },
@@ -7357,8 +7364,10 @@
         return (sk.skills.find((x) => x.typeID === 28164)?.level ?? 0) > 0;
       },
       healthFacts: (index) => {
-        const attrs = s.store.fitting.get().shipAttributes ?? {};
-        const ego = s.store.space.get().snapshot?.entities.find((e) => e.isSelf) ?? null;
+        const { fit } = hudSource();
+        if (!fit) return null;
+        const attrs = fit.shipAttributes ?? {};
+        const ego = s.store.space.get().snapshot?.entities.find(e => e.isSelf && e.itemID === fit.activeShipID) ?? null;
         const MAX = [263, 265, 9][index]!;
         const RES = [[271, 274, 273, 272], [267, 270, 269, 268], [113, 110, 109, 111]][index]!;
         const max = typeof attrs[MAX] === "number" ? attrs[MAX] as number : null;
@@ -7556,8 +7565,9 @@
         fighterKey: (family, slot, active) => fighterTray?.rackKey(family, slot, active) ?? false,
         jams: () => s.flow.buffBar.get().activeJams,
         modules: () => {
-          const ship = s.store.space.get().snapshot?.ship;
-          const slots = s.store.fitting.get().slots ?? [];
+          const { fit, ship } = hudSource();
+          if (!fit) return [];
+          const slots = fit.slots;
           const active = new Set(ship?.activeModuleIDs ?? []);
           const overloaded = new Set(ship?.overloadedModuleIDs ?? []);
           const damage = ship?.moduleDamage ?? {};
@@ -7599,7 +7609,7 @@
                 quantity: charge.quantity, crystal: chargeGroup !== null && CRYSTAL_GROUPS.has(chargeGroup) } : null,
               windingDown, cycleTimer: running && cycle && !stop ? { source: cycle, asked } : undefined,
               targetID: running ? cycle?.targetID ?? null : null,
-              reload: moduleWindow(s.store.fitting.get().reloads[m.itemID], now, clock.sim),
+              reload: moduleWindow(fit.reloads[m.itemID], now, clock.sim),
               // HasActivatibleEffect: a type with no default effect is passive
               passive: typeFact !== null && (typeFact.defaultEffectID ?? null) === null,
               capRate: capRateOf(m.itemID, m.groupID, true),
@@ -7608,14 +7618,15 @@
           }
           return out;
         },
-        capacitor: () => ({
-          max: s.store.fitting.get().resources?.capacitor?.total ?? null,
-          ratio: s.store.space.get().snapshot?.ship?.capacitorRatio ?? null,
-        }),
+        capacitor: () => {
+          const { fit, ship } = hudSource();
+          return { max: fit?.resources.capacitor?.total ?? null, ratio: ship?.capacitorRatio ?? null };
+        },
         targeting: (itemID) => s.flow.rackModuleTargeting(itemID),
         // shipmodulebutton.ActivateEffect uses the active lock for targeted effects.
         use: async (m, targetID, override) => {
-          const running = (s.store.space.get().snapshot?.ship?.activeModuleIDs ?? []).includes(m.itemID);
+          if (!fittedHere(m.itemID)) return;
+          const running = (hudSource().ship?.activeModuleIDs ?? []).includes(m.itemID);
           // ModuleSlot.PrimaryActivate: a reloading module takes no click
           if (moduleWindow(s.store.fitting.get().reloads[m.itemID], Date.now(), live?.effectSimNow())) return;
           // ModuleButton.Click: a module with no default effect (def_effect None - a passive one) is not activated;
@@ -7645,17 +7656,18 @@
               // A refused stop leaves the effect running. A deferred one has its own timer.
               if (stopAskedAt.get(m.itemID) === asked) stopAskedAt.delete(m.itemID);
             }
-          } else if (!(await beginWeaponAim(m)) && !(await attackBlocked(m, targetID))) await s.flow.activateModule(m.itemID, {
+          } else if (!(await beginWeaponAim(m)) && !(await attackBlocked(m, targetID)) && fittedHere(m.itemID)) await s.flow.activateModule(m.itemID, {
             typeID: m.typeID, targetID, effect: override === "targetPassively" ? override : undefined,
             repeat: override === "repeat" ? -1 : undefined,
           });
         },
-        heat: () => s.store.space.get().snapshot?.ship?.rackHeat ?? null,
+        heat: () => hudSource().ship?.rackHeat ?? null,
         tooltip: (m) => moduleTooltip(m),
         warning: moduleWarning,
         rangeParts: (m) => moduleRangeParts(moduleReadings(m)),
         capacitorFlow: () => {
-          const f = s.store.fitting.get();
+          const { fit: f, ship } = hudSource();
+          if (!f) return null;
           const capacity = f.shipAttributes?.[482] ?? null;
           const rechargeMs = f.shipAttributes?.[55] ?? null;
           if (!capacity || !rechargeMs) return null;
@@ -7663,7 +7675,7 @@
           const peak = 2500 * capacity / rechargeMs;
           const delta = f.stats?.capacitor?.simulator?.delta;
           const need = typeof delta === "number" ? peak - delta : 0;
-          const active = new Set(s.store.space.get().snapshot?.ship?.activeModuleIDs ?? []);
+          const active = new Set(ship?.activeModuleIDs ?? []);
           let drain = 0;
           for (const slot of f.slots ?? []) {
             const m = slot.module;
@@ -7672,22 +7684,25 @@
           }
           return { peak, maxDrain: need > 0 ? need : peak, drain };
         },
-        slotOrder: () => slotOrderOf(s.store.fitting.get().activeShipID),
+        slotOrder: () => slotOrderOf(hudSource().fit?.activeShipID ?? null),
         // The legacy rack uses Shift to peel a weapon. The preview passes its own Ctrl modifier.
-        dropInventory: (flag, moduleID, drop, shift) => s.flow.dropInventoryOnRack(flag, moduleID, drop, shift),
-        dropSlot: (to, from, peel) => s.flow.rackChangeSlots(to, from, peel),
-        slotCounts: () => rackCounts(s.store.fitting.get().slots ?? []),
+        dropInventory: async (flag, moduleID, drop, shift) => {
+          if (rackFit()) await s.flow.dropInventoryOnRack(flag, moduleID, drop, shift);
+        },
+        dropSlot: async (to, from, peel) => { if (rackFit()) await s.flow.rackChangeSlots(to, from, peel); },
+        slotCounts: () => rackCounts(hudSource().fit?.slots ?? []),
         // modulesCollectionOwner.HasGroupableWeapons and clientDogmaLocation.CanGroupAll (GetGroupableTypes: the online
         // turrets and launchers of the high slots by type; IsInWeaponBank: a bank's master or one of its slaves)
         groupAll: () => {
-          const ship = s.store.space.get().snapshot?.ship;
-          const canGroup = weaponTray(ship?.weaponBanks ?? {}).canGroup(s.store.fitting.get().slots ?? [], ship?.moduleDamage ?? {});
+          const { fit, ship } = hudSource();
+          if (!fit) return null;
+          const canGroup = weaponTray(ship?.weaponBanks ?? {}).canGroup(fit.slots, ship?.moduleDamage ?? {});
           return canGroup === null ? null : { canGroup, readiness: s.flow.groupAllReadiness(canGroup) };
         },
-        setGroupAll: (link) => s.flow.setWeaponBanks(link),
+        setGroupAll: async link => { if (rackFit()) await s.flow.setWeaponBanks(link); },
         overload: {
-          module: (itemID, on) => s.flow.setModuleOverload(itemID, on),
-          rack: (activationID, on) => s.flow.setRackOverload(activationID, on),
+          module: async (itemID, on) => { if (fittedHere(itemID)) await s.flow.setModuleOverload(itemID, on); },
+          rack: async (activationID, on) => { if (fittedHere(activationID)) await s.flow.setRackOverload(activationID, on); },
         },
       },
     });

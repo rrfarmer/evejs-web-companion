@@ -140,17 +140,20 @@ test("the flight status itself says the ship and the new epoch, and a second rea
   assert.deepEqual([row.activeShipID, row.transitionEpoch], [CAPSULE, 1]);
 });
 
-test("a read that is not the flight status's own adopts nothing: it goes on by the ship the session was held with", async () => {
-  // The Fitting panel asked before any read of the flight status: its own look at the flight is for itself.
+test("the fitting can read the capsule before a status poll adopts the new ship", async () => {
+  // A read-only fit follows the game port. The held ship and the epoch used
+  // to guard writes still change only at the authoritative status poll.
   const { api, options, binds, dogma, row } = await pilot({ bound: [`cargo:${VENTURE}`] });
   const fitting = await api.loadFitting(options);
-  assert.equal(fitting.activeShipID, VENTURE);
+  assert.equal(fitting.activeShipID, CAPSULE);
   assert.deepEqual([row.activeShipID, row.transitionEpoch, row.boundHandles.has(`cargo:${VENTURE}`)], [VENTURE, 0, true]);
   // Godma's ship is the session's, which is the ship the server would answer of: it answers, and dogma is not asked.
   assert.deepEqual(dogma(), []);
   assert.deepEqual(fitting.shipInfo, { type: "dict", entries: [[CAPSULE, rowOf(CAPSULE)]] });
-  // What was bound for the held ship is used as it stands: nothing is bound anew.
-  assert.deepEqual(binds(), []);
+  assert.deepEqual(binds(), [["invbroker.GetInventoryFromId", CAPSULE]]);
+  const { flight } = await api.getFlightStatus(options);
+  assert.deepEqual([flight.shipID, flight.transition.epoch], [CAPSULE, 1]);
+  assert.deepEqual([row.activeShipID, row.transitionEpoch, row.boundHandles.has(`cargo:${VENTURE}`)], [CAPSULE, 1, false]);
 });
 
 test("a pilot in the ship the session was held with: nothing is adopted, and what was bound stays", async () => {

@@ -7173,8 +7173,8 @@ export class SpaceView {
     if (park.validState) {
       snap = projectSpace(park, { solarSystemID: null, shipID: this.live.hello?.shipID ?? null, simTime: this.live.simNow() }) as unknown as Snapshot;
     }
-    if (snap?.ship?.itemID !== this.snapshot?.ship?.itemID ||
-        (snap?.ship?.mode === "WARP" && this.snapshot?.ship?.mode !== "WARP")) {
+    const hullChanged = snap?.ship?.itemID !== this.snapshot?.ship?.itemID;
+    if (hullChanged || (snap?.ship?.mode === "WARP" && this.snapshot?.ship?.mode !== "WARP")) {
       this.speedOrders.cancel();
       this.abortMoveCommand();
       this.pendingMoves.clear();
@@ -7559,7 +7559,8 @@ export class SpaceView {
     this.collectionExplosions.update(origin, this.live.simNow());
     for (const [id, g] of this.gone) if (performance.now() - g.at > 5000) this.gone.delete(id);
 
-    const cap = this.options.rack?.capacitor?.().ratio ?? ego?.capacitorRatio ?? null;
+    const capacitor = this.options.rack?.capacitor?.();
+    const cap = capacitor?.ratio ?? ego?.capacitorRatio ?? null;
     this.stanceButtons?.update(ego?.itemID ?? null);
     // ShipAlertController.OnCapacitorChange hears CapacitorCore.Update's ScatterEvent: the HUD's own charge on its 500 ms pump
     const alertCap = this.shipHud instanceof NewShipHud ? (this.shipHud.capacitorShown ?? cap) : cap;
@@ -7572,7 +7573,7 @@ export class SpaceView {
         // The capacitor from the app's session where there is one (its fitting's capacitor total, the space read's
         // ratio); a ship's own capacitor is not in the park's slim item.
         capacitorRatio: cap,
-        capacitorMax: this.options.rack?.capacitor?.().max ?? null,
+        capacitorMax: capacitor?.max ?? null,
         speed, maxSpeed: ego.maxVelocity ?? null, warping: ego.mode === "WARP",
         controllingStructure: this.actions.controllingStructure?.(),
         controllingFlex: this.inFlexSeat(),
@@ -7786,7 +7787,7 @@ export class SpaceView {
     // The rack: the ship's fitted modules, which are running and how far through their cycles, as the app's session
     // keeps them; often enough for the cycle sweep to move smoothly.
     const rack = this.options.rack;
-    if (rack && this.frameCount % 3 === 0) {
+    if (rack && (hullChanged || this.frameCount % 3 === 0)) {
       const overload = rack.overload;
       const modules = rack.modules();
       if (rack.slotCounts) this.shipHud.setSlotCounts(rack.slotCounts());

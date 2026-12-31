@@ -5011,6 +5011,7 @@ async function shipAsGodmaHoldsIt(held) {
   // status is read again).
   if (!own.row) return null;
   return {
+    shipID: own.shipID,
     shipInfo: { result: { type: "dict", entries: [[own.shipID, own.row]] }, notifications: [] },
     online: { result: { type: "list", items: own.online }, notifications: [] },
   };
@@ -5042,13 +5043,16 @@ app.get("/api/bridge/fitting", requireAuth, async (req, res, next) => {
     return;
   }
   try {
-    // Sync the held ship/station to the live position first, so the slot read
-    // binds the CURRENT active ship after a board or a dock elsewhere.
-    await readHeldFlight(held, req.webSessionID);
-    const shipID = held.activeShipID;
+    // During a handover the game port can have primed the new ship before
+    // the next status poll adopts it. Bind this read to the ship supplying
+    // the attributes without changing the held ship or its write epoch.
+    const { flight } = await readHeldFlight(held, req.webSessionID);
+    const observed = isGamePortHandle(held.bridgeSessionID) && Number(flight.shipID) > 0
+      ? Number(flight.shipID) : held.activeShipID;
+    const godma = observed ? await shipAsGodmaHoldsIt(held) : null;
+    const shipID = godma?.shipID ?? observed;
     const noShip = () =>
       Promise.reject(Object.assign(new Error("No active ship."), { code: "NO_ACTIVE_SHIP" }));
-    const godma = shipID ? await shipAsGodmaHoldsIt(held) : null;
     const [slots, shipInfo, online] = await Promise.allSettled([
       shipID ? readFittedSlots(held, req.webSessionID, shipID, godma) : noShip(),
       !shipID ? noShip() : godma ? godma.shipInfo : heldTopLevelCall(held, req.webSessionID, "dogmaIM", "ShipGetInfo", [], null),

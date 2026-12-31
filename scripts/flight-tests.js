@@ -109,6 +109,8 @@ const tests = [
   "test/bridgeCallPolicy.test.js",
   "test/bridgeInventory.test.js",
   "test/bridgeSession.test.js",
+  "test/bridgeFitting.test.js",
+  "test/pagesShipLost.test.js",
   "web/src/bridge/dogma/capacitor.test.ts",
   "web/src/app/fittingFlow.test.ts",
   "web/src/bridge/structureFitting.test.ts",

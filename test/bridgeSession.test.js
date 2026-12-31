@@ -2338,19 +2338,24 @@ test("unavailable container capacity never triggers an EveSharper GetCapacity ca
 const GODMA_SHIP_ROW = { type: "object", name: "util.KeyVal", args: { type: "dict", entries: [["itemID", 9001], ["attributes", { type: "dict", entries: [[48, 150], [283, 25]] }]] } };
 
 /** A pilot asking a route that wants the ship's own dogma; on the game port unless told otherwise. */
-async function shipDogmaRoute(path, { own = { shipID: 9001, row: GODMA_SHIP_ROW, online: [9002] }, transport = "gameport", knows = true } = {}) {
+async function shipDogmaRoute(path, { own = { shipID: 9001, row: GODMA_SHIP_ROW, online: [9002] }, transport = "gameport", knows = true, observedID = 9001 } = {}) {
   const gamePort = gamePortWithQuestions(() => ({ answered: true }));
   const gateway = fakeGateway();
   const backend = transport === "gameport" ? gamePort : gateway;
-  backend.readFlightStatus = async () => ({ flight: { docked: true, inSpace: false, stationID: SELECT_SESSION_ECHO.stationID, solarSystemID: SELECT_SESSION_ECHO.solarSystemID, shipID: 9001, shipTypeID: 77002 }, notifications: [] });
+  let shipID = 9001;
+  backend.readFlightStatus = async () => ({ flight: { docked: true, inSpace: false, stationID: SELECT_SESSION_ECHO.stationID, solarSystemID: SELECT_SESSION_ECHO.solarSystemID, shipID, shipTypeID: 77002 }, notifications: [] });
   backend.readSpaceSnapshot = async () => ({ space: { inSpace: false, entities: [], ship: null }, notifications: [] });
-  backend.bindObject = async (service, method, args) => ({ boundHandle: `${method}:${args[0]}`, notifications: [] });
+  const inventoryIDs = [];
+  backend.bindObject = async (service, method, args) => {
+    if (method === "GetInventoryFromId") inventoryIDs.push(args[0]);
+    return { boundHandle: `${method}:${args[0]}`, notifications: [] };
+  };
   backend.callBoundMethod = async (service, method) => ({ service, method, result: { type: "list", items: [] }, notifications: [] });
   const asked = [];
   backend.callMethod = async (service, method, args) => {
     asked.push(`${service}.${method}`);
     // The server's own answers, marked so that they are known for the server's.
-    const result = method === "ShipGetInfo" ? { type: "dict", entries: [[9001, { type: "object", name: "util.KeyVal", args: { type: "dict", entries: [["itemID", 9001], ["attributes", { type: "dict", entries: [[48, 777]] }]] } }]] }
+    const result = method === "ShipGetInfo" ? { type: "dict", entries: [[shipID, { type: "object", name: "util.KeyVal", args: { type: "dict", entries: [["itemID", shipID], ["attributes", { type: "dict", entries: [[48, 777]] }]] } }]] }
       : method === "ShipOnlineModules" ? { type: "list", items: [777] } : null;
     return { service, method, result, notifications: [] };
   };
@@ -2359,9 +2364,11 @@ async function shipDogmaRoute(path, { own = { shipID: 9001, row: GODMA_SHIP_ROW,
   const { baseUrl } = await startTestServer({ gateway, gamePortPilots: gamePort, pilotTransportFor: () => transport, staticData: bayStatics(), clientConstants: holdConstants() });
   await apiRequest(baseUrl, "/api/bridge/select", { method: "POST", body: { characterID: 7 } });
   asked.length = 0;
+  shipID = observedID;
+  inventoryIDs.length = 0;
   const answer = await apiRequest(baseUrl, path);
   assert.equal(answer.response.status, 200, JSON.stringify(answer.payload));
-  return { payload: answer.payload, dogma: asked.filter((pair) => pair.startsWith("dogmaIM.")).sort(), given };
+  return { payload: answer.payload, dogma: asked.filter((pair) => pair.startsWith("dogmaIM.")).sort(), given, inventoryIDs };
 }
 const FROM_SERVER = { shipInfo: { type: "dict", entries: [[9001, { type: "object", name: "util.KeyVal", args: { type: "dict", entries: [["itemID", 9001], ["attributes", { type: "dict", entries: [[48, 777]] }]] } }]] }, online: { type: "list", items: [777] } };
 
@@ -2403,9 +2410,20 @@ test("godma's ship is the session's ship, whatever ship the BFF holds for itself
   // again), asking the server would get godma's own row back, by a call the client never makes.
   const own = { shipID: 9555, row: GODMA_SHIP_ROW, online: [9002] };
   const fitting = await shipDogmaRoute("/api/bridge/fitting", { own });
+  // A freshly ejected capsule can have attributes before the companion adopts
+  // the ship change. The equipped slots must belong to that same capsule.
+  assert.equal(fitting.payload.activeShipID, 9555);
+  assert.deepEqual(fitting.inventoryIDs, [9555]);
   assert.deepEqual([fitting.dogma, fitting.payload.shipInfo, fitting.payload.online], [[], { type: "dict", entries: [[9555, GODMA_SHIP_ROW]] }, { type: "list", items: [9002] }]);
   const drones = await shipDogmaRoute("/api/bridge/drones", { own });
   assert.deepEqual([drones.dogma, drones.payload.shipInfo], [[], { type: "dict", entries: [[9555, GODMA_SHIP_ROW]] }]);
+});
+
+test("a fitting read before priming uses the ship observed on the game port", async () => {
+  const fit = await shipDogmaRoute("/api/bridge/fitting", { own: { shipID: 9555, row: null, online: [] }, observedID: 9555 });
+  assert.equal(fit.payload.activeShipID, 9555);
+  assert.deepEqual(fit.inventoryIDs, [9555]);
+  assert.equal(fit.payload.shipInfo.entries[0][0], 9555);
 });
 
 // ── The Fitting window's dogma (GET /api/bridge/bound-dogma) ─────────────────
