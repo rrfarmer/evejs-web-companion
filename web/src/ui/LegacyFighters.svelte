@@ -8,6 +8,7 @@
   import { cooldownRemaining, cycleRemaining, restrictedAbility, slotKey } from "../bridge/fighterAbilities.ts";
   import { reactivationDial } from "../play/legacyTimers.ts";
   import { fighterDashes, fighterReading, type FighterReading, fighterGeometry, fighterInSpace, fighterPosition, sameTube, tubeProgress, type FighterPosition } from "../play/legacyFighters.ts";
+  import { fighterDistance as distance, fighterVelocity as velocity, watchFighterMotion } from "../play/legacyFighters.ts";
   import type { SpaceView } from "../play/spaceView.ts";
   import type { ModuleTooltipRow } from "../play/moduleTooltip.ts";
   import { safetyWarningRow } from "../play/targetSafety.ts";
@@ -151,7 +152,6 @@
 
   const flying = $derived($panel.tubes.flatMap(t => t.squadron && fighterInSpace(t.task) ? [t.squadron.itemID] : []).join(","));
   let readings = $state.raw<Record<number, FighterReading | null>>({});
-  let showDistance = $state(false);
   $effect(() => {
     if (!visible || !flying) { readings = {}; return; }
     const tick = () => {
@@ -164,17 +164,16 @@
       readings = next;
     };
     untrack(tick);
-    showDistance = false;
     const read = setInterval(() => { checkMenu(); tick(); }, 1000);
-    const change = setInterval(() => showDistance = !showDistance, 3000);
-    return () => { clearInterval(read); clearInterval(change); };
+    return () => clearInterval(read);
   });
-  function distance(m: number) {
-    if (m < 10000) return Math.trunc(m).toLocaleString("en-US") + " m";
-    if (m < 1e10) return Math.trunc(m / 1000).toLocaleString("en-US") + " km";
-    return (m / 149597870700).toFixed(1) + " AU";
+  function motionLabel(node: HTMLElement, itemID: number) {
+    const destroy = watchFighterMotion(
+      () => view()?.fighterTelemetry(itemID) ?? null,
+      text => { node.textContent = text; },
+    );
+    return { destroy };
   }
-  const velocity = (v: number) => Math.trunc(v).toLocaleString("en-US") + " m/s";
   function tip(event: MouseEvent, text: string, cmd = "", lines: readonly string[] = []) {
     const button = event.currentTarget as HTMLButtonElement;
     tooltipDue(button, () => showLabelShortcutTooltip(button, text, cmd ? shortcutOf(cmd) : "",
@@ -434,8 +433,10 @@
             <span class="status">{$panel.error ? "Unknown" : taskText[tube.task]}</span>
             {#if progress !== null && tube.timing}
               <span class="reading">{Math.max(0, Math.ceil((tube.timing[1] - now) / 1000))} s</span>
-            {:else if reading}
-              <span class="reading">{showDistance ? distance(reading.distance) : velocity(reading.speed)}</span>
+            {:else if squad && flying}
+              {#key squad.itemID}
+                <span class="reading" use:motionLabel={squad.itemID}></span>
+              {/key}
             {:else if squad}<span class="reading">{count}</span>{/if}
           </button>
           {#if squad && flying && effects.has(squad.itemID)}

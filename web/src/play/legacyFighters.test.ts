@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import type { FighterPanel } from "../bridge/fighterControls.ts";
 import { slotKey, type AbilityState } from "../bridge/fighterAbilities.ts";
-import { fighterDashes, fighterReading, fighterGeometry, fighterRackPlan, fighterPosition, sameTube, squadronOnGrid, tubeProgress } from "./legacyFighters.ts";
+import { fighterDistance, watchFighterMotion, fighterDashes, fighterReading, fighterGeometry, fighterRackPlan, fighterPosition, sameTube, squadronOnGrid, tubeProgress } from "./legacyFighters.ts";
 
 test("the loading ring follows simulation time and can resume in the middle of refuelling", () => {
   const period = [1000, 6000] as const;
@@ -33,6 +33,55 @@ test("detached location is kept inside the desktop and ignores damaged preferenc
   for (const raw of [null, "bad", "[]", "null", '{"x":1,"y":"4"}']) assert.equal(fighterPosition(raw), null);
   const where = fighterPosition('{"x":-8,"y":1400}');
   assert.deepEqual(fighterGeometry(2, screen, null, where), { ...initial, x: 0, y: 634 });
+});
+
+test("each fighter starts on velocity and keeps its own three-second samples while another tube changes", t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const first: string[] = [], second: string[] = [];
+  let movement = { speed: 1432.8, distance: 1830 };
+  const endFirst = watchFighterMotion(() => movement, text => first.push(text));
+  t.mock.timers.tick(2000);
+  const endSecond = watchFighterMotion(() => movement, text => second.push(text));
+  movement = { speed: 3100.5, distance: 12543 };
+  t.mock.timers.tick(999);
+  assert.deepEqual(first, ["1,432 m/s"]);
+  t.mock.timers.tick(1);
+  assert.deepEqual(first, ["1,432 m/s", "12 km"]);
+  assert.deepEqual(second, ["1,432 m/s"]);
+  movement = { speed: 978, distance: 1710.9 };
+  t.mock.timers.tick(2000);
+  assert.deepEqual(second, ["1,432 m/s", "1,710 m"]);
+  endSecond();
+  t.mock.timers.tick(3000);
+  assert.deepEqual(first, ["1,432 m/s", "12 km", "978 m/s"]);
+  assert.equal(second.length, 2);
+  endFirst();
+});
+
+test("a delayed fighter sample still stays visible for three seconds", t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const values: string[] = [];
+  const stop = watchFighterMotion(() => ({ speed: 20, distance: 54 }), text => values.push(text));
+  t.mock.timers.tick(3900);
+  t.mock.timers.tick(2999);
+  assert.deepEqual(values, ["20 m/s", "54 m"]);
+  t.mock.timers.tick(1);
+  stop();
+  assert.deepEqual(values, ["20 m/s", "54 m", "20 m/s"]);
+});
+
+test("missing fighter positions show Unknown without resetting the next sample", t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let seen = false;
+  const values: string[] = [];
+  const stop = watchFighterMotion(() => seen ? { speed: 24, distance: -31 } : null, text => values.push(text));
+  seen = true;
+  t.mock.timers.tick(3000);
+  stop();
+  assert.deepEqual(values, ["Unknown", "0 m"]);
+  assert.equal(fighterDistance(9999.9), "9,999 m");
+  assert.equal(fighterDistance(10_000), "10 km");
+  assert.equal(fighterDistance(149_597_870_700), "1.0 AU");
 });
 
 test("a survivor inherits the flight's position but never its dead wingmate's health reading", () => {

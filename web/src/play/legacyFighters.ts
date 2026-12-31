@@ -71,6 +71,34 @@ interface FighterTelemetry {
   readonly damageTick: number | undefined;
 }
 
+export function fighterDistance(meters: number): string {
+  const m = Math.max(0, meters);
+  if (m < 10_000) return Math.trunc(m).toLocaleString("en-US") + " m";
+  if (m < 1e10) return Math.trunc(m / 1000).toLocaleString("en-US") + " km";
+  return (m / 149_597_870_700).toFixed(1) + " AU";
+}
+
+export const fighterVelocity = (v: number) => Math.trunc(v).toLocaleString("en-US") + " m/s";
+
+/** SquadronInfoLabel.LoopText starts afresh on deployment. A launch or
+ * landing in a different tube must not reset this squadron's three seconds. */
+export function watchFighterMotion(
+  sample: () => Pick<FighterTelemetry, "speed" | "distance"> | null,
+  show: (value: string) => void,
+): () => void {
+  let distanceNext = false;
+  let timer: ReturnType<typeof setTimeout>;
+  const read = () => {
+    const current = sample();
+    show(!current ? "Unknown" : distanceNext ? fighterDistance(current.distance) : fighterVelocity(current.speed));
+    distanceNext = !distanceNext;
+    // Wait a full three seconds from this sample, including after a late frame.
+    timer = setTimeout(read, 3000);
+  };
+  read();
+  return () => clearTimeout(timer);
+}
+
 export interface FighterReading extends FighterTelemetry {
   readonly membersAtHit: number;
 }
