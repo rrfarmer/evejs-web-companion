@@ -1304,7 +1304,9 @@ export class SpaceView {
   neocomWalletBalanceUpdate(change: Parameters<Neocom["walletBalanceUpdate"]>[0]): void { this.neocom?.walletBalanceUpdate(change); }
   neocomSkillCompleted(): void { this.neocom?.playSkillCompletion(); }
   neocomPlanCompleted(): void { this.neocom?.playPlanCompletion(); }
-  private readonly shipHud: ShipHud | NewShipHud = hudSettingNow("shipHudNew_preview") ? new NewShipHud() : new ShipHud();
+  private readonly shipHud: ShipHud | NewShipHud = hudSettingNow("shipHudNew_preview")
+    ? new NewShipHud()
+    : new ShipHud({ effectSimNow: () => this.live.effectSimNow() });
   private readonly stanceButtons?: StanceButtons;
   private readonly targetBar = new TargetBar();
   /** Lock requests awaiting a response, keyed by target ID and local start time. */
@@ -7720,7 +7722,7 @@ export class SpaceView {
         rack: (id, on) => void this.act(on ? "Overload rack" : "Stop overloading rack", () => overload.rack(id, on)),
       } : undefined);
     } else if (rack && this.shipHud instanceof ShipHud) {
-      this.shipHud.stepCycleRamps(this.live.effectSimNow());
+      this.shipHud.stepModuleTimers();
     }
     if (this.frameCount % 15 === 0) {
       this.renderSelected();

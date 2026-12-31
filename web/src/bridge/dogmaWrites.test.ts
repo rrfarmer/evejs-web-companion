@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
+import { moduleElapsed } from "./moduleTiming.ts";
 import { createModuleRepairs, createOverloadEffects, createWeaponGrouping, loadAmmo, rackOverloadIDs, repairWaitMs, setOverload, unloadAmmo } from "./dogmaWrites.ts";
 import type { Ask } from "./ask.ts";
 import type { JsonValue } from "./wire.ts";
@@ -95,14 +96,90 @@ test("a repair's time is the damage over the repair rate, in minutes, cut to who
 });
 
 /** Repairs over a stand-in: what was asked, the waits armed (each with what it does when its time is up), and what was said to have ended. */
-function repairing(answer: JsonValue | Error = true) {
+function repairing(answer: JsonValue | Error = true, effectSimNow?: () => number | undefined) {
   const { act, asked } = asking(answer);
   const waits: { ms: number; run: () => void }[] = [];
   const ended: number[] = [];
-  const repairs = createModuleRepairs(act, { later: (ms, run) => { waits.push({ ms, run }); }, ended: moduleID => { ended.push(moduleID); } });
+  const repairs = createModuleRepairs(act, { effectSimNow, later: (ms, run) => { waits.push({ ms, run }); }, ended: moduleID => { ended.push(moduleID); } });
   return { asked, waits, ended, repairs };
 }
 const turn = (): Promise<void> => new Promise(resolve => setImmediate(resolve));
+
+test("a nanite repair waits for its full simulation interval including the final second", async () => {
+  let sim = 20000;
+  const { repairs, ended, waits, asked } = repairing(true, () => sim);
+  await repairs.begin(61, 61000);
+  const timer = repairs.repairOf(61)!;
+  assert.equal(timer.durationMs, 60000);
+  assert.equal(timer.startedAtSimMs, 20000);
+  assert.equal(moduleElapsed(timer, timer.startedAtMs + 100000, sim), 0);
+  waits[0]!.run();
+  assert.equal(waits[1]?.ms, 61000);
+  sim = 50000;
+  assert.equal(moduleElapsed(timer, timer.startedAtMs + 150000, sim), 30000);
+  waits[1]!.run();
+  assert.equal(waits[2]?.ms, 31000);
+  sim = 80000;
+  waits[2]!.run();
+  assert.equal(waits[3]?.ms, 1000);
+  await turn();
+  assert.equal(asked.length, 1);
+  sim = 81000;
+  waits[3]!.run();
+  await turn();
+  assert.deepEqual(asked.slice(1), [["dogmaIM", "StopModuleRepair", [61]]]);
+  assert.deepEqual(ended, [61]);
+});
+
+test("a deferred nanite timer cannot end a replacement repair on the same module", async () => {
+  let sim = 25000;
+  const { repairs, ended, waits, asked } = repairing(true, () => sim);
+  await repairs.begin(61, 61000);
+  sim += 13000;
+  waits[0]!.run();
+  assert.equal(waits[1]?.ms, 48000);
+  await repairs.end(61);
+  assert.deepEqual(ended, [61]);
+  await repairs.begin(61, 48000);
+  sim += 48000;
+  waits[1]!.run();
+  await turn();
+  assert.equal(asked.length, 3);
+  assert.ok(repairs.beingRepaired(61));
+  waits[2]!.run();
+  await turn();
+  assert.deepEqual(ended, [61, 61]);
+});
+
+test("each accepted member of a repair batch keeps its own simulation deadline", async () => {
+  let sim = 1000;
+  const { repairs, waits, ended } = repairing([[61, 62], [63], []], () => sim);
+  await repairs.beginMany([61, 62, 63], id => id === 61 ? 11000 : 31000);
+  sim += 11000;
+  waits[0]!.run();
+  waits[1]!.run();
+  await turn();
+  assert.deepEqual(ended, [61]);
+  assert.equal(waits[2]?.ms, 20000);
+  assert.equal(repairs.repairOf(63), null);
+  await repairs.endAll();
+  waits[2]!.run();
+  await turn();
+  assert.deepEqual(ended, [61, 62]);
+});
+
+test("a session without a simulation sample keeps the original timer and receipt clock", async () => {
+  for (const sample of [0, NaN, undefined]) {
+    const { repairs, waits, ended } = repairing(true, () => sample);
+    await repairs.begin(61, 22000);
+    const mark = repairs.repairOf(61)!;
+    assert.equal(mark.startedAtSimMs, undefined);
+    assert.equal(moduleElapsed(mark, mark.startedAtMs + 5100, 72000), 5100);
+    waits[0]!.run();
+    await turn();
+    assert.deepEqual(ended, [61]);
+  }
+});
 
 test("a repair begun is godma's InitiateModuleRepair, and is ended by StopModuleRepair when its time is up", async () => {
   const { asked, waits, ended, repairs } = repairing(true);

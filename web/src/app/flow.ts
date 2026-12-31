@@ -1415,7 +1415,7 @@ import {
   type ChargeLoadEvent,
   decodeChargeQuantityChanges,
 } from "../bridge/reloadNotifications.ts";
-import { moduleWindow } from "../bridge/moduleTiming.ts";
+import { moduleWindow, type ModuleWindow } from "../bridge/moduleTiming.ts";
 import type { BotScript, WorldRef } from "../bots/botScript.ts";
 import { decodeScriptValue } from "../bots/scriptCodec.ts";
 import { createAgentCorporationsReader, readAgentCorporations, type AgentCorporationsResult, type AgentFinderKind } from "../bots/agentCorporations.ts";
@@ -5117,7 +5117,7 @@ export interface AppFlow {
   loadStarMap(): Promise<import("./api.ts").StarMapData>;
   starMapActivity(mode: StarMapActivityMode): Promise<{ systems: readonly StarMapActivity[]; homeSystemID: number | null }>;
   /** A module's repair begun by this page (its bank's: the module's own, else a slave's), or null. */
-  moduleRepairOf(itemID: number): { readonly startedAtMs: number; readonly durationMs: number } | null;
+  moduleRepairOf(itemID: number): ModuleWindow | null;
   /** The last effective stop and next activation, in simulation milliseconds. */
   moduleReactivationOf(itemID: number, facts: DogmaTypeFacts | null, simNow: number): readonly [number, number] | null;
   /** A precursor turret's current bonus and max-damage deadline as last sent by dogma. */
@@ -7289,7 +7289,10 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
   // its own, and the ship is read again then, which is when the module is mended.
   // The scanner's four orders, as the client's scan service makes them (bridge/scannerWrites.ts).
   const scannerWrites = createScannerWrites(bridgeDo);
-  const moduleRepairs = createModuleRepairs(bridgeDo, { ended: () => { void loadSpaceSnapshot().catch(() => {}); } });
+  const moduleRepairs = createModuleRepairs(bridgeDo, {
+    effectSimNow: options.effectSimNow,
+    ended: () => { void loadSpaceSnapshot().catch(() => {}); },
+  });
   const targetOrders = new Map<number, { action: "Lock" | "Unlock" }>();
   const pendingOverloads = new PendingOverloads();
   const moduleReactivations = new ModuleReactivations((id) => {
@@ -36920,15 +36923,8 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     return repairWaitMs(known.hp * share, known.rate);
   }
 
-  /**
-   * Repair a damaged module with nanite paste, as godma does (godma.py 2225 to 2262): the repair is begun, which
-   * takes the paste, and is ended by the page when its time is up, which is when the server mends the module.
-   *
-   * ⚠ VERIFIED AGAINST THE DAMAGE READING, not the 200 — this server has a
-   * documented habit of answering success for writes that did nothing. Repair
-   * takes TIME, though, so the test here is only that the damage is no HIGHER:
-   * it goes when the repair is ended, and the ship is read again then.
-   */
+  /** Nanite paste is reserved on initiation. The ship's damage reading can
+   * stay unchanged until StopModuleRepair settles the elapsed interval. */
   async function repairModule(itemID: number): Promise<void> {
     const before = store.space.get().snapshot?.ship?.moduleDamage?.[itemID] ?? null;
     await runTargetingAction(

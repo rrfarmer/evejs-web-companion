@@ -27,6 +27,7 @@
 
 import { failureCode, type Ask } from "./ask.ts";
 import { deferredStop, observeDeferredShutdown, type ModuleStop } from "./moduleShutdown.ts";
+import { moduleElapsed, type ModuleWindow } from "./moduleTiming.ts";
 import { isTransportTransient } from "./refusals.ts";
 import type { FlightNow } from "./movementWrites.ts";
 import { hasSpaceView } from "./flight.ts";
@@ -132,11 +133,8 @@ export interface ModuleRepairs {
   /** Ends every repair begun here: godma's doing at a session's change. One that fails does not keep the rest. */
   endAll(): Promise<void>;
   beingRepaired(moduleID: number): boolean;
-  /**
-   * A repair begun here: when (Date.now()) and how long it runs before godma ends it, less the second godma adds -
-   * the module's damage over the repair rate (ShowRepairLeft's repairTime). Null for a module not being repaired.
-   */
-  repairOf(moduleID: number): { readonly startedAtMs: number; readonly durationMs: number } | null;
+  /** The damage arc runs for the quoted repair time. The final stop follows one second later. */
+  repairOf(moduleID: number): ModuleWindow | null;
 }
 
 /**
@@ -145,13 +143,16 @@ export interface ModuleRepairs {
  */
 export function createModuleRepairs(
   act: Ask,
-  options: { readonly later?: (ms: number, run: () => void) => void; readonly ended?: (moduleID: number) => void } = {},
+  options: {
+    readonly later?: (ms: number, run: () => void) => void;
+    readonly ended?: (moduleID: number) => void;
+    readonly effectSimNow?: () => number | undefined;
+  } = {},
 ): ModuleRepairs {
   const later = options.later ?? ((ms, run) => { setTimeout(run, ms); });
   /** Each module being repaired, with the mark of the beginning that is its own (godma keeps a time stamp). */
-  type Repair = { readonly startedAtMs: number; readonly durationMs: number };
-  const begun = new Map<number, Repair>();
-  const stopping = new WeakMap<Repair, Promise<void>>();
+  const begun = new Map<number, ModuleWindow>();
+  const stopping = new WeakMap<ModuleWindow, Promise<void>>();
   function end(moduleID: number): Promise<void> {
     const mark = begun.get(moduleID);
     if (!mark) return Promise.resolve();
@@ -173,12 +174,26 @@ export function createModuleRepairs(
     return stop;
   }
   function keep(moduleID: number, waitMs: number): void {
-    const mark = { startedAtMs: Date.now(), durationMs: Math.max(0, waitMs - 1000) };
+    const start = options.effectSimNow?.();
+    const mark: ModuleWindow = {
+      startedAtMs: Date.now(), durationMs: Math.max(0, waitMs - 1000),
+      ...(start !== undefined && Number.isFinite(start) && start > 0 ? { startedAtSimMs: start } : {}),
+    };
     begun.set(moduleID, mark);
-    // RepairModule_thread (2253): when the time is up, only the beginning that is still this module's ends it.
-    later(waitMs, () => {
-      if (begun.get(moduleID) === mark) void end(moduleID).catch(() => {});
-    });
+    // godma.RepairModule_thread waits in simulation time. A wall timer is
+    // only a wake-up. A changed rate may have left part of the repair unpaid.
+    const check = () => {
+      if (begun.get(moduleID) !== mark || stopping.has(mark)) return;
+      if (mark.startedAtSimMs !== undefined) {
+        const remaining = waitMs - moduleElapsed(mark, Date.now(), options.effectSimNow?.());
+        if (remaining > 0) {
+          later(Math.max(50, Math.ceil(remaining)), check);
+          return;
+        }
+      }
+      void end(moduleID).catch(() => {});
+    };
+    later(waitMs, check);
   }
   /** One of the answer's lists of modules (a list or tuple as the bridge carries it), as whole numbers. */
   const modulesIn = (value: unknown): number[] => {

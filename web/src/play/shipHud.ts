@@ -30,7 +30,7 @@ import { WeaponGroupButton } from "./weaponGroupButton.ts";
 import { LegacyHudControls, LEGACY_CONTROL_STYLE } from "./legacyHudControls.ts";
 import { cycleRamp, type RackClock, reloadRamp, type ReactivationDial } from "./legacyTimers.ts";
 import type { ModuleCycle } from "../store/types.ts";
-import { moduleWindow } from "../bridge/moduleTiming.ts";
+import { moduleElapsed, moduleWindow, type ModuleWindow } from "../bridge/moduleTiming.ts";
 import { warningColor } from "./targetSafety.ts";
 import { speedDial } from "./legacySpeed.ts";
 import { rackInventoryDrop, type RackInventoryDrop } from "../bridge/rackCharges.ts";
@@ -103,14 +103,14 @@ export interface HudModule {
   groupSize?: number;
   /** Its damage over its hp, 0..1 - its bank's worst (GetModuleGroupDamage); 0 or left out: none. */
   damage?: number;
-  /** Its repair under way: when it began (Date.now()) and how long it runs (the damage over the repair rate). */
-  repair?: { startedAtMs: number; durationMs: number } | null;
+  /** Damage over the repair rate gives the repair arc's duration. */
+  repair?: ModuleWindow | null;
   /** The health pool its default effect repairs (0 shield, 1 armor, 2 hull), null for none (healthTracker.OWN_REPAIR_EFFECTS). */
   repairsPool?: 0 | 1 | 2 | null;
   /** Its loaded charge (moduleController.GetCharge): its type, how many, and whether it is a crystal (no count shown). */
   charge?: { typeID: number; quantity: number; crystal: boolean } | null;
   /** The current frame of a charge reload, projected onto the same clock as the click handler. */
-  reload?: { startedAtMs: number; startedAtSimMs?: number; durationMs: number } | null;
+  reload?: ModuleWindow | null;
   /** capacitorFlow.ModuleRatePerSecond: what it drains a second while it runs (negative: it gives); null where none. */
   capRate?: number | null;
   /** It has no activatable effect (moduleController.HasActivatibleEffect false): drawn in the passive housing. */
@@ -199,7 +199,16 @@ export interface ShipHudState {
   heatLow?: number; heatMed?: number; heatHi?: number;
 }
 
+interface SlotDamageState {
+  img: HTMLImageElement;
+  damage: number;
+  ramps: HTMLDivElement;
+  turns: { mask: HTMLDivElement; tex: HTMLImageElement }[];
+  repair: { timer: ModuleWindow; share: number } | null;
+}
+
 export interface ShipHudOptions {
+  effectSimNow?: () => number | undefined;
   /** How many high, medium and low slots to draw (each up to 8). The client's default (showEmptySlots off)
    * hides empty slots; with no fitting known yet they are drawn as it draws them with that setting on. */
   slots?: { hi: number; med: number; low: number };
@@ -466,8 +475,11 @@ export class ShipHud extends LegacyHudControls {
   private readonly dot: HTMLCanvasElement[] = [];
   private readonly onPointer = (e: PointerEvent): void => this.light(e.clientX, e.clientY);
 
+  private readonly effectSimNow: ShipHudOptions["effectSimNow"];
+
   constructor(options: ShipHudOptions = {}) {
     super();
+    this.effectSimNow = options.effectSimNow;
     if (!document.getElementById(STYLE_ID)) {
       const style = document.createElement("style");
       style.id = STYLE_ID;
@@ -886,16 +898,20 @@ export class ShipHud extends LegacyHudControls {
   }
 
   /** The full rack refreshes every third frame. The active sweeps need only a clock. */
-  stepCycleRamps(sim: number | undefined): void {
-    const clock = { wall: Date.now(), sim };
+  stepModuleTimers(): void {
+    const clock = { wall: Date.now(), sim: this.effectSimNow?.() };
     for (const { module: m } of this.overloadButtons.values()) {
+      if (m.repair) {
+        const damage = this.damageStates.get(m.itemID);
+        if (damage) this.setRepair(m, damage);
+      }
       if (!m.cycleTimer && !m.reload) continue;
       if (m.cycleTimer) {
         const ramp = cycleRamp(m.cycleTimer.source, clock, m.cycleTimer.asked);
         m.cycle = ramp?.fraction ?? null;
         m.windingDown = ramp?.windingDown ?? null;
       }
-      if (m.reload) m.reload = moduleWindow(m.reload, clock.wall, sim);
+      if (m.reload) m.reload = moduleWindow(m.reload, clock.wall, clock.sim);
       this.drawSweep(m, clock.wall);
     }
   }
@@ -925,7 +941,7 @@ export class ShipHud extends LegacyHudControls {
   private readonly slotIcons = new Map<number, { icon: HTMLImageElement; qty: HTMLDivElement; dial: HTMLElement }>();
   private readonly overloadButtons = new Map<number, { img: HTMLImageElement; module: HudModule; state: string }>();
   /** The slots' damage states (DamageStateCont), with the damage they show. */
-  private readonly damageStates = new Map<number, { img: HTMLImageElement; damage: number; ramps: HTMLDivElement; turns: { mask: HTMLDivElement; tex: HTMLImageElement }[]; repair: { startedAtMs: number; durationMs: number; share: number } | null }>();
+  private readonly damageStates = new Map<number, SlotDamageState>();
   private readonly rackButtons = new Map<string, { img: HTMLImageElement; activationID: number | null; active: boolean }>();
   private overload: HudOverload | null = null;
 
@@ -1006,17 +1022,17 @@ export class ShipHud extends LegacyHudControls {
    * [0.5, 1], the right's 0.8 pi (1 - 2 hp) for hp in [0, 0.5] (carbonui's turn is anticlockwise on the screen) - the
    * damage left shown shrinking to nothing. RemoveRepairing (OnModuleRepaired) puts it back.
    */
-  private setRepair(m: HudModule, d: { img: HTMLImageElement; damage: number; ramps: HTMLDivElement; turns: { mask: HTMLDivElement; tex: HTMLImageElement }[]; repair: { startedAtMs: number; durationMs: number; share: number } | null }): void {
+  private setRepair(m: HudModule, d: SlotDamageState): void {
     const r = m.repair ?? null;
     const glow = this.glows.get(m.itemID);
     if (!r) {
       if (d.repair) { d.repair = null; d.ramps.style.display = "none"; d.img.style.visibility = ""; glow?.classList.remove("repairing"); if (glow && !m.active) glow.style.display = "none"; }
       return;
     }
-    if (!d.repair || d.repair.startedAtMs !== r.startedAtMs || d.repair.durationMs !== r.durationMs) d.repair = { ...r, share: m.damage ?? d.damage };
+    if (d.repair?.timer !== r) d.repair = { timer: r, share: m.damage ?? d.damage };
     if (glow) { glow.classList.add("repairing"); glow.style.display = ""; }
-    if (!(d.repair.share > 0) || !(d.repair.durationMs > 0)) return;
-    const done = Math.max(0, Math.min(1, (Date.now() - d.repair.startedAtMs) / d.repair.durationMs));
+    if (!(d.repair.share > 0) || !(r.durationMs > 0)) return;
+    const done = Math.max(0, Math.min(1, moduleElapsed(r, Date.now(), this.effectSimNow?.()) / r.durationMs));
     const hp = 1 - d.repair.share * (1 - done);
     const left = -0.8 * (2 * Math.min(1, Math.max(0.5, hp)) - 1) * Math.PI;
     const right = 0.8 * (1 - 2 * Math.max(0, Math.min(0.5, hp))) * Math.PI;
