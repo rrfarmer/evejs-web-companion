@@ -55,7 +55,7 @@ test("a saved slot gets the current pilot's label, even as the fitting disappear
 test("a moved button keeps its fitted pointer and takes its destination shortcut", () => {
   const order = [...DEFAULT_SLOT_ORDER];
   [order[0], order[8]] = [order[8]!, order[0]!];
-  const button = { ...gun, family: "high" as const, index: 0, active: false, icon: "" };
+  const button = { ...gun, charge: { ...gun.charge, crystal: false }, family: "high" as const, index: 0, active: false, icon: "" };
   const layout = legacySlots([button], { high: 1, mid: 1, low: 0 }, order, false, true);
   assert.equal(modulePointerName(layout[0]!.flag), mid);
   assert.equal(modulePointerName(layout[8]!.flag), high);
