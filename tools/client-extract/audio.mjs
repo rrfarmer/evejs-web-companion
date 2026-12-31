@@ -135,6 +135,8 @@ const u16 = (b, o) => b[o] | (b[o + 1] << 8);
 const voiceBank = "res:/audio/english(us)/voice.bnk";
 const flightVoices = [
   "WarpDriveActive", "CantCloakTargeted", "CantCloakTargeting", "DeniedTargetingCloaked",
+  "DockingAccepted", "DockingRequestDenied", "CantDockAfterAggression", "CantDockWhileCloaked",
+  "CantJumpAfterAggression", "CantJumpWhileCloaked",
   "NoCharges", "NotEnoughPower", "NotEnoughPowerOutput",
 ];
 if (res.has(voiceBank)) {

@@ -114,6 +114,7 @@ import { ALERT_ANIMATION_MS, ALERT_DURATION_MS, CAPACITOR, CapsuleWarning, HULL,
 import { LocationBanner, DEPLETION_COLORS, DEPLETION_FORMATTED_LABEL, DEPLETION_LABELS, PLANET_TYPE_LABELS, beltOriginalCounts, depletionStatus, dungeonOriginalCounts, locationNameParts, RESOURCE_HARVESTING_ARCHETYPES } from "./locationBanner.ts";
 import { CYNO_INDICATION_MS, cynoHeader, shipIndication, shipStoppingText, warpProgress } from "../space/actionIndication.ts";
 import { flightCaption, maneuverIndication, TemporaryCaption, WarpArrival } from "./flightCaption.ts";
+import { ownJumpIndication, travelCaption, type TravelIndication } from "./travelIndication.ts";
 import { canScoopVessel, SCOOP_VESSEL_LABEL, STORE_VESSEL_LABEL, type StorageMenu, type StorageOffer } from "../app/shipStorage.ts";
 import type { FlightNow, ShipManeuver } from "../bridge/movementWrites.ts";
 import { TargetBar, type TargetBarEntry } from "./targetBar.ts";
@@ -199,6 +200,8 @@ export interface Entity {
   dunRotation?: readonly [number, number, number];
   poseID?: number | null;
   jumpBridge?: JumpBridgeSlim;
+  jumpSystemID?: number | null;
+  destinationGateID?: number | null;
   /** The activate space component's isActive (component_activate); absent where the thing has none. */
   componentActive?: boolean;
   /** The ball is free (ball.isFree) and moribund (ball.isMoribund); absent where not. */
@@ -413,6 +416,7 @@ export interface SpaceActions {
   /** movementFunctions.WarpToMiningPointPoint: a moon's mining point, `range` short of it. */
   warpToMoonMiningPoint?(moonID: number, range: number): Promise<void>;
   dock(itemID: number): Promise<void>;
+  dockingAccepted?(): void;
   /** scanMgr.ConeScan(angle, range, x, y, z): the directional scanner's call, where the page can make it. */
   coneScan?(angle: number, range: number, x: number, y: number, z: number): Promise<unknown>;
   dscanHologramTypes?(ids: readonly number[]): Promise<Record<string, number>>;
@@ -662,7 +666,7 @@ export function iconLook(e: Entity): { colour: string; hint: string | null; sort
     : null;
   // ... and OVERVIEW_AUTO_PILOT_DESTINATION_COLOR (DESTINATION_YELLOW #FFF0FF45) on the gate to the route's next system and
   // the station or structure that is the first waypoint
-  const jumpTo = (e as Entity & { jumpSystemID?: number | null }).jumpSystemID ?? null;
+  const jumpTo = e.jumpSystemID ?? null;
   const onRoute = (e.groupID === 10 && jumpTo !== null && jumpTo === routeNext.nextSystemID)
     || ((e.groupID === 15 || e.categoryID === 65) && e.itemID === routeNext.firstWaypoint);
   // (and its sort value: -1 on route or forbidden, an NPC's standing class 1 hostile / 3 neutral / 5 friendly, else 0)
@@ -1534,6 +1538,11 @@ export class SpaceView {
         if (mark?.userData.ordinaryWormhole) playWormholeActivity(mark, Number(mark.userData.wormholeTypeID));
       }
       const ownShip = this.live.hello?.shipID ?? null;
+      if (start && ship === ownShip) {
+        const route = guids.includes("effects.JumpOut") ? this.snapshot?.entities.find(e => e.itemID === target) : undefined;
+        const jump = ownJumpIndication(guids, ship, ownShip, start, Number(args[4]), route);
+        if (jump) this.beginTravel(jump);
+      }
       if (start && this.lookAt !== null && (ship === ownShip || ship === this.lookAt) && guids.includes("effects.Warping")) {
         this.refocusForWarp();
       }
@@ -1563,6 +1572,7 @@ export class SpaceView {
         });
       }
     }
+    if (name === "OnWormholeJumpCancel" && this.travel?.notice.kind === "wormhole") this.travel = null;
     if (name === "OnWormholeJumpCancel" && this.gateJump?.wormhole && this.gateJump.arrivedAt === null) {
       this.gateJump.arrivedAt = performance.now();
     }
@@ -1672,12 +1682,22 @@ export class SpaceView {
    * and overview get their names (GetSlimItemName's cfg.evelocations.Get). */
   private primeEntityLocations(entities: readonly Entity[]): void {
     const wanted: number[] = [];
+    const now = Date.now();
+    const prime = (id: number) => {
+      const askedAt = this.locationsPrimed.get(id);
+      if (askedAt !== undefined && (now - askedAt < 10_000 || this.actions.locationName?.(id) != null)) return;
+      this.locationsPrimed.set(id, now);
+      wanted.push(id);
+    };
     for (const e of entities) {
       if (e.categoryID === 6 || e.categoryID === 25 || e.isNpc || e.kind === "ship") continue;
-      const askedAt = this.locationsPrimed.get(e.itemID);
-      if (askedAt !== undefined && (Date.now() - askedAt < 10_000 || this.actions.locationName?.(e.itemID) != null)) continue;
-      this.locationsPrimed.set(e.itemID, Date.now());
-      wanted.push(e.itemID);
+      prime(e.itemID);
+      // GetMultiLocationsEx can wait behind CmdStargateJump until the old grid
+      // has gone. Include the two destination rows in the gate's first batch.
+      if (e.jumpSystemID && e.destinationGateID) {
+        prime(e.jumpSystemID);
+        prime(e.destinationGateID);
+      }
     }
     if (wanted.length > 0) this.actions.primeLocations?.(wanted);
   }
@@ -1772,6 +1792,7 @@ export class SpaceView {
   /** IndicationMessageStandard.icon: the command's icon (Command.GetIcon), 32 x 32 left of the caption. */
   private readonly modeIcon = document.createElement("img");
   private readonly temporaryIndication = new TemporaryCaption();
+  private travel: { notice: TravelIndication; logged: boolean; until: number } | null = null;
   private captionBlink: Animation | null = null;
   private readonly modeHeader = document.createElement("div");
   private readonly modeSub = document.createElement("div");
@@ -2558,6 +2579,7 @@ export class SpaceView {
     this.stopped = true;
     if (this.groupWake !== null) clearTimeout(this.groupWake);
     this.clearTemporaryIndication();
+    this.travel = null;
     this.modeEl.remove();
     this.renderer.setAnimationLoop(null);
     this.graphics.dispose();
@@ -2717,6 +2739,12 @@ export class SpaceView {
     }
     if (this.snapshot?.ship?.itemID !== now.shipID ||
         (now.solarSystemID !== null && now.solarSystemID !== this.live.hello?.solarSystemID)) return;
+    if (order.mode === "DOCK") {
+      this.beginTravel({ kind: "dock", itemID: order.itemID });
+      this.actions.dockingAccepted?.();
+      void playUiEvent("msg_DockingAccepted_play", undefined, { voice: true });
+      return;
+    }
     if (order.mode === "CYNO") {
       const header = cynoHeader(order, this.options.indicationWords?.() ?? {});
       return this.showTemporaryIndication(header, "", false, CYNO_INDICATION_MS);
@@ -2781,8 +2809,26 @@ export class SpaceView {
     } else this.namedWarp = null;
   }
 
+  private beginTravel(notice: TravelIndication): void {
+    if (notice.kind === "gate") this.actions.primeLocations?.([notice.system, notice.gate]);
+    if (notice.kind === "dock") this.actions.primeLocations?.([notice.itemID]);
+    this.locationBanner.clear();
+    const now = performance.now();
+    this.travel = { notice, logged: false, until: now + 20_000 };
+    this.updateIndication(this.snapshot, now);
+  }
+
   private updateIndication(snapshot: Snapshot | null, now: number): void {
     const temporary = this.temporaryIndication.current(now);
+    // A jump can complete while the shortcut or temporary caption is still up.
+    // Record the named departure independently, once both location rows arrive.
+    if (this.travel && now >= this.travel.until) this.travel = null;
+    const travel = this.travel && travelCaption(this.travel.notice,
+      id => this.actions.locationName?.(id) ?? this.itemName(id), this.options.indicationWords?.() ?? {});
+    if (travel?.log && this.travel && !this.travel.logged) {
+      this.travel.logged = true;
+      this.options.logNotify?.(travel.log);
+    }
     // The park gives the current mode. Only use the session's navigation details for that same manoeuvre.
     const live = snapshot as SpaceSnapshot | null;
     const reported = this.options.flightSnapshot?.() ?? null;
@@ -2792,7 +2838,7 @@ export class SpaceView {
       ? { ...live, ship: { ...ship, alignTarget: ship.alignTarget ?? details.alignTarget, warp: ship.warp?.point ? ship.warp : details.warp ?? ship.warp } }
       : live;
     const bannerUp = this.locationBanner.active && !this.shortcutIndication;
-    let text = this.shortcutIndication ?? temporary;
+    let text = this.shortcutIndication ?? temporary ?? travel;
     if (!text && !bannerUp) {
       const indication = shipIndication(flight);
       if (indication) text = this.captionFor(indication, snapshot);
@@ -2804,7 +2850,7 @@ export class SpaceView {
     if (this.modeIcon.getAttribute("src") !== iconSrc) { if (iconSrc) this.modeIcon.src = iconSrc; else this.modeIcon.removeAttribute("src"); }
     this.modeIcon.hidden = !iconSrc;
     if (this.modeSub.textContent !== sub) this.modeSub.textContent = sub;
-    const progress = !bannerUp && !this.shortcutIndication && !temporary ? warpProgress(flight) : null;
+    const progress = !bannerUp && !this.shortcutIndication && !temporary && !travel ? warpProgress(flight) : null;
     this.modeProgress.hidden = !progress;
     if (progress) this.modeProgressFill.style.transform = `scaleX(${progress})`;
   }
@@ -3690,7 +3736,7 @@ export class SpaceView {
     const cargoLabel = selectedCargo(e, false) === "hidden" ? "" : this.actions.word?.(OPEN_CARGO_LABEL) ?? "Open Cargo";
     const wormholeLabel = e.groupID === WORMHOLE_GROUP ? this.actions.word?.(ENTER_WORMHOLE_LABEL) ?? "Enter Wormhole" : "";
     const metenoxRange = e.typeID === METENOX_TYPE_ID ? `${dist < METENOX_DEPOSIT_RANGE}:${dist < METENOX_MATERIAL_RANGE}` : "";
-    const gateSecurity = e.groupID === 10 ? this.options.systemSecurity?.((e as Entity & { jumpSystemID?: number | null }).jumpSystemID ?? 0) ?? null : null;
+    const gateSecurity = e.groupID === 10 ? this.options.systemSecurity?.(e.jumpSystemID ?? 0) ?? null : null;
     const available = this.objectMenuFor(e);
     const availableNow = JSON.stringify([...available].map(([path, entry]) => [path, entry.label]));
     // (the group name too: the buttons' reasons name it - CannotKeepInRange - and the names load after the page)
@@ -3724,7 +3770,7 @@ export class SpaceView {
       }
       const nameEl = body.querySelector(".si-name")!;
       nameEl.textContent = this.nameOf(e);
-      const jumpSystem = (e as Entity & { jumpSystemID?: number | null }).jumpSystemID ?? null;
+      const jumpSystem = e.jumpSystemID ?? null;
       const security = e.groupID === 10 && jumpSystem !== null ? this.options.systemSecurity?.(jumpSystem) ?? null : null;
       if (security !== null) {
         // eveformat.solar_system_security_status: one place, coloured by its class
@@ -4045,6 +4091,7 @@ export class SpaceView {
   }
 
   private endJumpCamera(): void {
+    if (this.travel?.notice.kind === "gate" || this.travel?.notice.kind === "wormhole") this.travel = null;
     if (this.gateJump?.wormhole) {
       this.camera.fov = this.gateJump.wormhole.oldFov;
       this.camera.updateProjectionMatrix();
@@ -5529,7 +5576,7 @@ export class SpaceView {
     const colourOf = (e: Entity): Pick<ContextEntry, "color" | "suffix"> => {
       if (e.groupID === 15 && e.itemID === homeStation) return { color: "#58A7BF" };
       if (e.groupID === 10) {
-        const to = (e as Entity & { jumpSystemID?: number | null }).jumpSystemID ?? null;
+        const to = e.jumpSystemID ?? null;
         const sec = to === null ? null : this.options.systemSecurity?.(to) ?? null;
         if (sec !== null) return { suffix: { text: shownSecurity(sec).toFixed(1), color: securityStatusColor(shownSecurity(sec)) } };
       }
@@ -6826,7 +6873,9 @@ export class SpaceView {
    * system shows its banner (locationBanner.ts).
    */
   private async indicateArrival(snap: Snapshot, itemID: number | null): Promise<void> {
-    const current = this.temporaryIndication.beginArrival();
+    if (this.travel) return;
+    const fresh = this.temporaryIndication.beginArrival();
+    const current = () => !this.travel && fresh();
     if (await this.indicateArrivalDungeon(snap, current) || !current()) return;
     let e = itemID === null ? null : snap.entities.find((x) => x.itemID === itemID) ?? null;
     if (!e) e = snap.entities.find((x) => x.groupID === 9 && this.distanceTo(x) <= 100_000) ?? null;
@@ -7194,6 +7243,7 @@ export class SpaceView {
     if (gridReset || miningShipChanged || (inMiningWarp && !this.warpArrival.inWarp)) {
       this.clearMiningSurvey();
       this.options.onMiningGridExit?.();
+      this.travel = null;
       this.clearTemporaryIndication(gridReset && !miningShipChanged && !inMiningWarp);
     }
     if (gridReset) this.closeOverlapTooltip();

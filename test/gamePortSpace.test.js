@@ -534,6 +534,26 @@ function undockedPark() {
   return park;
 }
 
+test("a stargate reports the first jump's destination gate and system independently of column order", () => {
+  const park = undockedPark();
+  const jump = (header, lines, groupID = 10) => {
+    const jumps = { type: "object", args: { entries: [["header", { items: header }], ["lines", { items: lines }]] } };
+    const fields = new Map(Object.entries({ itemID: 500010, typeID: 16, categoryID: 2, groupID, jumps }));
+    const point = { x: 0, y: 0, z: 0 };
+    return projectEntity(park, { id: 500010, radius: 10 }, fields, park.ego, () => ({ p: point, v: point }));
+  };
+  const route = jump(["toCelestialID", "locationID"], [{ items: [51n, 30002249] }, [52, 30002187]]);
+  assert.deepEqual([route.jumpSystemID, route.destinationGateID], [30002249, 51]);
+  const partial = jump(["locationID"], [[30002187]]);
+  assert.deepEqual([partial.jumpSystemID, partial.destinationGateID], [30002187, null]);
+  const empty = jump(["locationID", "toCelestialID"], []);
+  assert.deepEqual([empty.jumpSystemID, empty.destinationGateID], [null, null]);
+  const bad = jump(["locationID", "toCelestialID"], [[true, 1n << 55n]]);
+  assert.deepEqual([bad.jumpSystemID, bad.destinationGateID], [null, null]);
+  assert.equal("destinationGateID" in jump(["locationID"], [[30002187]], 15), false);
+});
+
+
 test("the snapshot of a real grid: every ball that has a slim item, with movement and affiliation data", () => {
   const park = undockedPark();
   const space = projectSpace(park, { solarSystemID: SYSTEM, shipID: undock.shipID });

@@ -171,6 +171,7 @@
   import { portraitUrl, portraitDefaultPath } from "./ownerImages.ts";
   import BuffBar from "./BuffBar.svelte";
   import { INDICATION_WORD_LABELS } from "../space/actionIndication.ts";
+  import { TRAVEL_LABELS } from "../play/travelIndication.ts";
   import { SELECTED_ITEM_TIMER_LABELS } from "../play/selectedItemTimers.ts";
   import NoticeBridge from "./NoticeBridge.svelte";
   import Toasts from "./Toasts.svelte";
@@ -6833,11 +6834,9 @@
       // menusvc.Dock -> DockStation -> GetCloseAndTryCommand(itemID, RealDock): the client's system navigation (warp,
       // approach) to the station and then CmdDock; flow.dock is the bare CmdDock, which from beyond the docking radius
       // only sets the ship approaching (seen: 5,300 km off Perimeter II - Moon 1, slow-boating at 337 m/s).
-      // dockingHeroNotificationService: the docking accepted - its intro and waiting loop (the outro when docked)
-      dock: async (id) => {
-        await s.flow.dockAt(id);
-        if (!s.store.flight.get().actionError) dockingSound("start");
-      },
+      // OnDockingAccepted starts the overlay once the ship is in range.
+      dock: id => s.flow.dockAt(id),
+      dockingAccepted: () => dockingSound("start"),
       // directionalScanSvc.DirectionalScan: scanMgr.ConeScan(scanAngle, scanRange, *direction).
       coneScan: (angle, range, x, y, z) => act("scanMgr", "ConeScan", [angle, range, x, y, z]),
       cannotProbeScan,
@@ -7748,7 +7747,7 @@
     // the drone groups follow launched stacks (droneGroupsController.OnItemLaunch)
     watchLaunches(s.flow);
     s.flow.requestWords([
-      ...INDICATION_WORD_LABELS, ...SELECTED_ITEM_TIMER_LABELS, ...OVERVIEW_WORDS, OPEN_CARGO_LABEL, ENTER_WORMHOLE_LABEL, POLARIZED_LABEL, IN_WARP_HINT_LABEL, ACTIVATE_GATE_LABEL, JUMP_USING_BRIDGE, "UI/Inflight/Messages/ShipFullSpeedHeader", "UI/Commands/SpeedChangedTo",
+      ...INDICATION_WORD_LABELS, ...TRAVEL_LABELS, ...SELECTED_ITEM_TIMER_LABELS, ...OVERVIEW_WORDS, OPEN_CARGO_LABEL, ENTER_WORMHOLE_LABEL, POLARIZED_LABEL, IN_WARP_HINT_LABEL, ACTIVATE_GATE_LABEL, JUMP_USING_BRIDGE, "UI/Inflight/Messages/ShipFullSpeedHeader", "UI/Commands/SpeedChangedTo",
     ]);
     // The client's drones window comes up in space for a ship with a drone bay.
     if (!fixed()) void s.flow.loadDrones().then(() => {

@@ -135,7 +135,7 @@ export interface CynoManeuver {
   readonly preparing: boolean;
   readonly systemName: string | null;
 }
-export type ShipManeuver = LocalManeuver | CynoManeuver;
+export type ShipManeuver = LocalManeuver | CynoManeuver | { readonly mode: "DOCK"; readonly itemID: number };
 
 /** SetIndicationTextInstantly precedes the write. Withdraw only that indication on refusal. */
 export type ManeuverListener = (order: ShipManeuver, now: FlightNow) => (() => void) | void;

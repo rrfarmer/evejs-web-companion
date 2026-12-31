@@ -198,6 +198,34 @@ async function onlineFleetFlow(
   return { store, flow, source, state };
 }
 
+test("only a new docking acceptance for a ship in space reaches the HUD", async () => {
+  let inSpace = true;
+  const { flow, source } = await onlineFleetFlow(undefined, undefined, undefined, () =>
+    json({ ok: true, flight: {
+      inSpace, docked: !inSpace, stationID: inSpace ? null : 60003760, structureID: null, solarSystemID: 30000142,
+      shipID: 9002, shipTypeID: 601, shipIsCapsule: false,
+    }, notifications: [] }));
+  const shown: unknown[] = [];
+  const stop = flow.onShipManeuver((order, now) => { shown.push([order, now.shipID, now.solarSystemID]); });
+  const accept = (seq: number, ...args: unknown[]) => source.emit(notificationFrame("OnDockingAccepted", seq, args));
+  await flow.loadFlightStatus();
+  source.emit(notificationFrame("OnDockingFinished", 1, [60003760]));
+  accept(2);
+  accept(3, 0);
+  accept(4, 60003760, 601);
+  accept(5, { type: "long", value: "60003760" });
+  accept(5, 60003760);
+  accept(6, 1990000010);
+  inSpace = false;
+  await flow.loadFlightStatus();
+  accept(7, 60003760);
+  stop();
+  assert.deepEqual(shown, [
+    [{ mode: "DOCK", itemID: 60003760 }, 9002, 30000142],
+    [{ mode: "DOCK", itemID: 1990000010 }, 9002, 30000142],
+  ]);
+});
+
 test("a fleet session change refreshes the live timer without moving the docked ship", async () => {
   let reads = 0;
   const timer = { durationMs: 10000, remainingMs: 9442, sampledAtMs: Date.now(), rate: 1 };

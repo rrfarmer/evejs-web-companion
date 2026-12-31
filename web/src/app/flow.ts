@@ -9093,6 +9093,14 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     receivedAtMs: number,
     insideMultiEvent = false,
   ): void {
+    if (method === "OnDockingAccepted") {
+      const itemID = wholeNumberOf(args[0]);
+      const now = store.flight.get().status;
+      if (args.length === 1 && itemID && itemID > 0 && now?.inSpace && now.shipID && !now.structureID) {
+        indicateManeuver({ mode: "DOCK", itemID }, now);
+      }
+      return;
+    }
     if (method && (method.startsWith("OnFighter") || method === "OnInSpaceSquadronSizeChanged")) fighters.notice(method, args);
     if (method && (method.startsWith("OnShipJumpClone") || method === "OnJumpCloneCacheInvalidated")) {
       shipClones.notice(method, args);
