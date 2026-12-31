@@ -70,6 +70,8 @@ import { playUiEvent, playWorldEvent, setListener, fxSoundsOf, explosionSoundsOf
 import { broadcastRadialDomButton, buttonBit, commandForKey, combatForModifiers, isCombatCommand, labelOf, scannerSliderCommand, shortcutOf, type CombatCommand } from "./shortcutKeys.ts";
 import { navigationOrders } from "./navigationOrders.ts";
 import { pickPoint, pointAnchors, pointDestination, pointOrigin, type AimOrder, type PointSelection } from "./pointCommand.ts";
+import { PendingMoves, tacticalOrders, type Position } from "./tacticalOrders.ts";
+import { drawTacticalPaths, relativeToShip, updateTacticalMesh } from "./tacticalPaths.ts";
 import { radialDelay, radialDomButton } from "./radialSettings.ts";
 
 /** Command.GetIcon for the combat commands that have one (eveicon control_icons, read live), the 32 px art. */
@@ -133,7 +135,7 @@ import { PlayWindow, clientTexture } from "./window.ts";
 import { actionPanelDefaults, selectedItemLayout } from "./actionPanelDefaults.ts";
 import { legacyCaptionWidth } from "./legacyHudPosition.ts";
 import { squadronOnGrid } from "./legacyFighters.ts";
-import type { FighterTube } from "../bridge/fighterControls.ts";
+import type { FighterPanel, FighterTube } from "../bridge/fighterControls.ts";
 import { StanceButtons } from "./stanceButtons.ts";
 import { alternateCamerasAllowed, cameraChoices, FlightCamera, type CameraMode } from "./flightCamera.ts";
 import { PovInstrument } from "./povInstrument.ts";
@@ -572,6 +574,7 @@ export interface SpaceActions {
   autopilotOn?(): boolean;
   controllingStructure?(): boolean;
   fighterNavigation?(): PointSelection;
+  fighterPanel?(): FighterPanel;
   releaseGunnerSeat?(structureID: number, eject?: boolean): void;
   targetBarInset?(): number;
 }
@@ -754,7 +757,7 @@ export class SpaceView {
   private readonly sensorEls = new Map<string, HTMLDivElement>();
   private readonly sensorData = new WeakMap<HTMLElement, SensorMark>();
   /** The tactical overlay's compass (its geometry by base radius and active range, its labels' places). */
-  private tactical: { key: string; group: THREE.Group; labels: HTMLElement; places: { el: HTMLElement; at: THREE.Vector3 }[]; connectors: THREE.Mesh; velocity: THREE.Mesh; action: THREE.LineSegments; navBracket: HTMLDivElement; anchors: THREE.Mesh } | null = null;
+  private tactical: { key: string; group: THREE.Group; labels: HTMLElement; places: { el: HTMLElement; at: THREE.Vector3 }[]; connectors: THREE.Mesh; velocity: THREE.Mesh; action: THREE.LineSegments; navBrackets: HTMLDivElement[]; maps: THREE.Texture[]; anchors: THREE.Mesh } | null = null;
   /**
    * sensorSuite._DoSystemEnterScan's sweep: started as a system's sites first come (systemReadyTime), the camera's view
    * angle in the plane then (GetViewAngleInPlane), each scannable site's delay (GetSiteListOrderedByDelay), the ones
@@ -2447,6 +2450,8 @@ export class SpaceView {
   dispose(): void {
     this.speedOrders.cancel();
     this.abortMoveCommand();
+    this.pendingMoves.clear();
+    this.dropTactical();
     this.closeOverlapTooltip();
     this.dscan?.syncGrid(false, true);
     this.selectedSize.disconnect();
@@ -4838,11 +4843,10 @@ export class SpaceView {
    * through the point (STRONG), the dotted line along the plane and the dotted arc down to it, the faint (0.1) upright
    * line, the distance in km at the middle (ALPHA_SOLID, 20 px).
    */
-  private moveCmd: { state: 0 | 1; anchors: readonly number[]; planar: THREE.Vector3; dest: THREE.Vector3;
+  private moveCmd: { state: 0 | 1; recipients: readonly number[]; anchors: readonly number[]; planar: THREE.Vector3; dest: THREE.Vector3;
     group: THREE.LineSegments<THREE.BufferGeometry, THREE.LineBasicMaterial>; label: HTMLElement; aim?: AimOrder } | null = null;
   private movePointer: { x: number; y: number } | null = null;
-  /** When the last move command was given (its PendingMoveIndication lasts 3 s). */
-  private pendingMoveAt = -Infinity;
+  private readonly pendingMoves = new PendingMoves();
 
   /** PositionalControl.StartFighterAbilityTargeting uses the same horizontal and vertical picks as Move. */
   aimFighterAbility(ids: readonly number[], send: AimOrder["send"]): void {
@@ -4854,6 +4858,9 @@ export class SpaceView {
   private startMoveCommand(aim?: AimOrder): void {
     if (this.moveCmd || !this.snapshot?.ship || (!aim && !this.navigationOrders().maneuver)) return;
     const chosen = this.actions.fighterNavigation?.() ?? { ship: true, ids: [] };
+    const recipients = chosen.ship && !this.actions.controllingStructure?.()
+      ? [this.snapshot.ship.itemID, ...chosen.ids] : chosen.ids;
+    if (!aim && !recipients.length) return;
     const anchors = pointAnchors(this.snapshot.ship.itemID, this.lookAt, this.snapshot.entities, chosen, aim?.ids);
     const group = new THREE.LineSegments(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false, depthTest: false }));
     group.frustumCulled = false;
@@ -4862,7 +4869,7 @@ export class SpaceView {
     const label = document.createElement("span");
     label.className = "move-command-label";
     this.brackets.append(label);
-    this.moveCmd = { state: 0, anchors, planar: new THREE.Vector3(), dest: new THREE.Vector3(), group, label, aim };
+    this.moveCmd = { state: 0, recipients, anchors, planar: new THREE.Vector3(), dest: new THREE.Vector3(), group, label, aim };
   }
 
   private abortMoveCommand(): void {
@@ -4890,7 +4897,7 @@ export class SpaceView {
     const aim = m.aim;
     if (aim) { void this.act("Fighter ability", () => aim.send(at)); return; }
     // tacticalNavigation.IndicateMoveCommand: the pending move shown for 3 s (PendingMoveIndication._DelayedDestroy)
-    this.pendingMoveAt = performance.now();
+    if (hudSettingNow("viewTactical")) this.pendingMoves.indicate(m.recipients, at, this.live.simNow());
     void this.act("Move", () => this.actions.goToPoint?.(at) ?? Promise.resolve());
   }
 
@@ -5845,6 +5852,22 @@ export class SpaceView {
     el.classList.add("radial-marked");
   }
 
+  private dropTactical(): void {
+    const t = this.tactical;
+    if (!t) return;
+    this.scene.remove(t.group);
+    t.labels.remove();
+    const materials = new Set<THREE.Material>();
+    for (const item of t.group.children) {
+      if (!(item instanceof THREE.Mesh || item instanceof THREE.Line)) continue;
+      item.geometry.dispose();
+      materials.add(item.material);
+    }
+    for (const map of t.maps) map.dispose();
+    for (const material of materials) material.dispose();
+    this.tactical = null;
+  }
+
   /**
    * The tactical overlay (tactical.ShowTacticalOverlay, settings.user.overview viewTactical, off by default):
    * tacticalCompass.CompassDisc about the ship in the plane - the range circles at _RANGES km beyond the ship's radius
@@ -5860,7 +5883,8 @@ export class SpaceView {
   private drawTactical(w: number, h: number): void {
     const on = hudSettingNow("viewTactical") && this.snapshot?.ship !== null && this.snapshot?.ship !== undefined;
     if (!on) {
-      if (this.tactical) { this.scene.remove(this.tactical.group); this.tactical.labels.remove(); this.tactical = null; }
+      this.pendingMoves.clear();
+      this.dropTactical();
       return;
     }
     const base = this.snapshot!.ship!.radius ?? 0;
@@ -5870,7 +5894,7 @@ export class SpaceView {
     const firing = this.firingRange;
     const key = `${Math.round(base)}:${Math.round(active)}:${firing ? firing.map(Math.round).join(",") : ""}`;
     if (!this.tactical || this.tactical.key !== key) {
-      if (this.tactical) { this.scene.remove(this.tactical.group); this.tactical.labels.remove(); }
+      this.dropTactical();
       const RANGES = [5, 10, 20, 30, 40, 50, 75, 100, 150, 200, 250, 300, 400, 500, 750, 1000, 1500, 2000];
       const MAJOR = [50, 100, 250, 500, 1000];
       const km = (r: number) => r * 1000 + base;
@@ -6018,7 +6042,7 @@ export class SpaceView {
       anchors.frustumCulled = false;
       group.add(anchors);
       this.scene.add(group);
-      this.tactical = { key, group, labels, places, connectors, velocity, action, navBracket, anchors };
+      this.tactical = { key, group, labels, places, connectors, velocity, action, navBrackets: [navBracket], maps: [arrow, anchorMap], anchors };
     }
     // the connectors, each frame: from the thing (relative to the ship) along the great circle to the plane
     const limit = active + base + Math.max(targeting * 0.25, 50_000);
@@ -6080,18 +6104,18 @@ export class SpaceView {
         segs.push({ a: flat.clone(), b: inner, ka: k, kb: k * 0.75 });
       }
     }
-    const nav = this.drawActionDisplay(origin, 2 * (active + base + Math.max(targeting * 0.25, 50_000)), w, h);
+    const markers = this.drawActionDisplay(origin, 2 * (active + base + Math.max(targeting * 0.25, 50_000)), w, h);
     // RegisterNavBall: the navigation point is one of the overlay's connectors too - its arc down to the plane
-    if (nav) {
-      const nd = nav.at.length();
-      const nf = new THREE.Vector3(nav.at.x, 0, nav.at.z);
+    for (const at of markers) {
+      const nd = at.length();
+      const nf = new THREE.Vector3(at.x, 0, at.z);
       if (nd > 1 && nf.lengthSq() > 0) {
         const out = 1 - Math.min(1, Math.max(0, (nd - (active + base)) / fadeLength));
         const reduced = interest > 0.0001 && nd - base > interest ? 1 - 0.35 : 0;
-        const k = (nav.at.y >= 0 ? 0.3 : 0.2) * out * (1 - reduced);
-        const from = nav.at.clone().normalize(), to = nf.clone().normalize();
+        const k = (at.y >= 0 ? 0.3 : 0.2) * out * (1 - reduced);
+        const from = at.clone().normalize(), to = nf.clone().normalize();
         const steps = Math.max(1, Math.ceil(from.angleTo(to) / 0.05));
-        let prev = nav.at.clone();
+        let prev = at.clone();
         for (let i = 1; i <= steps; i++) {
           const q = from.clone().lerp(to, i / steps).normalize().multiplyScalar(nd);
           segs.push({ a: prev, b: q, ka: k, kb: k });
@@ -6123,8 +6147,10 @@ export class SpaceView {
     vel.push(...rates);
     this.drawTacticalVelocity(vel, w, h, ship ? new THREE.Vector3(ship.velocity.x, ship.velocity.y, -ship.velocity.z) : new THREE.Vector3());
     // ActionDisplay.SetMaxMoveRange(TacticalCompass.GetMaxRange()): 2 x (the active range + its fade)
-    // a navigation point is a connector of the overlay's too (RegisterNavBall), with its anchor
-    if (nav) { const nd = nav.at.length(); const nf = new THREE.Vector3(nav.at.x, 0, nav.at.z); if (nd > 1 && nf.lengthSq() > 0) anchors.push({ plane: nf.setLength(nd), above: nav.at.y >= 0, dist: nd, radius: 0 }); }
+    for (const at of markers) {
+      const dist = at.length(), plane = new THREE.Vector3(at.x, 0, at.z);
+      if (dist > 1 && plane.lengthSq() > 0) anchors.push({ plane: plane.setLength(dist), above: at.y >= 0, dist, radius: 0 });
+    }
     this.drawTacticalAnchors(anchors, active + base, fadeLength, base, interest);
     for (const p of this.tactical.places) {
       const v = p.at.clone().project(this.screenCam);
@@ -6198,98 +6224,30 @@ export class SpaceView {
       }
       index.push(first, first + 1, first + 3, first, first + 3, first + 2);
     }
-    const g = t.velocity.geometry;
-    g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
-    g.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2));
-    g.setAttribute("color", new THREE.Float32BufferAttribute(col, 3));
-    g.setIndex(index);
-    g.computeBoundingSphere();
+    updateTacticalMesh(t.velocity.geometry, pos, uv, index, "color", col);
   }
 
-  /**
-   * tacticalNavigation.ActionDisplay (enabled with the tactical overlay, every 500 ms; here each frame): the ship's
-   * movement - going to a point (DSTBALL_GOTO): a NavigationPoint there (its bracket selectioncircle.png 24 px in
-   * COLOR_MOVE 0.5, a connector of the overlay's to the plane) and the movement line to it; following (a followId:
-   * approach, keep at range): the movement line to the thing; orbiting: the orbit (EveConnector.AddOrbit: the circle of
-   * the thing's radius + followRange + the ship's about it, its plane's normal (cos phi1 cos phi2, sin phi2, sin phi1
-   * cos phi2), phi1 = 0.001 t, phi2 = (ship id & 65535) + 0.001 t, t the ballpark's seconds) and the line from the ship
-   * to it. CreateMovementConnector / CreateOrbitConenctor: COLOR_MOVE at ALPHA_MEDIUM 0.3; the movement line no longer
-   * than SetMaxMoveRange's 2 x the compass's range (PointToPoint: cut there, fading to nothing).
-   */
-  private drawActionDisplay(origin: { x: number; y: number; z: number }, maxMove: number, w: number, h: number): { at: THREE.Vector3 } | null {
-    const t = this.tactical!;
-    const ship = this.snapshot?.ship;
-    const pts: number[] = [], cols: number[] = [];
-    const C = [0, 0.678, 0.933];
-    const line = (a: THREE.Vector3, b: THREE.Vector3, endAlpha = 0.3) => { pts.push(a.x, a.y, a.z, b.x, b.y, b.z); cols.push(C[0]!, C[1]!, C[2]!, 0.3, C[0]!, C[1]!, C[2]!, endAlpha); };
-    const rel = (p: { x: number; y: number; z: number }) => new THREE.Vector3(p.x - origin.x, p.y - origin.y, -(p.z - origin.z));
-    let nav: { at: THREE.Vector3 } | null = null;
-    const o = new THREE.Vector3();
-    const movement = (to: THREE.Vector3) => {
-      const d = to.length();
-      if (maxMove > 0 && d > maxMove) line(o, to.clone().setLength(maxMove), 0); else line(o, to);
-    };
-    if (ship) {
-      const park = this.live.park as unknown as { ballpark: { ball(id: number): { followId?: unknown; followRange?: unknown } | undefined } };
-      const ball = park?.ballpark?.ball(ship.itemID);
-      const followID = Number(ball?.followId ?? 0);
-      const follow = followID > 0 ? this.snapshot?.entities.find((e) => e.itemID === followID) ?? null : null;
-      const moving = ship as typeof ship & { gotoPoint?: { x: number; y: number; z: number } | null; followRange?: number | null };
-      if (ship.mode === "GOTO" && moving.gotoPoint) {
-        nav = { at: rel(moving.gotoPoint) };
-        movement(nav.at);
-        // PendingMoveIndication: a second movement connector to the point, animated (lineConnectorMoving.red: overlay
-        // colour (0, 0, 0, 1), animationScale 0.5, animationSpeed -4) - Lines3DSizeClamped.fx multiplies its alpha by
-        // OverlayTexMap square.dds (opaque over rows 5 to 10 of 16) at v = (along the line 0..1 + speed x Time) x scale
-        const since = performance.now() - this.pendingMoveAt;
-        if (since >= 0 && since < 3000) {
-          const time = performance.now() / 1000;
-          const N = 48;
-          for (let i = 0; i < N; i++) {
-            const s0 = i / N, s1 = (i + 1) / N, mid = (s0 + s1) / 2;
-            const v = (mid - 4 * time) * 0.5;
-            const frac = v - Math.floor(v);
-            if (frac < 5 / 16 || frac >= 11 / 16) continue;
-            const a = nav.at.clone().multiplyScalar(s0), b = nav.at.clone().multiplyScalar(s1);
-            pts.push(a.x, a.y, a.z, b.x, b.y, b.z);
-            cols.push(C[0]!, C[1]!, C[2]!, 0.3, C[0]!, C[1]!, C[2]!, 0.3);
-          }
-        }
-      } else if (ship.mode === "ORBIT" && follow) {
-        const c = rel(follow.position);
-        const radius = follow.radius + Number(moving.followRange ?? ball?.followRange ?? 0) + ship.radius;
-        const now = Math.floor(Date.now() / 1000);
-        const phi1 = now * 0.001, phi2 = (ship.itemID & 65535) + now * 0.001;
-        // the client's y-up normal, z turned to three's
-        const n = new THREE.Vector3(Math.cos(phi1) * Math.cos(phi2), Math.sin(phi2), -Math.sin(phi1) * Math.cos(phi2)).normalize();
-        const up = new THREE.Vector3(0, 1, 0);
-        const side = Math.abs(n.dot(up)) < 0.999 ? new THREE.Vector3().crossVectors(up, n).normalize() : new THREE.Vector3().crossVectors(new THREE.Vector3(1, 0, 0), n).normalize();
-        const front = new THREE.Vector3().crossVectors(side, n).normalize();
-        let prev = c.clone().addScaledVector(front, radius);
-        for (let i = 1; i <= 96; i++) {
-          const a = (i / 96) * Math.PI * 2;
-          const p = c.clone().addScaledVector(front, Math.cos(a) * radius).addScaledVector(side, Math.sin(a) * radius);
-          line(prev, p);
-          prev = p;
-        }
-        // and the line to the orbit: from the ship to the circle's point nearest it
-        const toShip = o.clone().sub(c);
-        const inPlane = toShip.addScaledVector(n, -toShip.dot(n));
-        if (inPlane.lengthSq() > 0) line(o, c.clone().add(inPlane.setLength(radius)));
-      } else if (follow) {
-        movement(rel(follow.position));
-      }
+  /** A shared destination has one marker on screen and one projection onto the tactical plane. */
+  private drawActionDisplay(origin: Position, maxMove: number, w: number, h: number) {
+    const t = this.tactical!, snap = this.snapshot!;
+    const ship = snap.ship!, now = this.live.simNow();
+    const { tracks, points } = tacticalOrders(ship, snap.entities, !!this.actions.controllingStructure?.(),
+      this.actions.fighterPanel?.(), this.pendingMoves, now);
+    drawTacticalPaths(t.action.geometry, tracks, origin, ship.itemID, maxMove, now / 1000);
+
+    const markers = points.map(p => relativeToShip(p, origin));
+    while (t.navBrackets.length < markers.length) {
+      const label = t.navBrackets[0]!.cloneNode(false) as HTMLDivElement;
+      t.labels.append(label);
+      t.navBrackets.push(label);
     }
-    const g = t.action.geometry;
-    g.setAttribute("position", new THREE.Float32BufferAttribute(pts, 3));
-    g.setAttribute("color", new THREE.Float32BufferAttribute(cols, 4));
-    g.computeBoundingSphere();
-    // the navigation point's bracket
-    const v = nav ? nav.at.clone().project(this.screenCam) : null;
-    const shown = v !== null && v.z < 1 && Math.abs(v.x) <= 1 && Math.abs(v.y) <= 1;
-    t.navBracket.style.display = shown ? "" : "none";
-    if (shown && v) t.navBracket.style.transform = `translate(${((v.x + 1) / 2) * w}px, ${((1 - v.y) / 2) * h}px)`;
-    return nav;
+    t.navBrackets.forEach((label, i) => {
+      const v = markers[i]?.clone().project(this.screenCam);
+      const shown = v && v.z >= -1 && v.z < 1 && Math.abs(v.x) <= 1 && Math.abs(v.y) <= 1;
+      label.style.display = shown ? "" : "none";
+      if (shown) label.style.transform = `translate(${((v.x + 1) / 2) * w}px, ${((1 - v.y) / 2) * h}px)`;
+    });
+    return markers;
   }
 
   /**
@@ -6324,12 +6282,7 @@ export class SpaceView {
     // TacticalCompass.SetMoveMode: the anchors' DiffuseColor COLOR_MOVE (0, 0.678, 0.933) while the move command is on
     const diffuse = (t.anchors.material as THREE.ShaderMaterial).uniforms.diffuse!.value as THREE.Color;
     if (this.moveCmd) diffuse.setRGB(0, 0.678, 0.933, THREE.LinearSRGBColorSpace); else diffuse.setRGB(1, 1, 1, THREE.LinearSRGBColorSpace);
-    const g = t.anchors.geometry;
-    g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
-    g.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2));
-    g.setAttribute("tint", new THREE.Float32BufferAttribute(col, 4));
-    g.setIndex(index);
-    g.computeBoundingSphere();
+    updateTacticalMesh(t.anchors.geometry, pos, uv, index, "tint", col);
   }
 
   /**
@@ -6362,12 +6315,7 @@ export class SpaceView {
       }
       index.push(first, first + 1, first + 3, first, first + 3, first + 2);
     }
-    const g = t.connectors.geometry;
-    g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
-    g.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2));
-    g.setAttribute("intensity", new THREE.Float32BufferAttribute(ks, 1));
-    g.setIndex(index);
-    g.computeBoundingSphere();
+    updateTacticalMesh(t.connectors.geometry, pos, uv, index, "intensity", ks);
   }
 
   private sensorOverlayOn(): boolean {
@@ -7121,6 +7069,7 @@ export class SpaceView {
     if (systemID && systemID !== this.sceneFor) {
       this.speedOrders.cancel();
       this.abortMoveCommand();
+      this.pendingMoves.clear();
       this.radial.close();
       this.warpTunnel.setSystem(systemID);
       void this.loadScene(systemID);
@@ -7135,6 +7084,7 @@ export class SpaceView {
         (snap?.ship?.mode === "WARP" && this.snapshot?.ship?.mode !== "WARP")) {
       this.speedOrders.cancel();
       this.abortMoveCommand();
+      this.pendingMoves.clear();
     }
     this.snapshot = snap;
     if (this.radialTarget !== null && !snap?.entities.some(row => row.itemID === this.radialTarget)) {

@@ -659,6 +659,25 @@ test("a ball with no slim item, and one on its way out, are not rows", () => {
   assert.deepEqual([-2000000001, 777, 60003466].map((id) => space.entities.some((row) => row.itemID === id)), [false, false, false]);
 });
 
+test("a fighter's own ball supplies follow, orbit and point orders and clears stale movement on stop", () => {
+  const park = undockedPark(), id = 1990041743, target = undock.shipID;
+  park.ballpark.addBall({ id, isFree: true, mass: 1e5, x: 2e3, maxVelocity: 800 });
+  park.slimItems.set(id, new Map(Object.entries({ itemID: id, typeID: 23059, groupID: 1652, categoryID: 87, ownerID: undock.characterID })));
+  const move = () => {
+    const row = projectSpace(park, { solarSystemID: SYSTEM, shipID: target }).entities.find(e => e.itemID === id);
+    assert.equal(row.kind, "fighter");
+    return [row.mode, row.targetEntityID, row.followRange, row.gotoPoint];
+  };
+  park.ballpark.followBall(id, target, 2200);
+  assert.deepEqual(move(), ["FOLLOW", target, 2200, null]);
+  park.ballpark.orbit(id, target, 1500);
+  assert.deepEqual(move(), ["ORBIT", target, 1500, null]);
+  park.ballpark.gotoPoint(id, -6402, 8000, 22000);
+  assert.deepEqual(move(), ["GOTO", null, null, { x: -6402, y: 8000, z: 22000 }]);
+  park.ballpark.stop(id);
+  assert.deepEqual(move(), ["STOP", null, null, null]);
+});
+
 test("a ship's row says what it is doing, who it follows, and whether anyone is flying it", () => {
   const park = undockedPark();
   const slim = (fields) => new Map(Object.entries(fields));

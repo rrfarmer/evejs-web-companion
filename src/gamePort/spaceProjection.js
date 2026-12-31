@@ -279,14 +279,20 @@ function projectEntity(park, ball, slim, ego, placed) {
     // a wreck's slimItem.isEmpty: its bracket's texturePathEmpty and the overview's EmptyWreck / ContainsLoot hint
     if (kind === "wreck") { const empty = slim.get("isEmpty"); row.isEmpty = empty === true || empty === 1; }
   }
+  if (kind === "ship" || kind === "structure" || kind === "fighter") {
+    row.mode = MODE_NAME[ball.mode] ?? null;
+    row.targetEntityID = (ball.mode === MODE.FOLLOW || ball.mode === MODE.ORBIT) && ball.followId > 0 ? number(ball.followId) : null;
+  }
+  // A fighter's movement comes from its own Destiny ball, independent of the carrier and HUD selection.
+  if (kind === "fighter") {
+    row.followRange = row.targetEntityID !== null ? ball.followRange : null;
+    row.gotoPoint = ball.mode === MODE.GOTO ? { x: ball.goto.x, y: ball.goto.y, z: ball.goto.z } : null;
+  }
   if (kind === "ship" || kind === "structure") {
     const security = number(slim.get("securityStatus"));
     row.characterID = characterID;
     row.securityStatus = security;
     row.maxVelocity = ball.maxVelocity > 0 ? ball.maxVelocity : null;
-    row.mode = MODE_NAME[ball.mode] ?? null;
-    // Who it is following or orbiting. The gateway reports the server's target for the ship, which a client is not sent.
-    row.targetEntityID = (ball.mode === MODE.FOLLOW || ball.mode === MODE.ORBIT) && ball.followId > 0 ? number(ball.followId) : null;
     // Another ship's capacitor is not sent to a client; the pilot's own comes from dogma (projectSpace's `readings`).
     row.capacitorRatio = null;
     // A ship of the Entity category is one nobody is flying. So is a player's hull that an NPC owns (this server

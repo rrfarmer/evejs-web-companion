@@ -7368,6 +7368,7 @@
       autopilotOn: () => s.flow.autopilotOn.get(),
       controllingStructure: fixed,
       fighterNavigation: () => s.flow.fighters.navigation(),
+      fighterPanel: () => s.flow.fighters.state.get(),
       releaseGunnerSeat: (id, eject) => {
         const status = s.store.flight.get().status;
         if (s !== session || !hasControlSeat(status) || status?.shipID !== id) return;
