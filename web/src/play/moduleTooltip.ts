@@ -91,7 +91,7 @@ export type TooltipWord = (label: string, args: Readonly<Record<string, unknown>
 
 // const.py
 const ATTR = {
-  mass: 4, capacitorBonus: 67, shieldBonus: 68, duration: 73, miningAmount: 77, structureDamageAmount: 83,
+  damage: 3, mass: 4, capacitorBonus: 67, shieldBonus: 68, duration: 73, miningAmount: 77, structureDamageAmount: 83,
   armorDamageAmount: 84, powerTransferAmount: 90, energyNeutralizerAmount: 97, maxVelocity: 37, speedFactor: 20,
   maxRange: 54, falloff: 158, trackingSpeed: 160, speedBoostFactor: 567, massAddition: 796,
   chargedArmorDamageMultiplier: 1886, warpScrambleStrength: 105, dotDuration: 5735, dotMaxDamagePerTick: 5736,
@@ -100,11 +100,11 @@ const ATTR = {
 } as const;
 export const DOT_DURATION_ATTRIBUTE = ATTR.dotDuration;
 const GROUP_SMART_BOMB = 72;
-/** cfg.__chargecompatiblegroups__ (build 3698585). */
+/** cfg.__chargecompatiblegroups__ (build 3724492). */
 export const CHARGE_COMPATIBLE_GROUPS: ReadonlySet<number> = new Set([53, 55, 56, 74, 76, 208, 209, 212, 213, 290, 291, 317, 481,
   483, 501, 506, 507, 508, 509, 510, 511, 512, 524, 589, 646, 771, 862, 899, 1156, 1199, 1226, 1245, 1327, 1328, 1330, 1332,
   1396, 1442, 1549, 1562, 1673, 1674, 1697, 1698, 1699, 1700, 1770, 1974, 1986, 2013, 4060, 4807]);
-/** cfg.GetCrystalGroups() (build 3698585): a crystal's count is not shown. */
+/** cfg.GetCrystalGroups() includes scripts. These show a name instead of a stack count. */
 export const CRYSTAL_GROUPS: ReadonlySet<number> = new Set([86, 374, 375, 482, 663, 907, 908, 909, 910, 911, 1153, 1400, 1550, 1551,
   1559, 1569, 1701, 1702]);
 
@@ -497,21 +497,32 @@ function rangeText(f: ModuleTooltipFacts, word: TooltipWord, fmtDist: (m: number
 export function moduleTooltipRows(f: ModuleTooltipFacts, word: TooltipWord, fmtDist: (m: number) => string): ModuleTooltipRow[] {
   const out: ModuleTooltipRow[] = [];
   const seconds = (ms: number) => formatSeconds(ms / 1000, word);
-  // GetTypeText and AddTypeAndIcon: the name in bold (with the bank's size), its damage under it.
+  const damageText = (percentageNum: number) => word("UI/Inflight/ModuleRacks/ModuleDamaged", { color: "<color=red>", percentageNum });
+
   let label = `<b>${f.numInGroup ? word("UI/Inflight/ModuleRacks/TypeNameWithNumInGroup", { numInGroup: f.numInGroup, typeName: f.typeName }) ?? f.typeName : f.typeName}</b>`;
   if (f.damagePercent > 0) {
     // Round damage up without turning e.g. 0.07 * 100 into eight percent.
     const percentageNum = Math.ceil(f.damagePercent - f.damagePercent * Number.EPSILON);
-    const damaged = word("UI/Inflight/ModuleRacks/ModuleDamaged", { color: "<color=red>", percentageNum });
+    const damaged = damageText(percentageNum);
     const repairing = f.repairing ? word("UI/Inflight/ModuleRacks/Tooltips/ModuleRepairing", {}) ?? "" : "";
     if (damaged !== null) label += `<br>${damaged}${repairing}`;
   }
   out.push({ icon: f.typeIcon(f.typeID), iconSize: 26, tech: f.typeTech?.(f.typeID) ?? null, text: label, shortcut: f.shortcut });
-  // UpdateChargesCont: a loaded charge, a crystal by its name alone.
+  // GetChargeText reads the crystal's own fractional damage, independent of module heat.
   const compatible = f.groupID !== null && CHARGE_COMPATIBLE_GROUPS.has(f.groupID);
   if (compatible && f.charge && f.charge.quantity) {
     const crystal = f.charge.groupID !== null && CRYSTAL_GROUPS.has(f.charge.groupID);
-    const text = crystal ? `<b>${f.charge.name}</b>` : word("UI/Inflight/ModuleRacks/AmmoNameWithQty", { qty: f.charge.quantity, ammoTypeID: f.charge.typeID });
+    let text: string | null;
+    if (crystal) {
+      text = `<b>${f.charge.name}</b>`;
+      const wear = f.chargePending ? 0 : f.chargeAttr(ATTR.damage) ?? 0;
+      if (wear > 0) {
+        const damaged = damageText(wear * 100);
+        if (damaged) text += `<br>${damaged}`;
+      }
+    } else {
+      text = word("UI/Inflight/ModuleRacks/AmmoNameWithQty", { qty: f.charge.quantity, ammoTypeID: f.charge.typeID });
+    }
     if (text !== null) out.push({ icon: f.typeIcon(f.charge.typeID), iconSize: 26, tech: f.typeTech?.(f.charge.typeID) ?? null, text });
   }
   // A stack is reserved before its sublocation exists. Mixing it with the previous

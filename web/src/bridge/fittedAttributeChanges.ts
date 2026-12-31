@@ -1,12 +1,12 @@
 // godma.OnModuleAttributeChange_ updates a fitted module by item ID and a
-// loaded missile by (ship, flag, type). Both feed the rack and tactical overlay.
+// loaded charge by (ship, flag, type). Both feed the rack and tactical overlay.
 // Use the pilot's effective values, including skill, script and stacking effects.
 import type { BoundDogmaAllInfo, DogmaItemInfo } from "./boundDogma.ts";
-import type { ModuleAttributeChange } from "./shipAttributeNotifications.ts";
+import { ATTRIBUTE_QUANTITY, type ModuleAttributeChange } from "./shipAttributeNotifications.ts";
 import { unwrapLong } from "./wire.ts";
 
 const MODULE = new Set([54, 158, 160]); // optimal, falloff, tracking
-const MISSILE = new Set([37, 281, 653, 654]); // speed, flight time, explosion velocity and radius
+const CHARGE = new Set([3, 37, 281, 653, 654]); // crystal wear, missile speed, flight time, explosion velocity and radius
 
 function identity(item: DogmaItemInfo, info: BoundDogmaAllInfo): string | null {
   if (item.ownerID != null && String(item.ownerID) !== String(info.characterID)) return null;
@@ -36,9 +36,20 @@ export class FittedAttributeChanges {
     if (!changes.length || info.activeShipID == null || info.characterID == null) return info;
     let ships: DogmaItemInfo[] | undefined;
     for (const change of changes) {
+      if (String(change.owner) !== String(info.characterID)) continue;
       const numeric = typeof change.item === "bigint";
-      if (!(numeric ? MODULE : MISSILE).has(change.attribute) || String(change.owner) !== String(info.characterID)) continue;
       const id = String(change.item);
+      if (!numeric && change.attribute === ATTRIBUTE_QUANTITY && change.value === 0) {
+        // Replacing a crystal with another of the same type reuses this tuple.
+        // Don't replay its wear onto the next stack during a dogma refresh.
+        for (const attribute of CHARGE) {
+          const key = `${id}|${attribute}`;
+          const last = this.latest.get(key)?.wall;
+          if (last != null && (change.wall === null || last <= change.wall)) this.latest.delete(key);
+        }
+        continue;
+      }
+      if (!(numeric ? MODULE : CHARGE).has(change.attribute)) continue;
       const index = info.ships.findIndex(item => identity(item, info) === id);
       if (index < 0) continue;
       const item = (ships ?? info.ships)[index]!;

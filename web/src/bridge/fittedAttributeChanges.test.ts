@@ -123,3 +123,40 @@ test("an emptied sublocation can receive changes in a later moment and the last 
   ]]);
   assert.equal(heard.ships[1]!.attributes[0]!.value, 4010);
 });
+
+test("live crystal wear follows its charge tuple without applying heat or another laser's wear", () => {
+  const { receive, changes } = listener();
+  const laser = { ...gun, attributes: [{ attributeID: 3, value: 2 }] };
+  const crystal = (flag: number): DogmaItemInfo => ({
+    ...charge, typeID: 23071, sublocation: [SHIP, flag, 23071], flagID: flag, attributes: [{ attributeID: 3, value: 0 }],
+  });
+  const loaded = { ...info, ships: [laser, crystal(27), crystal(28)] };
+  const id = [SHIP, 27, 23071];
+  const heard = receive(loaded, "OnMultiEvent", [[
+    [row(id, 3, .00025, 4), long(clock(1))],
+    [row(id, 3, .0005, 5), long(clock(2))],
+    [row(GUN, 3, 10), long(clock(3))],
+    [row([SHIP, 27, 246], 3, .9), long(clock(4))],
+    [row(id, 3, .2, 6, OWNER + 1), long(clock(5))],
+  ]]);
+  assert.deepEqual(heard.ships.map(item => item.attributes[0]!.value), [2, .0005, 0]);
+  assert.equal(receive(heard, "OnModuleAttributeChange", row(id, 3, .00025, 4).slice(1)), heard);
+  assert.equal(changes.prime(loaded)?.ships[1]!.attributes[0]!.value, .0005);
+  const fresh = { ...loaded, ships: [laser, { ...crystal(27), wallclockTime: clock(6) }] };
+  assert.equal(changes.prime(fresh), fresh, "a fresh crystal of the same type starts clean");
+});
+
+test("a burnout clears the stack without displaying a last damage value on the next crystal", () => {
+  const { receive, changes } = listener();
+  const id = [SHIP, 28, 18036];
+  const loaded = { ...info, ships: [{ ...charge, typeID: 18036, sublocation: [SHIP, 28, 18036] as const,
+    attributes: [{ attributeID: 3, value: .99 }] }] };
+  const worn = receive(loaded, "OnModuleAttributeChange", row(id, 3, .995).slice(1));
+  assert.equal(worn.ships[0]!.attributes[0]!.value, .995);
+  const gone = receive(worn, "OnMultiEvent", [[
+    [row(id, 3, 1, 2), long(clock(2))], [row(id, 805, 0, 2), long(clock(2))],
+  ]]);
+  assert.equal(gone, worn);
+  const replacement = { ...loaded, ships: [{ ...loaded.ships[0]!, attributes: [{ attributeID: 3, value: 0 }] }] };
+  assert.equal(changes.prime(replacement), replacement);
+});

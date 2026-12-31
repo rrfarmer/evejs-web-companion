@@ -148,6 +148,28 @@ test("repairing modules round damage up and show the localized clock after the o
   assert.equal(canceled.at(-1)?.text, "Reloading, 5s");
 });
 
+test("a crystal reports its own fractional wear on the charge row, apart from the gun's heat", () => {
+  const charge = { typeID: 23071, groupID: 86, quantity: 1, name: "Imperial Navy Multifrequency S" };
+  const base = facts({ groupID: 53, typeName: "Gatling Pulse Laser I", charge, damagePercent: 1.6,
+    chargeAttr: id => id === 3 ? .00025 : null });
+  const rows = moduleTooltipRows(base, word, fmtDist);
+  assert.match(rows[0]!.text, /2% damaged$/);
+  assert.equal(rows[1]!.text, "<b>Imperial Navy Multifrequency S</b><br>0.025% damaged");
+  for (const facts of [{ ...base, chargePending: true }, { ...base, chargeAttr: () => 0 }, { ...base, chargeAttr: () => null }]) {
+    assert.equal(moduleTooltipRows(facts, word, fmtDist)[1]!.text, "<b>Imperial Navy Multifrequency S</b>");
+  }
+  const empty = moduleTooltipRows({ ...base, charge: { ...charge, quantity: 0 } }, word, fmtDist);
+  assert.equal(empty.length, 1);
+  const mining = moduleTooltipRows({ ...base, groupID: 483, charge: { ...charge, typeID: 18036, groupID: 482, name: "Mining crystal" },
+    chargeAttr: id => id === 3 ? .48 : null }, word, fmtDist);
+  assert.equal(mining[1]!.text, "<b>Mining crystal</b><br>48% damaged");
+  // The supplied English label rounds to whole percent. The crystal uses
+  // the label's precision, unlike the module's round-up rule.
+  const whole = moduleTooltipRows({ ...base, chargeAttr: id => id === 3 ? .01125 : null },
+    (label, args) => label.endsWith("/ModuleDamaged") ? Math.round(Number(args.percentageNum)) + "% damaged" : word(label, args), fmtDist);
+  assert.match(whole[1]!.text, /1% damaged$/);
+});
+
 test("a reload can arrive before the charge type, quantity and effective range", () => {
   const notice = { chargeTypeID: 185, startedAtMs: 5000, durationMs: 10000 };
   const empty = facts({ typeID: 484, groupID: 55, turret: true, attrs: { 54: 1000 } });
