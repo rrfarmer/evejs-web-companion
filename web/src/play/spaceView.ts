@@ -127,6 +127,7 @@ import { shipLabelMarkup } from "./shipLabels.ts";
 import { securityStatusColor, shownSecurity } from "../bridge/systemSecurity.ts";
 import { BracketRanges, overviewMisc } from "./overviewMisc.ts";
 import { fmtDist as fmtDistance } from "../space/overview.ts";
+import { nearestEffectSource } from "./legacyEffects.ts";
 import { DScanWindow } from "./dscan.ts";
 import { ScannerPanels } from "./scannerPanel.ts";
 import { scanGridReady } from "./dscanState.ts";
@@ -6363,27 +6364,18 @@ export class SpaceView {
     return merged.filter((x, i, all) => x !== null || (i > 0 && i < all.length - 1 && all[i - 1] !== null));
   }
 
-  /** An object's own space menu (its CelestialMenu), for another window's menu to open as a submenu; null off the grid. */
-  /**
-   * BuffBtnController.OnButtonClick: with a combat command loaded (IsSomeCombatCommandLoaded), the command run on the
-   * nearest of these by surface distance (a lock skipping those targeted or being targeted); nothing without one. True
-   * where one ran.
-   */
+  /** Use a held command on the nearest source of an effect on the HUD. */
   combatOnNearest(itemIDs: readonly number[]): boolean {
-    const combat = this.combat?.cmd ?? this.modifierCombat();
-    const ego = this.snapshot?.ship;
-    if (!combat || !ego) return false;
-    const lock = combat === "CmdLockTargetItem";
-    let best: { id: number; d: number } | null = null;
-    for (const id of itemIDs) {
-      if (lock && (this.locked.has(id) || this.lockingIDs.has(id))) continue;
-      const e = this.snapshot?.entities.find((x) => x.itemID === id);
-      if (!e) continue;
-      const d = Math.hypot(e.position.x - ego.position.x, e.position.y - ego.position.y, e.position.z - ego.position.z) - (e.radius ?? 0) - (ego.radius ?? 0);
-      if (!best || d < best.d) best = { id, d };
+    const command = this.combat?.cmd ?? this.modifierCombat();
+    const snap = this.snapshot;
+    if (!command || !snap?.ship) return false;
+    const id = nearestEffectSource(command, itemIDs, snap.ship, snap.entities, this.locked, this.lockingIDs);
+    if (id === null) {
+      // Don't redirect the key-up fallback to an unrelated overview row.
+      if (this.combat) this.combat.executed = true;
+      return false;
     }
-    if (!best) return false;
-    this.runCombat(combat, best.id);
+    this.runCombat(command, id);
     return true;
   }
 
@@ -6401,6 +6393,7 @@ export class SpaceView {
     return true;
   }
 
+  /** An object's space menu as a submenu for another window. */
   menuEntriesFor(itemID: number): (ContextEntry | null)[] | null {
     const e = this.snapshot?.entities.find((x) => x.itemID === itemID);
     return e ? this.contextEntries(e) : null;

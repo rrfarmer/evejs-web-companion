@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { getContext, onDestroy } from "svelte";
+  import { getContext, onDestroy, tick } from "svelte";
+  import { effectSlotMotion } from "../play/legacyEffects.ts";
   import { ContextMenu } from "../play/contextMenu.ts";
   import type { SpaceView } from "../play/spaceView.ts";
   // The ship HUD's buff bar (buffBarContainer.py, buffButtons.py; bridge/buffBar.ts): a slot for each kind of buff the
@@ -47,7 +48,7 @@
   import { gateLinkFor } from "../space/gateLinks.ts";
   import { flyingDistances } from "./flyingDistances.ts";
 
-  let { store, flow, effectSimNow }: { store: ClientStore; flow: AppFlow; effectSimNow?: () => number | undefined } = $props();
+  let { store, flow, legacy = false, effectSimNow }: { store: ClientStore; flow: AppFlow; legacy?: boolean; effectSimNow?: () => number | undefined } = $props();
   // svelte-ignore state_referenced_locally
   const warpDistance = flow.warpDistance;
   // svelte-ignore state_referenced_locally
@@ -67,7 +68,14 @@
     failedAttempts: "UI/Inflight/EwarHints/FailedEwarAttempts",
   } as const;
 
+  // Initial effects and the system-wide group appear at their full width.
+  let motionReady = false;
+  function revealEffect(_node: HTMLElement, name: string) {
+    return effectSlotMotion(motionReady && name !== SYSTEM_EFFECTS_CHILD && !matchMedia("(prefers-reduced-motion: reduce)").matches);
+  }
+
   onMount(() => {
+    void tick().then(() => { motionReady = true; });
     flow.requestWords([
       ...new Set(BUFF_SLOTS.map((slot) => slot.hint)),
       ...Object.values(HINT_LABELS),
@@ -224,8 +232,8 @@
   onDestroy(() => sharedMenu.close());
   // BuffBtnController.OnButtonClick (with a combat command held; nothing without one)
   function onSlotClick(name: string): void {
-    const sources = menuSources(name);
-    if (sources.length) flightView?.()?.combatOnNearest(sources.map((source) => source.itemID));
+    const sources = $buffBar.jammers.get(name) ?? [];
+    if (sources.length) flightView?.()?.combatOnNearest(sources.map(source => source.sourceID));
   }
   function openMenu(event: MouseEvent, name: string): void {
     event.preventDefault();
@@ -278,31 +286,43 @@
   }
 </script>
 
-{#if order.length > 0}
-  <div class="buff-bar" role="group" aria-label="Effects on your ship">
-    {#each order as name (name)}
-      {@const slot = buffSlotOf(name)}
-      {#if name === SYSTEM_EFFECTS_CHILD}
-        <SystemWideEffects {store} {flow} />
-      {:else if slot !== null}
-        {@const iconFile = $buffBar.iconFiles.get(slot.iconID) ?? null}
-        <button type="button" class="buff-slot {slot.kind}" data-buff-slot={name}
-          aria-describedby={tip?.slot === name ? "buff-slot-hint" : undefined}
-          onkeydown={event => { if (event.key === "Escape" && tip?.slot === name) { event.stopPropagation(); tip = null; } }}
-          onmouseenter={(event) => showTip(event, name)} onmouseleave={() => (tip = null)}
-          onfocus={(event) => showTip(event, name)} onblur={() => (tip = null)}
-          oncontextmenu={(event) => openMenu(event, name)} onclick={() => onSlotClick(name)}>
-          <span class="buff-slot-underlay" style:--underlay-grad={`url(${clientTexture("res:/UI/Texture/classes/ShipUI/EwarBar/ewarBarUnderlayGrad.png")})`}
-            style:--underlay-clean={`url(${clientTexture("res:/UI/Texture/classes/ShipUI/EwarBar/ewarBarUnderlayClean.png")})`} aria-hidden="true"></span>
-          {#if iconFile !== null}
-            <img class="buff-slot-icon" src={clientTexture(iconFile)} alt="" width="40" height="40" />
-          {/if}
-        <BuffSlotTimers jams={$buffBar.jamTimers.get(name)} buff={buffTimers[name]}
-          clockOffsetMs={$buffBar.clockOffsetMs} {effectSimNow} />
-          <span class="buff-slot-name">{said(slot.hint) || "An effect on your ship"}</span>
-        </button>
+{#snippet effect(name: string)}
+  {@const slot = buffSlotOf(name)}
+  {#if name === SYSTEM_EFFECTS_CHILD}
+    <SystemWideEffects {store} {flow} />
+  {:else if slot !== null}
+    {@const iconFile = $buffBar.iconFiles.get(slot.iconID) ?? null}
+    <button type="button" class="buff-slot {slot.kind}" data-buff-slot={name}
+      aria-describedby={tip?.slot === name ? "buff-slot-hint" : undefined}
+      onkeydown={event => { if (event.key === "Escape" && tip?.slot === name) { event.stopPropagation(); tip = null; } }}
+      onmouseenter={(event) => showTip(event, name)} onmouseleave={() => (tip = null)}
+      onfocus={(event) => showTip(event, name)} onblur={() => (tip = null)}
+      oncontextmenu={(event) => openMenu(event, name)} onclick={() => onSlotClick(name)}>
+      <span class="buff-slot-underlay" style:--underlay-grad={`url(${clientTexture("res:/UI/Texture/classes/ShipUI/EwarBar/ewarBarUnderlayGrad.png")})`}
+        style:--underlay-clean={`url(${clientTexture("res:/UI/Texture/classes/ShipUI/EwarBar/ewarBarUnderlayClean.png")})`} aria-hidden="true"></span>
+      {#if iconFile !== null}
+        <img class="buff-slot-icon" src={clientTexture(iconFile)} alt="" width="40" height="40" />
       {/if}
-    {/each}
+      <BuffSlotTimers jams={$buffBar.jamTimers.get(name)} buff={buffTimers[name]}
+        clockOffsetMs={$buffBar.clockOffsetMs} {effectSimNow} />
+      <span class="buff-slot-name">{said(slot.hint) || "An effect on your ship"}</span>
+    </button>
+  {/if}
+{/snippet}
+
+{#if legacy || order.length > 0}
+  <div class="buff-bar" class:legacy-effects={legacy} role="group" aria-label="Effects on your ship">
+    {#if legacy}
+      {#each order as name (name)}
+        <div class="effect-cell" class:system-effects={name === SYSTEM_EFFECTS_CHILD} transition:revealEffect={name}>
+          {@render effect(name)}
+        </div>
+      {/each}
+    {:else}
+      {#each order as name (name)}
+        {@render effect(name)}
+      {/each}
+    {/if}
   </div>
 {/if}
 

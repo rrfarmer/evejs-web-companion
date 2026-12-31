@@ -8042,7 +8042,7 @@
     <!-- The buff bar follows the active gauge. -->
     <div class="fly-buffs" bind:clientWidth={buffBarWidth} class:new-hud={newHudOn} class:hud-top={$hudTop}
       class:over-view={overlayHud} class:foreground={overlayHud && mapInFront}
-      style:left={$hudOffset ? "calc(50% + " + $hudOffset + "px)" : undefined}><BuffBar store={session.store} flow={session.flow} effectSimNow={() => live?.effectSimNow()} /></div>
+      style:left={$hudOffset ? "calc(50% + " + $hudOffset + "px)" : undefined}><BuffBar legacy={!newHudOn} store={session.store} flow={session.flow} effectSimNow={() => live?.effectSimNow()} /></div>
     {#if hudSafety && spaceViewActive}
       <HudSafetySelector flow={session.flow} safety={hudSafety} locks={hudSafetyLocks} anchor={safetyAnchor} words={$hudWordStore?.templates ?? {}}
         opener={safetyOpener} alignedTop={$hudTop} onclose={closeSafetySelector} onstartermap={hudSafetyLocks.reason === "safe" ? showStarterSecurity : undefined}
