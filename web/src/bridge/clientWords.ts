@@ -575,8 +575,13 @@ export interface TypedContext extends FormatContext {
   readonly templates?: Readonly<Record<string, string | null | undefined>>;
 }
 
-/** A typed value given as a value: a tuple that starts with a code. */
-const nestedTyped = (value: JsonValue | undefined): value is JsonValue[] => Array.isArray(value) && typeof value[0] === "number";
+/** The game port can deliver a tuple as an array or as a tagged value.
+ * Lists are distinct, even when their first entry happens to be a number. */
+function tupleOf(value: JsonValue | undefined): readonly JsonValue[] | null {
+  if (Array.isArray(value)) return value;
+  if (value && typeof value === "object" && "type" in value && value.type === "tuple" && Array.isArray(value.items)) return value.items;
+  return null;
+}
 
 /** A list's entries: a list as the bridge spells one, or a tuple of entries. */
 function listEntries(value: JsonValue | undefined): readonly JsonValue[] {
@@ -585,7 +590,7 @@ function listEntries(value: JsonValue | undefined): readonly JsonValue[] {
   }
   if (value && typeof value === "object") {
     const record = value as Record<string, JsonValue>;
-    if (record.type === "list" && Array.isArray(record.items)) {
+    if ((record.type === "list" || record.type === "tuple") && Array.isArray(record.items)) {
       return record.items;
     }
   }
@@ -598,10 +603,11 @@ const third = (tuple: readonly JsonValue[]): JsonValue => (tuple.length >= 3 ? t
 export function convertTyped(code: JsonValue | undefined, value: JsonValue | undefined, value2: JsonValue | undefined, context: TypedContext): string {
   let inner: JsonValue | undefined = value;
   let second: JsonValue | undefined = value2;
-  if (nestedTyped(inner)) {
+  const nested = tupleOf(inner);
+  if (nested && typeof nested[0] === "number") {
     // The client converts it first, and its third member (or nothing) takes value2's place.
-    second = third(inner);
-    inner = convertTyped(inner[0], inner[1], second, context);
+    second = third(nested);
+    inner = convertTyped(nested[0], nested[1], second, context);
   }
   switch (code) {
     case UE_OWNERID: {
@@ -630,7 +636,10 @@ export function convertTyped(code: JsonValue | undefined, value: JsonValue | und
       return quantity === null ? name : `${quantity.toLocaleString("en-US")} × ${name}`;
     }
     case UE_LIST: {
-      const texts = listEntries(inner).map((entry) => (Array.isArray(entry) ? convertTyped(entry[0], entry[1], third(entry), context) : ""));
+      const texts = listEntries(inner).map(entry => {
+        const item = tupleOf(entry);
+        return item ? convertTyped(item[0], item[1], third(item), context) : "";
+      });
       const separator = typeof second === "string" ? second : context.templates?.[LIST_DELIMITER] ?? ", ";
       return texts.join(separator);
     }
@@ -648,7 +657,7 @@ export function convertTyped(code: JsonValue | undefined, value: JsonValue | und
     case UE_MSGARGS: {
       // cfg.GetMessage(value[0], value[1]).text: a dialog's text by its name, with its parameters prepared. Given as a
       // list (a tuple the client would have taken for one more typed value, and worded as nonsense).
-      const parts = listEntries(value !== undefined && !Array.isArray(value) ? value : undefined);
+      const parts = listEntries(value !== undefined && !tupleOf(value) ? value : undefined);
       const name = typeof parts[0] === "string" ? parts[0] : null;
       const template = name === null ? undefined : context.templates?.[dialogBodyKey(name)];
       return typeof template === "string" ? formatTemplate(template, prepareArguments(dictArguments(parts[1]), context), context) : "";
@@ -728,16 +737,20 @@ export function convertTyped(code: JsonValue | undefined, value: JsonValue | und
 export function prepareArguments(args: TemplateArguments, context: TypedContext): TemplateArguments {
   const out: Record<string, JsonValue | undefined> = {};
   for (const [name, value] of Object.entries(args)) {
-    out[name] = Array.isArray(value) ? convertTyped(value[0], value[1], third(value), context) : value;
+    const tuple = tupleOf(value);
+    out[name] = tuple ? convertTyped(tuple[0], tuple[1], third(tuple), context) : value;
   }
   return out;
 }
 
 /** What a typed value needs before it can be worded: the names, and the client's labels. */
-function typedNeeds(tuple: readonly JsonValue[], refs: NameRef[], labels: string[], templates?: TypedContext["templates"]): void {
+function typedNeeds(arg: JsonValue | undefined, refs: NameRef[], labels: string[], templates?: TypedContext["templates"]): void {
+  const tuple = tupleOf(arg);
+  if (!tuple) return;
   const [code, value] = tuple;
-  if (nestedTyped(value)) {
-    typedNeeds(value, refs, labels, templates);
+  const nested = tupleOf(value);
+  if (nested && typeof nested[0] === "number") {
+    typedNeeds(nested, refs, labels, templates);
     return;
   }
   const id = idOf(value);
@@ -745,15 +758,13 @@ function typedNeeds(tuple: readonly JsonValue[], refs: NameRef[], labels: string
     labels.push(value);
     const args = dictArguments(third(tuple));
     for (const each of Object.values(args)) {
-      if (Array.isArray(each)) typedNeeds(each, refs, labels, templates);
+      typedNeeds(each, refs, labels, templates);
     }
     const template = templates?.[value];
     if (typeof template === "string") refs.push(...templateNameRefs(template, args));
   } else if (code === UE_LIST) {
     for (const entry of listEntries(value)) {
-      if (Array.isArray(entry)) {
-        typedNeeds(entry, refs, labels, templates);
-      }
+      typedNeeds(entry, refs, labels, templates);
     }
     if (typeof third(tuple) !== "string") {
       labels.push(LIST_DELIMITER);
@@ -787,13 +798,13 @@ function typedNeeds(tuple: readonly JsonValue[], refs: NameRef[], labels: string
     labels.push(...DIST_LABELS);
   } else if ((code === UE_MESSAGEID && id !== null) || code === UE_MSGARGS) {
     // The message's or the dialog's text, and what its own parameters need.
-    const parts = code === UE_MSGARGS ? listEntries(value !== undefined && !Array.isArray(value) ? value : undefined) : [];
+    const parts = code === UE_MSGARGS ? listEntries(value !== undefined && !tupleOf(value) ? value : undefined) : [];
     const key = code === UE_MESSAGEID ? messageKey(id!) : typeof parts[0] === "string" ? dialogBodyKey(parts[0]) : null;
     if (key === null) return;
     labels.push(key);
     const args = dictArguments(code === UE_MESSAGEID ? third(tuple) : parts[1]);
     for (const each of Object.values(args)) {
-      if (Array.isArray(each)) typedNeeds(each, refs, labels, templates);
+      typedNeeds(each, refs, labels, templates);
     }
     const template = templates?.[key];
     if (typeof template === "string") refs.push(...templateNameRefs(template, args));
@@ -807,9 +818,7 @@ function typedNeeds(tuple: readonly JsonValue[], refs: NameRef[], labels: string
 export function typedNameRefs(args: TemplateArguments, templates?: TypedContext["templates"]): NameRef[] {
   const refs: NameRef[] = [];
   for (const value of Object.values(args)) {
-    if (Array.isArray(value)) {
-      typedNeeds(value, refs, [], templates);
-    }
+    typedNeeds(value, refs, [], templates);
   }
   return refs;
 }
@@ -818,9 +827,7 @@ export function typedNameRefs(args: TemplateArguments, templates?: TypedContext[
 export function typedLabels(args: TemplateArguments): string[] {
   const labels: string[] = [];
   for (const value of Object.values(args)) {
-    if (Array.isArray(value)) {
-      typedNeeds(value, [], labels);
-    }
+    typedNeeds(value, [], labels);
   }
   return [...new Set(labels)];
 }

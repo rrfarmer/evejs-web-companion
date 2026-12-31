@@ -481,7 +481,9 @@ export async function playUiEvent(name: string, signal?: AbortSignal,
   const entry: (typeof uiAudioLog)[number] = { name, sound: sounds.map((s) => s.sound).join(" + ") || null };
   uiAudioLog.push(entry);
   const settings = gfx();
-  const volume = settings.audioEnabled ? settings.masterVolume * (options.voice ? settings.evevoiceGain : settings.uiGain) : 0;
+  // Dialog audio can refer to the same localized bank as the warp announcement.
+  const voice = options.voice ?? (sounds.length > 0 && sounds.every(s => s.sound.startsWith("voice-en/")));
+  const volume = settings.audioEnabled ? settings.masterVolume * (voice ? settings.evevoiceGain : settings.uiGain) : 0;
   if (!sounds.length || volume <= 0) return;
   await start(name, sounds, volume, (ctx) => ctx.destination, entry, undefined, signal);
 }

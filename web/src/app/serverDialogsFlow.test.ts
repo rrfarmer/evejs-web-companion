@@ -157,6 +157,36 @@ test("a forced decloak keeps the short warning while its station name is being r
   } finally { await pilot.flow.logout(); }
 });
 
+test("a cloak refusal uses a strip before either its local dialog or its nearby type has loaded", async () => {
+  const store = createClientStore();
+  const dialog = "CantCloakProximity";
+  const values = { type: "dict", entries: [["item", { type: "tuple", items: [4, 1932] }], ["distance", 2000]] };
+  const fetch = (async (url: string) => {
+    if (url.endsWith("/flight/status")) {
+      return { status: 200, ok: true, json: async () => ({ ok: true, flight: { inSpace: true, shipID: 9001, solarSystemID: 30000142 }, notifications: [] }) };
+    }
+    assert.ok(url.endsWith("/bridge/call"));
+    return { status: 409, ok: false, json: async () => ({ ok: false, error: "CALL_REFUSED", refusal: { key: dialog, values } }) };
+  }) as unknown as typeof globalThis.fetch;
+  const flow = createAppFlow(store, { fetch });
+  await flow.activateModule(7700001, { effect: "cloakingWarpSafe", repeat: 0 });
+  const ClientDialogs = (await import("../ui/ClientDialogs.svelte")).default;
+  const show = () => render(ClientDialogs, { props: {
+    session: { id: "cloak-activation", store, flow } satisfies Session, inFront: true,
+  } }).body;
+  assert.match(show(), /class="client-strip/);
+  assert.doesNotMatch(show(), /role="alertdialog"/);
+  store.apply({ type: "words/loaded", available: true, templates: {
+    [`dialog:${dialog}/type`]: "notify",
+    [`dialog:${dialog}/body`]: "Too close to the {item}.",
+  } });
+  const cold = show();
+  assert.match(cold, /nearby object/);
+  assert.doesNotMatch(cold, /1932|\{item\}/);
+  store.apply({ type: "names/resolved", entries: { "type:1932": "Amarr Trade Post" } });
+  assert.match(show(), /Too close to the Amarr Trade Post/);
+});
+
 test("a known remote notification is visible as a strip even when the dialog-type read never answered", async () => {
   const body = await renderRemote("CustomNotify", { type: "dict", entries: [["notify", "Test unread notification."]] }, undefined);
   assert.match(body, /class="client-strip/);

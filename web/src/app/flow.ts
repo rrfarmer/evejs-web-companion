@@ -555,7 +555,7 @@ import { BridgeCallError } from "../bridge/callMethod.ts";
 import { currentStop } from "../bridge/moduleShutdown.ts";
 import { argumentsOf, createBotPresses, decodeQuestion, dialogOfKey, keptQuestionAnswer, questionKeeping, iskWords } from "../bridge/questions.ts";
 import { classifyDistributionAgentConversation, selectDistributionAgent } from "../nav/distributionAgentSelection.ts";
-import { SERVER_REFUSAL_KEYS, isSessionChangeSettling, refusalWords as sayRefusalWords } from "../bridge/refusals.ts";
+import { SERVER_REFUSAL_KEYS, flightNotice, isSessionChangeSettling, refusalWords as sayRefusalWords } from "../bridge/refusals.ts";
 import { decodeKillRights, type KillRight } from "../bridge/killRights.ts";
 import { decodeCombatDamage } from "../bridge/combatDamage.ts";
 import { isListValue, readDictEntry, readDictPairs, readKeyVal, readPlainJsonField, readCRowset, readRowField, readRowsetRows, unwrapBool, unwrapLong, unwrapReal, unwrapText, type CallKwargs, type JsonValue } from "../bridge/wire.ts";
@@ -16370,7 +16370,8 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     const said = refusalDialogOf(error);
     if (said === null || kept.has(said.dialog)) return false;
     if (silent.has(said.dialog)) return true;
-    sayDialog(said.dialog, said.values, fallback);
+    const notice = flightNotice(said.dialog);
+    sayDialog(said.dialog, said.values, notice ?? fallback, notice ? "notify" : undefined);
     return true;
   }
 

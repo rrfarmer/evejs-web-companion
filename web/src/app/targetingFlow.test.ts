@@ -349,6 +349,34 @@ test("a lock the server REFUSES surfaces the server's own reason", async () => {
   assert.deepEqual(requests.map((each) => each.path), ["/api/bridge/call"]);
 });
 
+test("a cloaked pilot and a recalibrating pilot get distinct notices, then can retry the lock", async () => {
+  const store = createClientStore();
+  const pending = ["DeniedTargetingCloaked", "DeniedTargetAfterCloak"];
+  const { fetch, requests } = targetingBff({
+    add: () => {
+      const key = pending.shift();
+      return key ? { status: 409, body: { ok: false, error: "CALL_REFUSED",
+        refusal: { key, values: { type: "dict", entries: [] } } } } : added(0, [ROCK_ID]);
+    },
+    locked: () => [ROCK_ID],
+  });
+  const flow = createAppFlow(store, { fetch });
+  for (const pattern of [/while cloaked/, /recalibrating/]) {
+    await flow.lockTarget(ROCK_ID);
+    const notice = flow.dialogsSaid.get().at(-1)!;
+    assert.equal(notice.fallbackType, "notify");
+    assert.match(notice.fallback, pattern);
+    assert.match(store.targeting.get().actionError!, pattern);
+    assert.deepEqual(store.targeting.get().acquiringTargetIDs, []);
+    assert.deepEqual(store.targeting.get().lockedTargetIDs, []);
+  }
+  await flow.lockTarget(ROCK_ID);
+  assert.equal(store.targeting.get().actionError, null);
+  assert.deepEqual(store.targeting.get().lockedTargetIDs, [ROCK_ID]);
+  assert.equal(requests.filter(q => q.body.method === "AddTarget").length, 3);
+  assert.equal(requests.filter(q => q.path === "/api/bridge/targets").length, 1);
+});
+
 test("a lock the server SILENTLY declines is reported as such, with no invented cause", async () => {
   const store = createClientStore();
   // The call says the lock is made, and the read after it has no such lock.
@@ -588,6 +616,40 @@ test("a module refusal surfaces the server's own reason", async () => {
   assert.equal(store.targeting.get().silentDecline, null);
   assert.equal(requests.some((each) => each.path.includes("/state?")), false);
 });
+
+test("a blocked cloak preserves the nearby item's type and does not start a cycle", async () => {
+  const store = createClientStore();
+  const values = { type: "dict", entries: [["item", { type: "tuple", items: [4, 1932] }], ["distance", 2000]] };
+  const { fetch, requests } = moduleBff({
+    call: () => ({ status: 409, body: { ok: false, error: "CALL_REFUSED", refusal: { key: "CantCloakProximity", values } } }),
+    state: () => assert.fail("no cycle read on refusal"),
+  });
+  const flow = createAppFlow(store, { fetch });
+  await flow.activateModule(MODULE_ID, { effect: "cloakingWarpSafe" });
+  const notice = flow.dialogsSaid.get().at(-1)!;
+  assert.equal(notice.fallbackType, "notify");
+  assert.match(notice.fallback, /nearby object/);
+  assert.deepEqual(notice.values, values);
+  assert.equal(requests.some(q => q.path.includes("/state?")), false);
+});
+
+for (const [key, effect, words] of [
+  ["CantCloakTargeted", "cloakingWarpSafe", /targeting you/],
+  ["DeniedActivateCloaked", "sensorBooster", /while cloaked/],
+  ["ModuleReactivationDelayed2", "cloakingPrototype", /cooling down/],
+] as const) {
+  test(`${key} with no substitutions keeps the module's explanation on the strip`, async () => {
+    const store = createClientStore();
+    const { fetch } = moduleBff({ call: () => refused(key), state: () => assert.fail("no cycle on refusal") });
+    const flow = createAppFlow(store, { fetch });
+    await flow.activateModule(MODULE_ID, { effect });
+    const [notice] = flow.dialogsSaid.get();
+    assert.equal(notice?.dialog, key);
+    assert.equal(notice.fallbackType, "notify");
+    assert.match(notice.fallback, words);
+    assert.match(store.targeting.get().actionError!, words);
+  });
+}
 
 test("deactivateModule reports a module that stopped outright", async () => {
   const store = createClientStore();

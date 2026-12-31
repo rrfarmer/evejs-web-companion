@@ -20,8 +20,33 @@ export interface Refusal {
 
 // --- The vocabulary ---------------------------------------------------------
 
+/** These flight errors use a brief notification, including when their
+ * installed text or the name of a nearby object has not arrived yet. */
+const FLIGHT_NOTICES: Readonly<Record<string, string>> = Object.freeze({
+  CannotCloakWhileControllingFighters: "Recall your fighters before cloaking.",
+  CantCloak: "Your ship cannot cloak right now.",
+  CantCloakModuleActive: "Switch off the module interfering with your cloak first.",
+  CantCloakNoDevice: "Fit a cloaking device before trying to cloak.",
+  CantCloakPolicePursuit: "The police pursuing you are jamming your cloak.",
+  CantCloakProximity: "Move farther from the nearby object before cloaking.",
+  CantCloakTargeted: "Another ship is targeting you. You cannot cloak yet.",
+  CantCloakTargeting: "Release your target locks before cloaking.",
+  CantCloakTooManyDevices: "You can only use a cloak with one cloaking device fitted.",
+  CantCloakTooShipUnsuitable: "Your current fitting prevents your ship from cloaking.",
+  DeniedActivateCloaked: "You cannot activate that module while cloaked.",
+  DeniedTargetAfterCloak: "Your sensors are still recalibrating after decloaking. Try again shortly.",
+  DeniedTargetingCloaked: "You cannot lock a target while cloaked.",
+  DeniedTargetingTargetCloaked: "Your ship could not lock that target.",
+  ModuleReactivationDelayed2: "That module is still cooling down from its last cycle. Give it a moment.",
+});
+
+export function flightNotice(key: string): string | undefined {
+  return Object.hasOwn(FLIGHT_NOTICES, key) ? FLIGHT_NOTICES[key] : undefined;
+}
+
 /** UserError names and localization tuples seen in CALL_REFUSED replies. */
 const SERVER_REFUSALS: Readonly<Record<string, string>> = Object.freeze({
+  ...FLIGHT_NOTICES,
   PerformSessionChangeInProgress:
     "A session change is in progress. Wait for the session timer to finish before trying again.",
   // beyonceService `_throwStargateJumpUserError` — TOO_FAR_FROM_STARGATE.
@@ -153,9 +178,6 @@ const SERVER_REFUSALS: Readonly<Record<string, string>> = Object.freeze({
   // fleetRuntime's acceptInvite — the fleet has as many members as it takes.
   FleetTooManyMembers:
     "That fleet is full. Ask its boss to make room, and to invite you again.",
-  // dogma `_throwModuleActivationUserError` — MODULE_REACTIVATING.
-  ModuleReactivationDelayed2:
-    "That module is still cooling down from its last cycle. Give it a moment.",
   // dogma Handle_CreateNewbieShip — the session is not docked. Thrown by no
   // other handler, so the sentence can name what was asked for.
   MustBeDocked:

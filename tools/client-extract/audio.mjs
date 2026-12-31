@@ -130,16 +130,24 @@ for (const bank of fs.readdirSync(root, { withFileTypes: true }).filter((d) => d
 const u32 = (b, o) => (b[o] | (b[o + 1] << 8) | (b[o + 2] << 16) | (b[o + 3] << 24)) >>> 0;
 const u16 = (b, o) => b[o] | (b[o + 1] << 8);
 
-// The warp announcement's Play action is in common.bnk and its embedded sound is in the localized voice bank.
-const warpVoiceBank = "res:/audio/english(us)/voice.bnk";
-const warpAnnouncement = objects.get(fnv1("msg_WarpDriveActive_play"));
-if (warpAnnouncement?.type === 4 && res.has(warpVoiceBank)) {
+// Flight announcements whose Play actions reference embedded media in the
+// localized voice bank. Resolve only their sound objects, by event name.
+const voiceBank = "res:/audio/english(us)/voice.bnk";
+const flightVoices = [
+  "WarpDriveActive", "CantCloakTargeted", "CantCloakTargeting", "DeniedTargetingCloaked",
+  "NoCharges", "NotEnoughPower", "NotEnoughPowerOutput",
+];
+if (res.has(voiceBank)) {
   const targets = new Set();
-  for (let i = 0; i < warpAnnouncement.body[4]; i++) {
-    const action = objects.get(u32(warpAnnouncement.body, 5 + 4 * i));
-    if (action?.type === 3 && u16(action.body, 4) === 0x0403) targets.add(u32(action.body, 6));
+  for (const name of flightVoices) {
+    const event = objects.get(fnv1(`msg_${name}_play`));
+    if (event?.type !== 4) continue;
+    for (let i = 0; i < event.body[4]; i++) {
+      const action = objects.get(u32(event.body, 5 + 4 * i));
+      if (action?.type === 3 && u16(action.body, 4) === 0x0403) targets.add(u32(action.body, 6));
+    }
   }
-  const bank = res.read(warpVoiceBank);
+  const bank = res.read(voiceBank);
   const { chunks, sounds } = readBank(bank);
   const directory = path.join(root, "voice-en");
   for (const [id, object] of bankObjects(bank, chunks.HIRC)) {

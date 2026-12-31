@@ -286,6 +286,20 @@ test("a dialog's arguments are prepared as the client prepares them: every tuple
   });
 });
 
+test("a wrapped item argument requests the same names and labels as an array, including inside a list", () => {
+  const raw = { item: [4, 34], goods: [103, { type: "list", items: [[24, 20424, 3], [4, 34]] }] };
+  const wrapped = { item: { type: "tuple", items: [4, 34] }, goods: { type: "tuple", items: [103, { type: "list", items: [
+    { type: "tuple", items: [24, 20424, 3] }, { type: "tuple", items: [4, 34] },
+  ] }] } };
+  assert.deepEqual(typedNameRefs(wrapped), typedNameRefs(raw));
+  assert.deepEqual(typedLabels(wrapped), typedLabels(raw));
+  assert.deepEqual(prepareArguments(wrapped, typed), prepareArguments(raw, typed));
+  assert.equal(prepareArguments(wrapped, typed).item, "Tritanium");
+  const untyped = { item: { type: "list", items: [4, 34] } };
+  assert.deepEqual(typedNameRefs(untyped), []);
+  assert.deepEqual(prepareArguments(untyped, typed), untyped);
+});
+
 test("the names and the client's labels a dialog's typed arguments need are found, through lists and typed values inside values", () => {
   const args = {
     empire: [2, 500001],
