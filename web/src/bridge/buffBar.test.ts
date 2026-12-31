@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { buffClock, buffHintRows, buffSlotOf, decodeDbuffUpdate, slotBuffEndMs, slotTimerRings, updateBuffTimer } from "./buffBar.ts";
+import { buffClock, buffHintRows, buffSlotOf, decodeDbuffUpdate, NO_BUFFS, slotBuffEndMs, slotShows, slotTimerRings, updateBuffTimer } from "./buffBar.ts";
 
 const sim = 1_798_600_000_000;
 const wall = sim + 700_000;
@@ -36,6 +36,22 @@ test("one unbounded effect hides the shared timer and the longest timed effect c
   assert.equal(slotBuffEndMs(slot, indefinite), null);
   assert.equal(slotBuffEndMs(slot, decodeDbuffUpdate([8, null], 8)!), null);
   assert.equal(decodeDbuffUpdate([8, null], 7), null);
+});
+
+test("a fleet burst renews one ring and its icon waits for the fleet member’s removal notice", () => {
+  const slot = buffSlotOf("skirmishBurst")!;
+  const pulse = (end: number) => decodeDbuffUpdate([42, [
+    [20, [-9.9, stamp(end)]], [60, [-9.9, stamp(end)]],
+  ]], 42)!;
+  const first = pulse(sim + 99_000);
+  const timer = updateBuffTimer(undefined, "dbuff", slotBuffEndMs(slot, first)!, sim);
+  const renewed = pulse(sim + 159_000);
+  const next = updateBuffTimer(timer, "dbuff", slotBuffEndMs(slot, renewed)!, sim + 60_000);
+  assert.deepEqual(slotTimerRings([], next, wall, 0, sim + 109_500), [{ key: "dbuff", left: 0.5 }]);
+  assert.deepEqual(slotTimerRings([], next, wall, 0, sim + 159_000), []);
+  assert.equal(slotShows(slot, { ...NO_BUFFS, incoming: renewed }, sim + 160_000), true);
+  const cleared = decodeDbuffUpdate([42, []], 42)!;
+  assert.equal(slotShows(slot, { ...NO_BUFFS, incoming: cleared }, sim + 160_000), false);
 });
 
 test("without a grid clock the last server offset applies, and a clock reading of zero is valid", () => {
