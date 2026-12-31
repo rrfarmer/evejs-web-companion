@@ -37,7 +37,7 @@ The browser's Network tab should show only 127.0.0.1, including the image servic
 
 New browser profiles start with the classic round ship HUD. A saved preview choice is preserved. To leave the preview, choose **New Ship HUD (preview)** in its options and confirm the page reload while it is safe to reconnect.
 
-* By default, Selected Item and Overview share the right edge and leave space for the HUD. They adapt when you resize the browser or move the HUD to the top. Move, resize or lock either window to keep your own layout.
+* Selected Item normally sits above Overview along the right edge. On short screens they sit side by side when there’s enough width to keep the rack clear. Move, resize or lock either window to keep your own layout.
 * Chat starts at the lower left and moves clear of the round gauges. On a short screen, the system and route panels can temporarily compact. Use their arrows to expand them. Moving, resizing or locking chat takes priority over its default position.
 * During a system change, Local clears the previous roster and message history. If the destination room has not arrived yet, the window stays empty while it waits for EveSharper. Corporation chat stays connected.
 * Hold **W** for Orbit, **E** for Keep at Range, **Q** for Approach or **A** for Align, then click a target. The command appears beside the gauges as soon as you give the order. Repeating the same orbit, range or approach leaves the caption steady once the ship is following it. Moving the HUD or switching it to the top moves the caption with it. **Ctrl+Space** shows **Ship Stopping** for two seconds and adds a notification to the Log.

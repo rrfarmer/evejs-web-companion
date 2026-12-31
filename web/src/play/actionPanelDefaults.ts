@@ -22,15 +22,23 @@ function actionWidth(desktop: Desktop) {
   return Math.min(566, Math.max(256, besideChat >= 256 ? besideChat : free));
 }
 
+function chatWidth(width: number) {
+  return width >= 1680 ? 450 : width >= 1200 ? 360 : CHAT_MIN_WIDTH;
+}
+
+function infoWidth(desktop: Desktop) {
+  const besideStack = desktop.width - (desktop.left ?? 0) - (desktop.right ?? 0) - 16 - actionWidth(desktop) - PANEL_GAP;
+  return Math.min(312, Math.max(CHAT_MIN_WIDTH + 16, besideStack));
+}
+
 /** ChatWindow's stock size and bottom-left margin follow the desktop.
  * Only reserve the space occupied by the part of the HUD that reaches this column. */
 export function sidePanelDefaults(desktop: Desktop, hud: SideHud | null) {
   const { width, height, left = 0, right = 0 } = desktop;
   const x = left + 16;
-  const defaultWidth = width >= 1680 ? 450 : width >= 1200 ? 360 : CHAT_MIN_WIDTH;
   const defaultHeight = height >= 1200 ? 350 : height >= 960 ? 320 : 260;
-  let w = Math.min(defaultWidth, Math.max(CHAT_MIN_WIDTH, width - x - 16 - right));
-  const column = hud ? Math.min(312, Math.max(CHAT_MIN_WIDTH + 16, width - left - right - 16 - actionWidth(desktop) - PANEL_GAP)) : 312;
+  let w = Math.min(chatWidth(width), Math.max(CHAT_MIN_WIDTH, width - x - 16 - right));
+  const column = hud ? infoWidth(desktop) : 312;
   let bottom = Math.max(0, height - 16);
   let timerTop = 12, infoTop = 50, top = 0, infoBottom = height;
   if (hud) {
@@ -63,19 +71,46 @@ export function sidePanelDefaults(desktop: Desktop, hud: SideHud | null) {
   return { chat, info, timerTop };
 }
 
-/** actionPanelDefaults stacks Selected Item and Overview under the same right margin.
- * Leave the legacy rack exposed when both panels and the HUD share the right side.
- * effectEdge is the right edge of the effect bar relative to the center of the desktop. */
+/** Keep the rack clear even when a stack of both windows at minimum height
+ * would cover it. effectEdge is relative to the center of the desktop. */
 export function actionPanelDefaults(desktop: Desktop, hudTop: boolean, carrier: boolean, effectEdge = 24) {
   const { width: w, height: h } = desktop;
-  const width = actionWidth(desktop);
-  const left = Math.max(0, w - width - 16 - (desktop.right ?? 0));
-  const ideal = h < 900 ? 380 : h < 1020 ? 640 : 690;
-  const overlap = w / 2 + effectEdge > left;
-  const reserve = carrier ? FIGHTER_TRAY_HEIGHT + 16 : overlap ? LEGACY_HUD_WITH_BUFFS_HEIGHT + 8 : 208;
+  const right = w - (desktop.right ?? 0) - 16;
+  const edge = Math.ceil(w / 2 + effectEdge);
+  const rack = carrier ? FIGHTER_TRAY_HEIGHT + 16 : 200 + PANEL_GAP;
+  const effects = LEGACY_HUD_WITH_BUFFS_HEIGHT + PANEL_GAP;
+  const minStack = 100 + 128;
   // With the rack above the panels the stock notification badge is below them.
   const outer = hudTop ? 16 + 32 + 6 : 16;
-  const height = h < 900 ? Math.max(100, Math.min(138, h - outer - 208 - 128)) : 174;
+  let width = actionWidth(desktop);
+
+  if (h < rack + outer + minStack) {
+    // A short row goes beside chat. When it meets the notification badge,
+    // leave space at the right instead of forcing the windows over the HUD.
+    const besideBadge = hudTop && h < rack + outer + 128;
+    const end = besideBadge ? Math.min(right, w - 80) : right;
+    const margin = Math.max(0, Math.min(besideBadge ? 16 : outer, h - rack - 128));
+    const gap = !carrier && h >= margin + effects + 128 ? effects : rack;
+    const besideLeft = (desktop.left ?? 0) + Math.max(infoWidth(desktop), 16 + chatWidth(w)) + PANEL_GAP;
+    const left = Math.max(besideLeft, end - 256 - 566, gap < effects ? edge + PANEL_GAP : 0);
+    const available = h - gap - margin;
+    if (available >= 128 && end - left >= 256 + 128) {
+      const top = hudTop ? gap : margin;
+      return {
+        selected: { left, top, width: 256, height: Math.min(138, available) },
+        overview: { left: left + 256, top, width: end - left - 256, height: available },
+      };
+    }
+    // On very narrow desktops preserve the dial and its options first.
+    if (!carrier) width = 256;
+  } else if (!carrier && h < effects + outer + minStack && right - edge >= 256) {
+    width = Math.min(width, right - edge);
+  }
+
+  const left = Math.max(0, right - width);
+  const ideal = h < 900 ? 380 : h < 1020 ? 640 : 690;
+  const reserve = !carrier && edge > left ? effects : rack;
+  const height = h < 900 ? Math.max(100, Math.min(138, h - outer - reserve - 128)) : 174;
   const gap = Math.max(16, Math.min(reserve, h - outer - height - 128));
   const top = hudTop ? gap : 16;
   const available = h - gap - outer - height;
@@ -84,8 +119,8 @@ export function actionPanelDefaults(desktop: Desktop, hudTop: boolean, carrier: 
     left, top: top + height, width, height: Math.max(128, Math.min(ideal, available)),
   };
   return { selected, overview };
-
 }
+
 /** The expanded panel the pilot just chose stays open. Other panels compact in
  * their display order. Keep every header reachable if even those cannot fit. */
 export function fitInfoPanels(

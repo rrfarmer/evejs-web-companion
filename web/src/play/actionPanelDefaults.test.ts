@@ -78,6 +78,52 @@ test("chat makes room for a moved HUD, a long effects row and an attached tray",
   assert.equal(bottom({ offset: -440, fighters: true }), 626);
 });
 
+test("short desktops put the automatic windows side by side beyond the gauges and the first effect", () => {
+  for (const [width, height] of [[800, 350], [900, 350], [800, 390], [1024, 432], [1200, 440], [1280, 400]] as const) {
+    for (const top of [true, false]) for (const side of [{ left: 48, right: 0 }, { left: 0, right: 48 }]) {
+      const desktop = { width, height, ...side };
+      const offset = hudHorizontalOffset(0, width, side, false);
+      const edge = offset + 24;
+      const { chat, info } = sidePanelDefaults(desktop, { top, offset, readout: false, effects: 0, fighters: false });
+      const { selected, overview } = actionPanelDefaults(desktop, top, false, edge);
+      assert.equal(selected.top, overview.top);
+      assert.equal(selected.left + selected.width, overview.left);
+      assert.ok(selected.left >= Math.max(chat.x + chat.w, info.left + info.width) + 8);
+      assert.ok(selected.width >= 256 && overview.width >= 128);
+      assert.ok(overview.left + overview.width <= width - side.right - 16);
+      for (const panel of [selected, overview]) {
+        assert.ok(panel.top >= 0 && panel.top + panel.height <= height);
+        const clear = top ? panel.top : height - panel.top - panel.height;
+        assert.ok(clear >= 200 && (clear >= 244 || panel.left >= width / 2 + edge));
+        assert.ok(panel.top + panel.height <= height - 54 || panel.left + panel.width <= width - 80);
+      }
+    }
+  }
+});
+
+test("fitting the short row accounts for long effects, attached fighters and a taller desktop", () => {
+  const d = { width: 1024, height: 440, left: 48 };
+  const large = actionPanelDefaults(d, true, false, 180);
+  assert.ok(large.selected.top >= 244 && large.overview.top >= 244);
+  const tray = actionPanelDefaults({ ...d, height: 480 }, true, true);
+  assert.ok(tray.selected.top >= 276 && tray.selected.top === tray.overview.top);
+  const tall = actionPanelDefaults({ ...d, height: 640 }, true, false);
+  assert.equal(tall.selected.left, tall.overview.left);
+  assert.equal(tall.overview.top, tall.selected.top + tall.selected.height);
+  assert.equal(tall.selected.width, 566);
+});
+
+test("narrow short desktops still expose the gauge and options when two columns cannot fit", () => {
+  for (const width of [580, 640, 700]) for (const top of [false, true]) {
+    const d = { width, height: 440, left: 48, right: 0 };
+    const offset = hudHorizontalOffset(0, width, d, false);
+    const { selected, overview } = actionPanelDefaults(d, top, false, offset + 24);
+    for (const panel of [selected, overview]) {
+      assert.ok(panel.left >= width / 2 + offset + 80 || (top ? panel.top : d.height - panel.top - panel.height) >= 200);
+    }
+  }
+});
+
 test("the selected item and Overview start on one right edge and leave the fighter buttons reachable", () => {
   const { selected, overview } = actionPanelDefaults({ width: 1440, height: 900 }, false, true);
   assert.deepEqual(selected, { left: 858, top: 16, width: 566, height: 174 });
