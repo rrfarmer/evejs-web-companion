@@ -46,6 +46,7 @@ import { LEGACY_RACK_WIDTH } from "./legacyHudPosition.ts";
 import { groupDragRole, legacySlots, rackCommand, withinModuleRange, type RackCounts } from "./legacyHudLayout.ts";
 import { onShortcutsChanged, shortcutOf } from "./shortcutKeys.ts";
 import { HEAT_LABELS, heatOrder, heatTextureIndex, rackHeatControl, slotHeatState } from "./legacyHeat.ts";
+import { GaugeMotion } from "./legacyGaugeMotion.ts";
 import { playUiEvent } from "./uiAudio.ts";
 import { DEFAULT_SLOT_ORDER, hudSettingNow } from "../store/hudSettings.ts";
 import { hideLabelShortcutTooltip } from "./labelShortcutTooltip.ts";
@@ -291,8 +292,6 @@ function tintedSprite(parent: HTMLElement, url: string, color: RGBA, left: numbe
 }
 
 const clamp01 = (v: number): number => (Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : 0);
-/** uianimations' default curve (ANIM_SMOOTH) is an ease in and out. */
-const smooth = (t: number): number => t * t * (3 - 2 * t);
 
 const STYLE_ID = "ship-hud-style";
 const CSS = `
@@ -361,8 +360,6 @@ const CSS = `
 .ship-hud-root .module-slot .legacy-reactivation::after { z-index: 1; }
 `;
 
-interface Morph { shown: number; from: number; to: number; start: number; }
-
 // ── the HUD ─────────────────────────────────────────────────────────────────────────────────────────────
 
 export class ShipHud extends LegacyHudControls {
@@ -410,9 +407,8 @@ export class ShipHud extends LegacyHudControls {
     }
   }
 
-  private readonly gauges: { ctx: CanvasRenderingContext2D; tex: ImageData | null; morph: Morph | null; drawn: number }[] = [];
+  private readonly gauges: { ctx: CanvasRenderingContext2D; tex: ImageData | null; morph: GaugeMotion; drawn: number }[] = [];
   private fill: HTMLImageElement | null = null;
-  private lastHpRead = -Infinity;
   private readonly hpFlashes = new Map<HTMLCanvasElement, Animation>();
   private capFlash: Animation | null = null;
 
@@ -436,8 +432,7 @@ export class ShipHud extends LegacyHudControls {
   private speedPortion = -1;
   private speedText = "";
 
-  private readonly heat: { needle: HTMLDivElement; underlay: HTMLImageElement; start: number; rack: "low" | "med" | "hi"; morph: Morph; index: number }[] = [];
-  private lastHeatRead = -Infinity;
+  private readonly heat: { needle: HTMLDivElement; underlay: HTMLImageElement; start: number; rack: "low" | "med" | "hi"; morph: GaugeMotion; index: number }[] = [];
 
   private readonly dot: HTMLCanvasElement[] = [];
   private readonly onPointer = (e: PointerEvent): void => this.light(e.clientX, e.clientY);
@@ -485,7 +480,7 @@ export class ShipHud extends LegacyHudControls {
     for (const tex of [TEX.gauge[0]!, TEX.gauge[1]!, TEX.gauge[2]!]) {
       const ctx = canvasBox(hp, 0, 0, 148, 148);
       ctx.canvas.classList.add("shadow");
-      const g = { ctx, tex: null as ImageData | null, morph: null as Morph | null, drawn: NaN };
+      const g = { ctx, tex: null as ImageData | null, morph: new GaugeMotion("health"), drawn: NaN };
       this.gauges.push(g);
       ctx.canvas.addEventListener("contextrestored", () => { g.drawn = NaN; this.drawGauges(); });
       void loadImage(tex).then((img) => { g.tex = texturePixels(img, ctx.canvas.width, ctx.canvas.height); g.drawn = NaN; this.drawGauges(); }).catch(() => {});
@@ -507,7 +502,7 @@ export class ShipHud extends LegacyHudControls {
       t.style.transformOrigin = "41.5px 6px";
       t.style.transform = `rotate(${-h.start}deg)`;
       sprite(t, TEX.needle, 0, 0, 12, 12, "needle");
-      this.heat.push({ needle: t, underlay: underlays[i]!, start: h.start, rack: h.rack, morph: { shown: 0, from: 0, to: 0, start: 0 }, index: 0 });
+      this.heat.push({ needle: t, underlay: underlays[i]!, start: h.start, rack: h.rack, morph: new GaugeMotion("heat"), index: 0 });
     });
     const heatPick = div(heat, 36, 36, 86, 44, "heatPicker");
 
@@ -605,29 +600,15 @@ export class ShipHud extends LegacyHudControls {
     if (this.speedControl.hidden !== !!s.controllingStructure) this.speedControl.hidden = !!s.controllingStructure;
     if (!s.controllingStructure) this.setSpeed(s.speed, s.maxSpeed, s.warping === true);
 
-    // ShipUI.UpdateGauges reads HP every 500 ms; each gauge morphs to a new value over 0.5 s.
-    if (now - this.lastHpRead >= 500) {
-      this.lastHpRead = now;
-      [s.shieldRatio, s.armorRatio, s.hullRatio].forEach((v, i) => {
-        const g = this.gauges[i]!;
-        const to = v === null ? 1 : clamp01(v);
-        if (!g.morph) g.morph = { shown: to, from: to, to, start: now };
-        else if (to !== g.morph.to) g.morph = { shown: g.morph.shown, from: g.morph.shown, to, start: now };
-      });
-    }
-    let hpMoved = false;
-    for (const g of this.gauges) {
-      const m = g.morph;
-      if (!m || m.shown === m.to) continue;
-      const t = Math.min(1, (now - m.start) / 500);
-      m.shown = t >= 1 ? m.to : m.from + (m.to - m.from) * smooth(t);
-      hpMoved = true;
-    }
-    if (hpMoved || this.gauges.some((g) => g.morph && g.drawn !== g.morph.shown)) this.drawGauges();
+    const ship = s.shipID ?? null;
+    this.gauges[0]!.morph.step(s.shieldRatio, now, ship);
+    this.gauges[1]!.morph.step(s.armorRatio, now, ship);
+    this.gauges[2]!.morph.step(s.hullRatio, now, ship);
+    if (this.gauges.some(g => g.drawn !== g.morph.shown)) this.drawGauges();
 
     // CapacitorContainer.UpdateThread: every 500 ms
-    if (this.capShip !== (s.shipID ?? null)) {
-      this.capShip = s.shipID ?? null;
+    if (this.capShip !== ship) {
+      this.capShip = ship;
       this.capDirty = true;
     }
     if (this.capDirty || now - this.lastCapRead >= 500 || s.capacitorMax !== this.capMax) {
@@ -637,22 +618,11 @@ export class ShipHud extends LegacyHudControls {
       this.drawCapacitor(now);
     } else if (this.capLayers.animating) this.drawCapacitor(now);
 
-    if (now - this.lastHeatRead >= 500) {
-      this.lastHeatRead = now;
-      [s.heatLow, s.heatMed, s.heatHi].forEach((v, i) => {
-        const h = this.heat[i]!;
-        const to = clamp01(v ?? 0);
-        if (to !== h.morph.to) h.morph = { shown: h.morph.shown, from: h.morph.shown, to, start: now };
-        const index = heatTextureIndex(to);
-        if (index !== h.index) { h.index = index; h.underlay.src = TEX.heat(h.rack, index); }
-      });
-    }
     for (const h of this.heat) {
-      const m = h.morph;
-      if (m.shown === m.to) continue;
-      const t = Math.min(1, (now - m.start) / 500);
-      m.shown = t >= 1 ? m.to : m.from + (m.to - m.from) * smooth(t);
-      h.needle.style.transform = `rotate(${-(h.start - 56 * m.shown)}deg)`;
+      const value = h.rack === "low" ? s.heatLow : h.rack === "med" ? s.heatMed : s.heatHi;
+      if (h.morph.step(value, now, ship)) h.needle.style.transform = `rotate(${-(h.start - 56 * h.morph.shown)}deg)`;
+      const index = heatTextureIndex(h.morph.to);
+      if (index !== h.index) { h.index = index; h.underlay.src = TEX.heat(h.rack, index); }
     }
   }
 
@@ -674,7 +644,7 @@ export class ShipHud extends LegacyHudControls {
   private drawGauges(): void {
     if (!this.fill) return;
     for (const g of this.gauges) {
-      if (g.ctx.isContextLost?.() || !g.tex || !g.morph || g.drawn === g.morph.shown) continue;
+      if (g.ctx.isContextLost?.() || !g.tex || !g.morph.ready || g.drawn === g.morph.shown) continue;
       const { ctx } = g;
       const w = ctx.canvas.width, h = ctx.canvas.height;
       ctx.setTransform(1, 0, 0, 1, 0, 0);

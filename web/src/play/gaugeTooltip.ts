@@ -103,7 +103,7 @@ export class GaugeTooltip {
   }
 
   update(now: number, read: (kind: Kind) => Details | Speed, alignTop: boolean) {
-    if (!this.bounds || !this.anchor || !this.kind || now - this.last < (this.kind === "speed" ? 10 : 50)) return;
+    if (!this.bounds || !this.anchor || !this.kind || now - this.last < 10) return;
     if (!this.anchor.isConnected || !this.anchor.matches(":hover")) {
       this.clear();
       return;

@@ -19,8 +19,11 @@ export function gaugeReadings(
   kind: GaugeKind, state: ShipHudState,
   label: Label = () => null, facts: (index: number) => Fact | null = () => null,
 ) {
-  const percentage = (ratio: number | null) => ratio === null ? "—" :
-    label("UI/Common/Formatting/Percentage", { percentage: ratio * 100 }) ?? units.format(100 * ratio) + "%";
+  const percentage = (ratio: number | null) => {
+    if (ratio === null) return "—";
+    const percentage = kind === "health" ? Math.round(ratio * 100) : ratio * 100;
+    return label("UI/Common/Formatting/Percentage", { percentage }) ?? units.format(percentage) + "%";
+  };
   if (kind === "heat") {
     const values = [state.heatLow, state.heatMed, state.heatHi];
     return { title: label("Tooltips/Hud/HeatStatus", {}) ?? "Heat Status", heat: ["Low", "Medium", "High"].map((slot, i) => {

@@ -9,6 +9,13 @@ const state: ShipHudState = {
   heatLow: .01, heatMed: .25, heatHi: .8,
 };
 
+test("health labels receive whole percentages while the HP amount keeps the original precision", () => {
+  const reading = gaugeReadings("health", { ...state, shieldMax: 10000, shieldRatio: .7362 },
+    (key, args) => key.endsWith("/Percentage") ? String(args.percentage) + "%" : null);
+  assert.equal(reading.pools[0]?.percent, "74%");
+  assert.equal(reading.pools[0]?.amount, "7,362 / 10,000");
+});
+
 test("health uses live values in shield, armor, structure order", () => {
   assert.deepEqual(gaugeReadings("health", state).pools, [
     { name: "Shield", icon: "1_64_13", amount: "4,200 / 5,600", percent: "75%" },
