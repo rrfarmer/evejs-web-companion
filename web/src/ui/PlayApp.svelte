@@ -2233,7 +2233,7 @@
   const academyChanged = $derived(session?.flow.academyChanged);
   const academyWords = $derived(session?.store.words);
   $effect(() => {
-    const cues = session?.flow.agencySeasonCue;
+    const cues = session?.flow.notificationCue;
     let subscribed = false;
     return cues?.subscribe(cue => {
       if (subscribed && cue) void playUiEvent(cue);

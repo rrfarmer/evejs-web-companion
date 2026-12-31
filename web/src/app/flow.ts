@@ -581,7 +581,7 @@ import {
 } from "../bridge/miningLedger.ts";
 import { decodeAgencySeason, decodeAgencySeasonChoices, decodeAgencySeasonProgress, decodeAgencySeasonReward, decodeSeasonSelectionDefinition,
   isVanguardTrackCompleted, seasonRewardClaimable, VANGUARD_TRACK_INSTANCE, type AgencySeason, type AgencySeasonReward } from "../bridge/agencySeason.ts";
-import { REMOTE_MESSAGE, remoteDialogOf, type RemoteDialogFallbackType } from "../bridge/serverDialogs.ts";
+import { FORCED_DECLOAK, REMOTE_MESSAGE, remoteDialogOf, type RemoteDialogFallbackType } from "../bridge/serverDialogs.ts";
 import { convertTyped, DATE_LABELS, formatInterval, formatTemplate, LIST_DELIMITER, plainText, QUANTITY_AND_ITEM } from "../bridge/clientWords.ts";
 import { corporationApplicationsOf, applicationEnded, applicationAcceptable, type CorporationApplication } from "../bridge/corporationApplications.ts";
 import { decodeKillReports, type KillReport } from "../bridge/corpKillReports.ts";
@@ -1551,6 +1551,8 @@ export interface MiningBotRequest {
   readonly healthFloor: number;
   readonly useDrones: boolean;
 }
+
+type NotificationCue = "scope_complete_task_play" | "scope_earn_rewards_play" | "ui_forced_decloak_play";
 
 export interface AppFlowOptions {
   readonly hostedStartup?: import("../bots/startup.ts").StartupCheckpoint;
@@ -4891,7 +4893,7 @@ export interface AppFlow {
   readonly agencySeasonProgressChanged: ReadableSignal<number>;
   readonly agencySeasonCompletedReward: ReadableSignal<AgencySeasonReward | null>;
   readonly agencyVanguardCompleted: ReadableSignal<number>;
-  readonly agencySeasonCue: ReadableSignal<"scope_complete_task_play" | "scope_earn_rewards_play" | null>;
+  readonly notificationCue: ReadableSignal<NotificationCue | null>;
   claimAgencySeasonReward(seasonID: number, kind: "challenge" | "goal", id: number): Promise<NonNullable<ReturnType<typeof decodeAgencySeasonProgress>>>;
   agencyFleetUp(): Promise<{ readonly ads: readonly FleetAdvert[]; readonly jumps: Readonly<Record<string, number | null>>; readonly noRoute: Readonly<Record<string, string>>;
     readonly nowTicks: bigint; readonly fleetID: number | null; readonly isBoss: boolean; readonly registered: boolean } | null>;
@@ -7105,7 +7107,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
   const agencySeasonProgressChanged = createSignal(0);
   const agencySeasonCompletedReward = createSignal<AgencySeasonReward | null>(null);
   const agencyVanguardCompleted = createSignal(0);
-  const agencySeasonCue = createSignal<"scope_complete_task_play" | "scope_earn_rewards_play" | null>(null, () => false);
+  const notificationCue = createSignal<NotificationCue | null>(null, () => false);
   const seasonProgressNotices = new Set([
     "OnChallengeProgressUpdate", "OnChallengeRewardsGranted", "OnChallengeCompleted", "OnChallengeExpired",
     "OnSeasonalPointsUpdated", "OnSeasonalGoalCompleted", "OnSeasonalGoalsReset", "OnSeasonOmegaRewardsClaimed",
@@ -9147,9 +9149,9 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       return;
     }
     if (method && seasonProgressNotices.has(method)) agencySeasonProgressChanged.update(n => n + 1);
-    if (method === "OnChallengeCompleted") agencySeasonCue.set("scope_complete_task_play");
+    if (method === "OnChallengeCompleted") notificationCue.set("scope_complete_task_play");
     if (method === "OnSeasonalGoalCompleted") {
-      agencySeasonCue.set("scope_earn_rewards_play");
+      notificationCue.set("scope_earn_rewards_play");
       const reward = decodeAgencySeasonReward(args[0], args[1]);
       if (reward) {
         requestNames([{ kind: "type", id: reward.typeID }]);
@@ -9552,12 +9554,14 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       void loadLoginRewards().catch(() => {});
       return;
     }
-    // gameui.OnRemoteMessage (347 to 356): the server tells the player something, and the client puts up the dialog
-    // it names with its dict (prompt_player_fsd_dialog). So does the page, with its own words where the install has
-    // not the dialog (bridge/serverDialogs.ts).
-    if (method === REMOTE_MESSAGE) {
+    // gameui.OnRemoteMessage and CloakingSvc receive the dialog and its substitutions.
+    // Only the forced stop has a separate sound, independent of the local dialog audio.
+    if (method === REMOTE_MESSAGE || method === FORCED_DECLOAK) {
       const said = remoteDialogOf(args);
-      if (said !== null) sayDialog(said.dialog, said.values, said.fallback, said.fallbackType);
+      if (said !== null) {
+        if (method === FORCED_DECLOAK) notificationCue.set("ui_forced_decloak_play");
+        sayDialog(said.dialog, said.values, said.fallback, said.fallbackType);
+      }
       return;
     }
     // incursionSvc.OnTaleData / OnTaleRemove, infoPanelIncursions.OnInfluenceUpdate.
@@ -47043,7 +47047,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     agencySeasonProgressChanged: readonlySignal(agencySeasonProgressChanged),
     agencySeasonCompletedReward: readonlySignal(agencySeasonCompletedReward),
     agencyVanguardCompleted: readonlySignal(agencyVanguardCompleted),
-    agencySeasonCue: readonlySignal(agencySeasonCue),
+    notificationCue: readonlySignal(notificationCue),
     claimAgencySeasonReward,
     agencyAsteroidBelts,
     agencyTriglavianStandings,

@@ -801,6 +801,9 @@
   const firstSeen = new Map<number, number>();
   let nameWaitTick = $state(0);
   const UNRESOLVED = "\u0000";
+  function pendingName(kind: NameKind, id: number): string {
+    return resolvedName($names.resolved, kind, id, UNRESOLVED);
+  }
   $effect(() => {
     void nameWaitTick;
     for (const one of shown) {
@@ -808,7 +811,7 @@
       const seen = firstSeen.get(one.said.n) ?? Date.now();
       if (!firstSeen.has(one.said.n)) { firstSeen.set(one.said.n, seen); setTimeout(() => { nameWaitTick += 1; }, NAME_WAIT_MS + 50); }
       if (one.type !== null && LOGGED_DIALOG_TYPES.has(one.type) && Date.now() - seen < NAME_WAIT_MS
-        && questionText(partOf(one.said, "body"), (kind, id) => resolvedName($names.resolved, kind, id, UNRESOLVED), client).includes(UNRESOLVED)) continue;
+        && questionText(partOf(one.said, "body"), pendingName, client).includes(UNRESOLVED)) continue;
       loggedDialogs.add(one.said.n);
       // audioService.AudioMessage, before the dialog is put up: its urlAudio sent as a UI event (the audio type's whole effect)
       const audio = $words.templates[audioKey(one.said)];
@@ -863,7 +866,16 @@
   const strip = $derived.by(() => {
     const strips = shown.filter((one) => one.kind === "strip");
     const last = strips[strips.length - 1];
-    return last === undefined ? null : { said: last.said, text: questionText(partOf(last.said, "body"), nameOf, client) || last.said.fallback, markup: bodyMarkup(last.said, true) };
+    if (!last) return null;
+    const { said } = last;
+    // A short notification can arrive before its local name lookup. Keep the readable
+    // fallback until the text and its markup can both refer to the named object.
+    const waitForNames = said.fallbackType === "notify" && said.bodyMarkup === undefined;
+    const text = questionText(partOf(said, "body"), waitForNames ? pendingName : nameOf, client);
+    if (waitForNames && text.includes(UNRESOLVED)) {
+      return { said, text: said.fallback, markup: labelEscaped(said.fallback) };
+    }
+    return { said, text: text || said.fallback, markup: bodyMarkup(said, true) };
   });
 
   /**

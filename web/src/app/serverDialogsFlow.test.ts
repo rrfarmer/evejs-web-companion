@@ -40,24 +40,67 @@ async function online() {
     sources.push(source);
     return source;
   };
-  const flow = createAppFlow(store, { fetch: fetchImpl, eventSource });
+  const flow = createAppFlow(store, { fetch: fetchImpl, eventSource, gamePortStreamOnly: true });
   await flow.selectCharacter(PILOT);
   await new Promise((resolve) => setTimeout(resolve, 25));
   const source = sources[0];
   assert.ok(source, "coming online opens the live channel");
   source.onopen?.();
   let sequence = 0;
-  const push = async (method: string, args: readonly unknown[]) => {
+  const push = async (method: string, args: readonly unknown[], replay = false) => {
     sequence += 1;
-    source.onmessage?.({ data: JSON.stringify({
-      source: "evejs-web-gateway", apiVersion: 1, type: "event", cursor: { epoch: "epoch-1", sequence },
+    const data = JSON.stringify({
+      source: "game-port", apiVersion: 1, type: "event", cursor: { epoch: "epoch-1", sequence },
       event: { kind: "notification", notification: { kind: "client", service: null, method, args, kwargs: null } },
-    }) });
+    });
+    source.onmessage?.({ data });
+    if (replay) source.onmessage?.({ data });
     await new Promise((resolve) => setTimeout(resolve, 25));
   };
   const said = () => flow.dialogsSaid.get().map(({ dialog, values, fallback }) => ({ dialog, values, fallback }));
   return { store, flow, push, said };
 }
+
+const FORCED = "OnCloakModuleForceDeactivated";
+const proximity = { type: "dict", entries: [["proximityTypeID", 1932]] };
+test("forced decloaks keep the cause and arguments and sound once per game-port notice", async () => {
+  const pilot = await online();
+  const heard: string[] = [];
+  const off = pilot.flow.notificationCue.subscribe(cue => { if (cue) heard.push(cue); });
+  try {
+    for (const [dialog, values] of [
+      ["CloakDeactivatedByProximityToType", proximity],
+      ["CloakDeactivatedByDecloakEmitter", { type: "dict", entries: [["emitterTypeID", 58904], ["emitterOwnerID", PILOT + 1]] }],
+      ["CloakDeactivatedByTrap", { type: "dict", entries: [["trapTypeID", 58904]] }],
+      ["CloakingDisengagedPolicePursuit", { type: "dict", entries: [] }],
+    ] as const) {
+      await pilot.push(FORCED, [dialog, values], true);
+      const shown = pilot.flow.dialogsSaid.get().at(-1)!;
+      assert.equal(shown.dialog, dialog);
+      assert.deepEqual(shown.values, values);
+      assert.equal(shown.fallbackType, "notify");
+      assert.doesNotMatch(shown.fallback, /no words/);
+    }
+    await pilot.push(FORCED, [null]);
+    assert.equal(pilot.said().length, 4);
+    await pilot.push("OnRemoteMessage", ["CloakDeactivatedByProximityToType", proximity]);
+    assert.equal(pilot.said().length, 5);
+    assert.deepEqual(heard, Array(4).fill("ui_forced_decloak_play"));
+  } finally { off(); await pilot.flow.logout(); }
+});
+
+test("each live notification uses its own cue, including consecutive sounds of the same type", async () => {
+  const pilot = await online();
+  const heard: string[] = [];
+  const off = pilot.flow.notificationCue.subscribe(cue => { if (cue) heard.push(cue); });
+  try {
+    await pilot.push("OnChallengeCompleted", []);
+    await pilot.push(FORCED, ["CloakDeactivatedByProximityToType", proximity]);
+    await pilot.push("OnSeasonalGoalCompleted", []);
+    await pilot.push("OnSeasonalGoalCompleted", []);
+    assert.deepEqual(heard, ["scope_complete_task_play", "ui_forced_decloak_play", "scope_earn_rewards_play", "scope_earn_rewards_play"]);
+  } finally { off(); await pilot.flow.logout(); }
+});
 
 test("the server's message is put up as the dialog it names, with its dict and the page's words beside it", async () => {
   const pilot = await online();
@@ -93,6 +136,27 @@ async function renderRemote(dialog: string, values: unknown, localType: string |
   } finally { await pilot.flow.logout(); }
 }
 
+test("a forced decloak keeps the short warning while its station name is being read", async () => {
+  const pilot = await online();
+  try {
+    const dialog = "CloakDeactivatedByProximityToType";
+    await pilot.push(FORCED, [dialog, proximity]);
+    pilot.store.apply({ type: "words/loaded", available: true, templates: {
+      [`dialog:${dialog}/type`]: "notify",
+      [`dialog:${dialog}/body`]: "Cloak interrupted by {[item]proximityTypeID.name}.",
+    } });
+    const ClientDialogs = (await import("../ui/ClientDialogs.svelte")).default;
+    const show = () => render(ClientDialogs, { props: {
+      session: { id: "proximity", store: pilot.store, flow: pilot.flow } satisfies Session, inFront: true,
+    } }).body;
+    const waiting = show();
+    assert.doesNotMatch(waiting, /type 1932/);
+    assert.match(waiting, /A nearby object disrupted your cloak/);
+    pilot.store.apply({ type: "names/resolved", entries: { "type:1932": "Amarr Trade Post" } });
+    assert.match(show(), /Cloak interrupted by Amarr Trade Post/);
+  } finally { await pilot.flow.logout(); }
+});
+
 test("a known remote notification is visible as a strip even when the dialog-type read never answered", async () => {
   const body = await renderRemote("CustomNotify", { type: "dict", entries: [["notify", "Test unread notification."]] }, undefined);
   assert.match(body, /class="client-strip/);
@@ -104,6 +168,7 @@ for (const [dialog, values, text] of [
   ["CustomNotify", { type: "dict", entries: [["notify", "Test notification."]] }, "Test notification."],
   ["FleetWarp", null, "Following your fleet in warp."],
   ["ShipInWarp", null, "You cannot do that while warping."],
+  ["CloakDeactivatedByProximityToType", proximity, "A nearby object disrupted your cloak."],
 ] as const) {
   test(`${dialog} without local dialog data renders a transient status strip rather than an OK modal`, async () => {
     const body = await renderRemote(dialog, values, null);

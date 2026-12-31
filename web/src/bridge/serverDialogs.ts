@@ -14,6 +14,8 @@ import type { JsonValue } from "./wire.ts";
 
 /** The server's notice of a message for the player. */
 export const REMOTE_MESSAGE = "OnRemoteMessage";
+/** CloakingSvc receives the same pair of arguments with a separate warning sound. */
+export const FORCED_DECLOAK = "OnCloakModuleForceDeactivated";
 
 /** A known presentation to use only while the local dialog's type is unavailable. */
 export type RemoteDialogFallbackType = "notify" | "info" | "error" | "warning";
@@ -48,6 +50,10 @@ const FALLBACK_TYPES: Readonly<Record<string, RemoteDialogFallbackType>> = Objec
   FleetWarp: "notify",
   ShipInWarp: "notify",
   SalvagingFailure: "notify",
+  CloakDeactivatedByProximityToType: "notify",
+  CloakDeactivatedByDecloakEmitter: "notify",
+  CloakDeactivatedByTrap: "notify",
+  CloakingDisengagedPolicePursuit: "notify",
 });
 
 /** This client's words for the client's own dialogs this server sends. */
@@ -56,6 +62,10 @@ const OWN_WORDS: Readonly<Record<string, string>> = Object.freeze({
   FleetWarp: "Following your fleet in warp.",
   ShipInWarp: "You cannot do that while warping.",
   SalvagingFailure: "Salvaging failed: nothing was recovered this cycle.",
+  CloakDeactivatedByProximityToType: "A nearby object disrupted your cloak.",
+  CloakDeactivatedByDecloakEmitter: "A decloaking pulse from a deployed emitter disrupted your cloak.",
+  CloakDeactivatedByTrap: "A trap disrupted your cloak.",
+  CloakingDisengagedPolicePursuit: "Police pursuit disabled your cloak.",
   SelfDestructInitiatedOther: "A ship nearby has begun to self-destruct.",
   SelfDestructImmediateOther: "A ship nearby has self-destructed.",
   SelfDestructAbortedOther2: "A ship nearby has stopped its self-destruct.",
@@ -73,7 +83,7 @@ function textIn(values: JsonValue | null, key: string): string | null {
   return text !== null && text.trim() !== "" ? text.trim() : null;
 }
 
-/** OnRemoteMessage's arguments as the dialog to put up; null for what names no dialog, or a Custom* with nothing to say. */
+/** Remote message or forced decloak arguments as the dialog to put up; null for what names no dialog, or a Custom* with nothing to say. */
 export function remoteDialogOf(args: readonly unknown[]): RemoteDialog | null {
   const dialog = typeof args[0] === "string" ? args[0] : null;
   if (dialog === null || !DIALOG_NAME.test(dialog)) return null;
