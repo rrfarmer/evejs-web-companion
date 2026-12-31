@@ -2838,6 +2838,16 @@ test("a lock, a letting go and a lock called off are the client's with the targe
   // UnlockTarget (1384): `if tid in self.targetsByID:`, and for no other.
   assert.deepEqual([targeting("RemoveTarget", [9001], locked(9001)).status, targeting("RemoveTarget", [9001], locked(9002)).status], ["same", "differs"]);
   assert.match(targeting("RemoveTarget", [9001], locked(9002)).note, /has not locked/);
+
+  const ids = [{ type: "list", items: [9001, 9002] }];
+  const release = targeting("RemoveTargets", ids, locked(9001, 9002));
+  assert.equal(release.status, "same");
+  assert.match(release.source, /targetMgr\.py:1394$/);
+  assert.deepEqual(release.args, ids);
+  assert.equal(targeting("RemoveTargets", ids, locked(9001)).status, "differs");
+  for (const args of [[], [[9001]], [9001], [{ type: "list", items: [9001, 9001] }], [{ type: "list", items: [] }]]) {
+    assert.equal(targeting("RemoveTargets", args, unknown).status, "differs");
+  }
   // CancelAddTarget (1298) is asked of a lock still being made: not of one that is made.
   assert.deepEqual([targeting("CancelAddTarget", [9001], locked(9002)).status, targeting("CancelAddTarget", [9001], locked(9001)).status], ["same", "differs"]);
   assert.match(targeting("CancelAddTarget", [9001], locked(9001)).note, /still being made/);

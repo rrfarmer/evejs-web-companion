@@ -209,6 +209,7 @@
   import { commandForKey, COMBAT_WORDS, mouseButtonsAsKeys, onShortcutsChanged, scannerControlCommand, setElevatedPlayer, setJobBoardMode } from "../play/shortcutKeys.ts";
   import { hasElevatedPlayerRole } from "../bridge/gmWrites.ts";
   import { TARGET_LOCKED_LABEL } from "../play/targetLock.ts";
+  import { TARGET_LIST_WORDS } from "../play/targetListAnchor.ts";
   import { ECM_TIME_LEFT, targetFighterWeapons } from "../play/targetWeapons.ts";
   import type { InfoWindowHost, PreviewInfoWindow } from "./infoWindowHost.ts";
   import { showInfoRequests } from "./showInfo.ts";
@@ -4599,7 +4600,7 @@
   $effect(() => {
     if (!session) return;
     const s = session;
-    s.flow.requestWords([...Object.values(CAPTION_LABELS) as string[], ...DSCAN_WORDS, ...COMBAT_WORDS, ...COMBAT_LOG_WORDS, TARGET_LOCKED_LABEL, ECM_TIME_LEFT, ACADEMY_BUTTON, "UI/Neocom/ActiveShipCargoBtn",
+    s.flow.requestWords([...Object.values(CAPTION_LABELS) as string[], ...DSCAN_WORDS, ...COMBAT_WORDS, ...COMBAT_LOG_WORDS, TARGET_LOCKED_LABEL, ...TARGET_LIST_WORDS, ECM_TIME_LEFT, ACADEMY_BUTTON, "UI/Neocom/ActiveShipCargoBtn",
       "UI/InfoWindow/DscanDisabled", "UI/ErrorDialog/mustUndockToTakeAction",
       "UI/Station/CreateNewbieShipButton", "UI/Station/CreateNewbieShipTooltip", "UI/Station/AlreadyInNewbieShip", CONFIRM_MOVE_TO_NEWBIE_SHIP]);
     return s.store.words.subscribe((w) => {
@@ -5926,6 +5927,11 @@
   let hudLayer = $state<HTMLDivElement | null>(null);
   const fullscreenView = $derived(starMap !== null || planetInMode !== null);
   const overlayHud = $derived(!!view?.legacyHud && fullscreenView && $hudAboveFullscreen);
+  const targetsAboveFullscreen = hudSetting("targetAboveFullscreen");
+  let targetLayer = $state<HTMLDivElement | null>(null);
+  $effect(() => {
+    if (fullscreenView) return view?.fullscreenTargets($targetsAboveFullscreen ? targetLayer : null);
+  });
   const showFighterHud = hudSetting("displayFighterUI");
   const detachedFighterHud = hudSetting("detachFighterUI");
   const hudInsets = $derived(legacyHudInsets(overlayHud, $hudTop, !!fighterWin && $showFighterHud && !$detachedFighterHud));
@@ -7477,6 +7483,7 @@
       },
       lock: (id) => s.flow.lockTarget(id),
       unlock: (id) => s.flow.unlockTarget(id),
+      unlockTargets: (ids) => s.flow.unlockTargets(ids),
     }, { system: st?.solarSystemName ?? "", security: st?.security ?? null }, {
       covered: () => planetInMode !== null,
       mapInFront: () => !!starMap,
@@ -8059,6 +8066,7 @@
         openResults={() => open("miningScan")} openLedger={() => open("miningLedger")} disable={disableMiningOverlay} requestWords={(labels) => session?.flow.requestWords(labels)} />
     {/if}
     <div class="fly-combat" class:covered={fullscreenView} bind:this={combatHost}></div>
+    <div class="fly-targets" class:foreground={mapInFront} bind:this={targetLayer}></div>
     {#if !newHudOn}
       <div class="fly-legacy" class:new-hud-top={$hudTop} class:covered={fullscreenView && !overlayHud}
         class:over-view={overlayHud} class:foreground={overlayHud && mapInFront} bind:this={hudLayer}>
@@ -8749,6 +8757,8 @@
   .fly-windows.planet-covered :global(.space-only-window) { visibility: hidden; }
   .fly-legacy { position: fixed; inset: 0; pointer-events: none; z-index: 20; }
   .fly-combat { position: fixed; inset: 0; pointer-events: none; z-index: 21; }
+  .fly-targets { position: fixed; inset: 0; pointer-events: none; z-index: 13; }
+  .fly-targets.foreground { z-index: 22; }
   .fly-legacy.covered, .fly-combat.covered { visibility: hidden; }
   /* Planet mode is at 12, the transition fade at 15 and an explicitly raised map at 21. */
   .fly-legacy.over-view, .fly-buffs.over-view { z-index: 13; }

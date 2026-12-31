@@ -10444,6 +10444,20 @@ test("a lock asked of a thing the ship has locked, a letting go of one it has no
   assert.deepEqual(counted().AddTarget, { reshaped: 2, differs: 1 });
 });
 
+test("Unlock all sends one list to the current ship's dogma object", async () => {
+  const hand = handTicked();
+  const built = build({ ...IN_SPACE, answers: { ...IN_SPACE.answers, "bound:GetTargets": idsOf(9001, 9002), "bound:RemoveTargets": null } },
+    { ...hand.options, allowed: new Set([...TARGET_PAIRS, "dogmaIM.RemoveTargets"]) });
+  const { bridgeSessionID: handle } = await built.pilots.selectCharacter([PILOT, null, true], null, FIELDS);
+  arriveOnGrid(hand, 9001, 9002, 9003);
+  await built.pilots.callMethod("dogmaIM", "GetTargets", [], null, WHOSE, handle);
+  const args = [{ type: "list", items: [9001, 9002] }];
+  await built.pilots.callMethod("dogmaIM", "RemoveTargets", args, null, WHOSE, handle);
+  const releases = built.session.boundCalls.filter(call => call.method === "RemoveTargets");
+  assert.deepEqual(releases.map(call => [call.args, call.kwargs]), [[args, null]]);
+  assert.deepEqual(built.pilots.callLedger().find(row => row.pair === "dogmaIM.RemoveTargets").statuses, { reshaped: 1 });
+});
+
 // ── a job's dump on the game port ────────────────────────────────────────────
 //
 // industrySvc.InstallJob (141) and ConnectJob (307) send job.dump(). The BFF's routes hold the job as a plain

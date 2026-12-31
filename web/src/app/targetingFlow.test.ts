@@ -414,6 +414,60 @@ test("no lock is asked of a thing the page has locked or is locking, as the clie
 
 // --- Unlocking --------------------------------------------------------------
 //
+test("Unlock all releases only existing locks in one call and leaves pending targets alone", async () => {
+  const store = createClientStore();
+  const ids = [ROCK_ID, ROCK_ID + 1], pending = ROCK_ID + 2;
+  const bff = targetingBff({ locked: () => [] });
+  const gate = delayFirst(bff.fetch, path => path === "/api/bridge/call");
+  const flow = createAppFlow(store, { fetch: gate.fetch });
+  store.apply({ type: "targeting/targets", targetIDs: ids });
+  store.apply({ type: "targeting/acquiring", targetID: pending });
+  const first = flow.unlockTargets([...ids, pending, ROCK_ID]);
+  await gate.started;
+  try {
+    await flow.unlockTargets(ids);
+    assert.deepEqual(store.targeting.get().lockedTargetIDs, ids);
+  } finally { gate.resume(); }
+  await first;
+  await flow.unlockTargets(ids);
+  assert.deepEqual(calls(bff.requests), [{ service: "dogmaIM", method: "RemoveTargets",
+    args: [{ type: "list", items: ids }], kwargs: null, pilot: true, confirm: true }]);
+  assert.equal(bff.requests.filter(r => r.path === "/api/bridge/targets").length, 1);
+  assert.deepEqual(store.targeting.get().lockedTargetIDs, []);
+  assert.deepEqual(store.targeting.get().acquiringTargetIDs, [pending]);
+  assert.equal(store.targeting.get().silentDecline, null);
+});
+
+test("a delayed Unlock all read cannot erase a newer confirmed lock", async () => {
+  const store = createClientStore();
+  const ids = [ROCK_ID, ROCK_ID + 1], next = ROCK_ID + 2;
+  let locked: readonly number[] = [];
+  const bff = targetingBff({ add: () => added(0, [next]), locked: () => locked });
+  const gate = delayFirst(bff.fetch, path => path.endsWith("/targets"));
+  const flow = createAppFlow(store, { fetch: gate.fetch });
+  store.apply({ type: "targeting/targets", targetIDs: ids });
+  const first = flow.unlockTargets(ids);
+  await gate.started;
+  locked = [next];
+  try {
+    await flow.lockTarget(next);
+    assert.deepEqual(store.targeting.get().lockedTargetIDs, [next]);
+  } finally { gate.resume(); await first; }
+  assert.deepEqual(store.targeting.get().lockedTargetIDs, [next]);
+  assert.equal(store.targeting.get().silentDecline, null);
+});
+
+test("Unlock all keeps a lock that the server still reports", async () => {
+  const store = createClientStore();
+  const ids = [ROCK_ID, ROCK_ID + 1];
+  const bff = targetingBff({ locked: () => [ROCK_ID] });
+  const flow = createAppFlow(store, { fetch: bff.fetch });
+  store.apply({ type: "targeting/targets", targetIDs: ids });
+  await flow.unlockTargets(ids);
+  assert.deepEqual(store.targeting.get().lockedTargetIDs, [ROCK_ID]);
+  assert.match(store.targeting.get().silentDecline ?? "", /still locked/);
+});
+
 // The client lets go of a target it has locked by RemoveTarget (targetMgr.py 1385), and calls off a lock still
 // being made by CancelAddTarget (1303). The page asks the one its own word for the target says, and reads after.
 

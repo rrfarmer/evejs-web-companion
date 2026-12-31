@@ -63,6 +63,11 @@ controls.appendChild(log);
 
 bar.onSelect = (id) => { for (const e of entries) e.active = e.itemID === id; log.textContent = `select ${id}`; };
 bar.onUnlock = (id) => { const i = entries.findIndex((e) => e.itemID === id); if (i >= 0) entries.splice(i, 1); log.textContent = `unlock ${id}`; };
+bar.onUnlockAll = () => {
+  const locking = entries.filter(e => e.locking);
+  log.textContent = `unlock ${entries.length - locking.length} targets`;
+  entries.splice(0, entries.length, ...locking);
+};
 
 const bracket = document.getElementById("bracket")!;
 function frame(): void {

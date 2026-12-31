@@ -1363,7 +1363,7 @@ import { claimRedeemTokens } from "../bridge/redeemWrites.ts";
 import { LOGIN_CAMPAIGN_NOTICE, campaignAfterClaim, decodeLoginCampaign, type LoginClaim } from "../bridge/loginRewards.ts";
 import { readLoginCampaign, readSeasonalCampaign } from "../bridge/loginRewardReads.ts";
 import { claimLoginReward as claimLoginRewardCall, claimSeasonalReward as claimSeasonalRewardCall } from "../bridge/loginRewardWrites.ts";
-import { lockTarget as lockTargetCall, unlockTarget as unlockTargetCall } from "../bridge/targetWrites.ts";
+import { lockTarget as lockTargetCall, unlockTarget as unlockTargetCall, unlockTargets as unlockTargetsCall } from "../bridge/targetWrites.ts";
 import {
   decodeLaunched,
   engageWithDrones,
@@ -5127,6 +5127,7 @@ export interface AppFlow {
   lockTarget(targetID: number): Promise<void>;
   /** R23 — release ONE lock (or abandon one still being acquired). */
   unlockTarget(targetID: number): Promise<void>;
+  unlockTargets(targetIDs: readonly number[]): Promise<void>;
   /** An omitted repeat uses the pilot's setting. -1 repeats if the effect allows it, 0 requests one cycle. */
   activateModule(
     itemID: number,
@@ -33681,10 +33682,22 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
   //      (targeting/silent-decline), a different thing from a refusal. The page
   //      never invents a cause for it.
 
+  // Unlock All and individual locks can finish in either order. A late snapshot
+  // must not roll back a newer accepted read, a push or a change of hull.
+  let targetReadSerial = 0, acceptedTargetRead = 0;
+  function beginTargetRead(): () => boolean {
+    const serial = ++targetReadSerial, revision = targetNoticeRevision, generation = hullGeneration;
+    return () => {
+      if (generation !== hullGeneration || revision !== targetNoticeRevision || serial < acceptedTargetRead) return false;
+      acceptedTargetRead = serial;
+      return true;
+    };
+  }
+
   /** Read the locked-target list. Also used by the overview poll. */
   async function loadTargets(): Promise<void> {
     const generation = hullGeneration;
-    const revision = targetNoticeRevision;
+    const accept = beginTargetRead();
     let result;
     try {
       result = await api.getTargets(callOptions);
@@ -33709,7 +33722,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       return;
     }
     // A lock or jam notification overtaking the poll already describes a newer list.
-    if (generation !== hullGeneration || revision !== targetNoticeRevision) return;
+    if (!accept()) return;
     store.apply({
       type: "targeting/targets",
       targetIDs: decodeTargetIDs(result.targetIDs),
@@ -33760,9 +33773,9 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
 
   /** What is locked, read now: the only authority on it (the page's read of dogmaIM.GetTargets). */
   async function readLockedTargetIDs(): Promise<readonly number[]> {
-    const revision = targetNoticeRevision;
+    const accept = beginTargetRead();
     const ids = decodeTargetIDs((await api.getTargets(callOptions)).targetIDs);
-    return revision === targetNoticeRevision ? ids : store.targeting.get().lockedTargetIDs;
+    return accept() ? ids : store.targeting.get().lockedTargetIDs;
   }
 
   /**
@@ -33848,6 +33861,34 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
         current,
       );
     });
+  }
+
+  // TargetMgr.UnlockTargets takes a snapshot of completed locks. An acquiring
+  // target has its own CancelAddTarget command and must stay pending here.
+  async function unlockTargets(targetIDs: readonly number[]): Promise<void> {
+    const locked = new Set(store.targeting.get().lockedTargetIDs);
+    const ids = [...new Set(targetIDs)].filter(id => locked.has(id) && targetOrders.get(id)?.action !== "Unlock");
+    if (!ids.length) return;
+    const order = { action: "Unlock" } as const;
+    const owned = (id: number) => targetOrders.get(id) === order;
+    const current = () => ids.some(owned);
+    for (const id of ids) targetOrders.set(id, order);
+    try {
+      await runTargetingAction(
+        "Unlock",
+        async () => {
+          await unlockTargetsCall(bridgeDo, ids);
+          return current() ? readLockedTargetIDs() : [];
+        },
+        remaining => { store.apply({ type: "targeting/targets", targetIDs: remaining }); },
+        remaining => !remaining.some(owned),
+        "One or more targets are still locked.",
+        NONE_SILENT,
+        current,
+      );
+    } finally {
+      for (const id of ids) if (owned(id)) targetOrders.delete(id);
+    }
   }
 
   async function activateModule(
@@ -47809,6 +47850,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     loadTargets,
     lockTarget,
     unlockTarget,
+    unlockTargets,
     activateModule,
     deactivateModule,
     setModuleOverload,

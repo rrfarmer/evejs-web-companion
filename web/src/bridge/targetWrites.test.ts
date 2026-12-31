@@ -4,7 +4,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import type { Ask } from "./ask.ts";
-import { lockTarget, unlockTarget } from "./targetWrites.ts";
+import { lockTarget, unlockTarget, unlockTargets } from "./targetWrites.ts";
 import type { JsonValue } from "./wire.ts";
 
 /** A stand-in for the page's asking: what was asked, and `answer` (or what it throws) for each. */
@@ -52,6 +52,15 @@ test("no lock is asked of a thing the page has locked or is locking, as the clie
     assert.deepEqual(asked, [], String(thing));
   }
   await assert.rejects(lockTarget(asking(new Error("TargetTooFar")).act, 9001, null), /TargetTooFar/);
+});
+
+test("one batch sends each completed target once and sends nothing for an empty selection", async () => {
+  const { act, asked } = asking();
+  await unlockTargets(act, []);
+  await assert.rejects(unlockTargets(act, [9001, -1]), /valid locked targets/);
+  await assert.rejects(unlockTargets(act, Array.from({ length: 65 }, (_, i) => 9000 + i)), /valid locked targets/);
+  await unlockTargets(act, [9001, 9988400023500, 9001]);
+  assert.deepEqual(asked, [["dogmaIM", "RemoveTargets", [{ type: "list", items: [9001, 9988400023500] }], null, null]]);
 });
 
 test("a target locked is let go by RemoveTarget, and a lock still being made is called off by CancelAddTarget: one call each, the target alone", async () => {

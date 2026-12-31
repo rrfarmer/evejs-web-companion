@@ -14,7 +14,7 @@ import { getSessionToken as token } from "../app/sessionToken.ts";
 import { getSessionToken, withSessionTokenQuery } from "../app/sessionToken.ts";
 import { decodeCharacterSelectionData } from "../bridge/characterSelection.ts";
 import { approach, orbit, stopShip, warpToItem, alignTo, keepAtRange, type FlightNow } from "../bridge/movementWrites.ts";
-import { lockTarget, unlockTarget } from "../bridge/targetWrites.ts";
+import { lockTarget, unlockTarget, unlockTargets } from "../bridge/targetWrites.ts";
 import { undock, dock, jump } from "../bridge/placeChanges.ts";
 import { LivePark } from "../three/livePark.ts";
 import { SpaceView } from "./spaceView.ts";
@@ -151,6 +151,7 @@ function showSpace(): void {
     jump: (id) => jump(act, flightNow, id),
     lock: async (id) => { await lockTarget(act, id, null); },
     unlock: (id) => unlockTarget(act, id, "locked"),
+    unlockTargets: (ids) => unlockTargets(act, ids),
     targets: async () => {
       const r = await (await fetch("/api/bridge/targets", { headers: { authorization: `Bearer ${token() ?? ""}` } })).json() as { targetIDs?: number[] | null; targeterIDs?: number[] | null };
       return { targetIDs: r.targetIDs ?? [], targeterIDs: r.targeterIDs ?? [] };

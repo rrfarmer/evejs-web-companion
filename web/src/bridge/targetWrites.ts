@@ -72,3 +72,11 @@ export async function unlockTarget(act: Ask, targetID: number, as: "locked" | "a
   }
   await act("dogmaIM", as === "locked" ? "RemoveTarget" : "CancelAddTarget", [targetID]);
 }
+
+/** targetMgr.UnlockTargets sends one Python list of the ship's completed locks. */
+export async function unlockTargets(act: Ask, targetIDs: readonly number[]): Promise<void> {
+  const ids = [...new Set(targetIDs)];
+  if (!ids.length) return;
+  if (ids.length > 64 || !ids.every(anID)) throw new Error("Choose valid locked targets.");
+  await act("dogmaIM", "RemoveTargets", [{ type: "list", items: ids }]);
+}

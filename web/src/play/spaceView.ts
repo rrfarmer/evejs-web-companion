@@ -404,6 +404,7 @@ export interface SpaceActions {
   activateGate?(itemID: number, typeID: number | null): Promise<void>;
   lock(itemID: number): Promise<void>;
   unlock(itemID: number): Promise<void>;
+  unlockTargets(itemIDs: readonly number[]): Promise<void>;
   /** Standalone viewer only. The game applies targeting changes through setTargets. */
   targets?(): Promise<{ targetIDs: number[]; targeterIDs: number[]; acquiringIDs?: number[] }>;
   stop(): Promise<void>;
@@ -2035,6 +2036,8 @@ export class SpaceView {
     this.targetBar.onWeaponClick = (moduleID) => { const m = this.options.rack?.modules().find((each) => each.itemID === moduleID); if (m) void this.useRackModule(m); };
     this.targetBar.onFighterClick = (fighter, slot, target) => this.actions.stopFighterWeapon?.(fighter, slot, target);
     this.targetBar.onUnlock = (id) => void this.act("Unlock Target", () => this.unlockTracked(id)).then(() => this.refreshTargets());
+    this.targetBar.onUnlockAll = () => this.unlockAllTargets();
+    this.targetBar.canMoveTarget = () => !this.radial.isOpen && !this.combat;
     this.selectedEl.classList.add("space-only-window");
     this.layer.appendChild(this.selectedEl);
     if (this.actions.targets) this.pollTargets();
@@ -4758,7 +4761,7 @@ export class SpaceView {
     // an active target no longer locked: the first)
     if (cmd === "CmdSelectNextTarget" || cmd === "CmdSelectPrevTarget") {
       e.preventDefault();
-      const order = [...this.locked];
+      const order = this.targetBar.orderedTargets().filter(id => this.locked.has(id));
       if (this.activeTarget === null || order.length === 0) return;
       const at = order.indexOf(this.activeTarget);
       const next = at < 0 ? order[0]! : cmd === "CmdSelectNextTarget" ? order[(at + 1) % order.length]! : order[(at - 1 + order.length) % order.length]!;
@@ -4868,7 +4871,7 @@ export class SpaceView {
     // CmdUnlockTargetItems: targetMgr.UnlockTargets - every locked target unlocked
     if (cmd === "CmdUnlockTargetItems") {
       e.preventDefault();
-      for (const id of [...this.locked]) void this.act("Unlock Target", () => this.unlockTracked(id)).then(() => this.refreshTargets());
+      this.unlockAllTargets();
       return;
     }
     // CmdCreateBookmark: addressbook.BookmarkCurrentLocation - in space the pilot's ship's spot (BookmarkLocationPopup on
@@ -6997,8 +7000,25 @@ export class SpaceView {
     return this.shipHud instanceof ShipHud ? this.shipHud : null;
   }
 
-  /** Leave the target bar and the rest of the park below the active view.
-   * Keep the original HUD and action caption alive, including module cycles. */
+  /** Keep the live target elements and their timers when changing the target overlay alone. */
+  fullscreenTargets(layer: HTMLElement | null): (() => void) | undefined {
+    if (this.stopped) return;
+    const targets = this.targetBar.root;
+    this.targetBar.closeControls();
+    if (!layer) {
+      targets.hidden = true;
+      return () => { targets.hidden = false; };
+    }
+    const slot = document.createComment("target list");
+    targets.replaceWith(slot);
+    layer.append(targets);
+    return () => {
+      if (!this.stopped && targets.parentNode === layer) slot.replaceWith(targets);
+      else slot.remove();
+    };
+  }
+
+  /** Keep the original HUD and action caption alive, including module cycles. */
   showLegacyOverlay(layer: HTMLElement): (() => void) | undefined {
     const hud = this.legacyHud;
     if (!hud || this.stopped) return;
@@ -8027,6 +8047,13 @@ export class SpaceView {
         : undefined;
       this.bloom.render(environment, crossing.body === null ? sun : null, clouds);
     }, this.graphics.painted);
+  }
+
+  private unlockAllTargets(): void {
+    const targets = [...this.locked];
+    if (!targets.length) return;
+    for (const id of targets) this.moduleTargetOrders.release(id);
+    void this.act("Unlock all targets", () => this.actions.unlockTargets(targets)).then(() => this.refreshTargets());
   }
 
   private unlockTracked(id: number): Promise<void> {

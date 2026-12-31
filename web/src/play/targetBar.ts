@@ -3,17 +3,20 @@ import type { TargetWeapon } from "./targetWeapons.ts";
 import { playUiEvent } from "./uiAudio.ts";
 import { cancelGenericHint, scheduleGenericHint } from "./labelShortcutTooltip.ts";
 import type { MiningSurveyProgress } from "../store/types.ts";
+import { hudSettingNow } from "../store/hudSettings.ts";
+import { TargetCardDrag, TargetListAnchor } from "./targetListAnchor.ts";
+import { MAX_TARGET_WIDTH, arrangeTargetRows, reorderTarget, targetBarOrigin, targetCorner, targetGridSize, targetTracks,
+  type TargetBarAnchor, type TargetGrid } from "./targetBarLayout.ts";
+export { arrangeTargetRows, targetBarOrigin, type TargetBarAnchor } from "./targetBarLayout.ts";
 
 // The target bar: the retail client's locked targets, ported from its own Python and drawn with its own textures
 // (served by the BFF at /client-res). Sizes are the client's pixels at its default UI scale of 1.0.
 //
 // What comes from where (eve/client/script/):
-//   parklife/targetMgr.py   where the bar goes and how targets are laid out: the anchor ("origin") taken from the
-//                           Selected Item window (GetOriginPosition: its left - 15 and top when it sits right of the
-//                           middle), rows of 110 px targets (MAX_TARGET_WIDTH) running away from the anchor
-//                           (PrepareRowsOrColumns, alignHorizontally = 1: rows TOTOP, targets TORIGHT for an anchor
-//                           right of the middle), a new target appended to the end of the first row it fits in
-//                           (FindRow, DoesTargetFit), so it lands furthest from the anchor; a row as tall as its
+//   parklife/targetMgr.py   The origin defaults to Selected Item. Its saved position determines which corner
+//                           the list grows from. TargetListAnchor handles dragging and the menu. targetBarLayout
+//                           places each card in the first available row or column, with shared padding on each
+//                           line. Normal cards are 110 px wide and Combat View uses 160 px.
 //                           tallest target (at least MIN_TARGET_HEIHT 170) plus TARGET_PADDING 10 (AdjustRowSize).
 //   ui/inflight/bracketsAndTargets/targetInBar.py
 //                           TargetInBar: the 100 px barAndImageCont with the 94 px icon container, the 50 px type
@@ -56,12 +59,6 @@ const TEX = {
 /** A type's picture from the client's own files (src/server.js /client-res/type-picture). */
 const typeIcon = (typeID: number): string => `/client-res/type-picture/${typeID}/64.png`;
 
-// targetMgr.py
-const MAX_TARGET_WIDTH = 110;
-const OBSERVED_TARGET_WIDTH = 160;
-const AVG_TARGET_HEIGHT = 200;
-const MIN_TARGET_HEIGHT = 170;
-const TARGET_PADDING = 10;
 const TARGET_HEIGHT = 150; // OnTargetAdded: height=150 (the target sizes itself to its content: ContainerAutoSize)
 // targetInBar.py
 const ICON_SIZE = 94;
@@ -188,7 +185,19 @@ const CSS = `
 .target-bar { position: absolute; inset: 0; pointer-events: none; user-select: none; -webkit-user-select: none; }
 .target-bar img, .target-bar canvas { display: block; }
 .target-bar :is(.tb-target, .tb-target-depleted) { position: absolute; width: ${MAX_TARGET_WIDTH}px; }
-.target-bar .tb-bar { pointer-events: auto; }
+.target-bar .tb-bar { pointer-events: auto; touch-action: none; }
+.target-bar .tb-origin { position: absolute; box-sizing: border-box; width: 16px; height: 16px; min-width: 0; min-height: 0; padding: 0; margin: 0;
+  border: 0; appearance: none; color: #fff; background: transparent url("/client-res/ui/texture/icons/38_16_72.png") center / 16px 16px no-repeat;
+  pointer-events: auto; opacity: .75; touch-action: none; z-index: 2; }
+.target-bar .tb-origin.dragging { opacity: 1; cursor: none; }
+.target-bar .tb-origin::before, .target-bar .tb-origin::after { content: ""; position: absolute; background: currentColor; }
+.target-bar .tb-origin::before { left: 15px; top: 7px; width: 4px; height: 1px; }
+.target-bar .tb-origin::after { left: 7px; top: 15px; width: 1px; height: 4px; }
+.target-bar .tb-origin.to-left::before { left: -4px; }
+.target-bar .tb-origin.to-top::after { top: -4px; }
+.target-bar .tb-target.tb-moving { opacity: .3; }
+.target-bar .tb-insert { position: absolute; background: rgba(255,255,255,.5); pointer-events: none; z-index: 1; }
+.target-bar .tb-insert.full { background: rgba(255,128,0,.5); }
 .target-bar .tb-target .tb-weapon { pointer-events: auto; }
 .target-bar .tb-target .tb-weapon.tb-linked { filter: brightness(1.5); }
 .target-bar .tb-fighter { border: none; padding: 0; background: transparent; color: #fff; }
@@ -918,48 +927,6 @@ export class LockingIndicator {
 
 // ── the bar ─────────────────────────────────────────────────────────────────────────────────────────────
 
-export interface TargetBarAnchor { left: number; top: number; width: number; reservedTop?: number }
-
-// targetMgr.PrepareRowsOrColumns and ArrangeTargets. Retain existing rows when
-// targets leave and reflow overflow on a resize, including the wider observer cards.
-export function arrangeTargetRows(ids: readonly number[], previous: readonly (readonly number[])[], width: number, height: number, observing: boolean) {
-  const cardWidth = observing ? OBSERVED_TARGET_WIDTH : MAX_TARGET_WIDTH;
-  const columns = Math.max(1, Math.ceil(width / cardWidth) - 1); // DoesTargetFit uses strict <
-  const maxRows = Math.max(1, Math.floor(height / AVG_TARGET_HEIGHT));
-  const remaining = new Set(ids);
-  const rows = previous.slice(0, maxRows).map(row => {
-    const kept: number[] = [];
-    for (const id of row) if (kept.length < columns && remaining.delete(id)) kept.push(id);
-    return kept;
-  });
-  for (const id of remaining) {
-    let row = rows.find(r => r.length < columns);
-    if (!row) {
-      if (rows.length >= maxRows) break;
-      rows.push(row = []);
-    }
-    row.push(id);
-  }
-  while (rows.length && !rows[rows.length - 1]!.length) rows.pop();
-  return { rows, cardWidth };
-}
-
-/** GetOriginPosition uses the Selected Item window. Keep top-down rows below a docked gunner's controls. */
-export function targetBarOrigin(anchor: TargetBarAnchor | null, width: number, height: number) {
-  let x = width - 300, y = 16;
-  if (anchor) {
-    const left = anchor.left - 15;
-    if (left + anchor.width < width / 2) { x = left + anchor.width; y = anchor.top; }
-    else if (left >= width / 2) { x = left; y = anchor.top; }
-  }
-  const toLeft = x > width / 2, toTop = y > height / 2;
-  return {
-    baseLeft: toLeft ? width - x : x,
-    baseTop: toTop ? height - y : Math.max(y, anchor?.reservedTop ?? 0),
-    toLeft, toTop,
-  };
-}
-
 export class TargetBar {
   readonly root = document.createElement("div");
   onSelect: (itemID: number) => void = () => {};
@@ -982,6 +949,8 @@ export class TargetBar {
     return null;
   }
   onUnlock: (itemID: number) => void = () => {};
+  onUnlockAll: () => void = () => {};
+  canMoveTarget: () => boolean = () => true;
   gaugeColor: HTMLImageElement | null = null;
   /** The client's words (the health ring's hint lines). */
   word: ((label: string, args: Readonly<Record<string, string | number>>) => string | null) | null = null;
@@ -997,6 +966,26 @@ export class TargetBar {
   private rows: number[][] = [];
   private readonly locking = new Map<number, LockingIndicator>();
   private anchor: TargetBarAnchor | null = null;
+  private grid: TargetGrid | null = null;
+  private readonly handle = new TargetListAnchor(
+    (key, fallback) => this.word?.(key, {}) || fallback, () => this.onUnlockAll(), () => this.layout(true),
+  );
+  private readonly drag = new TargetCardDrag(this.root, () => this.grid, () => this.canMoveTarget(), (id, drop) => {
+    reorderTarget(this.rows, id, drop);
+    this.layout(true);
+  });
+
+  /** targetMgr.GetSortedTargetList uses visible row order for keyboard cycling. */
+  orderedTargets(): number[] {
+    return this.rows.flat().filter(id => !this.exploded.has(id));
+  }
+
+  closeControls(): void {
+    this.handle.close();
+    this.drag.cancel();
+    this.closeMenu();
+  }
+
   private layoutKey = "";
   private observing = false;
 
@@ -1004,7 +993,7 @@ export class TargetBar {
     if (this.observing === observing) return;
     this.observing = observing;
     this.rows = [];
-    this.closeMenu();
+    this.closeControls();
     this.layout(true);
   }
   private menu: HTMLDivElement | null = null;
@@ -1013,6 +1002,7 @@ export class TargetBar {
   constructor() {
     ensureStyle();
     this.root.className = "target-bar";
+    this.root.append(this.handle.root);
     this.root.addEventListener("mouseover", event => {
       const weapon = (event.target as Element).closest<HTMLElement>(".tb-target .tb-weapon[data-module]");
       this.hoverWeapon(weapon?.dataset.module === "drones" ? null : weapon);
@@ -1156,29 +1146,35 @@ export class TargetBar {
 
   private layout(force: boolean): void {
     const W = innerWidth, H = innerHeight;
-    const { baseLeft, baseTop, toLeft, toTop } = targetBarOrigin(this.anchor, W, H);
+    const horizontal = hudSettingNow("alignHorizontally");
+    const { baseLeft, baseTop, toLeft, toTop } = targetBarOrigin(this.anchor, W, H, this.handle.position);
     const space = H - baseTop - (toTop ? this.anchor?.reservedTop ?? 0 : 0);
-    const key = `${W}x${H}:${baseLeft},${baseTop},${toLeft},${toTop},${space}`;
+    const key = `${W}x${H}:${baseLeft},${baseTop},${toLeft},${toTop},${space},${horizontal}`;
     if (!force && key === this.layoutKey) return;
     this.layoutKey = key;
 
-    const { rows, cardWidth } = arrangeTargetRows([...this.targets.keys()], this.rows, W - baseLeft, space, this.observing);
+    const x = toLeft ? W - baseLeft : baseLeft, y = toTop ? H - baseTop : baseTop;
+    this.handle.update(!this.observing && this.targets.size > 0, x, y, toLeft, toTop);
+    if (!this.targets.size) {
+      this.rows = [];
+      this.grid = null;
+      this.drag.cancel();
+      return;
+    }
+    const { rows, cardWidth } = arrangeTargetRows([...this.targets.keys()], this.rows, W - baseLeft, space, this.observing, horizontal);
     this.rows = rows;
     for (const target of this.targets.values()) target.setWidth(cardWidth);
-
-    // Observer rows keep their initial height (AdjustRowSize returns early).
-    // The children still autosize vertically to fit the labels and assignments.
-    let y = baseTop;
-    for (const row of this.rows) {
-      const rowHeight = this.observing ? AVG_TARGET_HEIGHT : Math.max(MIN_TARGET_HEIGHT, ...row.map((id) => this.targets.get(id)!.height)) + TARGET_PADDING;
-      row.forEach((id, i) => {
-        const t = this.targets.get(id)!;
-        const x = toLeft ? W - baseLeft - (i + 1) * cardWidth : baseLeft + i * cardWidth;
-        t.root.style.left = `${x}px`;
-        t.root.style.top = toTop ? `${H - y - t.height}px` : `${y}px`;
+    const size = targetGridSize(W - baseLeft, space, this.observing, horizontal);
+    const tracks = targetTracks(rows, size.tracks, cardWidth, id => this.targets.get(id)!.height, horizontal, this.observing);
+    this.grid = { x, y, toLeft, toTop, horizontal, cardWidth, capacity: size.capacity, tracks };
+    for (const track of tracks) {
+      for (const card of track.cards) {
+        const t = this.targets.get(card.id)!;
+        const pos = targetCorner(this.grid, card.offset, track.start, cardWidth, card.height);
+        t.root.style.left = `${pos.left}px`;
+        t.root.style.top = `${pos.top}px`;
         t.root.style.display = "";
-      });
-      y += rowHeight;
+      }
     }
     for (const [id, t] of this.targets) if (!this.rows.some((r) => r.includes(id))) t.root.style.display = "none";
   }
@@ -1208,7 +1204,7 @@ export class TargetBar {
     this.hoverWeapon(null);
     this.clearMiningDepartures();
     removeEventListener("pointerdown", this.onPointerDown, true);
-    this.closeMenu();
+    this.closeControls();
     this.root.remove();
   }
 }

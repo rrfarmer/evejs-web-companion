@@ -1356,6 +1356,12 @@ app.post("/api/bridge/call", requireAuth, async (req, res, next) => {
       return res.status(400).json({ ok: false, error: "INVALID_FLEET_WATCHLIST", message: "Expected fleet member IDs and a watch list or disabled damage updates." });
     }
   }
+  if (body.service === "dogmaIM" && body.method === "RemoveTargets") {
+    if (!Array.isArray(body.args) || body.of != null || body.kwargs != null ||
+        retailForm("dogmaIM", "RemoveTargets", body.args, null, {}).status !== "same") {
+      return res.status(400).json({ ok: false, error: "INVALID_REQUEST", message: "Choose a list of locked targets to release." });
+    }
+  }
   if (body.service === "dogmaIM" && body.method === "UseBooster") {
     const ids = body.args;
     if (!Array.isArray(ids) || ids.length !== 2 || !ids.every(id => Number.isSafeInteger(id) && id > 0) ||

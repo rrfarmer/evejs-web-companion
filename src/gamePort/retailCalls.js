@@ -2030,6 +2030,17 @@ const lockingATarget = (args, kwargs, context) => (!aTargetAlone(args, kwargs) ?
 /** targetMgr.UnlockTarget (1384): `if tid in self.targetsByID:`, and for no other. */
 const lettingGoOfATarget = (args, kwargs, context) => (!aTargetAlone(args, kwargs) ? NOT_A_TARGET_ALONE
   : lockedAlready(context, args[0]) === false ? { status: "differs", note: "The client lets go only of a thing the ship has locked: this one it has not locked." } : {});
+const lettingGoOfTargets = (args, kwargs, context) => {
+  const targets = args[0], ids = targets?.items;
+  if (args.length !== 1 || targets?.type !== "list" || Object.keys(targets).length !== 2 || !itemIDsListed(ids) ||
+      ids.length > 64 || new Set(ids).size !== ids.length || Object.keys(kwargs).length !== 0) {
+    return { status: "differs", note: "Unlock all takes one list of up to 64 distinct target IDs." };
+  }
+  if (ids.some(id => lockedAlready(context, id) === false)) {
+    return { status: "differs", note: "Unlock all only includes completed locks." };
+  }
+  return {};
+};
 /** targetMgr.CancelAddTarget (1298): of a lock the client is still making, which a thing it has locked is not. */
 const callingOffALock = (args, kwargs, context) => (!aTargetAlone(args, kwargs) ? NOT_A_TARGET_ALONE
   : lockedAlready(context, args[0]) === true ? { status: "differs", note: "The client calls off a lock that is still being made: this one is made." } : {});
@@ -3706,6 +3717,7 @@ const RETAIL_CALLS = Object.freeze({
   "dogmaIM.CancelAddTarget": judged(`${TARGET_MGR}:1303`, callingOffALock, "GetDogmaLM().CancelAddTarget(targetID), of a lock still being made. No recording has one."),
   "dogmaIM.ClearTargets": judged(`${TARGET_MGR}:1420`, sentWithNothing, "GetDogmaLM().ClearTargets(), nothing sent: every lock the ship has is let go. Its one caller in the client is gameui (parklife/gameui.py 621), at a change of ship in space with the system the same: a ship boarded there, or the capsule a pilot is left in when its ship is destroyed. The game port asks it then, of its own accord. Recorded on Tranquility three times (a pilot killed to its capsule, an eject and a boarding in space), each the same bytes, within a third of a second of the session's change."),
   "dogmaIM.RemoveTarget": judged(`${TARGET_MGR}:1385`, lettingGoOfATarget, "GetDogmaLM().RemoveTarget(targetID), of a thing the client has locked (1384). Recorded on Tranquility 4 times, the target a long."),
+  "dogmaIM.RemoveTargets": judged(`${TARGET_MGR}:1394`, lettingGoOfTargets, "GetDogmaLM().RemoveTargets(targetsToUnlock) sends a list of locked IDs, excluding pending locks."),
   "dogmaIM.SetModuleOnline": same(`${CLIENT_DOGMA}:702`, "SetModuleOnline(the ship the module is in, moduleID)"),
   "dogmaIM.TakeModuleOffline": same(`${CLIENT_DOGMA}:718`, "TakeModuleOffline(the ship the module is in, moduleID)"),
   "dogmaIM.LoadAmmo": reshaped(`${CLIENT_DOGMA}:991`, loading, "LoadAmmo(shipID, moduleID, [chargeItemID, ...], chargeLocationID) for one module, as every recording has it, or with the modules as a list (LoadAmmoToModules, 996): the ship is the one the session is flying, and the charges are a list"),

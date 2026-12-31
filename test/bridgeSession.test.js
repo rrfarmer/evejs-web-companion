@@ -4472,12 +4472,12 @@ test("a place bookmarked is a write of the page's own: said to be a pilot's and 
 // .RemoveTarget(tid) and .CancelAddTarget(tid), each on the dogma location's own object. The page asks them of the
 // dogma service by its name, as it asks its other calls of that object; the BFF hands each on as it came.
 
-test("a target locked, let go and a lock called off are writes of the page's own, asked of the dogma service by its name: each goes as it was sent", async () => {
+test("the page can lock, cancel, release one target and release a list on its own dogma object", async () => {
   const gateway = fakeGateway();
   const { baseUrl } = await startTestServer({ gateway });
   await apiRequest(baseUrl, "/api/bridge/select", { method: "POST", body: { characterID: 7 } });
-  for (const method of ["AddTarget", "RemoveTarget", "CancelAddTarget"]) {
-    const args = [9988400023500];
+  for (const method of ["AddTarget", "RemoveTarget", "CancelAddTarget", "RemoveTargets"]) {
+    const args = method === "RemoveTargets" ? [{ type: "list", items: [9988400023500, 9002] }] : [9988400023500];
     const call = (more) => apiRequest(baseUrl, "/api/bridge/call", { method: "POST", body: { service: "dogmaIM", method, args, kwargs: null, ...more } });
     const before = gateway.calls.call.length;
     for (const more of [{}, { pilot: true }, { confirm: true }]) {
@@ -4493,12 +4493,23 @@ test("a target locked, let go and a lock called off are writes of the page's own
     const sent = gateway.calls.call.at(-1);
     assert.deepEqual([sent.service, sent.method, sent.args, sent.kwargs, sent.bridgeSessionID, sent.sessionFields], ["dogmaIM", method, args, null, BRIDGE_SESSION_ID, { userid: 4 }]);
   }
-  // Every lock let go at once is its route's still, whatever is said.
+  // Only the explicit list form is available to the page. ClearTargets stays internal.
   const before = gateway.calls.call.length;
-  for (const method of ["RemoveTargets", "ClearTargets"]) {
-    const refused = await apiRequest(baseUrl, "/api/bridge/call", { method: "POST", body: { service: "dogmaIM", method, args: [], kwargs: null, pilot: true, confirm: true } });
-    assert.deepEqual([refused.response.status, refused.payload.error], [403, "BRIDGE_WRITE_REFUSED"], method);
+  const release = more => apiRequest(baseUrl, "/api/bridge/call", {
+    method: "POST", body: { service: "dogmaIM", method: "RemoveTargets", args: [], kwargs: null, pilot: true, confirm: true, ...more },
+  });
+  const list = items => [{ type: "list", items }];
+  for (const more of [
+    {}, { args: [901] }, { args: [[901]] }, { args: list([]) }, { args: list([0]) }, { args: list([901, 901]) },
+    { args: list(["901"]) }, { args: list([901]), kwargs: { force: true } }, { args: list(Array.from({ length: 65 }, (_, i) => 9000 + i)) },
+    { args: list([901]), of: { itemID: 902 } }, { args: [{ type: "list", items: [901], other: 902 }] },
+    { args: [{ type: "tuple", items: [901] }] }, { args: [...list([901]), 903] },
+  ]) {
+    const invalid = await release(more);
+    assert.deepEqual([invalid.response.status, invalid.payload.error], [400, "INVALID_REQUEST"]);
   }
+  const refused = await release({ method: "ClearTargets" });
+  assert.deepEqual([refused.response.status, refused.payload.error], [403, "BRIDGE_WRITE_REFUSED"]);
   assert.equal(gateway.calls.call.length, before);
 });
 
