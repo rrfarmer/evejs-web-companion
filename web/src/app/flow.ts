@@ -533,7 +533,7 @@ import { abandonmentBasis, COMMAND_CENTER_BAYS, deploymentLocationError, findCom
   localPlanetSurface, OMNIPOTENT, type CommandCenterPlacement, type CommandCenterQuote } from "../bridge/planetDeployment.ts";
 import { exportColonyTemplate, planColonyTemplate, planetCommandCenterType, type ColonyTemplate, type ColonyTemplateRules, type TemplatePlacement, type TemplateRotation } from "../bridge/colonyTemplate.ts";
 import { filetimeToUnixMs, unixMsToFiletime } from "../bridge/activity.ts";
-import { canDockInStructure } from "../bridge/structureDocking.ts";
+import { canDockInStructure, stationDockingRestriction } from "../bridge/structureDocking.ts";
 import { readWormholePolarization, type WormholePolarization } from "../play/wormholePolarization.ts";
 import { autoTargetBackNow } from "../ui/autoTargetBack.ts";
 import { extractorReroute, factoryInputTypeIDs, type ExtractorReroute } from "../bridge/colonyRoutes.ts";
@@ -22946,9 +22946,18 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
    * until then by the dock route).
    */
   function dockStep(stationID: number): Promise<FlightStepResult> {
-    return orderedStep((flightNow) => (isStation(stationID)
-      ? dockCall(bridgeDo, flightNow, stationID)
-      : dockAtStructureCall(bridgeDo, flightNow, stationID)));
+    return orderedStep(async (flightNow) => {
+      if (!isStation(stationID)) return dockAtStructureCall(bridgeDo, flightNow, stationID);
+      const ship = await flightNow();
+      try {
+        await dockCall(bridgeDo, async () => ship, stationID);
+      } catch (error) {
+        // Keep CmdDock and all specific server errors. A disallowed hull can get only UnMachoDestination.
+        const restriction = stationDockingRestriction(ship.shipGroupID);
+        if (restriction && refusalDialogOf(error)?.dialog === "UnMachoDestination") throw new Error(restriction, { cause: error });
+        throw error;
+      }
+    });
   }
 
   /**
@@ -31127,13 +31136,20 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       `You cannot dock here again${ownerName ? ` while ${ownerName} denies you docking` : ""}. Undock anyway?`, "yesno", { suppressAnswer: "yes" });
   }
 
-  /**
-   * undockQuestions.IsOkToUndockFromStructureInShipThatCannotRedock: in a structure, a ship that CanDock refuses asks
-   * AskUndockWithShipThatCannotDock with the ship's type.
-   */
-  async function okToUndockFromStructureInShipThatCannotRedock(structureID: number | null): Promise<boolean> {
-    if (structureID === null) return true;
+  /** undockQuestions asks about one-way structure departures. Operator-issued ships at an NPC dock
+   * can also be unable to return. Hold the answer to the original ship and location. */
+  async function okToUndockWithReturnRestrictions(structureID: number | null): Promise<boolean> {
     const status = store.flight.get().status;
+    if (structureID === null) {
+      const restriction = stationDockingRestriction(status?.shipGroupID);
+      if (!restriction || !status?.docked || !status.stationID || !status.shipID) return true;
+      const question = restriction + " Undock anyway?";
+      const yes = await askDialog("CustomQuestion", { type: "dict", entries: [
+        ["header", "This ship cannot return to this station"], ["question", question],
+      ] }, question, "yesno", { defaultAnswer: "no" });
+      const current = store.flight.get().status;
+      return yes && !!current?.docked && current.stationID === status.stationID && current.shipID === status.shipID;
+    }
     const shipTypeID = status?.shipTypeID ?? null;
     const structureTypeID = (await structureInfo(structureID).catch(() => null))?.typeID ?? null;
     if (shipTypeID === null || structureTypeID === null) return true;
@@ -47407,7 +47423,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
         () => okToUndockInHighSecWhileAtWar(system),
         okToUndockWithModulesLackingSkills,
         () => okToUndockWithCrimewatchTimers(system),
-        () => okToUndockFromStructureInShipThatCannotRedock(structure),
+        () => okToUndockWithReturnRestrictions(structure),
         () => okToUndockInHighSecIfMilitiaMember(station, structure, system),
         () => okToUndockStandingsRestriction(station),
         ...(station === null ? [] : [() => okToUndockWithMissingCargo(station)]),

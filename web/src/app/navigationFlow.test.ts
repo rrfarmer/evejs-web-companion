@@ -38,7 +38,7 @@ const IN_SPACE = { inSpace: true, docked: false, solarSystemID: ALPHA, stationID
 const LINK = { gateID: GATE, toSystemID: BRAVO, toSystemName: "Bravo", destinationGateID: FAR_GATE };
 
 /** A pilot in space in Alpha, Bravo's gate and Alpha's station each so far from its hull, and a BFF that says what it was asked. */
-function harness(off: { readonly gate?: number; readonly station?: number; readonly blocked?: string }) {
+function harness(off: { readonly gate?: number; readonly station?: number; readonly shipGroupID?: number; readonly blocked?: string }) {
   const store = createClientStore();
   const asked: Record<string, unknown>[] = [];
   const flow = createAppFlow(store, { livePush: false, fetch: (async (input: unknown, init?: { body?: unknown }) => {
@@ -48,7 +48,7 @@ function harness(off: { readonly gate?: number; readonly station?: number; reado
     if (path === "/api/map/graph") answer = GRAPH;
     if (path === `/api/map/resolve/${STATION}`) answer = { ok: true, id: STATION, kind: "station", stationID: STATION, stationName: "Alpha Station", solarSystemID: ALPHA, systemName: "Alpha" };
     if (path === `/api/map/resolve/${BRAVO}`) answer = { ok: true, id: BRAVO, kind: "system", solarSystemID: BRAVO, systemName: "Bravo" };
-    if (path === "/api/bridge/flight/status") answer = { ok: true, flight: IN_SPACE, notifications: [] };
+    if (path === "/api/bridge/flight/status") answer = { ok: true, flight: { ...IN_SPACE, shipGroupID: off.shipGroupID }, notifications: [] };
     if (path === "/api/bridge/space/snapshot") answer = { ok: true, notifications: [], space: {
       inSpace: true, solarSystemID: ALPHA, shipID: SHIP, sampledAtMs: Date.now(),
       ship: { itemID: SHIP, typeID: 670, radius: SHIP_RADIUS_M, position: { x: 0, y: 0, z: 0 }, velocity: { x: 0, y: 0, z: 0 }, mode: "STOP" },
@@ -87,6 +87,32 @@ const dock = (flow: { dockAt(stationID: number): Promise<unknown> }) => flow.doc
 const jump = (flow: { jumpThrough(link: typeof LINK): Promise<unknown> }) => flow.jumpThrough(LINK);
 const route = (flow: { startRoute(destinationID: number): Promise<unknown> }) => flow.startRoute(STATION);
 const dungeonRead = { service: "keeper", method: "GetCurrentDungeonForCharacter", args: [], kwargs: null, pilot: true };
+
+test("the station order is unchanged and only a generic supercapital refusal explains the hull restriction", async () => {
+  for (const [shipGroupID, key, expected] of [
+    [659, "UnMachoDestination", /supercarrier/i],
+    [30, "UnMachoDestination", /titan/i],
+    [659, "CantDockAfterAggression", null],
+    [547, "UnMachoDestination", null],
+    [undefined, "UnMachoDestination", null],
+  ] as const) {
+    const { store, flow, asked } = harness({ station: 400, shipGroupID, blocked: key });
+    try {
+      await dock(flow);
+      for (let i = 0; i < 100 && store.travel.get().status === "running"; i++)
+        await new Promise(resolve => setTimeout(resolve, 10));
+      assert.deepEqual(asked, [dungeonRead, order("CmdDock", [STATION, SHIP])]);
+      assert.equal(store.travel.get().status, "paused");
+      const said = flow.dialogsSaid.get();
+      assert.equal(said.length, 1);
+      if (expected) {
+        assert.match(store.travel.get().failureReason ?? "", expected);
+        assert.equal(said[0]?.dialog, "CustomNotify");
+        assert.match(said[0]?.fallback ?? "", /Keepstar/);
+      } else assert.equal(said[0]?.dialog, key);
+    } finally { flow.abortRoute(); }
+  }
+});
 
 test("a weapons timer interrupts a menu order once and shows the server's reason to the pilot", async () => {
   for (const [begin, key, expected] of [

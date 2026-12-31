@@ -69,6 +69,12 @@ const EXCLUDED_DOCKS: Readonly<Record<number, readonly number[]>> = {
   79172: [513, 902],
 };
 
+/** EveSharper's NpcStationDockingRules permits a ship already inside to leave. */
+export function stationDockingRestriction(groupID: number | null | undefined): string | null {
+  const hull = groupID === 30 ? "titan" : groupID === 659 ? "supercarrier" : null;
+  return hull ? `Your ${hull} cannot dock at NPC stations. You need docking access to a structure that accepts supercapitals, such as a Keepstar.` : null;
+}
+
 /** CanDock(typeID, shipTypeID), with the ship's group in place of its type. */
 export function canDockInStructure(structureTypeID: number, shipGroupID: number | null): boolean {
   const directions = STRUCTURE_UNDOCK_CATEGORIES[structureTypeID] ?? [];

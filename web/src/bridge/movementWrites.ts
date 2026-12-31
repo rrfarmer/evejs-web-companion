@@ -65,6 +65,7 @@ export interface FlightNow {
   readonly sessionChange?: import("./sessionTimer.ts").SessionChangeSample;
   readonly inSpace: boolean;
   readonly shipID: number | null;
+  readonly shipGroupID?: number | null;
   readonly solarSystemID: number | null;
   readonly shipMode?: FlightStatus["shipMode"];
   readonly shipFollow?: FlightStatus["shipFollow"];

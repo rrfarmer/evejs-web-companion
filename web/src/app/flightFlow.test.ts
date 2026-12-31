@@ -851,6 +851,36 @@ test("a live capsule handoff retires a late cargo read and refreshes only once",
   assert.equal(store.inventory.get().cargo.rows.length, 0);
 });
 
+test("an NPC-station supercapital needs a fresh departure decision for that hull", async () => {
+  for (const answer of ["cancel", "changed", "accept"] as const) {
+    const store = createClientStore();
+    let status = { ...DOCKED, shipTypeID: 23917, shipGroupID: 659 };
+    const { fetch, requests } = makeFakeFetch((path, _method, body) => {
+      if (path === "/api/bridge/flight/status") return { status: 200, body: { ok: true, flight: status, notifications: [] } };
+      if (path === "/api/bridge/call") return { status: 200, body: { ok: true, service: body.service, method: body.method, result: null, notifications: [] } };
+      throw new Error(`unexpected ${path}`);
+    });
+    const flow = createAppFlow(store, { fetch });
+    await flow.loadFlightStatus();
+    const action = flow.undock();
+    await waitFor(() => !!flow.dialogsSaid.get().length);
+    const prompt = flow.dialogsSaid.get()[0];
+    assert.ok(prompt);
+    assert.match(prompt.fallback, /supercarrier/i);
+    assert.match(prompt.fallback, /Keepstar/);
+    assert.equal(prompt.defaultAnswer, "no");
+    assert.equal(calls(requests).filter(c => c.method === "Undock").length, 0);
+    if (answer === "changed") {
+      status = { ...status, shipID: 9012, shipTypeID: 11567, shipGroupID: 30 };
+      await flow.loadFlightStatus();
+    }
+    flow.answerDialog(prompt.n, answer !== "cancel");
+    await action;
+    assert.deepEqual(calls(requests).filter(c => c.method === "Undock").map(c => c.args),
+      answer === "accept" ? [[DOCKED.shipID, false]] : []);
+  }
+});
+
 test("a definite Academy undock refusal shows the notice even without a live stream", async () => {
   const store = createClientStore();
   const { fetch, requests } = makeFakeFetch((path) => {
