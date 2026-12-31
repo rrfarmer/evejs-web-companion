@@ -146,6 +146,7 @@ import { StanceButtons } from "./stanceButtons.ts";
 import { alternateCamerasAllowed, cameraChoices, FlightCamera, flightWheelDelta, TRACK_COMMAND, type CameraMode } from "./flightCamera.ts";
 import { cameraMultiplier } from "./cameraSettings.ts";
 import { DistanceZoom, orbitAngle } from "./flightCameraMotion.ts";
+import { FlightCameraDrag } from "./flightCameraDrag.ts";
 import { FLIGHT_KEYS, FlightSteering, steeringDirection } from "./flightSteering.ts";
 import { PovInstrument } from "./povInstrument.ts";
 import type { ShipStances } from "../bridge/shipStance.ts";
@@ -745,6 +746,7 @@ export class SpaceView {
   private readonly controls: OrbitControls;
   private readonly flightCamera = new FlightCamera();
   private readonly distanceZoom = new DistanceZoom();
+  private readonly cameraDrag = new FlightCameraDrag();
   private readonly attitude = new PovInstrument();
   private readonly cameraButton: HTMLButtonElement;
   private autoTracking = false;
@@ -2015,26 +2017,26 @@ export class SpaceView {
     live.fxListeners.add(this.hearFx);
     this.camera.position.set(-600, 250, 900);
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
-    // HANDEDNESS: on the mirrored canvas a sideways drag turns the view the other way round, so the scene still
-    // follows the pointer
-    {
-      const controls = this.controls as unknown as { _rotateLeft(angle: number): void; _rotateUp(angle: number): void };
-      const rotateLeft = controls._rotateLeft.bind(controls);
-      controls._rotateLeft = angle => rotateLeft(-orbitAngle(angle, this.renderer.domElement.clientHeight, false));
-      const rotateUp = controls._rotateUp.bind(controls);
-      controls._rotateUp = angle => rotateUp(orbitAngle(angle, this.renderer.domElement.clientHeight, true, gfx().cameraInvertY));
-    }
+    // Keep OrbitControls' pointer capture, touch gestures, middle button and
+    // damping. A mouse can change gestures without releasing the first button.
+    this.controls.mouseButtons.LEFT = this.controls.mouseButtons.RIGHT = null;
+    const orbit = this.controls as unknown as { _rotateLeft(angle: number): void; _rotateUp(angle: number): void };
+    const rotateLeft = orbit._rotateLeft.bind(orbit), rotateUp = orbit._rotateUp.bind(orbit);
+    // Horizontal rotation on the mirrored canvas follows the pointer.
+    orbit._rotateLeft = angle => rotateLeft(-orbitAngle(angle, this.renderer.domElement.clientHeight, false));
+    orbit._rotateUp = angle => rotateUp(orbitAngle(angle, this.renderer.domElement.clientHeight, true, gfx().cameraInvertY));
     this.controls.enablePan = false;
     this.controls.enableDamping = true;
     this.controls.minDistance = 30;
     this.controls.maxDistance = 1e6;
     this.controls.zoomSpeed = 1.2;
-    this.controls.addEventListener("start", () => {
+    const beginCameraDrag = () => {
       this.distanceZoom.cancel();
       this.undockCam = null;
       this.trackedObjective = null;
       this.stopEntryCamera();
-    });
+    };
+    this.controls.addEventListener("start", beginCameraDrag);
     if (options.recordCameraTask) this.trackCameraTasks(options.recordCameraTask);
     void options.entryWarpHistory?.then(hasWarped => { this.entryWarped = hasWarped ?? true; });
     const makeOverview = (instanceID: number) => new Overview({
@@ -2331,7 +2333,11 @@ export class SpaceView {
     // a right-click in space (navigation.OnMouseUp, GetMenu): the thing under it (its pick) its CelestialMenu, else the
     // space menu; a right drag is no click
     let rightDown: [number, number] | null = null;
-    this.renderer.domElement.addEventListener("pointerdown", (e) => { if (e.button === 2) rightDown = [e.clientX, e.clientY]; });
+    const drag = this.cameraDrag;
+    this.renderer.domElement.addEventListener("pointerdown", e => {
+      rightDown = e.button === 2 ? [e.clientX, e.clientY] : null;
+      if (this.controls.enabled) drag.start(e);
+    });
     this.renderer.domElement.addEventListener("contextmenu", (e) => {
       e.preventDefault();
       // navigation.GetMenu: a module waiting for a target click gives no menu, and the right release cancels the
@@ -2343,6 +2349,7 @@ export class SpaceView {
       if (waitingForClick) { rightDown = null; return; }
       const from = rightDown;
       rightDown = null;
+      if (drag.usedBoth || drag.draggedRight) return;
       if (from && Math.hypot(e.clientX - from[0], e.clientY - from[1]) > 4) return;
       // navigation.GetMenu with CmdGetLocationMenuForNavigation held (IsCombatCommandLoaded): the bookmarks' navigation
       // menu alone (GetBookmarkMenuForNavigation, includeTopLevel False), else NoLocationsFoundForMenu
@@ -2357,17 +2364,63 @@ export class SpaceView {
     });
     // ExplosionCameraController yields to the primary camera on a left release,
     // left drag, or wheel input over the scene.
+    const releaseLook = () => {
+      if (this.flightCamera.mode === "orbit" && this.flightCamera.lookingAround && gfx().dynamicCameraMovement)
+        this.flightCamera.resetOrbitFov();
+      this.flightCamera.center();
+    };
+    const releaseDrag = () => { drag.stop(); releaseLook(); };
     this.renderer.domElement.addEventListener("pointerup", e => {
-      if (e.button === 0) this.flightCamera.center();
+      releaseDrag();
       if (e.button === 0) this.endExplosionCamera();
     });
-    this.renderer.domElement.addEventListener("lostpointercapture", () => this.flightCamera.center());
-    this.renderer.domElement.addEventListener("pointermove", e => {
-      if (this.flightCamera.mode === "pov" && (e.buttons & 1)) {
-        const scale = this.controls.rotateSpeed;
-        this.flightCamera.freeLook(this.camera, e.movementX * scale, e.movementY * (gfx().cameraInvertY ? -scale : scale));
+    this.renderer.domElement.addEventListener("lostpointercapture", e => {
+      if (drag.continuesAfterMenu(e)) {
+        try {
+          this.renderer.domElement.setPointerCapture(e.pointerId);
+          return;
+        } catch { /* Input was released before recapture. */ }
       }
+      releaseDrag();
+    });
+    this.renderer.domElement.addEventListener("pointercancel", releaseDrag);
+    window.addEventListener("blur", releaseDrag);
+    this.unhold.push(() => window.removeEventListener("blur", releaseDrag));
+    this.renderer.domElement.addEventListener("pointermove", e => {
       if (e.buttons & 1) this.endExplosionCamera();
+      if (!this.controls.enabled || e.pointerType !== "mouse") return;
+      const mode = this.flightCamera.mode, settings = gfx();
+      if ((mode === "orbit" && !(e.buttons & 2)) || (mode === "pov" && !(e.buttons & 1))) releaseLook();
+      const gesture = drag.move(e, {
+        mode, sensitivity: this.controls.rotateSpeed, invertY: settings.cameraInvertY,
+        invertZoom: settings.invertCameraZoom, tracking: this.trackedObjective !== null,
+        lookingAround: this.flightCamera.lookingAround,
+      });
+      if (!gesture) return;
+      switch (gesture.kind) {
+        case "look":
+          this.flightCamera.freeLook(this.camera, gesture.x, gesture.y, this.controls.target);
+          break;
+        case "orbit":
+          if (!this.controls.enableRotate || e.ctrlKey || e.metaKey || e.shiftKey) break;
+          beginCameraDrag();
+          rotateLeft(-gesture.x);
+          rotateUp(gesture.y);
+          break;
+        case "pan":
+          if (!this.controls.enablePan || this.snapshot?.ship?.mode === "WARP") break;
+          beginCameraDrag();
+          this.controls.pan(-gesture.x, gesture.y);
+          break;
+        case "zoom":
+          if (!this.controls.enableZoom) break;
+          if (gesture.yaw) rotateLeft(-gesture.yaw);
+          if (gesture.amount) {
+            this.zoomSpace(gesture.amount, e.altKey || gesture.fov);
+            if (e.isTrusted) this.zoomGesture?.(gesture.amount);
+          }
+          break;
+      }
     });
     this.renderer.domElement.addEventListener("wheel", e => {
       if (!e.deltaY) return;
@@ -2379,7 +2432,7 @@ export class SpaceView {
       if (this.flightCamera.mode === "pov") {
         this.zoomFirstPerson(delta, true);
       } else {
-        this.zoomSpace(delta, e.altKey);
+        this.zoomSpace(delta, e.altKey || (drag.right && this.flightCamera.lookingAround));
         if (e.isTrusted) this.zoomGesture?.(delta);
       }
     }, { capture: true, passive: false });
@@ -2419,6 +2472,7 @@ export class SpaceView {
       if (this.moveCmd) { pressedAt = null; this.addMovePoint(e); return; }
       const from = pressedAt;
       pressedAt = null;
+      if (drag.usedBoth) return;
       if (from && Math.hypot(e.clientX - from.x, e.clientY - from.y) >= 5) return;
       // baseCameraController.TryClickSceneObject: the model under the pointer, of no nonTargetableGroups (planet, moon,
       // asteroid belt, cosmic anomaly) - SOUND_ENTRY_SELECT, selected, and TacticalItemClicked (the loaded combat
@@ -3274,6 +3328,7 @@ export class SpaceView {
     this.trackedObjective = null;
     if (mode === "orbit" && this.lookAt !== null) this.framedFor = null;
     this.lookAt = this.framedLook = null;
+    this.cameraDrag.stop();
     this.flightCamera.change(mode, this.camera, this.controls);
     this.attitude.root.hidden = mode !== "pov";
     this.refreshCameraButton();
@@ -3285,6 +3340,7 @@ export class SpaceView {
     this.stopEntryCamera();
     this.undockCam = null;
     this.trackedObjective = target === (this.lookAt ?? this.snapshot?.ship?.itemID) ? null : target;
+    this.flightCamera.center();
   }
 
   private aimSpaceCamera(direction: THREE.Vector3): void {
@@ -7767,6 +7823,7 @@ export class SpaceView {
     if (this.controls.enabled && !this.entryCam) {
       const inertia = cameraMultiplier(settings.cameraInertia);
       this.controls.dampingFactor = Math.min(1, 5 * inertia * dt);
+      this.flightCamera.stepLook(dt, inertia);
       this.flightCamera.stepFov(this.camera, dt, inertia);
       this.distanceZoom.step(this.camera, this.controls, dt, inertia);
     }
@@ -7783,6 +7840,7 @@ export class SpaceView {
     this.shake.updateWarp(settings.cameraShakeEnabled && ego?.mode === "WARP", egoSpeed, ego?.maxVelocity ?? 0, shakeSim);
     const shaken = settings.cameraShakeEnabled ? this.shake.offset(this.camera.position, this.controls.target, dt, now, shakeSim) : null;
     if (shaken) this.camera.lookAt(this.controls.target.clone().add(shaken));
+    if (this.controls.enabled) this.flightCamera.updateOrbitLook(this.camera);
     // the system menu's settings (gfxSettings.ts): the turrets' and missiles' effects
     this.turretFx.group.visible = settings.turretsEnabled;
     this.missileFx.group.visible = settings.missilesEnabled;

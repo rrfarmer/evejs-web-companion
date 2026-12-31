@@ -5,6 +5,10 @@ import { setCameraDistance } from "./spaceCameraPose.ts";
  * per-pixel orbit rate, with half as much pitch as yaw (BaseCamera.Orbit). */
 export function orbitAngle(angle: number, height: number, vertical: boolean, invertY = false) {
   const movement = angle * height / (2 * Math.PI);
+  return orbitRadians(movement, vertical, invertY);
+}
+
+export function orbitRadians(movement: number, vertical: boolean, invertY = false) {
   return movement * (vertical ? (invertY ? -.006 : .006) : .012);
 }
 

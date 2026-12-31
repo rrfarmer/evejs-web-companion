@@ -71,6 +71,8 @@ export class FlightCamera {
   private orbitFovBeforeZoom: number | null = null;
   private yaw = 0;
   private pitch = 0;
+  private yawTarget = 0;
+  private pitchTarget = 0;
 
   change(next: CameraMode, camera: PerspectiveCamera, controls: Controls) {
     const orbitAgain = this.mode === "orbit" && next === "orbit";
@@ -81,6 +83,7 @@ export class FlightCamera {
     this.povTransition = null;
     this.wheel = 0;
     this.zoom = this.yaw = this.pitch = 0;
+    this.center();
     this.fovTarget = null;
     if (orbitAgain) this.resetOrbitFov();
     this.previousFocus.set(0, 0, 0);
@@ -171,12 +174,49 @@ export class FlightCamera {
     return true;
   }
 
-  freeLook(camera: PerspectiveCamera, dx: number, dy: number) {
-    const scale = 0.002 * MathUtils.degToRad(camera.fov);
-    this.yaw = MathUtils.clamp(this.yaw + scale * dx, -LIMIT, LIMIT);
-    this.pitch = MathUtils.clamp(this.pitch + scale * dy, -LIMIT, LIMIT);
+  get lookingAround() { return this.yawTarget !== 0 || this.pitchTarget !== 0; }
+
+  /** Both kinds of free look leave the eye in place. Orbit turns about the
+   * world's up axis. In first person the axes bank with the hull. */
+  freeLook(camera: PerspectiveCamera, dx: number, dy: number, focus?: Vector3) {
+    if (this.mode === "tactical" || !Number.isFinite(dx) || !Number.isFinite(dy)) return;
+    const pov = this.mode === "pov";
+    const scale = (pov ? .002 : .005) * MathUtils.degToRad(camera.fov);
+    const horizontal = pov ? LIMIT : Math.PI;
+    this.yawTarget = MathUtils.clamp(this.yawTarget + scale * dx, -horizontal, horizontal);
+    const vertical = pov ? LIMIT : .3 * Math.PI;
+    let low = -vertical, high = vertical;
+    if (!pov && focus) {
+      const polar = this.direction.subVectors(focus, camera.position).angleTo(camera.up);
+      low = Math.min(0, Math.max(low, .05 - polar));
+      high = Math.max(0, Math.min(high, Math.PI - .05 - polar));
+    }
+    this.pitchTarget = MathUtils.clamp(this.pitchTarget + scale * dy, low, high);
   }
-  center() { this.pitch = this.yaw = 0; }
+
+  center() { this.pitchTarget = this.yawTarget = 0; }
+
+  stepLook(seconds: number, inertia: number) {
+    if (!(seconds > 0)) return;
+    const dx = this.yawTarget - this.yaw, dy = this.pitchTarget - this.pitch;
+    const distance = Math.hypot(dx, dy);
+    if (!distance) return;
+    const amount = 5 * inertia * seconds * Math.max(1, .0001 / distance);
+    if (amount >= 1) {
+      this.yaw = this.yawTarget;
+      this.pitch = this.pitchTarget;
+    } else {
+      this.yaw += dx * amount;
+      this.pitch += dy * amount;
+    }
+  }
+
+  /** Apply after OrbitControls has restored the ordinary look-at pose. */
+  updateOrbitLook(camera: PerspectiveCamera) {
+    if (this.mode !== "orbit" || !(this.yaw || this.pitch)) return;
+    camera.rotateOnWorldAxis(camera.up, -this.yaw);
+    camera.rotateX(-this.pitch);
+  }
 
   updatePOV(camera: PerspectiveCamera, controls: Controls, holder: { position: Vector3; quaternion: Quaternion }, radius: number) {
     if (this.mode !== "pov" || !Number.isFinite(radius) || radius <= 0) return;

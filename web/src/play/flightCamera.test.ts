@@ -135,9 +135,11 @@ test("POV follows the banked ship, supports spring return and three zoom levels,
   assert.ok(Math.abs(pitch.pitch + Math.PI / 2) < 1e-6);
   assert.equal(pitch.roll, 0);
   flight.freeLook(camera, 200, -123);
+  flight.stepLook(.2, 1);
   update();
   assert.ok(direction().distanceTo(ahead) > 0.2);
   flight.center();
+  flight.stepLook(.2, 1);
   update();
   assert.ok(direction().distanceTo(ahead) < 1e-6);
   for (const [delta, fov] of [[-1, 0.625], [-1, 0.25], [-1, 0.25], [1, 0.625], [1, 1]] as const) {
@@ -192,4 +194,58 @@ test("inertia changes the speed of Alt zoom while the eye stays still", () => {
   flight.stepFov(camera, .05, 4);
   assert.ok(Math.abs(MathUtils.degToRad(camera.fov) - (before - .1)) < 1e-8);
   assert.deepEqual(camera.position, eye);
+});
+
+test("orbit free look changes the direction while the pivot, bank and eye stay fixed", () => {
+  const { camera, controls, flight } = setup();
+  const eye = camera.position.clone(), pivot = controls.target.clone();
+  const render = () => {
+    camera.lookAt(controls.target);
+    flight.updateOrbitLook(camera);
+    return camera.getWorldDirection(new Vector3());
+  };
+  const forward = render();
+  flight.freeLook(camera, 60, 20, controls.target);
+  assert.equal(flight.lookingAround, true);
+  flight.stepLook(.05, 1);
+  const midway = render();
+  flight.stepLook(.1, 2);
+  const facing = render();
+  assert.ok(midway.x > 0 && midway.x < facing.x && facing.y < midway.y && midway.y < 0);
+  const angle = .005 * Math.PI / 3;
+  assert.ok(Math.abs(facing.y + Math.sin(20 * angle)) < 1e-7);
+  assert.ok(Math.abs(facing.x - Math.sin(60 * angle) * Math.cos(20 * angle)) < 1e-7);
+  assert.ok(render().distanceTo(facing) < 1e-7);
+  assert.deepEqual(camera.position, eye);
+  assert.deepEqual(controls.target, pivot);
+  flight.center();
+  assert.equal(flight.lookingAround, false);
+  flight.stepLook(.016, .25);
+  assert.ok(render().distanceTo(forward) > .1);
+  for (let n = 0; n < 150; n++) flight.stepLook(1 / 60, 1);
+  assert.deepEqual(render(), forward);
+});
+
+test("a change of camera discards the previous look and tactical right drag is reserved for panning", () => {
+  const { camera, controls, flight } = setup();
+  flight.freeLook(camera, 10, 20, controls.target);
+  flight.stepLook(.1, 1);
+  flight.change("tactical", camera, controls);
+  flight.freeLook(camera, 10, 20, controls.target);
+  assert.equal(flight.lookingAround, false);
+  flight.change("pov", camera, controls);
+  const holder = { position: new Vector3(), quaternion: new Quaternion() };
+  flight.updatePOV(camera, controls, holder, 45);
+  assert.ok(camera.getWorldDirection(new Vector3()).distanceTo(new Vector3(0, 0, 1)) < 1e-6);
+  flight.freeLook(camera, NaN, 15);
+  assert.equal(flight.lookingAround, false);
+  flight.freeLook(camera, 80, 40);
+  flight.stepLook(.1, 1);
+  flight.updatePOV(camera, controls, holder, 45);
+  const turn = camera.getWorldDirection(new Vector3());
+  assert.ok(Math.abs(turn.y + Math.sin(.04)) < 1e-7);
+  flight.center();
+  flight.stepLook(.2, 1);
+  flight.updatePOV(camera, controls, holder, 45);
+  assert.ok(camera.getWorldDirection(new Vector3()).distanceTo(new Vector3(0, 0, 1)) < 1e-6);
 });
