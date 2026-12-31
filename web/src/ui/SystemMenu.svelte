@@ -87,6 +87,7 @@
     transparencyHint: "UI/SystemMenu/GeneralSettings/Tooltips/TransparencyHint", transparencyLightHint: "UI/SystemMenu/GeneralSettings/Tooltips/LightTransparencyHint",
     off: `${P}Common/Off`, fullTransparency: "UI/SystemMenu/GeneralSettings/FullTransparency",
     filter: "UI/Inventory/Filter", command: "UI/SystemMenu/Shortcuts/Command", shortcut: "UI/SystemMenu/Shortcuts/Shortcut",
+    shortcutTab: "UI/SystemMenu/TabName",
     noShortcut: "UI/SystemMenu/Shortcuts/NoShortcut", noneFound: "UI/SystemMenu/Shortcuts/NoShortcutsFoundWithFilter",
     editShortcut: "UI/SystemMenu/Shortcuts/EditShortcut", clearShortcut: "UI/SystemMenu/Shortcuts/ClearShortcut",
     defaultShortcuts: "UI/SystemMenu/Shortcuts/DefaultShortcuts",
@@ -182,7 +183,11 @@
    */
   let mapping = $state<{ cmd: string; conflict: { keys: string; other: string; locked: boolean } | null } | null>(null);
   const describe = (cmd: string) => { const l = CLIENT_SHORTCUTS.find((c) => c.cmd === cmd)?.label; return l ? word(l, cmd) : cmd; };
-  const categoryOf = (cmd: string) => CLIENT_SHORTCUTS.find((c) => c.cmd === cmd)?.category ?? "general";
+  function shortcutSection(category: string) {
+    const entry = SHORTCUT_PANELS.find(([panel]) => panel === category);
+    return entry ? word(entry[1], entry[2]) : "";
+  }
+  const categoryOf = (cmd: string) => shortcutSection(CLIENT_SHORTCUTS.find(c => c.cmd === cmd)?.category ?? "general");
   function editShortcut(cmd: string | null): void {
     if (!cmd) return;
     if (CLIENT_SHORTCUTS.find((c) => c.cmd === cmd)?.locked) { void flow.askClientDialog("ShortcutLocked", "This shortcut cannot be changed."); return; }
@@ -238,7 +243,11 @@
     const filterText = shortcutFilter.trim().toLowerCase();
     return CLIENT_SHORTCUTS.filter((c) => shortcutCommandAvailable(c.cmd) && (c.cmd !== "OpenRaffleWindow" || hyperNetAvailable) &&
       (filterText !== "" || c.category === shortcutKey))
-      .map((c) => ({ cmd: c.cmd, description: c.label ? word(c.label, c.cmd) : c.cmd, keys: shortcutOf(c.cmd), locked: c.locked === true }))
+      .map(c => {
+        const tabName = filterText ? shortcutSection(c.category) : "";
+        const hint = tabName ? wordWith(WORDS.shortcutTab, tabName, { tabName }) : undefined;
+        return { cmd: c.cmd, description: c.label ? word(c.label, c.cmd) : c.cmd, keys: shortcutOf(c.cmd), locked: c.locked === true, hint };
+      })
       .filter((c) => filterText === "" || c.description.toLowerCase().includes(filterText));
   });
   /** CloseMenuClick: PlaySound(uiconst.SOUND_BUTTON_CLICK, "ui_button_soft4_play"), then the menu closed (OnEsc). */
@@ -357,7 +366,7 @@
             <div class="sm-sc-head"><span>{word(WORDS.command, "Command")}</span><span>{word(WORDS.shortcut, "Shortcut")}</span></div>
             <div class="sm-sc-list">
               {#each shortcutRows as row (row.cmd)}
-                <div class="sm-sc-row" class:locked={row.locked} class:sel={selectedCmd === row.cmd} title={row.cmd} role="option" tabindex="-1" aria-selected={selectedCmd === row.cmd}
+                <div class="sm-sc-row" class:locked={row.locked} class:sel={selectedCmd === row.cmd} data-command={row.cmd} title={row.hint} role="option" tabindex="-1" aria-selected={selectedCmd === row.cmd}
                   onclick={() => (selectedCmd = row.cmd)} ondblclick={() => { if (!row.locked) editShortcut(row.cmd); }} onkeydown={() => {}}><span>{row.description}</span><span>{row.keys || word(WORDS.noShortcut, "No shortcut")}</span></div>
               {:else}
                 <p class="sm-desc">{shortcutFilter ? word(WORDS.noneFound, "") : ""}</p>

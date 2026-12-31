@@ -2,6 +2,7 @@ import { MathUtils, PerspectiveCamera, Quaternion, Vector3 } from "three";
 import type { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { isEmptySystem, ZARZAKH } from "../bridge/systemRestrictions.ts";
 import { setCameraDistance, setCameraPose } from "./spaceCameraPose.ts";
+import { FLIGHT_KEYS } from "./flightSteering.ts";
 
 export const cameraChoices = [
   { mode: "tactical", command: "CmdSetCameraTactical", path: "Tooltips/Hud/TacticalCamera", name: "Tactical camera", icon: "tactical" },
@@ -9,11 +10,6 @@ export const cameraChoices = [
   { mode: "pov", command: "CmdSetCameraPOV", path: "Tooltips/Hud/POVCamera", name: "First person camera", icon: "first_person" },
 ] as const;
 export type CameraMode = typeof cameraChoices[number]["mode"];
-
-/** flightControls.KeyboardControls.PrimeKeys: the four commands whose keys steer the ship. */
-export const FLIGHT_KEYS: Readonly<Record<string, "up" | "down" | "left" | "right">> = {
-  CmdFlightControlsUp: "up", CmdFlightControlsDown: "down", CmdFlightControlsLeft: "left", CmdFlightControlsRight: "right",
-};
 
 export const TRACK_COMMAND = "CmdToggleAutoTracking";
 export const CAMERA_WORDS = [

@@ -143,7 +143,8 @@ import { legacyCaptionWidth } from "./legacyHudPosition.ts";
 import { squadronOnGrid } from "./legacyFighters.ts";
 import type { FighterPanel, FighterTube } from "../bridge/fighterControls.ts";
 import { StanceButtons } from "./stanceButtons.ts";
-import { alternateCamerasAllowed, cameraChoices, FLIGHT_KEYS, FlightCamera, flightWheelDelta, TRACK_COMMAND, type CameraMode } from "./flightCamera.ts";
+import { alternateCamerasAllowed, cameraChoices, FlightCamera, flightWheelDelta, TRACK_COMMAND, type CameraMode } from "./flightCamera.ts";
+import { FLIGHT_KEYS, FlightSteering, steeringDirection } from "./flightSteering.ts";
 import { PovInstrument } from "./povInstrument.ts";
 import type { ShipStances } from "../bridge/shipStance.ts";
 import { bloomFor, type Bloom } from "../three/bloom.ts";
@@ -1625,11 +1626,7 @@ export class SpaceView {
   private view3DWarning: HTMLDivElement | null = null;
   /** Where the last left press in space was (uilib.mouseTravel for the double click). */
   private lastLeftPress: { x: number; y: number } | null = null;
-  /** The arrow keys held (CmdFlightControlsUp / Down / Left / Right, by the key's code) and whether a modifier is. */
-  private readonly steerKeys = new Map<string, "up" | "down" | "left" | "right">();
-  private steerMods = false;
-  /** KeyboardControls' yaw and pitch, FlightSimulation's controlling and lastCalled (performance.now()). */
-  private readonly flight = { yaw: 0, pitch: 0, controlling: false, lastCalled: 0 };
+  private readonly steering = new FlightSteering();
   private systemMap: SolarSystemMapWindow | null = null;
   private readonly scanPanels: ScannerPanels;
   /**
@@ -1724,8 +1721,7 @@ export class SpaceView {
   /** CombatKeyUnloadListener: the loaded combat command let go when its key comes up, or the window loses focus. */
   private readonly onKeyUp = (e: KeyboardEvent) => {
     this.releaseModifierHold();
-    this.steerKeys.delete(e.code);
-    this.steerMods = e.ctrlKey || e.altKey || e.shiftKey || e.metaKey;
+    this.steering.keyUp(e);
     if (this.options.covered?.()) { this.onBlur(); return; }
     if (this.combat && e.code === this.combat.code) {
       // OverviewWindow.OnKeyUp (the key's UI_KEYUP goes to the focus first): with the overview focused and a row
@@ -1742,7 +1738,7 @@ export class SpaceView {
     this.dscanKey = null;
     if (!targeted) void this.dscan?.scan();
   };
-  private readonly onBlur = () => { this.releaseModifierHold(); this.unloadCombat(); this.dscanKey = null; this.steerKeys.clear(); this.steerMods = false; };
+  private readonly onBlur = () => { this.releaseModifierHold(); this.unloadCombat(); this.dscanKey = null; this.steering.clear(); };
   /** The modifiers held at the last press of a pointer (a modifier-only combat command is a click with them). */
   private readonly onPointer = (e: PointerEvent) => {
     if (this.options.covered?.()) { this.onBlur(); return; }
@@ -2913,44 +2909,26 @@ export class SpaceView {
     (this.toastEl as unknown as { t?: number }).t = window.setTimeout(() => this.toastEl.classList.remove("show"), 2600);
   }
 
-  /**
-   * flightControls (svc.flightControls, running in space): KeyboardControls.GetYawPitch - yaw and pitch each decay
-   * toward 0 at DECAY 1.2 a second, and a held key moves its own by (ACCEL 1 + DECAY) a second up to MAX 1.3 (Up the
-   * pitch down, Down up, Right the yaw down, Left up; a key counts with no modifier held); FlightSimulation.ProcessInput
-   * where the ship's mode is orbit, follow or goto (CanControl, else no yaw or pitch): world relative (every camera
-   * but the POV one), the ship's yaw and its pitch (clamped to +-pi/2) plus the keys' pitch, the keys' yaw turned in
-   * first (QuaternionMultiply(rotation, current)), the direction (0, 0, 1) so turned; controlling once yaw or pitch
-   * is not 0. TriggerCallback: while controlling, at most once in flightControlsThrottle (400 ms; the live client's
-   * global config has none), CmdSteerDirection(direction) and controlling off.
-   * The ship's yaw and pitch are its model's, as the client's ball turns (orient); the client flies a ball of its own
-   * toward the direction meanwhile (ENGAGE_TIME 6 s), not ported.
-   */
-  private steerFrame(ego: Entity | null, dt: number, now: number): void {
-    const f = this.flight;
-    const mode = (ego?.mode ?? "").toUpperCase();
-    if (!ego || (mode !== "ORBIT" && mode !== "FOLLOW" && mode !== "GOTO")) { f.yaw = 0; f.pitch = 0; f.controlling = false; return; }
-    f.yaw = f.yaw > 0 ? Math.max(0, f.yaw - 1.2 * dt) : Math.min(0, f.yaw + 1.2 * dt);
-    f.pitch = f.pitch > 0 ? Math.max(0, f.pitch - 1.2 * dt) : Math.min(0, f.pitch + 1.2 * dt);
-    if (!this.steerMods && !this.options.covered?.()) {
-      const held = new Set(this.steerKeys.values());
-      if (held.has("up")) f.pitch = Math.max(-1.3, f.pitch - 2.2 * dt);
-      if (held.has("down")) f.pitch = Math.min(1.3, f.pitch + 2.2 * dt);
-      if (held.has("right")) f.yaw = Math.max(-1.3, f.yaw - 2.2 * dt);
-      if (held.has("left")) f.yaw = Math.min(1.3, f.yaw + 2.2 * dt);
+  private steeringFocused(target: Element | null) {
+    if (this.options.covered?.() || this.options.mapInFront?.() || this.systemMap?.isActive) return false;
+    if (!target || target === document.body || target === document.documentElement) return true;
+    if (!this.root.contains(target)) return false;
+    return !(target instanceof HTMLElement && target.isContentEditable)
+      && !target.closest("input,textarea,select,[role=slider],[role=menu],[role=listbox],[role=dialog]");
+  }
+
+  private steerFrame(ego: Entity | null): void {
+    if (!ego || !this.actions.steerDirection) {
+      this.steering.reset();
+      return;
     }
-    if (!f.controlling) f.controlling = f.yaw !== 0 || f.pitch !== 0;
-    if (!f.controlling || f.lastCalled + 400 >= now || !this.actions.steerDirection) return;
+    if (this.steering.active && !this.steeringFocused(document.activeElement)) this.steering.clear();
+    const axes = this.steering.step((ego.mode ?? "").toUpperCase(), this.live.simNow());
+    if (!axes) return;
     const holder = this.marks.get(ego.itemID);
     if (!holder) return;
-    // the ship's heading in the server's axes (three's z is the server's -z), as D3DX yaw (about y) and pitch (about x)
-    const h = new THREE.Vector3(0, 0, 1).applyQuaternion(holder.quaternion);
-    const yaw0 = Math.atan2(h.x, -h.z), pitch0 = -Math.asin(Math.max(-1, Math.min(1, h.y)));
-    const p = Math.max(-Math.PI / 2, Math.min(Math.PI / 2, pitch0 + f.pitch));
-    const x = Math.sin(f.yaw), y = -Math.cos(f.yaw) * Math.sin(p), z = Math.cos(f.yaw) * Math.cos(p);
-    const dx = x * Math.cos(yaw0) + z * Math.sin(yaw0), dz = -x * Math.sin(yaw0) + z * Math.cos(yaw0);
-    f.lastCalled = now;
-    f.controlling = false;
-    void this.act("Steer", () => this.actions.steerDirection!(dx, y, dz));
+    const { x, y, z } = steeringDirection(holder.quaternion, axes, this.flightCamera.mode === "pov");
+    void this.act("Steer", () => this.actions.steerDirection!(x, y, z));
   }
 
   private groupWake: ReturnType<typeof setTimeout> | null = null;
@@ -4530,18 +4508,17 @@ export class SpaceView {
    * button); CmdStopShip (Ctrl+Space) and CmdSetShipFullSpeed (Alt+Ctrl+Space).
    */
   private key(e: KeyboardEvent): void {
-    this.steerMods = e.ctrlKey || e.altKey || e.shiftKey || e.metaKey;
-    if (this.options.covered?.()) return;
+    if (this.options.covered?.()) { this.steering.clear(); return; }
     if (this.dscan?.filterShortcut(e)) return;
     const t = e.target as HTMLElement | null;
     if (!(t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)))) this.modifierHold(e);
     const cmd = commandForKey(e);
+    const steer = cmd && FLIGHT_KEYS[cmd];
+    const accepted = steer && !e.defaultPrevented && !e.isComposing && this.steeringFocused(t);
+    this.steering.keyDown(e, accepted ? steer : undefined);
     if (cmd === null) return;
-    // CmdFlightControlsUp / Down / Left / Right (the arrow keys): KeyboardControls reads them held while the focus is
-    // the desktop (uicore.registry.GetFocus() == uicore.desktop) - not in a window or a field
-    const steer = FLIGHT_KEYS[cmd];
     if (steer) {
-      if (t === null || t === document.body || t === document.documentElement || this.root.contains(t)) { e.preventDefault(); this.steerKeys.set(e.code, steer); }
+      if (accepted) e.preventDefault();
       return;
     }
     const scanFromSlider = scannerSliderCommand(cmd, t);
@@ -7127,6 +7104,7 @@ export class SpaceView {
     lootWho = { characterID: self?.characterID ?? null, corporationID: self?.corporationID ?? null, fleetID: this.actions.fleetID?.() ?? null };
     // tactical.ProcessSessionChange: a new ship ('shipid' in the change) clears every attacker
     const shipNow = snap?.ship?.itemID ?? null;
+    if (shipNow !== this.attackersShipID || this.live.resets !== this.seenResets) this.steering.reset();
     if (shipNow !== this.attackersShipID) {
       if (this.attackersShipID !== null) this.radial.close();
       if (shipNow !== null && snap?.ship?.groupID !== 29) this.capsuleFlash?.cancel();
@@ -7142,7 +7120,7 @@ export class SpaceView {
     this.keepWarpDestination(ego);
     const now = performance.now(), dt = Math.min(0.1, (now - this.lastFrameAt) / 1000);
     this.lastFrameAt = now;
-    this.steerFrame(ego, dt, now);
+    this.steerFrame(ego);
     const inMiningWarp = ego?.mode === "WARP";
     if (inMiningWarp && this.lookAt !== null) this.refocusForWarp();
     const miningShipChanged = this.lastMiningShip !== null && ego != null && this.lastMiningShip !== ego.itemID;
@@ -7174,6 +7152,9 @@ export class SpaceView {
     const systemChanged = systemID !== null && systemID !== this.primedSystem;
     if (systemChanged) {
       this.primedSystem = systemID;
+      // The HUD may have been created before the first park hello identified the system.
+      if (!alternateCamerasAllowed(systemID) && this.flightCamera.mode !== "orbit") this.switchCamera("orbit");
+      else this.refreshCameraButton();
       // Codes can reappear after a gate. A held action still belongs to the old marker.
       for (const [id, el] of this.sensorEls) this.retireSite(id, el);
       if (directionalScannerSuppressed(systemID)) {
