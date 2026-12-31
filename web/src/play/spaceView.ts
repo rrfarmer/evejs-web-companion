@@ -511,8 +511,9 @@ export interface SpaceActions {
   loadShipHolds?(shipID: number): Promise<void>;
   /** ShipCargo().OnDropData: an inventory drag dropped on the HUD's cargo button, moved into the cargo hold. */
   dropOnCargo?(data: DataTransfer, shift: boolean): void;
-  /** The new HUD safety badge's selector opened at the badge's box, or shut (null). */
-  safetySelector?(at: DOMRect | null): void;
+  /** The legacy button opens a persistent dialog. The preview badge supplies only the hover box. */
+  safetySelector?(at: DOMRect | null, button?: HTMLButtonElement): void;
+  safetyLockReason?(): import("../space/crimewatch.ts").SafetyLockReason;
   /** crimewatchSvc.GetSafetyLevel: 0 none, 1 partial, 2 full; null where not known. */
   safetyLevel?(): 0 | 1 | 2 | null;
   fighterWeapons?(targetID: number): readonly TargetWeapon[];
@@ -1228,6 +1229,7 @@ export class SpaceView {
   }
   /** The safety selector (over the HUD badge) has the pointer, or has lost it. */
   safetySelectorHover(over: boolean): void {
+    if (!(this.shipHud instanceof NewShipHud)) return;
     if (over) this.shipHud.safetyHeld(); else this.shipHud.safetyLeft();
   }
 
@@ -1892,7 +1894,7 @@ export class SpaceView {
     this.shipHud.onSetSpeed = (ratio) => void this.setSpeedRatio(ratio);
     if (this.shipHud instanceof NewShipHud) this.shipHud.onOpenHold = (key) => this.actions.openShipHold?.(key);
     this.shipHud.onDropOnCargo = (data: DataTransfer, shift = false) => this.actions.dropOnCargo?.(data, shift);
-    this.shipHud.onSafetySelector = (at) => this.actions.safetySelector?.(at);
+    this.shipHud.onSafetySelector = (at: DOMRect | null, button?: HTMLButtonElement) => this.actions.safetySelector?.(at, button);
     this.shipHud.healthFacts = (index) => this.actions.healthFacts?.(index) ?? null;
     this.shipHud.overloadAllowed = () => this.actions.overloadAllowed?.() ?? null;
     this.shipHud.onRackDisabled = () => this.sayDisabled();
@@ -7506,7 +7508,9 @@ export class SpaceView {
         // them: the app's space snapshot, not this view's park)
         ...(() => { const h = this.options.rack?.heat?.(); return { heatLow: h?.low, heatMed: h?.mid, heatHi: h?.high }; })(),
       });
-      this.shipHud.setSafetyLevel(this.actions.safetyLevel?.() ?? null);
+    const safetyLevel = this.actions.safetyLevel?.() ?? null;
+    if (this.shipHud instanceof ShipHud) this.shipHud.setSafetyLevel(safetyLevel, this.actions.safetyLockReason?.() ?? null);
+    else this.shipHud.setSafetyLevel(safetyLevel);
       // the cargo indicator's holds, as the mining read keeps them: read once for each ship flown (the client's
       // HoldTracker reads the ship's holds as it loads), then kept by the item notices
       if (this.holdsReadFor !== ego.itemID) {

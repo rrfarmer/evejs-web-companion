@@ -24,6 +24,9 @@ import { holdChanged, holdGlow, holdKey, holdMenu, holdRows, trackedHold, TRACK_
 import { COMPASS_STYLE, LegacyCompass } from "./legacyCompass.ts";
 import { bindSensorFilters, SENSOR_FILTER_STYLE, SENSOR_FILTER_WORDS } from "./sensorFilters.ts";
 import type { SensorPreferences } from "./sensorPreferences.ts";
+import { LegacySafetyButton, LEGACY_SAFETY_STYLE } from "./legacySafetyButton.ts";
+import { SAFETY_HINT_WORDS } from "./legacySafety.ts";
+import type { SafetyLockReason } from "../space/crimewatch.ts";
 import { HudScannerMenu, scannerActions, SCANNER_STYLE } from "./hudScannerMenu.ts";
 
 const ship = "/client-res/ui/texture/classes/shipui/";
@@ -32,6 +35,7 @@ const pools = ["Shield", "Armor", "Structure"] as const;
 const H = "UI/Inflight/HUDOptions/";
 const ABOVE_FULLSCREEN = "/Carbon/UI/Controls/Window/AlwaysAboveFullScreenViews";
 export const LEGACY_HUD_WORDS = [
+  ...SAFETY_HINT_WORDS,
   ...GAUGE_LABELS,
   ...LEGACY_SPEED_WORDS,
   ...SENSOR_FILTER_WORDS,
@@ -45,7 +49,7 @@ export const LEGACY_HUD_WORDS = [
   TRACK_HOLD, TRACKED_HOLD, "Tooltips/Hud/CargoHoldStructure_description",
 ];
 
-export const LEGACY_CONTROL_STYLE = COMPASS_STYLE + SENSOR_FILTER_STYLE + SCANNER_STYLE + `
+export const LEGACY_CONTROL_STYLE = COMPASS_STYLE + SENSOR_FILTER_STYLE + SCANNER_STYLE + LEGACY_SAFETY_STYLE + `
 .ship-hud-root [hidden] { display: none !important; }
 /* Fighter abilities and fitted modules use the same 64px cycle art and 50px reactivation dial.
  * DashedCircle starts at pi / 2, with half a gap at each end of the 18-dash trace. */
@@ -95,11 +99,6 @@ export const LEGACY_CONTROL_STYLE = COMPASS_STYLE + SENSOR_FILTER_STYLE + SCANNE
   box-shadow: inset 0 0 8px #30b4efad; pointer-events: none;
 }
 .ship-hud-root .legacy-button:disabled { opacity: .38; cursor: default; }
-.ship-hud-root .legacy-button.safety { width: 24px; height: 24px; }
-.ship-hud-root .legacy-button.safety::after {
-  content: ""; width: 10px; height: 10px; border-radius: 50%; background: var(--led, #8dc169);
-  box-shadow: 0 0 7px var(--led, #8dc169), inset 0 2px 2px #fff8;
-}
 .ship-hud-root .legacy-button.options { background: transparent; width: 20px; height: 20px; }
 .ship-hud-root .legacy-button.options img { width: 16px; height: 16px; }
 .ship-hud-root .legacy-button:is(.options,.fighter-toggle) img { filter: drop-shadow(0 1px 1px #000) drop-shadow(0 0 1px #000); }
@@ -171,7 +170,7 @@ export class LegacyHudControls {
   readonly compass = new LegacyCompass(this.root);
   onSetSpeed: (ratio: number) => void = () => {};
   onDropOnCargo: (data: DataTransfer, shift: boolean) => void = () => {};
-  onSafetySelector: (at: DOMRect | null) => void = () => {};
+  onSafetySelector: (at: DOMRect | null, button?: HTMLButtonElement) => void = () => {};
   onCommand: (cmd: string) => void = () => {};
   onRackDisabled: () => void = () => {};
   overloadAllowed: () => boolean | null = () => null;
@@ -191,13 +190,10 @@ export class LegacyHudControls {
   private speedPortionAtPointer = .5;
   private readonly load = document.createElement("div");
   private readonly cargoBlink = document.createElement("div");
-  private safety!: HTMLButtonElement;
+  private safety!: LegacySafetyButton;
   private release!: HTMLButtonElement;
   private autopilot!: HTMLButtonElement;
   private cargo!: HTMLButtonElement;
-  private safetyTimer: ReturnType<typeof setTimeout> | null = null;
-  private closeTimer: ReturnType<typeof setTimeout> | null = null;
-  private lastLevel: number | null = -1;
   private lastReadout = "";
   private lastShip: number | null = null;
   private holds: readonly HudHold[] = [];
@@ -234,7 +230,8 @@ export class LegacyHudControls {
 
   get cameraButton(): HTMLButtonElement { return this.cameras.get("orbit")!; }
 
-  private button(parent: HTMLElement, x: number, y: number, name: string, path: string | null, click: (event: MouseEvent) => void): HTMLButtonElement {
+  private button(parent: HTMLElement, x: number, y: number, name: string, path: string | null, click: (event: MouseEvent) => void,
+    clickSound = "ui_button_soft4_play"): HTMLButtonElement {
     const b = document.createElement("button");
     b.type = "button";
     b.className = "legacy-button";
@@ -252,7 +249,7 @@ export class LegacyHudControls {
     b.addEventListener("click", e => {
       e.stopPropagation();
       hideLabelShortcutTooltip();
-      void playUiEvent("ui_button_soft4_play");
+      void playUiEvent(clickSound);
       click(e);
     });
     parent.append(b);
@@ -373,19 +370,11 @@ export class LegacyHudControls {
       this.tip(b, name, command);
     }
 
-    this.safety = this.button(this.root, 520, 10, "Safety", null, () => {
-      this.cancelSafetyTimers();
-      this.onSafetySelector(this.safety.getBoundingClientRect());
-    });
-    this.safety.classList.add("safety");
-    this.safety.addEventListener("mouseenter", () => {
-      this.cancelSafetyTimers();
-      this.safetyTimer = setTimeout(() => {
-        this.safetyTimer = null;
-        this.onSafetySelector(this.safety.getBoundingClientRect());
-      }, 250);
-    });
-    this.safety.addEventListener("mouseleave", () => this.safetyLeft());
+    const safety = this.button(this.root, 520, 10, "Safety", null, () => {
+      if (safety.getAttribute("aria-expanded") === "true") return;
+      this.onSafetySelector(safety.getBoundingClientRect(), safety);
+    }, "ui_expand_play");
+    this.safety = new LegacySafetyButton(safety, () => this.wordWith);
 
     this.release = this.button(this.root, 547, 127, "Release control", null,
       () => this.onCommand("ReleaseControl"));
@@ -487,26 +476,10 @@ export class LegacyHudControls {
     this.cameraButton.dataset.tracking = String(tracking && mode === "orbit");
   }
 
-  private cancelSafetyTimers(): void {
-    if (this.safetyTimer !== null) clearTimeout(this.safetyTimer);
-    if (this.closeTimer !== null) clearTimeout(this.closeTimer);
-    this.closeTimer = this.safetyTimer = null;
+  setSafetyLevel(level: 0 | 1 | 2 | null, reason: SafetyLockReason = null): void {
+    this.safety.set(level, reason);
   }
-
-  safetyHeld(): void { this.cancelSafetyTimers(); }
-  safetyLeft(): void {
-    this.cancelSafetyTimers();
-    this.closeTimer = setTimeout(() => { this.closeTimer = null; this.onSafetySelector(null); }, 300);
-  }
-  setSafetyLevel(level: 0 | 1 | 2 | null): void {
-    if (this.lastLevel === level) return;
-    this.lastLevel = level;
-    this.safety.style.setProperty("--led", level == null ? "#888" : ["#ff454b", "#f39058", "#8dc169"][level]!);
-    this.safety.setAttribute("aria-label", "Safety " + (level == null ? "unknown" : ["disabled", "partial", "enabled"][level]));
-  }
-  blinkSafety(): void {
-    this.safety.animate([{ filter: "brightness(3)" }, { filter: "brightness(1)" }], { duration: 320, iterations: 3 });
-  }
+  blinkSafety(alert = true): void { this.safety.blink(alert); }
 
   setHolds(holds: readonly HudHold[], shipTypeID: number | null, pilotID?: number): void {
     this.holds = holds;
@@ -649,7 +622,7 @@ export class LegacyHudControls {
   protected disposeControls(): void {
     this.clearModuleTip();
     this.gaugeTip.clear();
-    this.cancelSafetyTimers();
+    if (this.safety.element.getAttribute("aria-expanded") === "true") this.onSafetySelector(null);
     this.scanner.close();
     this.menu.close();
     for (const off of this.off) off();

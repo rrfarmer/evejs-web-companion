@@ -138,6 +138,15 @@ export interface SafetyLocks {
 
 export const NO_SAFETY_LOCKS: SafetyLocks = Object.freeze({ full: false, alpha: false });
 
+export type SafetyLockReason = "safe" | "structure" | null;
+
+export function safetyLockReason(security: number | null, structure = false): SafetyLockReason {
+  if (security === null) return null;
+  const kind = securityClass(security);
+  if (kind === SECURITY_CLASS.safe) return "safe";
+  return structure && kind >= SECURITY_CLASS.high ? "structure" : null;
+}
+
 /**
  * The locks for a clone of this grade in a system of this security. Null for either is "not known": a system
  * whose security is not known holds nothing, and a grade not known is no alpha's.
@@ -145,7 +154,7 @@ export const NO_SAFETY_LOCKS: SafetyLocks = Object.freeze({ full: false, alpha: 
 export function safetyLocks(cloneGrade: CloneGrade | null, security: number | null, structure = false): SafetyLocks {
   const kind = security === null ? null : securityClass(security);
   return {
-    full: kind === SECURITY_CLASS.safe || (structure && kind !== null && kind >= SECURITY_CLASS.high),
+    full: safetyLockReason(security, structure) !== null,
     alpha: cloneGrade === CLONE_GRADE_ALPHA && kind !== null && kind >= SECURITY_CLASS.high,
   };
 }

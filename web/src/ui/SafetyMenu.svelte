@@ -7,12 +7,14 @@
   // level now is marked, and each level has beside it what it lets the ship
   // do, or the two buttons while it waits to be confirmed.
   import { safetyPress, type SafetyChoice, type SafetyLevel, type SafetyLocks } from "../space/crimewatch.ts";
+  import { starterMapText } from "../play/legacySafety.ts";
 
-  let { choices, confirming, setting, locks, error, onpress, onconfirm, oncancel, say }: {
+  let { choices, confirming, setting, locks, error, onpress, onconfirm, oncancel, onstartermap, say }: {
     choices: readonly SafetyChoice[];
     confirming: SafetyLevel | null;
     setting: boolean;
     locks: SafetyLocks;
+    onstartermap?: () => void;
     error: string;
     onpress: (choice: SafetyChoice) => void;
     onconfirm: (level: SafetyLevel) => void;
@@ -35,15 +37,19 @@
 <div class="safety-menu client" role="group" aria-label="Safety level">
   <b class="safety-caption">{say("UI/Crimewatch/SafetyLevel/SafetySettingsCaption", "Safety Settings")}</b>
   <p class="safety-body">{say("UI/Crimewatch/SafetyLevel/SafetyLevelSelectionBody", "Reduced safety levels allow actions which may result in the loss of your ship without further warning.")}</p>
+  {#if onstartermap}
+    {@const note = starterMapText(say)}
+    <p class="safety-note">{note.before}<button type="button" class="safety-map-link" onclick={onstartermap}>{note.link}</button>{note.after}</p>
+  {/if}
   {#each choices as choice (choice.level)}
     <div class="safety-row">
-      <button type="button" class="safety-choice" style:color={COLOR[choice.level]} class:selected={choice.selected}
+      <button type="button" class="safety-choice" data-hint-side="left" style:color={COLOR[choice.level]} class:selected={choice.selected} class:pending={confirming === choice.level}
         aria-pressed={choice.selected} disabled={setting || safetyPress(choice, confirming) === "nothing"}
         title={[...(choice.level === 0 && locks.alpha ? [say("UI/Crimewatch/SafetyLevel/SafetyButtonNoneOptionHintAlphaLocked", "")] : []), say(HINT[choice.level], choice.says)].filter(Boolean).join("\n\n")}
         onclick={() => onpress(choice)}
-      >{choice.level === 2 && locks.full ? say("UI/Crimewatch/SafetyLevel/SafetyButtonLocked", "Safety Locked") : say(ACTION[choice.level], ACTION_OWN[choice.level])}</button>
+      ><span>{choice.level === 2 && locks.full ? say("UI/Crimewatch/SafetyLevel/SafetyButtonLocked", "Safety Locked") : say(ACTION[choice.level], ACTION_OWN[choice.level])}</span></button>
       {#if confirming === choice.level}
-        <button type="button" class="safety-confirm" style:color={COLOR[choice.level]} disabled={setting}
+        <button type="button" class="safety-confirm" data-hint-side="right" style:color={COLOR[choice.level]} disabled={setting}
           title={say("UI/Crimewatch/SafetyLevel/SafetyConfirmHint", "Reducing safety may result in unexpected ship loss. You have been warned!")}
           onclick={() => onconfirm(choice.level)}>{say("UI/Common/Confirm", "Confirm")}</button>
       {/if}

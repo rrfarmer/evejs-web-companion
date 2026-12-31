@@ -475,9 +475,9 @@ let hintTimer: ReturnType<typeof setTimeout> | null = null;
 let hintShown = false;
 let hintClosedAt = -Infinity;
 /** anchor: the owner, or how to find it when the delay is up (a list redrawn meanwhile has a new one). */
-export function scheduleGenericHint(anchor: HTMLElement | (() => HTMLElement | null), html: string): void {
+export function scheduleGenericHint(anchor: HTMLElement | (() => HTMLElement | null), html: string, delay?: number): void {
   if (hintTimer !== null) clearTimeout(hintTimer);
-  const wait = tooltipWait(genericTooltipDelay(), hintShown || performance.now() - hintClosedAt < 500);
+  const wait = tooltipWait(delay ?? genericTooltipDelay(), hintShown || performance.now() - hintClosedAt < 500);
   hintTimer = setTimeout(() => {
     hintTimer = null;
     const owner = typeof anchor === "function" ? anchor() : anchor;
@@ -536,7 +536,8 @@ export function installClientHints(doc: Document = document): () => void {
     ownerText = text;
     watch?.observe(el, { attributes: true, attributeFilter: ["title", "data-client-hint"] });
     const esc = text.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
-    scheduleGenericHint(el, esc.split("\n").join("<br>"));
+    const delay = Number(el.closest<HTMLElement>("[data-hint-delay]")?.dataset.hintDelay);
+    scheduleGenericHint(el, esc.split("\n").join("<br>"), Number.isFinite(delay) && delay >= 0 ? delay : undefined);
   }
   const over = (ev: Event) => {
     const target = ev.target as HTMLElement | null;
@@ -568,7 +569,13 @@ export function showGenericHint(anchor: HTMLElement, html: string): void {
   Object.assign(d.style, { maxWidth: "200px", whiteSpace: "normal" });
   grid.append(d);
   tip.dataset.generic = "1";
-  placeTip(tip, anchor, POINT.BOTTOM_2);
+  const side = anchor.dataset.hintSide;
+  const frame = side && anchor.closest("[data-hint-frame]");
+  if (frame) {
+    // Keep the pointer level with its button and the whole hint outside the containing menu.
+    const box = frame.getBoundingClientRect(), item = anchor.getBoundingClientRect();
+    placeBeside(tip, new DOMRect(box.left, item.top, box.width, item.height), side === "left" ? POINT.RIGHT_2 : POINT.LEFT_2);
+  } else placeTip(tip, anchor, POINT.BOTTOM_2);
 }
 
 /**
@@ -608,10 +615,10 @@ let dueTimer: ReturnType<typeof setTimeout> | null = null;
 let closing: number | null = null;
 let closeSerial = 0;
 let panelClosedAt = -Infinity;
-export function tooltipDue(anchor: HTMLElement, show: () => void): void {
+export function tooltipDue(anchor: HTMLElement, show: () => void, delay?: number): void {
   if (dueTimer !== null) clearTimeout(dueTimer);
   const open = !!tip && tip.isConnected && tip.style.display !== "none";
-  const wait = panelDelay(open);
+  const wait = panelDelay(open, delay);
   dueTimer = setTimeout(() => { dueTimer = null; if (anchor.isConnected) show(); }, wait);
 }
 

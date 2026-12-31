@@ -841,7 +841,7 @@ export function typedLabels(args: TemplateArguments): string[] {
 export function plainText(marked: string): string {
   return marked
     .replace(/<br\s*\/?>/gi, "\n")
-    .replace(/<\/?[A-Za-z][^<>]*>/g, "")
+    .replace(/<\/>|<\/?[A-Za-z][^<>]*>/g, "")
     .replace(/&(amp|lt|gt|nbsp);/gi, (_whole, name: string) => LABEL_ENTITIES[name.toLowerCase()]!);
 }
 const LABEL_ENTITIES: Readonly<Record<string, string>> = Object.freeze({ amp: "&", lt: "<", gt: ">", nbsp: " " });

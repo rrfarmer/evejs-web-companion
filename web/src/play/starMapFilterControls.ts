@@ -1132,8 +1132,6 @@ export function mountStarMapFilterControls(map: StarMap, session: Session, openL
     const serial = ++request;
     if (reason !== "checkpoint") {
       error = "";
-      // MapFilterSecurityStatus.__init__: a new Security Status filter starts at ALL_SEC
-      if (reason === "filter" && selected === "security") map.securityLevel = "all_sec";
       if (reason === "filter") map.setColorMode(selected);
       state = STATIC_MAP_COLOR_MODES.has(selected) ? "idle" : "loading";
       render();
@@ -1168,7 +1166,9 @@ export function mountStarMapFilterControls(map: StarMap, session: Session, openL
     }
     render();
   }
-  function setMode(next: StarMapColorMode, focus = false) {
+  function setMode(next: StarMapColorMode, focus = false, securityLevel: SecurityLevel["id"] = "all_sec") {
+    // Ordinary selections start with all systems. A map link can request a specific range.
+    if (next === "security") map.securityLevel = securityLevel;
     mode = next;
     unavailableFilter = null;
     select.value = next;

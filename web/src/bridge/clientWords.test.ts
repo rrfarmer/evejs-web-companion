@@ -172,6 +172,9 @@ test("the client's markup becomes plain text: a break is a new line, and other t
   assert.equal(plainText("First line.<br>Second line.<br><br>After a gap."), "First line.\nSecond line.\n\nAfter a gap.");
   assert.equal(plainText("a<BR>b<br/>c<br />d"), "a\nb\nc\nd");
   assert.equal(plainText("<b>Bold</b> and <i>slanted</i> and <color=0xff00ff00>green</color>"), "Bold and slanted and green");
+  // The partial safety option uses an empty end tag.
+  assert.equal(plainText("or <color=#fbb338>retribution</> status."), "or retribution status.");
+  assert.equal(plainText("literal &lt;/&gt;"), "literal </>");
   assert.equal(plainText("Go to <url=showinfo:5//30002780>Muvolailen</url> now"), "Go to Muvolailen now");
   assert.equal(plainText('<a href="showinfo:1373//3008416">An Agent</a>, <font size=14>big</font>'), "An Agent, big");
   // What is not a tag is left alone.

@@ -267,7 +267,7 @@
   import { fleetPortalOrder, THROUGH_PORTAL } from "../play/fleetPortal.ts";
   import { spaceOffersOf, subfolderNameOf, unzipMemo, type SpaceBall } from "../bridge/locationsList.ts";
   import type { ActiveBookmarks, Bookmark } from "../bridge/bookmarks.ts";
-  import { safetyBadge, safetyLocks } from "../space/crimewatch.ts";
+  import { safetyBadge, safetyLocks, safetyLockReason } from "../space/crimewatch.ts";
   import { controllingStructure as hasControlSeat } from "../bridge/flight.ts";
   import { OVERVIEW_WORDS, typeNames as typeData } from "../play/overview.ts";
   import { loadFirstPartySkinCatalog } from "../bridge/firstPartySkins.ts";
@@ -4699,6 +4699,7 @@
   let mapInFront = $state(false);
   let mapBrowserRequest = $state.raw<{ systemID: number } | null>(null);
   let requestedMapMode: StarMapColorMode = "empire";
+  let requestedSecurityLevel: StarMap["securityLevel"] | undefined;
   let requestedMapLocation: { id: number; zoom: boolean } | null = null;
   let mapFilters: ReturnType<typeof mountStarMapFilterControls> | null = null;
   /** The system menu (Esc: uicore.cmd.OnEsc's EscapeCommand opens it when nothing else takes the key). */
@@ -4731,8 +4732,13 @@
   /** The space menu's Save Location...: the bookmark window open for the thing, or none. */
   let spaceBookmark = $state<{ itemID: number; askIfKnown: boolean; typeName: () => string; name: () => string } | null>(null);
   const newHudOn = hudSettingNow("shipHudNew_preview");
-  /** The new HUD safety badge's selector: where the badge is while it is open. */
   let safetyAnchor = $state<DOMRect | null>(null);
+  let safetyOpener = $state.raw<HTMLButtonElement | null>(null);
+  function closeSafetySelector(confirmed = false) {
+    safetyAnchor = null;
+    safetyOpener = null;
+    if (confirmed) view?.legacyHud?.blinkSafety(false);
+  }
   /** The space menu's anomalies' dungeon names, by dungeonNameID, and the ones asked. */
   const anomalyNames = new Map<number, string>();
   const anomalyNamesAsked = new Set<number>();
@@ -4818,10 +4824,11 @@
   const hudWordStore = $derived(session?.store.words);
   const hudSafetyLocks = $derived.by(() => {
     const systemID = $flight?.status?.solarSystemID ?? null;
-    const sec = systemID === null ? null : $hudNames?.systemSecurity[systemID] ?? null;
-    return safetyLocks($station?.cloneGrade ?? null, sec, inControlSeat);
+    const sec = systemID === null ? null : $hudNames?.systemSecurity[systemID] ?? session?.flow.systemSecurity(systemID) ?? null;
+    return { ...safetyLocks($station?.cloneGrade ?? null, sec, inControlSeat), reason: safetyLockReason(sec, inControlSeat) };
   });
   const hudSafety = $derived(session ? safetyBadge($flight?.crimewatch?.states ?? null, hudSafetyLocks.full) : null);
+  $effect(() => { if (!spaceViewActive || !hudSafety) closeSafetySelector(); });
   const hudTop = hudSetting("shipuialigntop");
   let mapHost = $state<HTMLDivElement | null>(null);
   let planetModeID = $state<number | null>(null);
@@ -5007,13 +5014,18 @@
     }
     mapBrowserRequest = { systemID };
   }
-  function toggleStarMap(show = !starMap, mode?: StarMapColorMode) {
+  function showStarterSecurity() {
+    closeSafetySelector();
+    toggleStarMap(true, "security", "safe_sec");
+  }
+  function toggleStarMap(show = !starMap, mode?: StarMapColorMode, level?: StarMap["securityLevel"]) {
     if (!show) {
       starMap?.root.dispatchEvent(new Event("star-map-closed"));
       starMap?.dispose();
       starMap = null;
       mapInFront = false;
       requestedMapMode = "empire";
+      requestedSecurityLevel = undefined;
       requestedMapLocation = null;
       mapFilters = null;
       return;
@@ -5022,7 +5034,8 @@
     if (mode) {
       mapInFront = true;
       requestedMapMode = mode;
-      mapFilters?.setMode(mode, true);
+      requestedSecurityLevel = level;
+      mapFilters?.setMode(mode, true, level);
     }
     if (starMap || !session || !mapHost) return;
     const s = session;
@@ -5176,7 +5189,7 @@
       const stopFlight = s.store.flight.subscribe(updateJumpRange);
       const stopInventory = s.store.inventory.subscribe(updateJumpRange);
       if (!s.store.fitting.get().shipAttributes) void s.flow.loadFitting().catch(() => {});
-      if (requestedMapMode !== "empire") filters.setMode(requestedMapMode, mapInFront);
+      if (requestedMapMode !== "empire") filters.setMode(requestedMapMode, mapInFront, requestedSecurityLevel);
       m.root.addEventListener("star-map-closed", () => { stop(); stopFit(); stopFlight(); stopInventory(); filters.dispose(); }, { once: true });
     }).catch((e) => {
       notify({ kind: "danger", title: "Map", detail: e instanceof Error ? e.message : String(e) });
@@ -6593,7 +6606,7 @@
         ? store.space.get().snapshot?.entities.find(item => item.itemID === targetID) : undefined;
       return moduleSafety(effect, {
         systemID, target, pilotID: store.station.get().online?.characterID,
-        safety: flight.crimewatch?.states?.safetyLevel,
+        safety: hudSafety?.level,
         security: systemID ? store.names.get().systemSecurity[systemID] ?? s.flow.systemSecurity(systemID) : null,
         relations: target ? view?.targetRelationships() : undefined, friendlyFire,
       });
@@ -6998,7 +7011,7 @@
           : `${locName} ( ${group} )`;
         spaceBookmark = { itemID, askIfKnown: false, typeName: () => (type ? typeNames[String(type)]?.[0] ?? "" : ""), name: () => name };
       },
-      safetySelector: (at) => { safetyAnchor = at; },
+      safetySelector: (at, button) => { safetyAnchor = at; safetyOpener = button ?? null; },
       // sensorSuite's anomalies: the system scan manager's read (GetFullState), started where the system's is not had
       anomalies: () => {
         const sc = s.store.scanner.get();
@@ -7303,10 +7316,8 @@
       stopFighterWeapon: (fighterID, slot, targetID) => {
         void s.flow.fighters.stopAtTarget(fighterID, slot, targetID, live?.simNow() ?? 0);
       },
-      safetyLevel: () => {
-        const level = s.store.flight.get().crimewatch?.states?.safetyLevel;
-        return level === 0 || level === 1 || level === 2 ? level : null;
-      },
+      safetyLevel: () => hudSafety?.level ?? null,
+      safetyLockReason: () => hudSafetyLocks.reason,
       dropOnCargo: (data, shift) => {
         const flight = s.store.flight.get().status;
         if (!flight?.inSpace || !flight.shipID || fixed()) return;
@@ -7952,6 +7963,7 @@
       style:left={$hudOffset ? "calc(50% + " + $hudOffset + "px)" : undefined}><BuffBar store={session.store} flow={session.flow} effectSimNow={() => live?.effectSimNow()} /></div>
     {#if hudSafety && spaceViewActive}
       <HudSafetySelector flow={session.flow} safety={hudSafety} locks={hudSafetyLocks} anchor={safetyAnchor} words={$hudWordStore?.templates ?? {}}
+        opener={safetyOpener} alignedTop={$hudTop} onclose={closeSafetySelector} onstartermap={hudSafetyLocks.reason === "safe" ? showStarterSecurity : undefined}
         onhover={() => view?.safetySelectorHover(true)} onleave={() => { view?.safetySelectorHover(false); }} />
     {/if}
   {/if}
