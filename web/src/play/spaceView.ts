@@ -118,6 +118,7 @@ import { ECM_TIME_LEFT, targetWeapons, type TargetWeapon } from "./targetWeapons
 import type { ActiveJamCycle } from "../bridge/buffBar.ts";
 import { TARGET_LOCKED_LABEL, targetLockDurationMs, type TargetLockRadii } from "./targetLock.ts";
 import { ModuleTargetOrders } from "./moduleTargetOrders.ts";
+import { ModuleLink } from "./moduleLink.ts";
 import { loadDds } from "../three/ddsTexture.ts";
 import { Overview, flagMarkup, targetMarkup, typeNames, type OverviewAffiliation } from "./overview.ts";
 import { ContextMenu, type ContextEntry } from "./contextMenu.ts";
@@ -811,45 +812,7 @@ export class SpaceView {
     }
     this.biggestDamageDealers = top;
   }
-  private readonly hairlineSvg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-  private hairlineTimer: ReturnType<typeof setInterval> | null = null;
-
-  /**
-   * bracketMgr.ShowHairlinesForModule / TargetingHairlines: where the module runs on a locked target, a line from its
-   * slot through the target's bracket to its weapon icon in the target bar (GetHairlinePoints), and the 2.5 px trace
-   * (0.5, 0.7, 0.6, 0.5) running along it once in a second (StartAnimation; the other way from the weapon icon), the
-   * points kept up every 50 ms (AnimateVectorLine). Not drawn with Display Active Module Links off.
-   */
-  private showHairlines(moduleID: number, reverse: boolean): void {
-    this.stopHairlines();
-    if (!overviewMisc().moduleLinks) return;
-    const m = this.options.rack?.modules().find((each) => each.itemID === moduleID);
-    const targetID = m?.active ? m.targetID ?? null : null;
-    if (targetID === null || !this.locked.has(targetID)) return;
-    const centre = (el: Element | null | undefined) => { if (!el) return null; const r = el.getBoundingClientRect(); return r.width || r.height ? [r.left + r.width / 2, r.top + r.height / 2] as const : null; };
-    const line = this.hairlineSvg.querySelector<SVGPolylineElement>(".hl-line")!, trace = this.hairlineSvg.querySelector<SVGPolylineElement>(".hl-trace")!;
-    const place = (): boolean => {
-      const a = centre(this.shipHud.slotElement(moduleID)), b = centre(this.bracketEls.get(targetID)), c = centre(this.targetBar.weaponElement(moduleID));
-      if (!a || !b || !c || this.bracketEls.get(targetID)?.style.display === "none") { this.hairlineSvg.style.display = "none"; return false; }
-      const pts = `${a[0]},${a[1]} ${b[0]},${b[1]} ${c[0]},${c[1]}`;
-      line.setAttribute("points", pts);
-      trace.setAttribute("points", pts);
-      this.hairlineSvg.style.display = "block";
-      return true;
-    };
-    if (!place()) return;
-    const length = line.getTotalLength();
-    trace.style.strokeDasharray = `${length * 0.01} ${length * 2}`;
-    trace.animate([{ strokeDashoffset: reverse ? -length * 0.99 : 0 }, { strokeDashoffset: reverse ? 0 : -length * 0.99 }], { duration: 1000, easing: "linear", fill: "forwards" });
-    this.hairlineTimer = setInterval(place, 50);
-  }
-
-  /** StopShowingHairlines. */
-  private stopHairlines(): void {
-    if (this.hairlineTimer) clearInterval(this.hairlineTimer);
-    this.hairlineTimer = null;
-    this.hairlineSvg.style.display = "none";
-  }
+  private readonly moduleLink = new ModuleLink();
   private readonly bracketRanges = new BracketRanges();
   /** stateSvc.GetExclState(mouseOver): the one thing under the pointer, a bracket's or an overview row's. */
   private hoveredID: number | null = null;
@@ -1900,8 +1863,7 @@ export class SpaceView {
       clearTimeout(this.firingRangeClear);
       if (m) this.firingRange = optimal > 0 ? [optimal, falloff] : null;
       else this.firingRangeClear = setTimeout(() => { this.firingRange = null; }, 500);
-      // ShowHairlinesForModule after ShowModuleRange (StopShowingModuleRange stops them)
-      if (m) this.showHairlines(m.itemID, false); else this.stopHairlines();
+      this.moduleLink.hover(m?.itemID ?? null);
     };
     this.shipHud.onSetSpeed = (ratio) => void this.setSpeedRatio(ratio);
     if (this.shipHud instanceof NewShipHud) this.shipHud.onOpenHold = (key) => this.actions.openShipHold?.(key);
@@ -2110,12 +2072,12 @@ export class SpaceView {
     this.overview = makeOverview(0);
     this.overview.window.root.classList.add("space-only-window");
     this.layer.appendChild(this.overview.window.root);
-    this.hairlineSvg.setAttribute("class", "module-hairlines");
-    this.hairlineSvg.innerHTML = `<polyline class="hl-line" fill="none"/><polyline class="hl-trace" fill="none"/>`;
-    this.layer.appendChild(this.hairlineSvg);
-    // Weapon.OnMouseEnterWeapon: the hairline drawn the other way (reverse), from the weapon icon back to the module
+    this.layer.appendChild(this.moduleLink.root);
     this.targetBar.word = (label, args) => this.actions.word?.(label, args) ?? null;
-    this.targetBar.onWeaponHover = (moduleID) => { this.shipHud.highlightModule(moduleID); if (moduleID !== null) this.showHairlines(moduleID, true); else this.stopHairlines(); };
+    this.targetBar.onWeaponHover = (moduleID) => {
+      this.shipHud.highlightModule(moduleID);
+      this.moduleLink.hover(moduleID, true);
+    };
     // The radial menu: held or right-clicked on a bracket, an overview row or an object in space.
     if (!document.getElementById("radial-css")) {
       const style = document.createElement("style");
@@ -2530,6 +2492,8 @@ export class SpaceView {
   dispose(): void {
     this.speedOrders.cancel();
     this.moduleTargetOrders.clear();
+    this.moduleLink.hover(null);
+    clearTimeout(this.firingRangeClear);
     this.pointerAt = null;
     this.abortMoveCommand();
     this.pendingMoves.clear();
@@ -7837,6 +7801,7 @@ export class SpaceView {
       if (!quiet) this.feedEl.textContent = `${this.live.status} · tick ${park.currentTime % 100000} · ${snap?.entities.length ?? 0} on grid · ${this.live.items} updates${this.live.failures.length ? ` · ${this.live.failures.length} failed` : ""}`;
     }
     this.updateTargetBar();
+    this.moduleLink.update(now, misc.moduleLinks, this.shipHud, this.targetBar, this.bracketEls);
     // target.GetActiveTargetID for the page's windows and shortcuts
     const active = this.activeLock();
     if (activeTargetID.get() !== active) {

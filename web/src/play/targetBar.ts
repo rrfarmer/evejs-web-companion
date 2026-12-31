@@ -188,6 +188,7 @@ const CSS = `
 .target-bar :is(.tb-target, .tb-target-depleted) { position: absolute; width: ${MAX_TARGET_WIDTH}px; }
 .target-bar .tb-bar { pointer-events: auto; }
 .target-bar .tb-target .tb-weapon { pointer-events: auto; }
+.target-bar .tb-target .tb-weapon.tb-linked { filter: brightness(1.5); }
 .target-bar .tb-fighter { border: none; padding: 0; background: transparent; color: #fff; }
 .target-bar .tb-fighter img { width: 100%; height: 100%; pointer-events: none; }
 .target-bar .tb-fighter::after { content: attr(data-squadron); position: absolute; top: -1px; left: -2px; padding: 0 3px; background: #152734ee; font: bold 11px/14px ${FONT}; }
@@ -196,7 +197,7 @@ const CSS = `
 .target-bar .tb-target-depleted .tb-bar { pointer-events: none; }
 .target-bar .tb-mining { pointer-events: none; text-align: center; font: 10px/14px ${FONT}; color: #e9f8ff; }
 .target-bar .tb-ecm > img { display: block; width: 100%; height: 100%; opacity: 0.3; pointer-events: none; }
-.target-bar .tb-ecm.tb-jamming > img, .target-bar .tb-ecm:hover > img { opacity: 1; }
+.target-bar .tb-ecm.tb-jamming > img, .target-bar .tb-ecm:is(:hover, .tb-linked) > img { opacity: 1; }
 .target-bar .tb-jamming::after {
   content: ""; position: absolute; inset: 0; border-radius: 50%; pointer-events: none;
   background: conic-gradient(#e3f9ff var(--remaining), transparent 0);
@@ -937,8 +938,14 @@ export class TargetBar {
     this.hoveredWeapon = weapon;
     this.onWeaponHover?.(weapon ? Number(weapon.dataset.module) : null);
   }
-  /** The weapon icon of a module under any target. */
-  weaponElement(moduleID: number): HTMLElement | null { for (const t of this.targets.values()) { const el = t.weaponElement(moduleID); if (el) return el; } return null; }
+  /** The target bar owns the assignment, including a confirmed ECM cycle. */
+  linkedWeapon(moduleID: number): { targetID: number; icon: HTMLElement } | null {
+    for (const [targetID, target] of this.targets) {
+      const icon = target.weaponElement(moduleID);
+      if (icon) return { targetID, icon };
+    }
+    return null;
+  }
   onUnlock: (itemID: number) => void = () => {};
   gaugeColor: HTMLImageElement | null = null;
   /** The client's words (the health ring's hint lines). */
