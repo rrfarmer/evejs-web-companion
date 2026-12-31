@@ -1,4 +1,4 @@
-import type { ShipManeuver } from "../bridge/movementWrites.ts";
+import type { LocalManeuver } from "../bridge/movementWrites.ts";
 import type { ShipWarp } from "../store/types.ts";
 import {
   actionIndication, alignDetail, indicationHeader, indicationText, pointText, SHIP_STOPPING_MS,
@@ -20,7 +20,7 @@ export function flightCaption(indication: Indication, name: (id: number | null) 
   return { header, sub: pointText(indication.kind, words) };
 }
 
-export function maneuverIndication(order: ShipManeuver): Indication | null {
+export function maneuverIndication(order: LocalManeuver): Indication | null {
   if (order.mode === "GOTO") return { kind: "alignTo", targetID: order.targetID, bookmark: order.bookmarkID !== null };
   const follow = actionIndication(order.mode, order.targetID, order.range);
   return follow && { ...follow, followID: order.targetID };
@@ -32,23 +32,46 @@ export class TemporaryCaption {
   private generation = 0;
   private text: IndicationText | null = null;
   private until = 0;
+  private jump: { shipID: number; source: number; destination: number; header: string } | null = null;
 
   current(now: number): IndicationText | null {
     return now < this.until ? this.text : null;
   }
 
-  clear(): void {
+  clear(keepJump = false): void {
     this.generation++;
     this.text = null;
+    if (!keepJump) this.jump = null;
+  }
+
+  /** A confirmed jump can reach us before the destination's first ship update.
+   * Keep it through the grid reset, then start its three seconds on a visible HUD. */
+  afterJump(shipID: number, source: number, destination: number, header: string): void {
+    this.generation++;
+    this.jump = { shipID, source, destination, header };
+  }
+
+  takeJump(systemID: number | null, shipID: number | null, ready: boolean): string | null {
+    const pending = this.jump;
+    if (!pending) return null;
+    if ((shipID !== null && shipID !== pending.shipID) ||
+        (systemID !== null && systemID !== pending.source && systemID !== pending.destination)) {
+      this.jump = null;
+      return null;
+    }
+    if (!ready || shipID !== pending.shipID || systemID !== pending.destination) return null;
+    this.jump = null;
+    return pending.header;
   }
 
   /** Native set_temporary_indication ignores a repeat while it is visible. */
-  show(text: IndicationText, now: number): (() => boolean) | null {
+  show(text: IndicationText, now: number, duration = SHIP_STOPPING_MS): (() => boolean) | null {
+    this.jump = null;
     const old = this.current(now);
     if (text.header === old?.header && text.sub === old.sub) return null;
     const generation = ++this.generation;
     this.text = text;
-    this.until = now + SHIP_STOPPING_MS;
+    this.until = now + duration;
     return () => {
       if (this.generation !== generation) return false;
       this.clear();
@@ -57,6 +80,7 @@ export class TemporaryCaption {
   }
 
   beginArrival(): () => boolean {
+    this.jump = null;
     const generation = ++this.generation;
     return () => generation === this.generation;
   }

@@ -123,14 +123,24 @@ const MAX_FOLLOW_RANGE_M = 1_000_000;
 const isARange = (range: number): boolean => range >= 0 && range <= MAX_FOLLOW_RANGE_M;
 
 /** A validated pilot order. The live ship's mode still comes from the ballpark. */
-export type ShipManeuver =
+export type LocalManeuver =
   | { readonly mode: "FOLLOW" | "ORBIT"; readonly targetID: number; readonly range: number }
   | { readonly mode: "GOTO"; readonly targetID: number | null; readonly bookmarkID: number | null };
+
+export interface CynoManeuver {
+  readonly mode: "CYNO";
+  readonly bridge: boolean;
+  readonly source: number;
+  readonly systemID: number;
+  readonly preparing: boolean;
+  readonly systemName: string | null;
+}
+export type ShipManeuver = LocalManeuver | CynoManeuver;
 
 /** SetIndicationTextInstantly precedes the write. Withdraw only that indication on refusal. */
 export type ManeuverListener = (order: ShipManeuver, now: FlightNow) => (() => void) | void;
 
-async function sendManeuver(act: Ask, now: FlightNow, order: ShipManeuver, starting?: ManeuverListener): Promise<void> {
+async function sendManeuver(act: Ask, now: FlightNow, order: LocalManeuver, starting?: ManeuverListener): Promise<void> {
   // _IsAlreadyFollowingBallAtRange. Leave the zero-range autopilot throttle/follow pair intact.
   if (order.mode !== "GOTO" && (order.mode !== "FOLLOW" || order.range !== 0) &&
       order.mode === now.shipMode && order.targetID === now.shipFollow?.targetID && order.range === now.shipFollow.range) return;

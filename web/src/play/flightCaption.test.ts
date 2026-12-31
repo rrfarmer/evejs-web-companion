@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { ALIGN_LABELS, INDICATION_LABELS } from "../space/actionIndication.ts";
+import { ALIGN_LABELS, CYNO_INDICATION_MS, cynoHeader, INDICATION_WORD_LABELS, INDICATION_LABELS } from "../space/actionIndication.ts";
 import { flightCaption, maneuverIndication, TemporaryCaption, WarpArrival } from "./flightCaption.ts";
 
 test("the pending order uses the same verb and distance as the ship's later update", () => {
@@ -24,6 +24,65 @@ test("the pending order uses the same verb and distance as the ship's later upda
   assert.deepEqual(flightCaption(bookmark, name, words), { header: "Aligning", sub: "Saved location" });
 });
 
+
+test("all four jump and bridge headings substitute the system name using the preloaded client labels", () => {
+  for (const [bridge, preparing, path, fallback] of [
+    [false, true, "PreparingJumpToSolarSystem", "Preparing to jump"],
+    [false, false, "JumpingToSolarSystem", "Jumping"],
+    [true, true, "PreparingBridgeToSolarSystem", "Preparing to bridge"],
+    [true, false, "BridgingToSolarSystem", "Bridging"],
+  ] as const) {
+    const label = "UI/Inflight/Messages/" + path;
+    const words = { [label]: "Destination <b>{solarSystemName}</b>" };
+    assert.ok(INDICATION_WORD_LABELS.includes(label));
+    const order = { bridge, preparing, systemName: "Ruchy" };
+    assert.equal(cynoHeader(order, words), "Destination Ruchy");
+    assert.equal(cynoHeader(order, {}), fallback + " to Ruchy");
+    assert.equal(cynoHeader({ ...order, systemName: null }, words), fallback);
+  }
+});
+
+test("each cyno phase lasts three seconds and an earlier cancellation cannot clear its successor", () => {
+  const state = new TemporaryCaption();
+  const prepare = { header: "Preparing to jump", sub: "" };
+  const jump = { header: "Jumping", sub: "" };
+  const cancel = state.show(prepare, 80, CYNO_INDICATION_MS)!;
+  assert.deepEqual(state.current(3079), prepare);
+  assert.equal(state.current(3080), null);
+  state.show(jump, 3200, CYNO_INDICATION_MS);
+  assert.equal(cancel(), false);
+  assert.deepEqual(state.current(6199), jump);
+  assert.equal(state.current(6200), null);
+});
+
+test("a confirmed jump waits for the destination grid and draws once even if the reply precedes the reset", () => {
+  const state = new TemporaryCaption();
+  const withdraw = state.show({ header: "Preparing", sub: "" }, 120)!;
+  state.afterJump(8, 21, 22, "Jumping to Ruchy");
+  assert.equal(withdraw(), false);
+  assert.equal(state.takeJump(21, 8, true), null);
+  state.clear(true);
+  assert.equal(state.takeJump(null, null, false), null);
+  assert.equal(state.takeJump(22, null, false), null);
+  assert.equal(state.takeJump(22, 8, false), null);
+  assert.equal(state.takeJump(22, 8, true), "Jumping to Ruchy");
+  assert.equal(state.takeJump(22, 8, true), null);
+});
+
+test("a new order, ship, third system or shortcut retires a deferred jump", () => {
+  for (const replace of [
+    (state: TemporaryCaption) => state.show({ header: "Stopping", sub: "" }, 50),
+    (state: TemporaryCaption) => state.takeJump(22, 9, true),
+    (state: TemporaryCaption) => state.takeJump(27, 8, true),
+    (state: TemporaryCaption) => state.clear(),
+    (state: TemporaryCaption) => state.beginArrival(),
+  ]) {
+    const state = new TemporaryCaption();
+    state.afterJump(8, 21, 22, "Jumping");
+    replace(state);
+    assert.equal(state.takeJump(22, 8, true), null);
+  }
+});
 test("temporary captions last two seconds and repeats do not restart the glow or lifetime", () => {
   const state = new TemporaryCaption();
   const text = { header: "Stopping", sub: "" };

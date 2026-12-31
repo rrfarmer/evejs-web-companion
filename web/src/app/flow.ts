@@ -21910,15 +21910,49 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     }));
   }
 
+  // cynoTravelUtil.ShowIndication brackets the actual write. Failed preflight
+  // checks have no caption. A jump can change systems before its reply arrives.
+  let cynoSequence = 0;
+  async function withCynoIndication<T>(how: CynoMode, shipID: number, source: number, systemID: number,
+    run: (begin: () => void) => Promise<T>): Promise<T> {
+    const pilot = onlineCharacterID(), session = sessionCloseGeneration;
+    const bridge = how === "bridge";
+    let sequence = 0;
+    let withdraw: () => void = () => {};
+    const show = (preparing: boolean) => {
+      const now = store.flight.get().status;
+      if (!now?.inSpace || shipID !== now.shipID || !pilot || pilot !== onlineCharacterID() ||
+        session !== sessionCloseGeneration || sessionClosing ||
+        (now.solarSystemID !== source && (preparing || bridge || now.solarSystemID !== systemID))) return;
+      const systemName = store.names.get().resolved[nameKey("system", systemID)] || null;
+      return indicateManeuver({ mode: "CYNO", preparing, bridge, source, systemID, systemName }, now);
+    };
+    const begin = () => {
+      if (sequence) return;
+      sequence = ++cynoSequence;
+      withdraw = show(true) || withdraw;
+    };
+    try {
+      const result = await run(begin);
+      if (sequence && sequence === cynoSequence) show(false);
+      return result;
+    } catch (error) {
+      withdraw();
+      throw error;
+    }
+  }
+
   async function jumpThroughFleet(order: PortalOrder): Promise<void> {
     const { characterID, shipID, portal } = order;
     const now = fleetPortalOrder(store.fleet.get(), store.flight.get().status, shipID, characterID);
     if (!samePortalOrder(order, now)) return;
-    await runFlightStep("Jump Through", async () => {
-      const result = await api.jumpThroughFleet(characterID, shipID, portal.beaconID, portal.solarSystemID, callOptions);
-      if (!result.applied || !result.flight) throw new Error("Fleet bridge travel was not confirmed.");
-      return result;
-    });
+    await runFlightStep("Jump Through", () => withCynoIndication("jump",
+      order.passengerShipID, order.originID, portal.solarSystemID, async begin => {
+        begin();
+        const result = await api.jumpThroughFleet(characterID, shipID, portal.beaconID, portal.solarSystemID, callOptions);
+        if (!result.applied || !result.flight) throw new Error("Fleet bridge travel was not confirmed.");
+        return result;
+      }));
   }
 
   const beaconDirectory = cynoDirectory(bridgeAsk);
@@ -21940,7 +21974,8 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       }
     };
     await runFlightStep(how === "bridge" ? "Bridge" : "Jump", () => orderedStep(now =>
-      sendCynoOrder(fencedDo(verify), now, order)));
+      withCynoIndication(how, order.shipID, order.source, destination.beacon.solarSystemID, begin =>
+        sendCynoOrder(fencedDo(() => { verify(); begin(); }), now, order))));
   }
 
   async function toFleetMemberBeacon(characterID: number, how: CynoMode): Promise<void> {
@@ -46556,7 +46591,11 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     detachFleetFormations: detach => setCharUiSetting("fleetFormationStandalone", String(detach)),
     toFleetMemberBeacon,
     jumpThroughFleet,
-    readCynoBeacons: beaconDirectory.read,
+    async readCynoBeacons(force) {
+      const fields = await beaconDirectory.read(force);
+      requestNames(fields.map(({ solarSystemID }) => ({ kind: "system", id: solarSystemID })));
+      return fields;
+    },
     travelToCyno,
     broadcastTravelToMe,
     broadcastTravelToSystem: systemID => broadcastTravelToLocation(systemID, 5),

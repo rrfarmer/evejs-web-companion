@@ -112,7 +112,7 @@ import { healthNotificationSettings, HEALTH_NOTIFICATIONS } from "../store/notif
 import { ShipHealthSounds } from "./shipHealthSounds.ts";
 import { ALERT_ANIMATION_MS, ALERT_DURATION_MS, CAPACITOR, CapsuleWarning, HULL, activeAlertLevel, capacitorAlerting, capacitorChanged, damageStateChanged, initialShipAlertState, isLevelActive } from "../ui/shipAlert.ts";
 import { LocationBanner, DEPLETION_COLORS, DEPLETION_FORMATTED_LABEL, DEPLETION_LABELS, PLANET_TYPE_LABELS, beltOriginalCounts, depletionStatus, dungeonOriginalCounts, locationNameParts, RESOURCE_HARVESTING_ARCHETYPES } from "./locationBanner.ts";
-import { shipIndication, shipStoppingText, warpProgress } from "../space/actionIndication.ts";
+import { CYNO_INDICATION_MS, cynoHeader, shipIndication, shipStoppingText, warpProgress } from "../space/actionIndication.ts";
 import { flightCaption, maneuverIndication, TemporaryCaption, WarpArrival } from "./flightCaption.ts";
 import { canScoopVessel, SCOOP_VESSEL_LABEL, STORE_VESSEL_LABEL, type StorageMenu, type StorageOffer } from "../app/shipStorage.ts";
 import type { FlightNow, ShipManeuver } from "../bridge/movementWrites.ts";
@@ -2669,15 +2669,15 @@ export class SpaceView {
     });
   }
 
-  private clearTemporaryIndication(): void {
-    this.temporaryIndication.clear();
+  private clearTemporaryIndication(keepJump = false): void {
+    this.temporaryIndication.clear(keepJump);
     this.locationBanner.clear();
     this.captionBlink?.cancel();
   }
 
-  private showTemporaryIndication(header: string, sub = "", sound = true): (() => void) | void {
+  private showTemporaryIndication(header: string, sub = "", sound = true, duration?: number): (() => void) | void {
     const now = performance.now();
-    const withdraw = this.temporaryIndication.show({ header, sub }, now);
+    const withdraw = this.temporaryIndication.show({ header, sub }, now, duration);
     if (!withdraw) return;
     this.locationBanner.clear();
     this.captionBlink?.cancel();
@@ -2709,8 +2709,18 @@ export class SpaceView {
 
   /** Show the order straight away. Keep the ship and its telemetry authoritative. */
   indicateManeuver(order: ShipManeuver, now: FlightNow): (() => void) | void {
-    if (this.stopped || !now.shipID || this.snapshot?.ship?.itemID !== now.shipID ||
+    if (this.stopped || !now.shipID) return;
+    if (order.mode === "CYNO" && !order.preparing && !order.bridge) {
+      this.temporaryIndication.afterJump(now.shipID, order.source, order.systemID,
+        cynoHeader(order, this.options.indicationWords?.() ?? {}));
+      return;
+    }
+    if (this.snapshot?.ship?.itemID !== now.shipID ||
         (now.solarSystemID !== null && now.solarSystemID !== this.live.hello?.solarSystemID)) return;
+    if (order.mode === "CYNO") {
+      const header = cynoHeader(order, this.options.indicationWords?.() ?? {});
+      return this.showTemporaryIndication(header, "", false, CYNO_INDICATION_MS);
+    }
     const indication = maneuverIndication(order);
     if (!indication) return;
     const { header, sub } = this.captionFor(indication, this.snapshot);
@@ -7184,7 +7194,7 @@ export class SpaceView {
     if (gridReset || miningShipChanged || (inMiningWarp && !this.warpArrival.inWarp)) {
       this.clearMiningSurvey();
       this.options.onMiningGridExit?.();
-      this.clearTemporaryIndication();
+      this.clearTemporaryIndication(gridReset && !miningShipChanged && !inMiningWarp);
     }
     if (gridReset) this.closeOverlapTooltip();
     // keepWarpDestination has matched the session's destination to this ship and warp point.
@@ -7224,7 +7234,10 @@ export class SpaceView {
       this.actions.anomalies?.();
     }
     if (gridReset || systemChanged) this.dscanKey = null;
-    this.dscan?.syncGrid(scanGridReady(this.live.hello, this.live.readyHull.get(), shipNow), gridReset || systemChanged);
+    const gridReady = scanGridReady(this.live.hello, this.live.readyHull.get(), shipNow);
+    this.dscan?.syncGrid(gridReady, gridReset || systemChanged);
+    const jumpHeader = this.temporaryIndication.takeJump(systemID, shipNow, gridReady && this.entryReady());
+    if (jumpHeader) this.showTemporaryIndication(jumpHeader, "", false, CYNO_INDICATION_MS);
     if (systemID !== null) this.seenSystem = systemID;
     // the ship's place is the scene's origin; with no ship (blown up, the capsule not yet in the park) the last one stays
     const origin = ego ? ego.position : this.lastOrigin;

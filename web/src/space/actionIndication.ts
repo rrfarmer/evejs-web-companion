@@ -81,6 +81,26 @@ export const ALIGN_LABELS = {
 /** The client's label for the two seconds after a stop is ordered, and how long that is. */
 export const SHIP_STOPPING_LABEL = "UI/Inflight/Messages/ShipStoppingHeader";
 export const SHIP_STOPPING_MS = 2_000;
+export const CYNO_INDICATION_MS = 3_000;
+
+const CYNO_LABELS = {
+  prepareBridge: "UI/Inflight/Messages/PreparingBridgeToSolarSystem",
+  bridge: "UI/Inflight/Messages/BridgingToSolarSystem",
+  prepareJump: "UI/Inflight/Messages/PreparingJumpToSolarSystem",
+  jump: "UI/Inflight/Messages/JumpingToSolarSystem",
+} as const;
+
+/** cynoTravelUtil._ShowIndication uses the solar system, even for a named field or structure. */
+export function cynoHeader(order: { bridge: boolean; preparing: boolean; systemName: string | null },
+  templates: Readonly<Record<string, string | null | undefined>>): string {
+  const { bridge, preparing, systemName } = order;
+  const key = bridge ? (preparing ? "prepareBridge" : "bridge") : (preparing ? "prepareJump" : "jump");
+  const own = { prepareBridge: "Preparing to bridge", bridge: "Bridging", prepareJump: "Preparing to jump", jump: "Jumping" }[key];
+  if (!systemName) return own;
+  const template = templates[CYNO_LABELS[key]];
+  const label = template && plainText(formatTemplate(template, { solarSystemName: systemName }, { nameOf: () => "" })).trim();
+  return label || own + " to " + systemName;
+}
 
 /** "Ship stopping", in the client's words when the page holds them. */
 export function shipStoppingText(templates: Readonly<Record<string, string | null | undefined>>): string {
@@ -130,6 +150,7 @@ export const INDICATION_WORD_LABELS: readonly string[] = [
   ...new Set([
     ...Object.values(INDICATION_LABELS).flatMap(({ header, sub }) => [header, sub]),
     ...Object.values(WARP_LABELS),
+    ...Object.values(CYNO_LABELS),
     ...Object.values(ALIGN_LABELS),
     SHIP_STOPPING_LABEL, "UI/Commands/ShipStopping",
     "UI/Inflight/CapsuleEjected", "UI/Inflight/SafeLogoff", "UI/Inflight/EjectFromShip", "UI/Inflight/BoardShip", "UI/Inflight/SelfDestructShipOrPod", "UI/Inflight/AbortSelfDestruct", "UI/Inflight/ActivateAutopilot", "UI/Inflight/ResetCamera", "UI/Commands/ReconnectToLostDrones", "UI/Inflight/SetAsCameraInterest",
