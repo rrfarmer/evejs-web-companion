@@ -16,6 +16,8 @@
   import { DOT_LABELS, dotHintRows, maximumHitPoints } from "./dotWeaponHints.ts";
   import { BUFF_SLOTS } from "../bridge/dbuffs.ts";
   import {
+    buffClock,
+    updateBuffTimer,
     buffHintRows,
     buffSlotOf,
     ewarHintRows,
@@ -77,17 +79,13 @@
   });
 
   let nowMs = $state(Date.now());
-  const serverNowMs = $derived(nowMs + $buffBar.clockOffsetMs);
-  const dotNow = $derived.by(() => {
-    const fallback = serverNowMs;
-    return effectSimNow?.() ?? fallback;
-  });
+  const simNow = $derived(buffClock(nowMs, $buffBar.clockOffsetMs, effectSimNow?.()));
   const dots = $derived.by(() => {
     if (!$buffBar.dotByTarget.size) return undefined;
     const ship = $flight.status?.shipID ?? $space.snapshot?.shipID ?? null;
     const pilot = $station.online?.characterID ?? null;
     const grid = $space.gridIDs;
-    return visibleDots($buffBar.dotByTarget, ship, pilot, id => grid?.has(id) ?? false, dotNow);
+    return visibleDots($buffBar.dotByTarget, ship, pilot, id => grid?.has(id) ?? false, simNow);
   });
   /** The bar's children and which show, laid out again at each change of what is on the ship (relaidBuffBar). */
   let layout = $state(newBuffBarLayout());
@@ -100,24 +98,20 @@
 
   /**
    * Each slot's buff timer (UpdateDbuffTimer): started when the latest end of its buffs changes, and running down from
-   * then to that end (ModuleEffectTimer.StartTimer(duration), at least 0.2 s), on the server's clock.
+   * then to that end (ModuleEffectTimer.StartTimer(duration), at least 0.2 s), on the simulation clock.
    */
   let buffTimers = $state<Record<string, BuffTimer>>({});
   $effect(() => {
     const state = $buffBar;
     const shown = order;
     const before = untrack(() => buffTimers);
-    const serverNow = Date.now() + state.clockOffsetMs;
+    const started = buffClock(Date.now(), state.clockOffsetMs, effectSimNow?.());
     const next: Record<string, BuffTimer> = {};
     for (const name of shown) {
       const slot = buffSlotOf(name);
       const isDot = name === "dotWeaponTarget";
       const endMs = isDot ? dots?.latestExpiryMs ?? null : slot === null ? null : slotBuffEndMs(slot, state.incoming);
-      const now = isDot ? dotNow : serverNow;
-      if (endMs === null) continue;
-      const kept = before[name];
-      next[name] = kept !== undefined && kept.endMs === endMs ? kept :
-        { key: isDot ? "dot" : "dbuff", endMs, fromMs: Math.min(now, endMs - 200) };
+      if (endMs !== null) next[name] = updateBuffTimer(before[name], isDot ? "dot" : "dbuff", endMs, started);
     }
     buffTimers = next;
   });
@@ -176,11 +170,11 @@
     const slot = buffSlotOf(name);
     if (slot === null) return [];
     const ewar = ewarHintRows(slot, $buffBar, sourceOf, ewarWriter, nowMs, effectSimNow?.());
-    const buffs = buffHintRows(slot, $buffBar.incoming, $buffBar.facts, buffWriter, serverNowMs)
+    const buffs = buffHintRows(slot, $buffBar.incoming, $buffBar.facts, buffWriter, simNow)
       .map((row) => ({ col1: row.value ?? "", col2: row.name, col3: row.timeLeft, fullRowText: null }));
     if (!dots || (name !== "dotWeaponTarget" && name !== "dotWeaponAttacker")) return [...ewar, ...buffs];
     const hp = $fitting.activeShipID === $flight.status?.shipID ? maximumHitPoints($fitting.shipAttributes) : null;
-    const damage = dotHintRows(name, dots, hp, dotNow, {
+    const damage = dotHintRows(name, dots, hp, simNow, {
       current: said(DOT_LABELS.current) || "Current",
       pending: said(DOT_LABELS.pending) || "Pending",
       dps: dps => said(DOT_LABELS.dps, { dps }) || `${dps} DPS`,

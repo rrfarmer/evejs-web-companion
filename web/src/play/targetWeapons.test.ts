@@ -83,7 +83,7 @@ test("renewing a single module preserves other sources, timed buffs and the full
   const first = jamNoticed(NO_BUFFS, notice, 21, sim);
   const both = jamNoticed(first, { ...notice, sourceID: 12 }, 21, sim);
   const refreshed = jamNoticed(both, { ...notice, startSimMs: sim + 4000, receivedAtMs: 6000 }, 21, sim + 5000);
-  const buff = { fromMs: 5000, endMs: 15_000 };
+  const buff = { fromMs: sim + 1000, endMs: sim + 11_000 };
   const timers = refreshed.jamTimers.get("electronic");
   assert.deepEqual(slotTimerRings(timers, buff, 8000, 2000, sim + 6000), [
     { key: "dbuff", left: 0.5 }, { key: "12:41:21", left: 0.7 }, { key: "11:41:21", left: 18 / 19 },

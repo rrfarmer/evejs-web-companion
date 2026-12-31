@@ -8,7 +8,7 @@ import { BUFF_SLOTS, BUFF_SLOT_CREATED_ORDER, type BuffSlot } from "./dbuffs.ts"
 import { unwrapLong, type JsonValue } from "./wire.ts";
 import type { DotByTarget, DotEffects } from "./dotWeapons.ts";
 
-/** One dbuff collection on the ship: its value, and when it ends on the server's clock (ms), or null where it has no end. */
+/** One dbuff collection on the ship: its value, and when it ends on the simulation clock (ms), or null where it has no end. */
 export interface IncomingDbuff {
   readonly value: number;
   readonly expiresMs: number | null;
@@ -324,7 +324,7 @@ export function buffHintRows(
   incoming: IncomingDbuffs,
   facts: ReadonlyMap<number, DbuffCollectionFacts | null>,
   write: BuffHintWriter,
-  serverNowMs: number,
+  simNowMs: number,
 ): BuffHintRow[] {
   const rows: BuffHintRow[] = [];
   for (const dbuffID of slot.dbuffIDs) {
@@ -336,7 +336,7 @@ export function buffHintRows(
     const shown = collection.showOutputValueInUI === "Hide" ? null : write.valueAndUnit(value, unitID);
     const timeLeft = state.expiresMs === null
       ? ""
-      : write.interval(BigInt(Math.max(0, Math.round(state.expiresMs - serverNowMs))) * 10_000n);
+      : write.interval(BigInt(Math.max(0, Math.round(state.expiresMs - simNowMs))) * 10_000n);
     rows.push({ value: shown, name: collection.name, timeLeft });
   }
   return rows;
@@ -472,6 +472,18 @@ export interface BuffTimer {
   readonly endMs: number;
 }
 
+/** Destiny sends buff and damage-over-time deadlines on the grid clock. Before the
+ * first clock sample, fall back to the last known difference from the server. */
+export function buffClock(nowMs: number, clockOffsetMs: number, simNowMs?: number): number {
+  return simNowMs ?? nowMs + clockOffsetMs;
+}
+
+/** UpdateDbuffTimer and UpdateDotTimer keep the original span until the latest expiry changes. */
+export function updateBuffTimer(previous: BuffTimer | undefined, key: "dbuff" | "dot", endMs: number, simNowMs: number): BuffTimer {
+  return previous?.key === key && previous.endMs === endMs
+    ? previous : { key, endMs, fromMs: Math.min(simNowMs, endMs - 200) };
+}
+
 export interface BuffRing {
   readonly key: string;
   readonly left: number;
@@ -491,7 +503,7 @@ export function slotTimerRings(
     if (remaining > 0 && duration > 0) rings.push({ key, left: Math.min(1, remaining / duration) });
   }
   if (buff) {
-    const now = buff.key === "dot" && simNowMs !== undefined ? simNowMs : nowMs + clockOffsetMs;
+    const now = buffClock(nowMs, clockOffsetMs, simNowMs);
     add(buff.key ?? "dbuff", buff.endMs - now, buff.endMs - buff.fromMs);
   }
   if (timers) for (const timer of timers) {
