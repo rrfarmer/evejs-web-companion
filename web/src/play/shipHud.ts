@@ -867,6 +867,15 @@ export class ShipHud extends LegacyHudControls {
     }
   }
 
+  /** A target order can start or end between rack samples. Keep the cached
+   * module and its icon in step with a click, a refused lock or an unlock. */
+  setWaitingForTarget(itemID: number, waiting: boolean): void {
+    const module = this.overloadButtons.get(itemID)?.module;
+    if (!module || module.waitingForTarget === waiting) return;
+    module.waitingForTarget = waiting;
+    this.drawSweep(module, Date.now());
+  }
+
   /** Reuse the last equipment reading, advancing its timers on each frame. */
   stepModuleTimers(): void {
     const clock = { wall: Date.now(), sim: this.effectSimNow?.() };

@@ -1323,7 +1323,10 @@ export class SpaceView {
   private readonly targetLockRadii = new Map<number, TargetLockRadii | null>();
   private lockWallTime = performance.now();
   private lockSimTime = this.lockWallTime;
-  private readonly moduleTargetOrders = new ModuleTargetOrders();
+  private readonly moduleTargetOrders = new ModuleTargetOrders((id, waiting) => {
+    this.legacyHud?.setWaitingForTarget(id, waiting);
+    this.updateTargetingCursor();
+  });
   private targetOrderShip: number | null = null;
   private targetOrderSystem: number | null = null;
   private readonly targetingCursor = document.createElement("div");
@@ -1836,17 +1839,18 @@ export class SpaceView {
     this.root.appendChild(this.brackets);
     this.sensorLayer.className = "sensor-overlay";
     this.root.appendChild(this.sensorLayer);
-    document.addEventListener("pointermove", (e) => { this.pointerAt = { x: e.clientX, y: e.clientY, target: e.target }; }, { passive: true });
     this.targetingCursor.className = "targeting-cursor";
     this.targetingCursor.hidden = true;
     this.targetingCursor.setAttribute("aria-hidden", "true");
     this.root.appendChild(this.targetingCursor);
-    const moveTargetingCursor = (e: PointerEvent) => {
-      this.targetingCursor.style.setProperty("--x", `${e.clientX}px`);
-      this.targetingCursor.style.setProperty("--y", `${e.clientY}px`);
+    const trackPointer = (e: PointerEvent) => {
+      this.pointerAt = { x: e.clientX, y: e.clientY, target: e.target };
+      if (this.moduleTargetOrders.size) this.updateTargetingCursor();
     };
-    document.addEventListener("pointermove", moveTargetingCursor);
-    this.unhold.push(() => document.removeEventListener("pointermove", moveTargetingCursor));
+    for (const type of ["pointermove", "pointerdown"] as const) {
+      document.addEventListener(type, trackPointer, { capture: true, passive: true });
+      this.unhold.push(() => document.removeEventListener(type, trackPointer, true));
+    }
     this.root.insertAdjacentHTML("beforeend", `
       <div class="hud-top-left" hidden><div class="system"></div></div>
       <div class="ship-mode"></div>
@@ -2347,7 +2351,7 @@ export class SpaceView {
       // navigation.GetMenu: a module waiting for a target click gives no menu, and the right release cancels the
       // order (baseCameraController.OnMouseUp: target.CancelTargetOrder, every module waiting let go, the cursor
       // hidden); with the move command on, it is aborted and there is no menu
-      const waitingForClick = !this.targetingCursor.hidden;
+      const waitingForClick = this.moduleTargetOrders.waitingForClick;
       this.cancelTargetOrder();
       if (this.moveCmd) { this.abortMoveCommand(); rightDown = null; return; }
       if (waitingForClick) { rightDown = null; return; }
@@ -2526,6 +2530,8 @@ export class SpaceView {
 
   dispose(): void {
     this.speedOrders.cancel();
+    this.moduleTargetOrders.clear();
+    this.pointerAt = null;
     this.abortMoveCommand();
     this.pendingMoves.clear();
     this.dropTactical();
@@ -3071,7 +3077,7 @@ export class SpaceView {
     for (const [id, el] of this.bracketEls) el.classList.toggle("selected", id === itemID);
     this.overview.setSelected(itemID);
     for (const o of this.extraOverviews) o.setSelected(itemID);
-    if (itemID !== null && !this.targetingCursor.hidden) this.chooseModuleTarget(itemID);
+    if (itemID !== null && this.moduleTargetOrders.waitingForClick) this.chooseModuleTarget(itemID);
     this.renderSelected();
   }
 
@@ -4107,10 +4113,7 @@ export class SpaceView {
     this.checkModuleTargetSession();
     const current = rack.modules().find((each) => each.itemID === module.itemID);
     if (!current) return;
-    if (this.moduleTargetOrders.cancel(current.itemID)) {
-      this.updateTargetingCursor();
-      return;
-    }
+    if (this.moduleTargetOrders.cancel(current.itemID)) return;
     // ShipModuleButton.OnClick overrides the saved repeat setting for this
     // activation only. A later OnStateChange for a newly ordered lock does
     // not carry the modifier, so it stays out of moduleTargetOrders.
@@ -4121,20 +4124,18 @@ export class SpaceView {
       return;
     }
 
-    const order = this.moduleTargetOrders.prepare(current.itemID);
+    const resolveTargeting = this.moduleTargetOrders.prepare(current.itemID);
     const prepare = async () => {
       const mode = await rack.targeting(current.itemID).catch(() => null);
+      if (this.stopped) return;
       this.checkModuleTargetSession();
-      if (this.stopped || !this.moduleTargetOrders.current(current.itemID, order)) return;
       const fitted = rack.modules().find((each) => each.itemID === current.itemID);
-      if (mode && fitted?.online && !fitted.active && this.activeLock() === null) {
-        order.mode = mode;
-        this.updateTargetingCursor();
+      const target = this.activeLock();
+      if (!fitted?.online || fitted.active) {
+        resolveTargeting(mode, false);
         return;
       }
-      this.moduleTargetOrders.cancel(current.itemID);
-      this.updateTargetingCursor();
-      if (fitted) await rack.use(fitted, this.activeLock(), override);
+      if (resolveTargeting(mode, target === null) === "use") await rack.use(fitted, target, override);
     };
     void this.act(current.name ?? "Module", prepare);
   }
@@ -4148,7 +4149,6 @@ export class SpaceView {
     this.moduleTargetOrders.clear();
     this.lockingIDs.clear();
     this.acquiringTargets.clear();
-    this.updateTargetingCursor();
   }
 
   /**
@@ -4227,11 +4227,19 @@ export class SpaceView {
 
   private cancelTargetOrder(): void {
     this.moduleTargetOrders.release(null);
-    this.updateTargetingCursor();
   }
 
+  /** ShipUI.OnMouseEnter hides the lines. TargetMgr still owns the order,
+   * including when a selection arrives without a pointer move. */
   private updateTargetingCursor(): void {
-    this.targetingCursor.hidden = !this.moduleTargetOrders.waitingForClick;
+    const point = this.pointerAt;
+    const overHud = point?.target instanceof Node && this.legacyHud?.root.contains(point.target);
+    const hidden = !!overHud || !this.moduleTargetOrders.waitingForClick;
+    const cursor = this.targetingCursor;
+    if (cursor.hidden !== hidden) cursor.hidden = hidden;
+    if (hidden || !point) return;
+    cursor.style.setProperty("--x", `${point.x - 1}px`);
+    cursor.style.setProperty("--y", `${point.y}px`);
   }
 
   private chooseModuleTarget(itemID: number): void {
@@ -4248,7 +4256,6 @@ export class SpaceView {
       // LockTargetPassively starts the first module with the target to let its effect create the lock.
       const module = rack.modules().find((each) => each.itemID === first.moduleID);
       this.moduleTargetOrders.cancel(first.moduleID);
-      this.updateTargetingCursor();
       if (module?.online && !module.active) {
         void this.act(module.name ?? "Module", () => this.lockTracked(itemID, () => rack.use(module, itemID, "targetPassively")));
       } else this.moduleTargetOrders.release(itemID);
@@ -4264,7 +4271,6 @@ export class SpaceView {
     for (const { module, targetID } of ready) {
       void this.act(module.name ?? "Module", () => rack.use(module, targetID));
     }
-    this.updateTargetingCursor();
   }
 
   /** Observe even acquisitions that fail between two frames. Unlocking an object and
@@ -4281,7 +4287,6 @@ export class SpaceView {
       if (!acquiring.has(id)) this.lockingIDs.delete(id);
     }
     this.moduleTargetOrders.reconcile(this.locked, this.acquiringTargets, locked, acquiring);
-    this.updateTargetingCursor();
     this.locked = locked;
     this.acquiringTargets = acquiring;
     this.targeters = new Set(t.lockedByIDs);

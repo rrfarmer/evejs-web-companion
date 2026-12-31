@@ -5,6 +5,11 @@ import { ModuleTargetOrders } from "./moduleTargetOrders.ts";
 
 const guns = [1, 2, 3].map(itemID => ({ itemID, online: true, active: false }));
 
+function arm(orders: ModuleTargetOrders, id: number, mode: "lock" | "passive" = "lock") {
+  const finish = orders.prepare(id);
+  assert.equal(finish(mode, true), "waiting");
+}
+
 function harness() {
   const orders = new ModuleTargetOrders();
   const store = createClientStore();
@@ -28,7 +33,7 @@ function harness() {
 
 test("a failed lock between frames ends the order even when the same target is later locked", () => {
   const { orders, acquire, fail, event, ready } = harness();
-  orders.prepare(1).mode = "lock";
+  arm(orders, 1);
   assert.equal(orders.waitingForClick, true);
   assert.deepEqual(orders.choose(42), { moduleID: 1, mode: "lock" });
   assert.equal(orders.waitingForClick, false);
@@ -41,13 +46,13 @@ test("a failed lock between frames ends the order even when the same target is l
 
 test("a canceled lock releases its guns without interrupting another target or a new cursor", () => {
   const { orders, acquire, event, ready } = harness();
-  orders.prepare(1).mode = "lock";
+  arm(orders, 1);
   orders.choose(42);
   acquire(42);
-  orders.prepare(2).mode = "lock";
+  arm(orders, 2);
   orders.choose(43);
   acquire(43);
-  orders.prepare(3).mode = "lock";
+  arm(orders, 3);
   event("lost", 42);
   assert.deepEqual(guns.map(g => orders.waiting(g.itemID)), [false, true, true]);
   assert.equal(orders.waitingForClick, true);
@@ -62,8 +67,8 @@ test("a canceled lock releases its guns without interrupting another target or a
 
 test("a confirmed lock consumes every armed module once and only on grid", () => {
   const { orders, store, acquire, fail, ready } = harness();
-  orders.prepare(1).mode = "lock";
-  orders.prepare(2).mode = "lock";
+  arm(orders, 1);
+  arm(orders, 2);
   orders.choose(42);
   acquire(42);
   store.apply({ type: "targeting/targets", targetIDs: [] });
@@ -78,7 +83,7 @@ test("a confirmed lock consumes every armed module once and only on grid", () =>
 test("loss before the first on-grid frame or a targeting reset cannot revive the old order", () => {
   for (const clear of [false, true]) {
     const { orders, store, event, ready } = harness();
-    orders.prepare(1).mode = "lock";
+    arm(orders, 1);
     orders.choose(42);
     event("locked", 42);
     if (clear) store.apply({ type: "targeting/cleared" });
@@ -90,8 +95,8 @@ test("loss before the first on-grid frame or a targeting reset cannot revive the
 
 test("a passive targeter is consumed separately, and an explicit unlock releases the remaining gun", () => {
   const { orders, acquire, event, ready } = harness();
-  orders.prepare(1).mode = "passive";
-  orders.prepare(2).mode = "lock";
+  arm(orders, 1, "passive");
+  arm(orders, 2);
   assert.deepEqual(orders.choose(42), { moduleID: 1, mode: "passive" });
   orders.cancel(1);
   acquire(42);
@@ -104,8 +109,81 @@ test("ship changes invalidate unfinished lookups and lost, active or offline mod
   const { orders } = harness();
   const old = orders.prepare(1);
   orders.clear();
-  for (const gun of guns) orders.prepare(gun.itemID).mode = "lock";
-  assert.equal(orders.current(1, old), false);
+  for (const gun of guns) arm(orders, gun.itemID);
+  assert.equal(old("lock", true), "canceled");
   assert.deepEqual(orders.takeReady([{ ...guns[0]!, online: false }, { ...guns[1]!, active: true }], 42, () => true), []);
   assert.equal(orders.size, 0);
+});
+
+test("right click during effect lookup cancels late targeted actions, even when a lock arrived in the meantime", () => {
+  for (const canWait of [true, false]) for (const mode of ["lock", "passive"] as const) {
+    const { orders } = harness();
+    const finish = orders.prepare(1);
+    orders.release(null);
+    assert.equal(finish(mode, canWait), "canceled");
+    assert.equal(orders.waitingForClick, false);
+    assert.equal(orders.size, 0);
+  }
+});
+
+test("right click leaves a loading afterburner alone and cannot cancel an assigned lock", () => {
+  const { orders, acquire, event, ready } = harness();
+  arm(orders, 1);
+  orders.choose(42);
+  acquire(42);
+  const afterburner = orders.prepare(2);
+  orders.release(null);
+  assert.equal(afterburner(null, true), "use");
+  assert.equal(afterburner(null, true), "canceled");
+  event("locked", 42);
+  assert.deepEqual(ready(), [[1, 42]]);
+});
+
+test("a new press after right click arms immediately and supersedes the unanswered lookup", () => {
+  const { orders } = harness();
+  const old = orders.prepare(1);
+  orders.release(null);
+  assert.equal(orders.cancel(1), false);
+  arm(orders, 1);
+  assert.equal(old("lock", true), "canceled");
+  assert.equal(orders.waitingForClick, true);
+  assert.equal(orders.cancel(1), true);
+  assert.equal(orders.waitingForClick, false);
+});
+
+test("a lock acquired during lookup can be used without a new target order", () => {
+  const { orders } = harness();
+  const finish = orders.prepare(1);
+  assert.equal(finish("lock", false), "use");
+  assert.equal(orders.waitingForClick, false);
+  assert.equal(orders.size, 0);
+});
+
+test("the button blinks immediately through acquisition and stops exactly once on completion or cancellation", () => {
+  const changes: [number, boolean][] = [];
+  const orders = new ModuleTargetOrders((id, on) => changes.push([id, on]));
+  arm(orders, 1);
+  arm(orders, 2);
+  orders.choose(42);
+  assert.equal(orders.waitingForClick, false);
+  assert.deepEqual(changes, [[1, true], [2, true]]);
+  orders.cancel(2);
+  orders.takeReady(guns, 42, () => true);
+  orders.release(42);
+  assert.deepEqual(changes, [[1, true], [2, true], [2, false], [1, false]]);
+});
+
+test("an acquisition failure, loss of a fitted module and a grid change all clear their own blink", () => {
+  const stopped: number[] = [];
+  const orders = new ModuleTargetOrders((id, on) => { if (!on) stopped.push(id); });
+  arm(orders, 1);
+  orders.choose(42);
+  arm(orders, 2);
+  arm(orders, 3);
+  orders.reconcile(new Set(), new Map([[42, 0]]), new Set(), new Map());
+  assert.deepEqual(stopped, [1]);
+  orders.takeReady([guns[2]!], null, () => false);
+  assert.deepEqual(stopped, [1, 2]);
+  orders.clear();
+  assert.deepEqual(stopped, [1, 2, 3]);
 });
