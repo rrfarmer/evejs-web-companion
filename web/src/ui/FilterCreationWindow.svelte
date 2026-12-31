@@ -16,6 +16,7 @@
   import type { ClientStore } from "../store/clientStore.ts";
   import { getCategories, getCategoryGroups, getGroupCategories, getTypeMeta, importMultibuy, resolveNames } from "../app/api.ts";
   import { ASSET_ITEM_DRAG_MIME, decodeAssetItemDrag, decodeDrag, DRAG_MIME } from "./dragDrop.ts";
+  import { rackLink } from "../play/rackDrag.ts";
   import { formatTemplate } from "../bridge/clientWords.ts";
   import { plainText } from "../bridge/clientWords.ts";
   import { resolvedName } from "../store/names.ts";
@@ -169,7 +170,7 @@
     if (read.failedLines.length) flow.sayDialog("CustomInfo", { type: "dict", entries: [["info", `${word("UI/SkillQueue/CouldNotReadLines", "Could not read these lines:")}<br>${read.failedLines.join("<br>")}`]] }, read.failedLines.join("\n"));
   }
   function dropped(e: DragEvent): void {
-    const item = decodeDrag(e.dataTransfer?.getData(DRAG_MIME));
+    const item = rackLink(e.dataTransfer) ?? decodeDrag(e.dataTransfer?.getData(DRAG_MIME));
     const assets = decodeAssetItemDrag(e.dataTransfer?.getData(ASSET_ITEM_DRAG_MIME));
     const ids = item && "typeID" in item && typeof item.typeID === "number" ? [item.typeID] : assets.map((a) => a.typeID);
     if (!ids.length) return;

@@ -21,6 +21,7 @@
   import { findInPersonalAssets } from "./assetsSearch.ts";
   import { findInContracts } from "./contractsSearch.ts";
   import { ASSET_ITEM_DRAG_MIME, MARKET_ITEM_DRAG_MIME, decodeAssetItemDrag, decodeMarketItemDrag } from "./dragDrop.ts";
+  import { carriesRackLink, rackLink } from "../play/rackDrag.ts";
   import { dragMarketType } from "./marketDetails.ts";
   import { changeQuickbar, marketQuickbar } from "./marketQuickbar.ts";
   import NamePopup from "./NamePopup.svelte";
@@ -270,13 +271,16 @@
 
   // --- Drag and drop -----------------------------------------------------------------------------------------------
   function overQuickbar(event: DragEvent): void {
-    if (!event.dataTransfer?.types.some((type) => type === ASSET_ITEM_DRAG_MIME || type === MARKET_ITEM_DRAG_MIME)) return;
+    const data = event.dataTransfer;
+    if (!data || !(carriesRackLink(data.types) || data.types.includes(ASSET_ITEM_DRAG_MIME) || data.types.includes(MARKET_ITEM_DRAG_MIME))) return;
     event.preventDefault();
-    event.dataTransfer.dropEffect = "copy";
+    data.dropEffect = "copy";
   }
   function dropOnQuickbar(event: DragEvent, parent: number): void {
     const types = new Set([...decodeAssetItemDrag(event.dataTransfer?.getData(ASSET_ITEM_DRAG_MIME)).map((row) => row.typeID),
       ...decodeMarketItemDrag(event.dataTransfer?.getData(MARKET_ITEM_DRAG_MIME)).keys()]);
+    const reference = rackLink(event.dataTransfer);
+    if (reference) types.add(reference.typeID);
     if (!types.size) return;
     event.preventDefault();
     event.stopPropagation();

@@ -29,11 +29,12 @@ import { fmtAmt } from "../bridge/pyNumbers.ts";
 import { WeaponGroupButton } from "./weaponGroupButton.ts";
 import { LegacyHudControls, LEGACY_CONTROL_STYLE } from "./legacyHudControls.ts";
 import { cycleRamp, groupPulse, type RackClock, reloadRamp, type ReactivationDial } from "./legacyTimers.ts";
-import type { ModuleCycle } from "../store/types.ts";
+import type { LoadedCharge, ModuleCycle } from "../store/types.ts";
 import { moduleElapsed, moduleWindow, type ModuleWindow } from "../bridge/moduleTiming.ts";
 import { warningColor } from "./targetSafety.ts";
 import { speedDial } from "./legacySpeed.ts";
 import { rackInventoryDrop, type RackInventoryDrop } from "../bridge/rackCharges.ts";
+import { HUD_SLOT_DRAG_TYPE, startRackDrag } from "./rackDrag.ts";
 import { INV_FROM_DRAG_TYPE, INV_ITEMS_DRAG_TYPE } from "../ui/droneGroups.ts";
 import { LEGACY_RACK_WIDTH } from "./legacyHudPosition.ts";
 import { groupDragRole, legacySlots, rackCommand, withinModuleRange, type RackCounts } from "./legacyHudLayout.ts";
@@ -109,7 +110,7 @@ export interface HudModule {
   /** The health pool its default effect repairs (0 shield, 1 armor, 2 hull), null for none (healthTracker.OWN_REPAIR_EFFECTS). */
   repairsPool?: 0 | 1 | 2 | null;
   /** Its loaded charge (moduleController.GetCharge): its type, how many, and whether it is a crystal (no count shown). */
-  charge?: { typeID: number; quantity: number; crystal: boolean } | null;
+  charge?: { itemID?: LoadedCharge["itemID"]; name?: string; typeID: number; quantity: number; crystal: boolean } | null;
   /** The current frame of a charge reload, projected onto the same clock as the click handler. */
   reload?: ModuleWindow | null;
   /** capacitorFlow.ModuleRatePerSecond: what it drains a second while it runs (negative: it gives); null where none. */
@@ -1100,7 +1101,6 @@ export class ShipHud extends LegacyHudControls {
 
   private bindReorder(box: HTMLElement, slot: HTMLElement, flag: number, module: HudModule | null): void {
     const inventory = (data: DataTransfer) => !slot.classList.contains("drag-only") && this.onDropInventory && data.types.includes(INV_ITEMS_DRAG_TYPE) && data.types.includes(INV_FROM_DRAG_TYPE);
-    const kind = "application/x-companion-hud-slot";
     slot.draggable = !!module && !hudSettingNow("lockModules");
     slot.addEventListener("dragstart", e => {
       if (box !== this.slotsBox || !module || !this.onDropSlot || hudSettingNow("lockModules") || !e.dataTransfer) {
@@ -1108,9 +1108,10 @@ export class ShipHud extends LegacyHudControls {
         return;
       }
       hideLabelShortcutTooltip();
-      e.dataTransfer.setData(kind, String(flag));
-      e.dataTransfer.effectAllowed = "move";
-      this.startReorder(box, slot, flag, module);
+      // Reloads can change the icon without rebuilding the slot.
+      const current = this.overloadButtons.get(module.itemID)?.module ?? module;
+      startRackDrag(e.dataTransfer, flag, current);
+      this.startReorder(box, slot, flag, current);
     });
     slot.addEventListener("dragend", () => {
       if (this.drag?.source === slot) this.endReorder();
@@ -1122,7 +1123,10 @@ export class ShipHud extends LegacyHudControls {
         slot.classList.add("inventory-over");
         return;
       }
-      if (this.drag?.box === box && e.dataTransfer?.types.includes(kind) && !hudSettingNow("lockModules")) e.preventDefault();
+      if (this.drag?.box === box && e.dataTransfer?.types.includes(HUD_SLOT_DRAG_TYPE) && !hudSettingNow("lockModules")) {
+        e.preventDefault();
+        e.dataTransfer.dropEffect = "move";
+      }
     });
     slot.addEventListener("dragleave", () => slot.classList.remove("inventory-over"));
     slot.addEventListener("drop", e => {
@@ -1139,7 +1143,7 @@ export class ShipHud extends LegacyHudControls {
         if (drop) this.onDropInventory?.(flag, module?.itemID ?? null, drop, e.shiftKey);
         return;
       }
-      const from = Number(e.dataTransfer?.getData(kind));
+      const from = Number(e.dataTransfer?.getData(HUD_SLOT_DRAG_TYPE));
       if (drag?.box !== box || from !== drag.flag || flag === from || hudSettingNow("lockModules")) return;
       e.preventDefault();
       e.stopPropagation();

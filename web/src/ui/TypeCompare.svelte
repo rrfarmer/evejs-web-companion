@@ -45,6 +45,7 @@
   import TypeIcon from "./TypeIcon.svelte";
   import { showInfo } from "./showInfo.ts";
   import { ASSET_ITEM_DRAG_MIME, decodeAssetItemDrag } from "./dragDrop.ts";
+  import { rackLink } from "../play/rackDrag.ts";
   import { LINK_DRAG_TYPE } from "../bridge/skillPlanLink.ts";
   import { parseShowInfoUrl } from "../bridge/showInfoLink.ts";
   import {
@@ -191,7 +192,8 @@
     event.preventDefault();
     event.stopPropagation();
     insertion = null;
-    const rows: ComparisonSubject[] = decodeAssetItemDrag(event.dataTransfer.getData(ASSET_ITEM_DRAG_MIME));
+    const module = rackLink(event.dataTransfer);
+    const rows: ComparisonSubject[] = module ? [module] : decodeAssetItemDrag(event.dataTransfer.getData(ASSET_ITEM_DRAG_MIME));
     if (rows.length === 0) {
       try {
         const payload = JSON.parse(event.dataTransfer.getData(LINK_DRAG_TYPE)) as { readonly url?: unknown } | null;
