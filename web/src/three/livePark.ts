@@ -7,7 +7,8 @@ import { createSignal } from "../store/signals.ts";
 import { MoonDrillGrid } from "./moonDrillGrid.ts";
 import { MountedEffects } from "../bridge/mountedEffects.ts";
 import { Tethers } from "../bridge/tether.ts";
-import { Park, Ballpark, marshalDecode, readFeedItem, applyToPark, type Ball, type FeedItem } from "virtual:destiny";
+import { MissileFrames } from "./missileFrames.ts";
+import { Park, Ballpark, kindOf, marshalDecode, readFeedItem, applyToPark, type Ball, type FeedItem } from "virtual:destiny";
 
 interface ClockSample { simTime: number; simDilation?: number }
 export interface FeedHello extends ClockSample { solarSystemID: number | null; shipID: number | null; characterID: number; timeAdjusted?: number; reset?: boolean }
@@ -16,6 +17,7 @@ export class LivePark {
   readonly moonDrills = new MoonDrillGrid();
   readonly mountedEffects = new MountedEffects();
   readonly tethers = new Tethers();
+  readonly missileFrames = new MissileFrames(kindOf);
   park = this.wire(new Park({ ballpark: new Ballpark() }));
   /** The hull whose SetState, including replayed effects, has been applied. */
   readonly readyHull = createSignal<number | null>(null);
@@ -48,6 +50,7 @@ export class LivePark {
         this.moonDrills.reset();
         this.mountedEffects.reset();
         this.tethers.reset();
+        this.missileFrames.clear();
         this.park = this.wire(new Park({ ballpark: new Ballpark() }));
         this.items = 0;
         this.resets++;
@@ -91,7 +94,9 @@ export class LivePark {
     park.onBallClear = () => {
       this.mountedEffects.reset();
       this.tethers.reset();
+      this.missileFrames.clear();
     };
+    park.onBallsRemoved = gone => this.missileFrames.removed(gone, park.ballpark.balls, performance.now());
     park.onEvent = (name, args) => {
       if (name === "OnSpecialFX") {
         this.moonDrills.onEffect(args);
@@ -110,6 +115,7 @@ export class LivePark {
     this.moonDrills.reset();
     this.mountedEffects.reset();
     this.tethers.reset();
+    this.missileFrames.clear();
     this.readyHull.set(null);
   }
 

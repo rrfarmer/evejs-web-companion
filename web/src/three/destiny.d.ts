@@ -2,7 +2,8 @@
 // (vite.config.ts). Typed loosely: the source is CommonJS with JSDoc, documented where it lives.
 declare module "virtual:destiny" {
   export interface Vec3 { x: number; y: number; z: number }
-  export interface Ball { id: number | bigint; mode: number; newPos: Vec3; newVel: Vec3; radius: number; [k: string]: unknown }
+  export interface Ball { id: number | bigint; mode: number; newPos: Vec3; oldPos?: Vec3; newVel: Vec3; radius: number; [k: string]: unknown }
+  export interface RemovedBall { id: number | bigint; slim: ReadonlyMap<unknown, unknown>; terminal: boolean }
   export class Ballpark {
     constructor(options?: Record<string, unknown>);
     balls: Map<number | bigint, Ball>;
@@ -26,6 +27,7 @@ declare module "virtual:destiny" {
     adjustTimes(delta: number): void;
     timeAdjusted: number;
     onBallClear: (() => void) | null;
+    onBallsRemoved: ((gone: readonly RemovedBall[]) => void) | null;
     onEvent: ((name: string, args: readonly unknown[], stamp: number | null) => void) | null;
     fraction(simTime: number): number;
     /** The pilot's ship in this same park now (a boarding, or the capsule): the ego at once or as its ball comes. */

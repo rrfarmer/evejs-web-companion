@@ -4367,25 +4367,13 @@ export class SpaceView {
    * top speed (the ball's own: the overview's row has none for a missile), its target (the ball's followId) and its slim item's sourceShipID and launchModules (missile.py LoadModel).
    */
   private stepMissiles(origin: { x: number; y: number; z: number }, moved: THREE.Vector3, dt: number): void {
-    const park = this.live.park as unknown as { ballpark: { ball(id: number): { followId?: unknown; collisions?: unknown[]; maxVelocity?: unknown } | undefined }; slimItems?: Map<number, Map<string, unknown>> };
-    const balls = [];
-    for (const e of this.snapshot?.entities ?? []) {
-      if (e.kind !== "missile" || !e.typeID) continue;
-      const slim = park.slimItems?.get(e.itemID);
-      const ball = park.ballpark.ball(e.itemID);
-      const follow = Number(ball?.followId ?? 0);
-      const src = Number(slim?.get("sourceShipID") ?? 0);
-      const mods = slim?.get("launchModules");
-      balls.push({
-        itemID: e.itemID, typeID: e.typeID, maxVelocity: Number(ball?.maxVelocity ?? 0) || (e.maxVelocity ?? 0), targetID: follow > 0 ? follow : null, sourceShipID: src > 0 ? src : null,
-        // its launchers' item ids (a marshal list: its items)
-        launchModules: ((Array.isArray(mods) ? mods : (mods as { items?: unknown[] } | undefined)?.items ?? []) as unknown[]).map(Number).filter((x) => x > 0),
-        // the tick's collisions (Ballpark::Potential): a missile only ever meets the ball it is aimed at
-        collided: follow > 0 && (ball?.collisions ?? []).some((c) => Number(c) === follow),
-        position: new THREE.Vector3(e.position.x - origin.x, e.position.y - origin.y, -(e.position.z - origin.z)),
-        velocity: new THREE.Vector3(e.velocity.x, e.velocity.y, -e.velocity.z),
-      });
-    }
+    const { ballpark, slimItems } = this.live.park;
+    const balls = this.live.missileFrames.take(performance.now(), this.snapshot?.entities ?? [], ballpark.balls, slimItems)
+      .map(shot => ({
+        ...shot,
+        position: new THREE.Vector3(shot.position.x - origin.x, shot.position.y - origin.y, -(shot.position.z - origin.z)),
+        velocity: new THREE.Vector3(shot.velocity.x, shot.velocity.y, -shot.velocity.z),
+      }));
     this.missileFx.onShake = (magnitude, at) => { if (gfx().cameraShakeEnabled) this.shake.shake(magnitude, at, this.camera.getWorldPosition(new THREE.Vector3())); };
     if (!balls.length && !this.missileFx.active) return;
     const byID = new Map((this.snapshot?.entities ?? []).map((e) => [e.itemID, e]));
@@ -7801,6 +7789,7 @@ export class SpaceView {
       this.stepMissiles(origin, moved, dt);
     } else {
       if (this.missileFx.group.visible) this.missileReports.reset("display");
+      this.live.missileFrames.clear();
       this.missileFx.suppress(snap?.entities ?? []);
     }
     this.stepTurrets(origin, dt);
