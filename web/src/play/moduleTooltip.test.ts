@@ -2,9 +2,10 @@
 // slots, read through gridcheck's client eval on an Ibis): its templates as the client's localization holds them.
 import test from "node:test";
 import assert from "node:assert/strict";
+import { getAttributeDisplay } from "../app/api.ts";
 import { formatTemplate } from "../bridge/clientWords.ts";
 import { fmtDist } from "../space/overview.ts";
-import { moduleRangeParts, moduleTooltipRows, reloadCountdown, waitingForCharge, type ModuleTooltipFacts } from "./moduleTooltip.ts";
+import { MODULE_TOOLTIP_ATTRIBUTES, moduleRangeParts, moduleTooltipRows, reloadCountdown, waitingForCharge, type ModuleTooltipFacts } from "./moduleTooltip.ts";
 import { genericTooltipDelay, moduleTooltipDelay, tooltipWait } from "./radialSettings.ts";
 
 test("a reload keeps expected charges pending until its simulation clock catches up", () => {
@@ -59,6 +60,7 @@ const TEMPLATES: Record<string, string> = {
   "UI/Inflight/ModuleRacks/Tooltips/MiningAmountPerTime2": "{[numeric]amount, decimalPlaces=0} m³ per {duration} ({[numeric]amountPerSec, decimalPlaces=1} m³/s)",
   "UI/Inflight/ModuleRacks/Tooltips/MaxVelocityWithAndWithoutPropulsion": "Max Velocity without: {[numeric]maxVelocity} m/s\nMax Velocity with: {[numeric]maxVelocityWithBonus} m/s",
   "UI/Inflight/ModuleRacks/Tooltips/WeaponAccuracyScore": "{activeName}: {[numeric]activeValue, decimalPlaces=2, useGrouping}",
+  "UI/Inflight/ModuleRacks/Tooltips/ValuePercentageWithAttributeName": "{activeName} {activeValue}%",
   "/Carbon/UI/Common/WrittenDateTimeQuantityShort/Second": "{value}s",
   "UI/Inflight/ModuleRacks/DamagePerSecond": "Damage Per Second {[numeric]dps, decimalPlaces=1}",
   "UI/Inflight/ModuleRacks/Tooltips/OneDamageTypeText": "{[numeric]activeValue, decimalPlaces=0} HP {activeName}",
@@ -77,6 +79,57 @@ function facts(over: Partial<ModuleTooltipFacts> & { attrs?: Record<number, numb
     typeIcon: () => null, ...over,
   };
 }
+
+test("rack display data reaches the final row even when the local reader caps each request at 32", async () => {
+  const ids = Array.from({ length: 65 }, (_, i) => i + 1);
+  const requests: number[][] = [];
+  const result = await getAttributeDisplay([...ids, 65, 0, -7, 4.5], { fetch: async input => {
+    const url = new URL(String(input), "http://127.0.0.1");
+    assert.equal(url.pathname, "/api/client-data/attribute-display");
+    const batch = url.searchParams.get("attributeIDs")!.split(",").map(Number);
+    requests.push(batch);
+    return Response.json({ ok: true, available: true, attributes: Object.fromEntries(batch.slice(0, 32).map(id =>
+      [id, id === 33 ? null : { displayNameID: id + 1000, iconFile: "res:/icon" + id }])) });
+  } });
+  assert.deepEqual(requests.map(batch => batch.length), [32, 32, 1]);
+  assert.deepEqual(requests.flat(), ids);
+  assert.equal(result.attributes.size, ids.length);
+  assert.equal(result.attributes.get(33), null);
+  assert.deepEqual(result.attributes.get(65), { displayNameID: 1065, iconFile: "res:/icon65" });
+});
+
+test("the rack requests display metadata for bonuses, sensors, resistances and clocks", () => {
+  const used = new Set<number>();
+  const look = (id: number) => { used.add(id); return "attribute" + id; };
+  const base = facts({
+    attr: () => 1.25, shipAttr: () => 1, active: true, countdownText: "00:05",
+    reactivationText: "00:10", reloadText: "00:03", attributeName: look, attributeIcon: look,
+    charge: { typeID: 1, groupID: 1, quantity: 1, name: "Charge" },
+  });
+  const text = (label: string) => label;
+  for (const groupID of [60, 77, 80, 208, 213, 291, 316, 330, 379, 481, 515, 650, 1154]) {
+    moduleTooltipRows({ ...base, groupID }, text, fmtDist);
+  }
+  assert.deepEqual([...used].filter(id => !MODULE_TOOLTIP_ATTRIBUTES.includes(id)), []);
+  assert.ok(used.has(306) && used.has(554) && used.has(566) && used.has(984) && used.has(974));
+});
+
+test("Standup disruption batteries choose their bonus rows by type, even in the same group", () => {
+  const attrs = { 566: -22, 309: -25, 1027: 9, 349: -8, 351: -10, 767: 0, 547: -4, 596: -3, 847: -7, 848: 4, 554: 30 };
+  const bonuses = (typeID: number, groupID = 1719) => moduleTooltipRows(facts({
+    typeID, groupID, attrs, attributeName: id => "stat" + id, attributeIcon: id => "/icon" + id,
+  }), word, fmtDist).slice(1);
+  const damp = bonuses(35941);
+  assert.deepEqual(damp.map(row => row.text), ["stat566 -22%", "stat309 -25%", "stat1027 9%"]);
+  assert.deepEqual(damp, bonuses(1968, 208));
+  const disrupt = bonuses(35945);
+  assert.deepEqual(disrupt.map(row => row.icon), [349, 351, 547, 596, 847, 848].map(id => "/icon" + id));
+  assert.deepEqual(disrupt, bonuses(2108, 291));
+  const paint = bonuses(35947);
+  assert.deepEqual(paint.map(row => row.text), ["stat554 30%"]);
+  assert.deepEqual(paint, bonuses(12709, 379));
+  assert.deepEqual(bonuses(999999), []);
+});
 
 test("cargo and ship scanners use their own range attributes, independent of scan quality", () => {
   for (const [typeID, groupID, rangeAttributeID] of [[442, 47, 126], [443, 48, 125]] as const) {

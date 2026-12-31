@@ -110,7 +110,6 @@ const ATTR = {
   flightTime: 281, falloffEffectiveness: 2044, maxFofTargetRange: 2700,
   empFieldRange: 99, isCovert: 1252, cynoSpawnRadius: 2455,
 } as const;
-export const DOT_DURATION_ATTRIBUTE = ATTR.dotDuration;
 const GROUP_SMART_BOMB = 72;
 /** cfg.__chargecompatiblegroups__ (build 3724492). */
 export const CHARGE_COMPATIBLE_GROUPS: ReadonlySet<number> = new Set([53, 55, 56, 74, 76, 208, 209, 212, 213, 290, 291, 317, 481,
@@ -264,16 +263,18 @@ const withName = (attributeID: number, skipZero = false): InfoRow => (f, word, o
 };
 const rowsOf = (...rows: InfoRow[]): InfoRow => (f, word, out, seconds) => { for (const r of rows) r(f, word, out, seconds); };
 // AddECCMInfo: each sensor strength percent (1027 to 1030) not 0 on a line of its own, under the 4_64_12 icon
+const ECCM_BONUSES = [1027, 1028, 1029, 1030] as const;
 const eccm: InfoRow = (f, word, out) => {
-  const lines = [1027, 1028, 1029, 1030].flatMap((id) => {
+  const lines = ECCM_BONUSES.flatMap((id) => {
     const v = f.attr(id);
     return v === null || v === 0 ? [] : [word(VALUE_PERCENT, { activeValue: v, activeName: f.attributeName(id) ?? "" }) ?? ""];
   });
   if (lines.length) out.push({ icon: "/client-res/ui/texture/icons/4_64_12.png", iconSize: 24, text: lines.join("<br>") });
 };
 // AddECMInfo: each jammer strength bonus (238 to 241) not 0 by ECMStrengthBonus, the 4_64_12 icon
+const ECM_BONUSES = [238, 239, 240, 241] as const;
 const ecm: InfoRow = (f, word, out) => {
-  const lines = [238, 239, 240, 241].flatMap((id) => {
+  const lines = ECM_BONUSES.flatMap((id) => {
     const v = f.attr(id);
     return v === null || v === 0 ? [] : [word("UI/Inflight/ModuleRacks/Tooltips/ECMStrengthBonus", { strength: v, attributeName: f.attributeName(id) ?? "" }) ?? ""];
   });
@@ -282,7 +283,8 @@ const ecm: InfoRow = (f, word, out) => {
 // AddSensorDamperInfo (dampers, remote and local sensor boosters): scan resolution and targeting range bonuses not 0, then ECCM's
 const sensorDamper: InfoRow = rowsOf(withName(566, true), withName(309, true), eccm);
 // AddTrackingDisruptorInfo: falloff, optimal, tracking, missile velocity, flight time, explosion velocity and radius, each not 0
-const trackingDisruptor: InfoRow = rowsOf(...[349, 351, 767, 547, 596, 847, 848].map((id) => withName(id, true)));
+const DISRUPTION_BONUSES = [349, 351, 767, 547, 596, 847, 848] as const;
+const trackingDisruptor: InfoRow = rowsOf(...DISRUPTION_BONUSES.map((id) => withName(id, true)));
 
 // AddRowAndHeaderForManyAttributes: the header (24 high, its label at the foot), then the values' row - each attribute's icon
 // and ResistanceActiveBonusValues ("-25.0%"), the row's own icon (texturePath) at its left
@@ -297,8 +299,9 @@ const valuesOf = (f: ModuleTooltipFacts, ids: readonly number[], includeZeros: b
 // AddArmorHardenerInfo (hardeners, coatings, shield hardeners and amplifiers, energized platings): the resistance bonuses
 // (EM 984, thermal 987, kinetic 986, explosive 985) not 0 - one by ResistanceActiveBonusText with its icon, several under
 // ResistanceActiveBonusesHeader
+const HARDENER_BONUSES = [984, 987, 986, 985] as const;
 const hardener: InfoRow = (f, word, out) => {
-  const values = valuesOf(f, [984, 987, 986, 985], false);
+  const values = valuesOf(f, HARDENER_BONUSES, false);
   if (values.length === 1) {
     const [id, v] = values[0]!;
     const text = word(RES_TIPS + "ResistanceActiveBonusText", { activeName: f.attributeName(id) ?? "", activeValue: v });
@@ -316,6 +319,12 @@ const damageControl: InfoRow = (f, word, out) => {
 // AddArmorResistanceShiftHardenerInfo: the armor resonances under ArmorDamageResistanceHeader, no row icon
 const reactiveHardener: InfoRow = (f, word, out) => headerAndValues(f, word, out, valuesOf(f, [267, 270, 269, 268], true), "ArmorDamageResistanceHeader", null);
 
+// The three Standup variants share a group. Their individual type selects the bonus rows.
+const targetPainter = withName(554);
+const INFO_BY_TYPE = new Map<number, InfoRow>([
+  [35941, sensorDamper], [35945, trackingDisruptor], [35947, targetPainter],
+]);
+
 /** infoFunctionNames: a group's own rows. */
 const INFO_BY_GROUP = new Map<number, InfoRow>();
 for (const g of [54, 464, 483, 737, 4138]) INFO_BY_GROUP.set(g, miningLaser);
@@ -324,7 +333,7 @@ INFO_BY_GROUP.set(515, siege);
 INFO_BY_GROUP.set(481, scanProbeLauncher);
 INFO_BY_GROUP.set(GROUP_BREACHER_POD_LAUNCHER, breacherPod);
 INFO_BY_GROUP.set(1986, precursorTurret);
-INFO_BY_GROUP.set(379, withName(554)); // AddTargetPainterInfo: signatureRadiusBonus
+INFO_BY_GROUP.set(379, targetPainter); // AddTargetPainterInfo: signatureRadiusBonus
 INFO_BY_GROUP.set(1154, withName(3113)); // AddTargetBreakerInfo
 INFO_BY_GROUP.set(330, withName(306)); // AddCloakingDeviceInfo: maxVelocityModifier
 INFO_BY_GROUP.set(291, trackingDisruptor);
@@ -545,6 +554,7 @@ export function moduleTooltipRows(f: ModuleTooltipFacts, word: TooltipWord, fmtD
     // ShouldAddDps: a module that takes charges (GetChargeTypeAndQty answers a quantity, nought where none is loaded)
     if (compatible) dpsRows(f, word, out);
     if (f.groupID !== null) INFO_BY_GROUP.get(f.groupID)?.(f, word, out, seconds);
+    INFO_BY_TYPE.get(f.typeID)?.(f, word, out, seconds);
     // AddTrackingSpeed: a turret's tracking, by the attribute's name.
     const tracking = f.attr(ATTR.trackingSpeed) ?? 0;
     if (tracking !== 0) {
@@ -626,6 +636,18 @@ export function droneTooltipRows(f: DroneTooltipFacts, word: TooltipWord, fmtDis
   }
   return out;
 }
+
+/** Request the icon and display message for every attribute used by the rack, including
+ * group-specific rows. Values still come from the fitted module and its current charge. */
+export const MODULE_TOOLTIP_ATTRIBUTES: readonly number[] = [
+  REACTIVATION_DELAY, RELOAD_TIME, ATTR.duration, ATTR.trackingSpeed, ATTR.dotDuration, ATTR.maxVelocity,
+  ATTR.armorDamageAmount, ATTR.structureDamageAmount, ATTR.shieldBonus, ATTR.capacitorBonus,
+  ATTR.powerTransferAmount, ATTR.energyNeutralizerAmount, ATTR.speedFactor, ATTR.warpScrambleStrength,
+  ...DAMAGE_TYPES, ...INVERSE_PERCENT, ...MODIFIER_PERCENT, ...HARDENER_BONUSES,
+  ...ECCM_BONUSES, ...ECM_BONUSES, ...DISRUPTION_BONUSES,
+  566, 309, 554, // scan resolution, target range, signature radius
+  1045, 833, 435, 1371, // tractor velocity, command bonus, command relays, probe strength
+];
 
 /** The attributes droneTooltipRows names or draws the icons of. */
 export const DRONE_TOOLTIP_ATTRIBUTES: readonly number[] = [114, 116, 117, 118, ATTR.trackingSpeed, 1272];
