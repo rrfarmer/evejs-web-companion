@@ -155,6 +155,7 @@
   import CapitalNavigation from "./CapitalNavigation.svelte";
   import ShipConfiguration from "./ShipConfiguration.svelte";
   import { currentStop } from "../bridge/moduleShutdown.ts";
+  import { moduleWindow } from "../bridge/moduleTiming.ts";
   import { cloneFacility } from "../bridge/shipClones.ts";
   import { CYNO_WORDS, shipCynoMenu } from "../play/cynoDestinations.ts";
   import { DISTANCE_MENU_WORDS } from "../app/movementDefaults.ts";
@@ -6585,7 +6586,7 @@
       const loaded = slot?.module?.charge ?? null;
       const chargeItem = loaded ? allInfo?.ships.find((i) => i.typeID === loaded.typeID && (i.sublocation || i.categoryID === 8) && i.flagID === item?.flagID) : undefined;
       const announced = fitted.reloads[m.itemID];
-      const chargePending = waitingForCharge(announced, loaded?.typeID, !!chargeItem, Date.now());
+      const chargePending = waitingForCharge(announced, loaded?.typeID, !!chargeItem, Date.now(), live?.effectSimNow());
       return {
         allInfo, fitted, item, facts,
         chargePending,
@@ -7564,7 +7565,7 @@
               charge: charge ? { typeID: charge.typeID, quantity: charge.quantity, crystal: chargeGroup !== null && CRYSTAL_GROUPS.has(chargeGroup) } : null,
               windingDown, cycleTimer: running && cycle && !stop ? { source: cycle, asked } : undefined,
               targetID: running ? cycle?.targetID ?? null : null,
-              reload: (() => { const r = s.store.fitting.get().reloads[m.itemID]; return r && now < r.startedAtMs + r.durationMs ? { startedAtMs: r.startedAtMs, durationMs: r.durationMs } : null; })(),
+              reload: moduleWindow(s.store.fitting.get().reloads[m.itemID], now, clock.sim),
               // HasActivatibleEffect: a type with no default effect is passive
               passive: typeFact !== null && (typeFact.defaultEffectID ?? null) === null,
               capRate: capRateOf(m.itemID, m.groupID, true),
@@ -7582,7 +7583,7 @@
         use: async (m, targetID, override) => {
           const running = (s.store.space.get().snapshot?.ship?.activeModuleIDs ?? []).includes(m.itemID);
           // ModuleSlot.PrimaryActivate: a reloading module takes no click
-          if (m.reload && Date.now() < m.reload.startedAtMs + m.reload.durationMs) return;
+          if (moduleWindow(s.store.fitting.get().reloads[m.itemID], Date.now(), live?.effectSimNow())) return;
           // ModuleButton.Click: a module with no default effect (def_effect None - a passive one) is not activated;
           // CustomNotify of UI/Inflight/ModuleRacks/TryingToActivatePassiveModule says so
           if (m.passive && !running) {

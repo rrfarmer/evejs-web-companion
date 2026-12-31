@@ -117,6 +117,7 @@ import { applyJamEvent, type ActiveJam } from "../bridge/jamNotifications.ts";
 import { EMPTY_RECIPE_BOOK } from "../bridge/piRecipes.ts";
 import { applyTargetEvent, applyTargeterEvent } from "../bridge/targetNotifications.ts";
 import { applyChargeQuantityChanges } from "../bridge/reloadNotifications.ts";
+import { moduleWindow } from "../bridge/moduleTiming.ts";
 import { withDogmaCharges } from "../bridge/fitting.ts";
 
 // --- Typed state slices ----------------------------------------------------
@@ -1453,8 +1454,8 @@ export function createClientStore(): ClientStore {
           dogmaError: fitting.get().dogmaError,
           // A successful load clears any stale action error.
           actionError: null,
-          // A re-read does not end a reload; only the clock does.
-          reloads: fitting.get().reloads,
+          // Re-reading this ship keeps its timers. A different rack has its own notifications.
+          reloads: fitting.get().activeShipID === null || fitting.get().activeShipID === event.activeShipID ? fitting.get().reloads : {},
           // The active hull read can finish while a separate fitting is being simulated.
           simulation: fitting.get().simulation,
         });
@@ -1510,12 +1511,17 @@ export function createClientStore(): ClientStore {
         // the only place the record grows, so it never grows unbounded.
         const reloads: Record<number, ModuleReload> = {};
         for (const [key, reload] of Object.entries(fitting.get().reloads)) {
-          if (event.atMs < reload.startedAtMs + reload.durationMs) {
+          if (moduleWindow(reload, event.atMs, event.atSimMs)) {
             reloads[Number(key)] = reload;
           }
         }
         for (const moduleID of event.moduleIDs) {
+          if (event.chargeTypeID === null) {
+            delete reloads[moduleID];
+            continue;
+          }
           reloads[moduleID] = {
+            startedAtSimMs: event.atSimMs,
             chargeTypeID: event.chargeTypeID,
             startedAtMs: event.atMs,
             durationMs: event.durationMs,

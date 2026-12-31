@@ -30,6 +30,7 @@ import { WeaponGroupButton } from "./weaponGroupButton.ts";
 import { LegacyHudControls, LEGACY_CONTROL_STYLE } from "./legacyHudControls.ts";
 import { cycleRamp, type RackClock, reloadRamp, type ReactivationDial } from "./legacyTimers.ts";
 import type { ModuleCycle } from "../store/types.ts";
+import { moduleWindow } from "../bridge/moduleTiming.ts";
 import { warningColor } from "./targetSafety.ts";
 import { speedDial } from "./legacySpeed.ts";
 import { rackInventoryDrop, type RackInventoryDrop } from "../bridge/rackCharges.ts";
@@ -108,8 +109,8 @@ export interface HudModule {
   repairsPool?: 0 | 1 | 2 | null;
   /** Its loaded charge (moduleController.GetCharge): its type, how many, and whether it is a crystal (no count shown). */
   charge?: { typeID: number; quantity: number; crystal: boolean } | null;
-  /** Its charge reloading (OnChargeReload / the reload's notice): when it began (Date.now()) and how long it takes. */
-  reload?: { startedAtMs: number; durationMs: number } | null;
+  /** The current frame of a charge reload, projected onto the same clock as the click handler. */
+  reload?: { startedAtMs: number; startedAtSimMs?: number; durationMs: number } | null;
   /** capacitorFlow.ModuleRatePerSecond: what it drains a second while it runs (negative: it gives); null where none. */
   capRate?: number | null;
   /** It has no activatable effect (moduleController.HasActivatibleEffect false): drawn in the passive housing. */
@@ -872,7 +873,6 @@ export class ShipHud extends LegacyHudControls {
         if (this.hoveredSlot && this.hoveredSlot === slot.icon.parentElement && performance.now() >= this.nextSafetyRead) {
           this.updateSafetyGlow(this.hoveredSlot, m);
         }
-        slot.icon.classList.toggle("slot-target-blink", !!m.waitingForTarget);
         if (slot.icon.getAttribute("src") !== m.icon) slot.icon.src = m.icon;
         const count = m.charge && !m.charge.crystal && m.charge.quantity > 0 ? fmtAmt(m.charge.quantity) : "";
         if (slot.qty.textContent !== count) slot.qty.textContent = count;
@@ -889,15 +889,19 @@ export class ShipHud extends LegacyHudControls {
   stepCycleRamps(sim: number | undefined): void {
     const clock = { wall: Date.now(), sim };
     for (const { module: m } of this.overloadButtons.values()) {
-      if (!m.cycleTimer) continue;
-      const ramp = cycleRamp(m.cycleTimer.source, clock, m.cycleTimer.asked);
-      m.cycle = ramp?.fraction ?? null;
-      m.windingDown = ramp?.windingDown ?? null;
+      if (!m.cycleTimer && !m.reload) continue;
+      if (m.cycleTimer) {
+        const ramp = cycleRamp(m.cycleTimer.source, clock, m.cycleTimer.asked);
+        m.cycle = ramp?.fraction ?? null;
+        m.windingDown = ramp?.windingDown ?? null;
+      }
+      if (m.reload) m.reload = moduleWindow(m.reload, clock.wall, sim);
       this.drawSweep(m, clock.wall);
     }
   }
 
   private drawSweep(m: HudModule, now: number): void {
+    this.slotIcons.get(m.itemID)?.icon.classList.toggle("slot-target-blink", !!m.waitingForTarget || !!m.reload);
     const window = m.windingDown;
     const remaining = window && window.durationMs > 0 ? (now - window.startedAtMs) / window.durationMs : -1;
     const winding = remaining >= 0 && remaining < 1;

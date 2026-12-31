@@ -1412,8 +1412,10 @@ import {
 import { decodeLockFailure, decodeTargetNotification, decodeTargeterNotification } from "../bridge/targetNotifications.ts";
 import {
   decodeChargeLoadNotification,
+  type ChargeLoadEvent,
   decodeChargeQuantityChanges,
 } from "../bridge/reloadNotifications.ts";
+import { moduleWindow } from "../bridge/moduleTiming.ts";
 import type { BotScript, WorldRef } from "../bots/botScript.ts";
 import { decodeScriptValue } from "../bots/scriptCodec.ts";
 import { createAgentCorporationsReader, readAgentCorporations, type AgentCorporationsResult, type AgentFinderKind } from "../bots/agentCorporations.ts";
@@ -7575,8 +7577,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
   }
   /** godma's IsModuleReloading: a reload announced for it and not run out. */
   function moduleReloading(moduleID: number): boolean {
-    const reload = store.fitting.get().reloads[moduleID];
-    return !!reload && Date.now() < reload.startedAtMs + reload.durationMs;
+    return moduleWindow(store.fitting.get().reloads[moduleID], Date.now(), options.effectSimNow?.()) !== null;
   }
   /**
    * shipmodulebutton.AutoReload (727 to 738): nothing while it reloads, for a module that takes no charges, or where
@@ -10083,8 +10084,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     }
     const chargeLoad = decodeChargeLoadNotification(method, args);
     if (chargeLoad !== null) {
-      store.apply({ type: "fitting/reload-started", ...chargeLoad, atMs: receivedAtMs });
-      scheduleReloadRefresh(chargeLoad.durationMs);
+      observeChargeLoad(chargeLoad, receivedAtMs);
       return;
     }
     // The Abyssal pocket's timer and its end (bridge/abyssalKeys.ts; abyssal_service.py 128 to 131 and 175 to 181).
@@ -10374,6 +10374,51 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
   }
   const rackRefreshes = reloadRefreshes(loadFitting);
   const scheduleReloadRefresh = rackRefreshes.start;
+
+  function observeChargeLoad(load: ChargeLoadEvent, atMs: number): void {
+    const { chargeTypeID, moduleIDs, durationMs } = load;
+    const atSimMs = options.effectSimNow?.();
+    store.apply({ type: "fitting/reload-started", ...load, atMs, atSimMs });
+    if (chargeTypeID === null) return;
+
+    const current = hullSession();
+    const fit = store.fitting.get();
+    const left = () => {
+      if (!current()) return null;
+      const latest = store.fitting.get().reloads;
+      const id = moduleIDs.find(id => latest[id] && latest[id] === fit.reloads[id]);
+      if (id === undefined) return null;
+      const now = Date.now();
+      const window = moduleWindow(latest[id], now, options.effectSimNow?.());
+      return window ? window.startedAtMs + window.durationMs - now : 0;
+    };
+    scheduleReloadRefresh(durationMs, left);
+
+    // ShipModuleButton.DisplayLoadMessage runs once for the bank. Type and
+    // group names come from the local data even when no charge is fitted yet.
+    if (!store.flight.get().status?.inSpace && controlledRack() === null) return;
+    const gun = fit.slots.find(slot => slot.module && moduleIDs.includes(slot.module.itemID))?.module;
+    if (!gun) return;
+    void typeFacts([chargeTypeID, gun.typeID]).then(async types => {
+      if (!left()) return;
+      const ammo = types?.get(chargeTypeID)?.groupID;
+      const launcher = gun.groupID ?? types?.get(gun.typeID)?.groupID;
+      const fallback = `Reloading for ${durationMs / 1000} seconds.`;
+      if (ammo && launcher) await Promise.all([
+        resolveNamesNow([{ kind: "group", id: ammo }, { kind: "group", id: launcher }]),
+        wordsNow(["dialog:LauncherLoadDelay/body", "dialog:LauncherLoadDelay/type", "dialog:LauncherLoadDelay/audio"]),
+      ]);
+      if (!left()) return;
+      const names = store.names.get().resolved;
+      if (!ammo || !launcher || !resolvedName(names, "group", ammo, "") || !resolvedName(names, "group", launcher, "")) {
+        sayDialog("CustomNotify", { type: "dict", entries: [["notify", fallback]] }, fallback, "notify");
+        return;
+      }
+      sayDialog("LauncherLoadDelay", { type: "dict", entries: [
+        ["ammoGroupName", [7, ammo]], ["launcherGroupName", [7, launcher]], ["time", durationMs / 1000],
+      ] }, fallback, "notify");
+    }).catch(() => {});
+  }
 
   function scheduleHoldRefresh(): void {
     if (holdRefreshTimer !== null) {
@@ -13738,7 +13783,8 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     declineMessage: string,
   ): Promise<AmmoOutcome> {
     const before = ammoSignature(moduleIDs);
-    const calledAtMs = Date.now();
+    const previous = store.fitting.get().reloads;
+    const bank = moduleIDs.flatMap(id => [id, ...rackMembers(id)]);
     try {
       await action();
     } catch (error) {
@@ -13753,13 +13799,10 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       store.apply({ type: "fitting/action-error", message, said: sayRefusalDialog(error, message) });
       return "refused";
     }
-    // The response's own notifications were applied before `action` resolved,
-    // so a reload the server queued in space is already recorded here. The
-    // server expands a bank to its slaves, so ANY announcement during this
-    // call counts, not only one naming the ids that were sent.
-    const reloadAnnounced = Object.values(store.fitting.get().reloads).some(
-      (reload) => reload.startedAtMs >= calledAtMs,
-    );
+    // A bank order may name only the member that actually needed ammunition.
+    // Unrelated reloads can arrive in the same batch or the same millisecond.
+    const reloads = store.fitting.get().reloads;
+    const reloadAnnounced = bank.some(id => reloads[id] !== undefined && reloads[id] !== previous[id]);
     await loadFitting();
     const after = ammoSignature(moduleIDs);
     // AFTER the reload: loadFitting clears the action error on success, so a

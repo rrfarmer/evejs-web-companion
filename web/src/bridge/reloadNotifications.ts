@@ -27,12 +27,14 @@ export function decodeChargeLoadNotification(
     return null;
   }
   const rawList = isListValue(args[0]) ? args[0].items : Array.isArray(args[0]) ? args[0] : [];
-  const moduleIDs = rawList.map(positiveID).filter((id): id is number => id !== null);
-  const duration = Number(unwrapLong(args[2]) ?? Number.NaN);
-  if (moduleIDs.length === 0 || !(duration > 0)) {
-    return null;
-  }
-  return { moduleIDs, chargeTypeID: positiveID(args[1]), durationMs: duration };
+  const moduleIDs = [...new Set(rawList.map(positiveID).filter((id): id is number => id !== null))];
+  const durationMs = Number(unwrapLong(args[2]) ?? Number.NaN);
+  // An explicit None cancels the named animation, including at zero duration.
+  // Missing fields and invalid type IDs must not clear an unrelated reload.
+  const chargeTypeID = positiveID(args[1]);
+  if (!moduleIDs.length || !Number.isSafeInteger(durationMs) || durationMs < 0) return null;
+  if (args[1] !== null && (chargeTypeID === null || durationMs === 0)) return null;
+  return { moduleIDs, chargeTypeID, durationMs };
 }
 
 // `OnModuleAttributeChanges` carrying a loaded charge's QUANTITY — the round

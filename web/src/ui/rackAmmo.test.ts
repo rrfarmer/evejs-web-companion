@@ -182,6 +182,13 @@ test("OnChargeBeingLoadedToModule decodes in either list shape", () => {
   assert.equal(decodeChargeLoadNotification("OnTarget", [[11], SCOURGE, 10000]), null);
 });
 
+test("only explicit no-charge notifications cancel a reload, even at zero duration", () => {
+  const decode = (...args: unknown[]) => decodeChargeLoadNotification("OnChargeBeingLoadedToModule", args);
+  assert.deepEqual(decode([31, 31, 32], null, 0), { moduleIDs: [31, 32], chargeTypeID: null, durationMs: 0 });
+  for (const id of [0, -1, undefined, "", "bad"]) assert.equal(decode([31], id, 100), null);
+  for (const duration of [undefined, -1, NaN, Infinity, "9007199254740992"]) assert.equal(decode([31], null, duration), null);
+});
+
 // --- round counts while firing -------------------------------------------
 
 const SHIP = 1000000001;

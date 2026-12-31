@@ -581,8 +581,9 @@ export interface FittingState {
 /** One reload the server announced: what is going in, and when it lands. */
 export interface ModuleReload {
   readonly chargeTypeID: number | null;
-  /** Local clock, like ModuleCycle — the announcement's arrival time. */
+  /** Notification receipt. The simulation clock, when available, governs the countdown. */
   readonly startedAtMs: number;
+  readonly startedAtSimMs?: number;
   readonly durationMs: number;
 }
 

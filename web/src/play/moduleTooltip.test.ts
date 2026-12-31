@@ -7,6 +7,16 @@ import { fmtDist } from "../space/overview.ts";
 import { moduleRangeParts, moduleTooltipRows, waitingForCharge, type ModuleTooltipFacts } from "./moduleTooltip.ts";
 import { genericTooltipDelay, moduleTooltipDelay, tooltipWait } from "./radialSettings.ts";
 
+test("a reload keeps expected charges pending until its simulation clock catches up", () => {
+  const reload = { chargeTypeID: 222, durationMs: 10000, startedAtMs: 100, startedAtSimMs: 5000 };
+  assert.equal(waitingForCharge(reload, undefined, false, 20000, 6000), true);
+  assert.equal(waitingForCharge(reload, 221, true, 20000, 14999), true);
+  assert.equal(waitingForCharge(reload, 221, true, 20000, 15000), false);
+  assert.equal(waitingForCharge(reload, 222, false, 20000, 15500), true);
+  assert.equal(waitingForCharge(reload, 222, true, 20000, 15500), false);
+  assert.equal(waitingForCharge(reload, undefined, false, 20000), false);
+});
+
 test("the legacy and preview racks use the module delay, independent of the general tooltip slider", () => {
   const saved = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
   const settings = new Map<string, string>();

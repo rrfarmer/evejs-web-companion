@@ -1,6 +1,7 @@
 import { isTransportTransient } from "./refusals.ts";
 import { BridgeCallError } from "./callMethod.ts";
 import { readDictEntry, unwrapLong, type JsonValue } from "./wire.ts";
+import { moduleWindow } from "./moduleTiming.ts";
 
 export interface ModuleStop {
   readonly shipID: number;
@@ -26,13 +27,7 @@ export function deferredStop(error: unknown, shipID: number, typeID: number | un
 /** The legacy button waits for timeLeft in simulation time. Give its wall-clock
  * consumers a window aligned to the current frame, retaining the original stamp. */
 export function currentStop(stop: ModuleStop | undefined, shipID: number | null | undefined, now: number, sim?: number): ModuleStop | null {
-  if (!stop || stop.shipID !== shipID) return null;
-  const start = stop.startedAtSimMs;
-  if (sim !== undefined && start !== undefined && Number.isFinite(sim) && Number.isFinite(start) && sim > 0 && start > 0) {
-    const elapsed = Math.max(0, sim - start);
-    return elapsed < stop.durationMs ? { ...stop, startedAtMs: now - elapsed } : null;
-  }
-  return now >= stop.startedAtMs && now < stop.startedAtMs + stop.durationMs ? stop : null;
+  return stop && stop.shipID === shipID ? moduleWindow(stop, now, sim) : null;
 }
 
 type Evidence = Record<string, JsonValue>;

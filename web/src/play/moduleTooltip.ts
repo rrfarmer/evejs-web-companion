@@ -7,14 +7,15 @@ import { formatNumeric } from "../bridge/pyNumbers.ts";
 import { fmtDist } from "../space/overview.ts";
 import type { ModuleReload } from "../store/types.ts";
 import { REACTIVATION_DELAY } from "../bridge/moduleReactivation.ts";
+import { moduleWindow } from "../bridge/moduleTiming.ts";
 
 /** A reload can beat both the hold's quantity and the new charge's effective attributes.
  * A completed reload stays in the fitting history after a subsequent unload. */
 export function waitingForCharge(reload: ModuleReload | undefined, loadedTypeID: number | undefined,
-  primed: boolean, now: number): boolean {
+  primed: boolean, now: number, sim?: number): boolean {
   if (!reload) return false;
   if (loadedTypeID && loadedTypeID === reload.chargeTypeID) return !primed;
-  return now < reload.startedAtMs + reload.durationMs;
+  return moduleWindow(reload, now, sim) !== null;
 }
 
 /** One row: a 26 px type icon (the type and charge rows) or a 24 px attribute icon, its text (client markup), a shortcut. */

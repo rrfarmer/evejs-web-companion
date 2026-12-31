@@ -211,7 +211,7 @@ async function onlineFlow(reply?: (path: string, init?: RequestInit) => unknown,
   const { factory, sources } = makeFakeEventSource();
   const fetch: typeof globalThis.fetch = async (input, init) => {
     const response = reply?.(String(input), init);
-    return response === undefined ? world.fetch(input, init) : Response.json(response);
+    return response === undefined ? world.fetch(input, init) : Response.json(await response);
   };
   const flow = createAppFlow(store, { fetch, eventSource: factory, effectSimNow });
   await flow.selectCharacter(CHARACTER_ID);
@@ -553,6 +553,110 @@ test("C: a marshalled real duration is read as a number", async () => {
     ),
   );
   assert.equal(store.get().targeting.moduleCycles[LASER_ID]!.durationMs, 9000);
+});
+
+async function reloadRack(ready?: Promise<void>, namesKnown = true, wordsReady?: Promise<void>) {
+  let sim = 5100;
+  const { store, flow, source } = await onlineFlow((path, init) => {
+    if (path === "/api/words" && String(init?.body).includes("LauncherLoadDelay")) {
+      const reply = { ok: true, available: true, dialogs: { LauncherLoadDelay: { body: "Loading", type: "notify" } } };
+      return wordsReady ? wordsReady.then(() => reply) : reply;
+    }
+    if (path === "/api/names") {
+      const reply = { ok: true, names: namesKnown ? { "group:85": "Hybrid Charge", "group:74": "Hybrid Weapon" } : {} };
+      return ready ? ready.then(() => reply) : reply;
+    }
+    if (path.startsWith("/api/client-data/type-meta?")) return {
+      ok: true, available: true, types: { 222: { groupID: 85 }, 561: { groupID: 74 } },
+    };
+  }, () => sim);
+  await flow.loadFlightStatus();
+  await settle();
+  const unknown = { used: 0, total: 0, known: false };
+  const fit = (activeShipID: number) => store.apply({
+    type: "fitting/loaded", activeShipID,
+    slots: [LASER_ID, LASER_ID + 1].map((itemID, index) => ({
+      family: "high", index, module: { itemID, typeID: 561, groupID: 74, online: true, charge: null },
+    })),
+    resources: { cpu: unknown, powergrid: unknown, capacitor: unknown, calibration: unknown },
+    stats: deriveShipStats(new Map()), slotsError: null, resourcesError: null,
+  });
+  fit(SHIP_ID);
+  let sequence = 0;
+  return {
+    fit,
+    start: (modules: number[], type: number | null, ms: number) =>
+      source.emit(notificationFrame("OnChargeBeingLoadedToModule", [modules, type, ms], ++sequence)),
+    get: (id = LASER_ID) => store.fitting.get().reloads[id],
+    advance: (ms: number) => { sim += ms; },
+    notices: () => flow.dialogsSaid.get().filter(said => said.dialog === "LauncherLoadDelay"),
+    generic: () => flow.dialogsSaid.get().filter(said => said.dialog === "CustomNotify"),
+  };
+}
+
+test("a missing group record falls back to a duration without exposing group IDs", async () => {
+  const rack = await reloadRack(undefined, false);
+  rack.start([LASER_ID], 222, 5000);
+  await settle();
+  assert.deepEqual(rack.notices(), []);
+  assert.deepEqual(rack.generic().map(n => n.fallback), ["Reloading for 5 seconds."]);
+});
+
+test("a paired reload posts one localized load notice and a cancellation clears only its named slot", async () => {
+  const rack = await reloadRack();
+  rack.start([LASER_ID, LASER_ID + 1], 222, 10000);
+  await settle();
+  assert.equal(rack.get()?.startedAtSimMs, 5100);
+  assert.equal(rack.get(LASER_ID + 1)?.durationMs, 10000);
+  assert.deepEqual(rack.notices().map(n => n.values), [{
+    type: "dict", entries: [["ammoGroupName", [7, 85]], ["launcherGroupName", [7, 74]], ["time", 10]],
+  }]);
+  rack.start([LASER_ID], null, 0);
+  assert.equal(rack.get(), undefined);
+  rack.fit(SHIP_ID);
+  assert.equal(rack.get(LASER_ID + 1)?.startedAtSimMs, 5100);
+  rack.advance(10000);
+  rack.start([LASER_ID], 222, 2000);
+  assert.equal(rack.get(LASER_ID + 1), undefined);
+  assert.equal(rack.get()?.startedAtSimMs, 15100);
+});
+
+test("a slow local dialog template cannot flash the fallback text before the localized strip", async () => {
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const rack = await reloadRack(undefined, true, gate);
+  rack.start([LASER_ID], 222, 5000);
+  await settle();
+  assert.deepEqual(rack.notices(), []);
+  release();
+  await settle();
+  assert.equal(rack.notices().length, 1);
+});
+
+test("a reload strip waits for the two group names and rechecks cancellation before showing", async () => {
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const rack = await reloadRack(gate);
+  rack.start([LASER_ID], 222, 5000);
+  await settle();
+  assert.deepEqual(rack.notices(), []);
+  rack.start([LASER_ID], null, 0);
+  release();
+  await settle();
+  assert.deepEqual(rack.notices(), []);
+});
+
+test("a cancellation, different ship or elapsed reload suppresses a late load notice", async () => {
+  for (const reason of ["cancel", "ship", "expiry"]) {
+    const rack = await reloadRack();
+    rack.start([LASER_ID], 222, 5000);
+    if (reason === "cancel") rack.start([LASER_ID], null, 5000);
+    if (reason === "ship") rack.fit(SHIP_ID + 1);
+    if (reason === "expiry") rack.advance(5000);
+    await settle();
+    if (reason !== "expiry") assert.equal(rack.get(), undefined, reason);
+    assert.deepEqual(rack.notices(), [], reason);
+  }
 });
 
 test("C: in space a gun's rounds and its cycle come inside an OnMultiEvent, and one round count may come alone", async () => {

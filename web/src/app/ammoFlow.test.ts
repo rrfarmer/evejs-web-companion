@@ -425,6 +425,27 @@ test("an in-space load the server queued and announced is reloading, not decline
   assert.equal(reload?.durationMs, 10000);
 });
 
+test("an announcement from a bank member confirms this load only when the weapons are linked", async () => {
+  for (const bank of [false, true]) {
+    const other = { typeID: 184, quantity: 20 };
+    const h = harness({
+      where: {}, bank, states: [null, null], other: [other, other],
+      notifications: [{ ...RELOAD_ANNOUNCED, args: [[OTHER_MODULE_ID], 184, 10000] }],
+    });
+    await h.flow.loadFitting();
+    await h.flow.loadSpaceSnapshot();
+    const outcome = await h.flow.loadAmmo([MODULE_ID], [CHARGE_ID], "cargo");
+    assert.equal(outcome, bank ? "reloading" : "unchanged");
+  }
+});
+
+test("a previous announcement on this gun cannot confirm a later unchanged load", async () => {
+  const h = harness({ where: {}, states: [null, null] });
+  await h.flow.loadFitting();
+  h.store.apply({ type: "fitting/reload-started", moduleIDs: [MODULE_ID], chargeTypeID: 184, durationMs: 10000, atMs: Date.now() });
+  assert.equal(await h.flow.loadAmmo([MODULE_ID], [CHARGE_ID], "cargo"), "unchanged");
+});
+
 test("without the announcement an unchanged fit is still a decline", async () => {
   const { store, flow } = harness({ where: {}, states: [null, null] });
 

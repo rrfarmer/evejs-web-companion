@@ -342,13 +342,14 @@ export type FeedEvent =
       readonly type: "fitting/charge-quantity";
       readonly changes: readonly import("../bridge/reloadNotifications.ts").ChargeQuantityChange[];
     }
-  // The server announced a reload (`OnChargeBeingLoadedToModule`).
+  // The server announces or cancels a reload (OnChargeBeingLoadedToModule).
   | {
       readonly type: "fitting/reload-started";
       readonly moduleIDs: readonly number[];
       readonly chargeTypeID: number | null;
       readonly durationMs: number;
       readonly atMs: number;
+      readonly atSimMs?: number;
     }
   // Drop the fitting state (character offline / logged out).
   | { readonly type: "fitting/cleared" }
