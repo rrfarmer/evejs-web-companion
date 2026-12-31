@@ -1,4 +1,5 @@
 import { isNpcOwner } from "../bridge/mail.ts";
+import { HUD_TINTS } from "./hudColors.ts";
 import type { DogmaEffectFacts } from "../bridge/dogma/location.ts";
 import type { ModuleTooltipRow, TooltipWord } from "./moduleTooltip.ts";
 import { isCharacterOwner, isNpcCorporation } from "../bridge/ownerInfo.ts";
@@ -38,7 +39,7 @@ export function safetyWarning(result: TargetSafetyResult): SafetyWarning | null 
 }
 
 export function warningColor(level: SafetyWarning): string {
-  return level === "criminal" ? "#dd0000" : "#fbb338";
+  return level === "criminal" ? HUD_TINTS.unsafe : HUD_TINTS.partial;
 }
 
 export function safetyWarningRow(level: SafetyWarning, word?: TooltipWord | null): ModuleTooltipRow {

@@ -3,7 +3,8 @@ import type { TooltipWord } from "./moduleTooltip.ts";
 import { hideLabelShortcutTooltip, showLabelShortcutTooltip, tooltipDue } from "./labelShortcutTooltip.ts";
 import { hudSettingNow } from "../store/hudSettings.ts";
 import { playUiEvent } from "./uiAudio.ts";
-import { SAFETY_COLORS, SAFETY_SOUNDS, safetyHint } from "./legacySafety.ts";
+import { SAFETY_SOUNDS, safetyHint } from "./legacySafety.ts";
+import { hudTint, SAFETY_TINTS } from "./hudColors.ts";
 
 export const LEGACY_SAFETY_STYLE = `
 .ship-hud-root .legacy-button.safety {
@@ -31,7 +32,7 @@ export const LEGACY_SAFETY_STYLE = `
 }
 .ship-hud-root .safety[data-locked] .safety-lock { opacity: 1; }
 .ship-hud-root .safety .safety-lock i {
-  position: absolute; inset: 0; background: #29f24b; opacity: 0;
+  position: absolute; inset: 0; background: var(--hud-safe, #29f24b); opacity: 0;
   mask: var(--stage) center / contain no-repeat;
 }
 .ship-hud-root .safety .safety-lock i:nth-child(1) {
@@ -96,7 +97,7 @@ export class LegacySafetyButton {
     if (lock) button.dataset.locked = lock;
     else delete button.dataset.locked;
     button.disabled = level === null;
-    button.style.setProperty("--led", level === null ? "#888" : SAFETY_COLORS[level]);
+    button.style.setProperty("--led", level === null ? "#888" : hudTint(SAFETY_TINTS[level]));
     const state = level === null ? "unknown" : ["disabled", "partial", "enabled"][level];
     button.setAttribute("aria-label", lock ? "Safety locked to full" : "Safety " + state);
     if (changed) void playUiEvent(SAFETY_SOUNDS[level]);

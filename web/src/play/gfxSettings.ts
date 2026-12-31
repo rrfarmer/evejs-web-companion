@@ -5,8 +5,9 @@
 // reading them each frame. Defaults as a high-classification device gets them.
 
 import { colorTheme, DEFAULT_COLORTHEMEID, highlightGlow, lighten, scaleSaturation } from "./colorThemes.ts";
+import { applyHudTints, hudHueMask, ORIGINAL_COLORS, validHudColors, type HudColorSettings } from "./hudColors.ts";
 
-export interface GfxSettings {
+export interface GfxSettings extends HudColorSettings {
   /** 1 low (SM_3_0_LO), 2 medium (SM_3_0_HI), 3 high (SM_3_0_DEPTH): device.GetShaderModelForShaderQuality. */
   shaderQuality: 1 | 2 | 3;
   /** 0 low (the post-process off: PostProcess.IsDisabled), 1 medium, 2 high. */
@@ -54,6 +55,7 @@ export interface GfxSettings {
 }
 
 export const GFX_DEFAULTS: Readonly<GfxSettings> = {
+  ...ORIGINAL_COLORS,
   shaderQuality: 3, postProcessingQuality: 2, textureQuality: 0, lodQuality: 3, shadowQuality: 2, aoQuality: 3,
   volumetricQuality: 3, reflectionQuality: 3, turretsEnabled: true, effectsEnabled: true, missilesEnabled: true,
   explosionEffectsEnabled: true, droneModelsEnabled: true, cameraShakeEnabled: true, dynamicCameraMovement: true,
@@ -77,7 +79,8 @@ function load(): GfxSettings {
         const v = (stored as Record<string, unknown>)[k];
         if (typeof v === typeof (GFX_DEFAULTS as Record<string, unknown>)[k]) merged[k] = v;
       }
-      return merged as unknown as GfxSettings;
+      const ready = merged as unknown as GfxSettings;
+      return { ...ready, ...validHudColors(ready) };
     }
   } catch { /* storage refused: the defaults */ }
   return { ...GFX_DEFAULTS };
@@ -96,6 +99,7 @@ export function gfx(): Readonly<GfxSettings> {
 /** Settings changed (the menu's combos and checkboxes apply at once, as the client's OnGraphicsSettingCombo does). */
 export function setGfx(change: Partial<GfxSettings>): void {
   current = { ...current, ...change };
+  Object.assign(current, validHudColors(current));
   setMipLevelSkipCount(current.textureQuality);
   applyWindowAppearance(current);
   try { globalThis.localStorage?.setItem(KEY, JSON.stringify(current)); } catch { /* kept for this page only */ }
@@ -106,6 +110,7 @@ export function setGfx(change: Partial<GfxSettings>): void {
 export function resetGfx(): void {
   // (the graphics only: the window appearance is the User Interface panel's)
   const { windowBlur: _b, windowTransparency: _t, windowTransparencyNoBlur: _n, windowTransparencyLightMode: _l, colorThemeID: _c, audioEnabled: _a,
+    colorBlindMode: _mode, colorBlindHueMask: _hues,
     masterVolume: _m, uiGain: _u, eveampGain: _e, evevoiceGain: _v, worldVolume: _w, ...graphics } = GFX_DEFAULTS;
   setGfx(graphics);
 }
@@ -143,6 +148,7 @@ function applyWindowAppearance(s: Readonly<GfxSettings>): void {
   const root = globalThis.document?.documentElement;
   if (!root) return;
   const a = windowAppearance(s);
+  applyHudTints(root.style, hudHueMask(s));
   root.style.setProperty("--win-bg", a.bg);
   root.style.setProperty("--win-bg-focused", a.bgFocused);
   root.style.setProperty("--win-backdrop", a.backdrop);

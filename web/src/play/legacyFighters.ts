@@ -1,6 +1,7 @@
 import type { FighterAbilitySlot } from "../bridge/dogma/fighters.ts";
 import { cooldownRemaining, slotKey } from "../bridge/fighterAbilities.ts";
 import type { FighterPanel, FighterTube, TubeTask } from "../bridge/fighterControls.ts";
+import { HUD_TINTS, hudTint } from "./hudColors.ts";
 
 export const FIGHTER_TRAY_HEIGHT = 266;
 export interface FighterPosition { readonly x: number; readonly y: number }
@@ -69,12 +70,12 @@ export function fighterDashes(count: number, maximum: number | undefined, deploy
   const size = Math.min(64, Math.max(Math.trunc(count), Math.trunc(maximum ?? 0)));
   if (!size) return [];
   const gap = 265 / (size * 7);
-  const healthy = deployed ? "#d4ebff" : "#78bf42";
+  const healthy = deployed ? "inSpace" : "inTube";
   return Array.from({ length: size }, (_, i) => {
-    const color = i >= count ? "#000"
+    const role = i >= count ? "missing"
       : !deployed || shield === null || shield >= 0.99 || i !== count - 1 ? healthy
-      : shield < 0.33 ? "#cc0000" : shield < 0.67 ? "#ff9900" : "#fff200";
-    return { color, start: 138 + gap * (i * 7 + .5), span: gap * 6 };
+      : shield < 0.33 ? "critical" : shield < 0.67 ? "damaged" : "grazed";
+    return { color: role === "missing" ? "#000" : HUD_TINTS[role], tint: hudTint(role), start: 138 + gap * (i * 7 + .5), span: gap * 6 };
   });
 }
 

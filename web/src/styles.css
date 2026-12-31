@@ -2856,8 +2856,8 @@
     place-items: center;
     outline-offset: -2px;
   }
-  .buff-slot.offensive { --slot-color: rgb(179 0 0); --icon-tint: sepia(1) saturate(2) hue-rotate(-30deg) brightness(1.1); --timer-color: rgb(255 77 0); }
-  .buff-slot.defensive { --slot-color: rgb(0 153 153); --icon-tint: sepia(1) saturate(2) hue-rotate(130deg) brightness(1.1); --timer-color: rgb(0 204 204); }
+  .buff-slot.offensive { --slot-color: var(--hud-hostile, #b30000); --icon-tint: sepia(1) saturate(2) hue-rotate(-30deg) brightness(1.1); --timer-color: var(--hud-attack, #ff4d00); }
+  .buff-slot.defensive { --slot-color: var(--hud-friendly, #009999); --icon-tint: sepia(1) saturate(2) hue-rotate(130deg) brightness(1.1); --timer-color: var(--hud-support, #00cccc); }
   .buff-slot-underlay,
   .buff-slot-underlay::after {
     position: absolute;

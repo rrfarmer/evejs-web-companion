@@ -31,7 +31,8 @@ import { LegacyHudControls, LEGACY_CONTROL_STYLE } from "./legacyHudControls.ts"
 import { cycleRamp, groupPulse, type RackClock, reloadRamp, type ReactivationDial } from "./legacyTimers.ts";
 import type { LoadedCharge, ModuleCycle } from "../store/types.ts";
 import { moduleElapsed, moduleWindow, type ModuleWindow } from "../bridge/moduleTiming.ts";
-import { warningColor } from "./targetSafety.ts";
+import { gfx } from "./gfxSettings.ts";
+import { hudColor, hudHueMask, hudTint, tintDamageCells, type HudRgb } from "./hudColors.ts";
 import { speedDial } from "./legacySpeed.ts";
 import { rackInventoryDrop, type RackInventoryDrop } from "../bridge/rackCharges.ts";
 import { HUD_SLOT_DRAG_TYPE, startRackDrag } from "./rackDrag.ts";
@@ -140,7 +141,7 @@ const BLACK = hex("#000000");
 // (colorThemes.DEFAULT_COLORTHEMEID), tint '#060a0c'.
 const UIBASE = hex("#060a0c");
 // capacitorContainer.py
-const COLOR_ORANGE: RGBA = [0.9375, 0.3515625, 0.1953125, 1];
+const COLOR_ORANGE: HudRgb = [0.9375, 0.3515625, 0.1953125];
 const COLOR_DARK_ORANGE: RGBA = [70 / 256, 26 / 256, 13 / 256, 1];
 const SHADOW = "rgba(0,0,0,0.5)"; // TexturedBase.default_shadowColor
 
@@ -382,12 +383,12 @@ const CSS = `
   text-shadow: 1px 1px 0 rgba(0,0,0,0.5); }
 @keyframes ship-hud-blink { from { opacity: 1; } to { opacity: 0.15; } }
 .ship-hud-root .cap-blink { animation: ship-hud-blink 0.75s cubic-bezier(0.3333, 0, 0.6667, 1) infinite alternate; }
-.ship-hud-root .slot-glow { position: absolute; background-color: rgb(61, 171, 41); pointer-events: none;
+.ship-hud-root .slot-glow { position: absolute; background-color: var(--hud-running, #3dab29); pointer-events: none;
   mask: var(--glow) center / 100% 100% no-repeat, radial-gradient(circle, transparent 13px, black 21px);
   mask-composite: intersect;
   animation: ship-hud-slot-blink 1s cubic-bezier(0.3333, 0, 0.6667, 1) infinite alternate; }
 @keyframes ship-hud-slot-blink { from { opacity: 0.75; } to { opacity: 0.15; } }
-.ship-hud-root .slot-glow.winding-down { background-color: rgb(255, 33, 0); }
+.ship-hud-root .slot-glow.winding-down { background-color: var(--hud-stopping, #ff2100); }
 .ship-hud-root .slot-glow.repairing { background-color: rgb(255, 255, 255); animation: ship-hud-repair-glow 2500ms linear infinite; }
 @keyframes ship-hud-repair-glow { 0% { opacity: 0.9; } 50% { opacity: 0; } 100% { opacity: 0.9; } }
 .ship-hud-root .slot-target-blink { animation: ship-hud-target-blink 500ms step-end infinite; }
@@ -422,7 +423,7 @@ export class ShipHud extends LegacyHudControls {
     if (slot.dataset.safety === (level ?? undefined)) return;
     if (level) {
       slot.dataset.safety = level;
-      slot.style.setProperty("--risk", warningColor(level));
+      slot.style.setProperty("--risk", hudTint(level === "criminal" ? "unsafe" : "partial"));
     } else {
       delete slot.dataset.safety;
       slot.style.removeProperty("--risk");
@@ -463,6 +464,7 @@ export class ShipHud extends LegacyHudControls {
   private capGlowTex: HTMLImageElement | null = null;
   private capColumns = -1;
   private capProportion: number | null = null;
+  private colorMask = hudHueMask(gfx());
   private capDirty = true;
   private capRatio: number | null = null;
   private capMax: number | null = null;
@@ -629,6 +631,13 @@ export class ShipHud extends LegacyHudControls {
 
   /** Called every frame; work is done only where something changed. */
   update(s: ShipHudState): void {
+    const nextMask = hudHueMask(gfx());
+    if (nextMask !== this.colorMask) {
+      this.colorMask = nextMask;
+      for (const gauge of this.gauges) gauge.drawn = NaN;
+      this.capDirty = true;
+      this.lastCapRead = -Infinity;
+    }
     this.updateControls(s);
     const now = performance.now();
     if (this.speedControl.hidden !== !!s.controllingStructure) this.speedControl.hidden = !!s.controllingStructure;
@@ -712,6 +721,7 @@ export class ShipHud extends LegacyHudControls {
       ctx.setTransform(1, 0, 0, 1, 0, 0);
       const fill = ctx.getImageData(0, 0, w, h);
       const f = fill.data, t = g.tex.data;
+      tintDamageCells(f, this.colorMask);
       for (let i = 0; i < f.length; i += 4) {
         f[i] = (f[i]! * t[i]!) / 255; f[i + 1] = (f[i + 1]! * t[i + 1]!) / 255; f[i + 2] = (f[i + 2]! * t[i + 2]!) / 255;
         f[i + 3] = (f[i + 3]! * t[i + 3]!) / 255;
@@ -747,7 +757,8 @@ export class ShipHud extends LegacyHudControls {
     const visible = Math.max(0, Math.min(total, Math.trunc(proportion * total)));
 
     // glowColor = bad * (1 - proportion) + good * proportion
-    const glow = (k: number): number => COLOR_DARK_ORANGE[k]! * (1 - proportion) + COLOR_ORANGE[k]! * proportion;
+    const charged = hudColor(COLOR_ORANGE, this.colorMask);
+    const glow = (k: number): number => COLOR_DARK_ORANGE[k]! * (1 - proportion) + charged[k]! * proportion;
     // A full cell: SetRGBA(0.125, 0.125, 0.125, 1) with that glow over it; an empty one SetRGBA(0.5, 0.5, 0.5, 0.5).
     // The native glow is not available here: it is taken as added light of glowColor over the cell's own shape.
     const full = tinted(cell, [Math.min(1, 0.125 + glow(0)), Math.min(1, 0.125 + glow(1)), Math.min(1, 0.125 + glow(2)), 1]);
@@ -786,7 +797,7 @@ export class ShipHud extends LegacyHudControls {
       col.style.transformOrigin = "50% 50%";
       col.style.transform = `rotate(${active.col * rotstep}deg)`;
       const w = 10 - active.ci * 2 + 3;
-      const blink = additive(glowTex, glowTex.naturalWidth, glowTex.naturalHeight, (r, g, b) => [r * COLOR_ORANGE[0] * 2, g * COLOR_ORANGE[1] * 2, b * COLOR_ORANGE[2] * 2]);
+      const blink = additive(glowTex, glowTex.naturalWidth, glowTex.naturalHeight, (r, g, b) => [r * charged[0] * 2, g * charged[1] * 2, b * charged[2] * 2]);
       blink.className = "add cap-blink";
       place(blink, mid(colWidth, w), active.ci * 5, w, 7);
       col.appendChild(blink);

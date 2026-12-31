@@ -1,8 +1,9 @@
 import { securityStatusRgb } from "../bridge/systemSecurity.ts";
 import type { SafetyLevel, SafetyLockReason } from "../space/crimewatch.ts";
 import type { TooltipWord } from "./moduleTooltip.ts";
+import { HUD_TINTS } from "./hudColors.ts";
 
-export const SAFETY_COLORS = ["#dd0000", "#fbb338", "#29f24b"] as const;
+export const SAFETY_COLORS = [HUD_TINTS.unsafe, HUD_TINTS.partial, HUD_TINTS.safe] as const;
 export const SAFETY_SOUNDS = ["crimewatch_off_play", "crimewatch_partial_play", "crimewatch_on_play"] as const;
 export const SAFETY_MODES = ["None", "Partial", "Full"] as const;
 const H = "UI/Crimewatch/SafetyLevel/";

@@ -8,6 +8,7 @@
   // do, or the two buttons while it waits to be confirmed.
   import { safetyPress, type SafetyChoice, type SafetyLevel, type SafetyLocks } from "../space/crimewatch.ts";
   import { starterMapText } from "../play/legacySafety.ts";
+  import { hudTint, SAFETY_TINTS } from "../play/hudColors.ts";
 
   let { choices, confirming, setting, locks, error, onpress, onconfirm, oncancel, onstartermap, say }: {
     choices: readonly SafetyChoice[];
@@ -30,7 +31,7 @@
   const ACTION_OWN = ["Disable safety", "Partial safety", "Enable safety"] as const;
   const HINT = ["UI/Crimewatch/SafetyLevel/SafetyButtonNoneOptionHint", "UI/Crimewatch/SafetyLevel/SafetyButtonPartialOptionHint", "UI/Crimewatch/SafetyLevel/SafetyButtonFullOptionHint"] as const;
   /** shipSafetyConst.COLOR: crimewatchConst.Colors Red, Yellow, Green. */
-  const COLOR = ["#DD0000", "#FBB338", "#29F24B"] as const;
+  const COLOR = SAFETY_TINTS.map(hudTint);
 </script>
 
 {#if say}

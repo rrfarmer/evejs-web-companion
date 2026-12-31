@@ -17,6 +17,7 @@
   import { commandWithShortcut, onShortcutsChanged, remapShortcut, restoreDefaultShortcuts, shortcutCommandAvailable, shortcutFromKey, shortcutOf } from "../play/shortcutKeys.ts";
   import { onDestroy } from "svelte";
   import { COLOR_THEMES } from "../play/colorThemes.ts";
+  import HudColorPicker, { HUD_COLOR_WORDS } from "./HudColorPicker.svelte";
   import { playUiEvent } from "../play/uiAudio.ts";
   import { AUTO_TARGET_BACK_MAX, AUTO_TARGET_BACK_WORDS, autoTargetBack } from "./autoTargetBack.ts";
   import { RADIAL_BUTTON_OPTIONS, RADIAL_DELAY_MAX, RADIAL_DELAY_MIN, RADIAL_SETTING_WORDS, radialButton, radialDelay, setRadialButton, setRadialDelay,
@@ -137,7 +138,7 @@
   let fullScreen = $state(typeof document !== "undefined" && document.fullscreenElement !== null);
   onMount(() => {
     flow.requestWords([...Object.values(WORDS), ...PANELS.map((p) => p[1]), ...SHORTCUT_PANELS.map((p) => p[1]), ...Object.values(Q),
-      ...COMBOS.map((c) => c.label), ...EFFECTS.map((e) => e.label), ...COLOR_THEMES.map((t) => t.id), ...VOLUMES.map((v) => v[1]), ...AUTO_TARGET_BACK_WORDS, ...RADIAL_SETTING_WORDS,
+      ...HUD_COLOR_WORDS, ...COMBOS.map((c) => c.label), ...EFFECTS.map((e) => e.label), ...COLOR_THEMES.map((t) => t.id), ...VOLUMES.map((v) => v[1]), ...AUTO_TARGET_BACK_WORDS, ...RADIAL_SETTING_WORDS,
       "UI/SystemMenu/GeneralSettings/TooltipsHeader", "UI/SystemMenu/GeneralSettings/Tooltips/GeneralTooltipsDelay", "UI/SystemMenu/GeneralSettings/Tooltips/NoTooltipsDelay", "UI/SystemMenu/GeneralSettings/Tooltips/LongTooltipsDelay"]);
     const off = onGfx((s) => { settings = { ...s }; });
     const onFull = () => { fullScreen = document.fullscreenElement !== null; };
@@ -325,6 +326,7 @@
               oninput={(ev) => setGfx({ windowTransparencyLightMode: Number(ev.currentTarget.value) })} />
             <small>{word(WORDS.fullTransparency, "Full Transparency")}</small>
           </div>
+          <HudColorPicker {settings} {word} />
           <!-- ConstructColorThemeSection: the ship-faction checkbox, then ColorThemeContainer's presets - each entry 32
                high, its ThemePreview (16 px tiles 2 apart: focus, accent, tint, alert) and name; a click chooses it -->
           <h3>{word(WORDS.colorTheme, "Color Theme")}</h3>

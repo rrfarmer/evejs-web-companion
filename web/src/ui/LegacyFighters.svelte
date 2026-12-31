@@ -404,7 +404,7 @@
                 <span class="rim"></span>
                 <svg class="health" aria-hidden="true" viewBox="0 0 86 86">
                   {#each fighterDashes(squad.squadronSize, maximum, flying, reading?.shield ?? null) as dash}
-                    <circle cx="43" cy="43" r="30" pathLength="360" stroke-width="2.5" fill="none" stroke={dash.color}
+                    <circle cx="43" cy="43" r="30" pathLength="360" stroke-width="2.5" fill="none" stroke={dash.tint}
                       stroke-dasharray={dash.span + " 360"} transform={"rotate(" + dash.start + " 43 43)"} />
                   {/each}
                 </svg>
@@ -567,17 +567,17 @@
   }
   .ability:enabled:active { background-position: center calc(50% + 2px); }
   .ability:enabled:active > *, .ability:enabled:active::before, .ability:enabled:active::after { transform: translateY(2px); }
-  .ability[data-safety="criminal"] { --risk: #dd0000; }
-  .ability[data-safety="suspect"] { --risk: #fbb338; }
+  .ability[data-safety="criminal"] { --risk: var(--hud-unsafe, #dd0000); }
+  .ability[data-safety="suspect"] { --risk: var(--hud-partial, #fbb338); }
   .ability:is(.running,[data-safety])::before {
     content: ""; position: absolute; inset: -8px; pointer-events: none;
     mask: url("/client-res/ui/texture/classes/shipui/slotglow.png") center / 64px no-repeat,
       radial-gradient(circle, transparent 15px, black 21px);
     mask-composite: intersect;
-    background-color: var(--risk, rgb(61, 171, 41));
+    background-color: var(--risk, var(--hud-running, #3dab29));
   }
   .ability.running::before { animation: ability-wave 1s ease-in-out infinite alternate; }
-  .ability[data-pending="stop"]::before { background-color: rgb(255, 33, 0); }
+  .ability[data-pending="stop"]::before { background-color: var(--hud-stopping, #ff2100); }
   .ability[data-pending="start"] img { animation: ability-wave .5s ease-in-out infinite alternate; }
   @keyframes ability-wave { from { opacity: .75; } to { opacity: .15; } }
   .legacy-fighters .ability:is(.cooling,.pending) { opacity: 1; }
