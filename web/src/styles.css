@@ -2877,7 +2877,8 @@
     inset: 0 4px;
     border-radius: 50%;
     opacity: 0.65;
-    background: conic-gradient(var(--timer-color) var(--left), transparent 0);
+    /* The timer drains clockwise, starting at the top of the right half. */
+    background: conic-gradient(transparent calc(360deg - var(--left)), var(--timer-color) 0);
     mask: radial-gradient(circle, transparent 15px, black 16px, black 18px, transparent 19px);
     pointer-events: none;
   }

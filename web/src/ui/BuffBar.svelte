@@ -11,6 +11,7 @@
   import type { ClientStore } from "../store/clientStore.ts";
   import type { AppFlow } from "../app/flow.ts";
   import SystemWideEffects from "./SystemWideEffects.svelte";
+  import BuffSlotTimers from "./BuffSlotTimers.svelte";
   import { BUFF_SLOTS } from "../bridge/dbuffs.ts";
   import {
     buffHintRows,
@@ -21,7 +22,7 @@
     shownBuffSlots,
     SYSTEM_EFFECTS_CHILD,
     slotBuffEndMs,
-    slotJamTimer,
+    type BuffTimer,
     UNIT_MODIFIER_RELATIVE_PERCENT,
     type BuffHintWriter,
     type EwarHintWriter,
@@ -88,13 +89,13 @@
    * Each slot's buff timer (UpdateDbuffTimer): started when the latest end of its buffs changes, and running down from
    * then to that end (ModuleEffectTimer.StartTimer(duration), at least 0.2 s), on the server's clock.
    */
-  let buffTimers = $state<Record<string, { readonly endMs: number; readonly fromMs: number }>>({});
+  let buffTimers = $state<Record<string, BuffTimer>>({});
   $effect(() => {
     const state = $buffBar;
     const shown = order;
     const before = untrack(() => buffTimers);
     const now = Date.now() + state.clockOffsetMs;
-    const next: Record<string, { readonly endMs: number; readonly fromMs: number }> = {};
+    const next: Record<string, BuffTimer> = {};
     for (const name of shown) {
       const slot = buffSlotOf(name);
       const endMs = slot === null ? null : slotBuffEndMs(slot, state.incoming);
@@ -112,23 +113,6 @@
     return () => clearInterval(handle);
   });
   const serverNowMs = $derived(nowMs + $buffBar.clockOffsetMs);
-
-  /**
-   * How much of a slot's timer is left, 0 to 1, or null for a slot with none: the one started last of its buffs' and
-   * its jammers' (each a ModuleEffectTimer, the last started drawn over the rest), on the browser's clock.
-   */
-  function timerLeft(name: string): number | null {
-    const slot = buffSlotOf(name);
-    if (slot === null) return null;
-    const offset = $buffBar.clockOffsetMs;
-    const buff = buffTimers[name];
-    const fromBuff = buff === undefined ? null : { startMs: buff.fromMs - offset, endMs: buff.endMs - offset };
-    const jam = slotJamTimer(slot, $buffBar, nowMs, effectSimNow?.());
-    const timer = fromBuff === null ? jam : jam === null || fromBuff.startMs >= jam.startMs ? fromBuff : jam;
-    if (timer === null) return null;
-    const span = timer.endMs - timer.startMs;
-    return span <= 0 ? 0 : Math.max(0, Math.min(1, (timer.endMs - nowMs) / span));
-  }
 
   const nameOf = (kind: Parameters<typeof resolvedName>[1], id: number): string => resolvedName($names.resolved, kind, id, "");
   function said(label: string, args: Readonly<Record<string, string | number>> = {}): string {
@@ -266,7 +250,6 @@
         <SystemWideEffects {store} {flow} />
       {:else if slot !== null}
         {@const iconFile = $buffBar.iconFiles.get(slot.iconID) ?? null}
-        {@const left = timerLeft(name)}
         <button type="button" class="buff-slot {slot.kind}" data-buff-slot={name}
           aria-describedby={tip?.slot === name ? "buff-slot-hint" : undefined}
           onkeydown={event => { if (event.key === "Escape" && tip?.slot === name) { event.stopPropagation(); tip = null; } }}
@@ -278,9 +261,8 @@
           {#if iconFile !== null}
             <img class="buff-slot-icon" src={clientTexture(iconFile)} alt="" width="40" height="40" />
           {/if}
-          {#if left !== null}
-            <span class="buff-slot-timer" style:--left={`${left * 360}deg`} aria-hidden="true"></span>
-          {/if}
+        <BuffSlotTimers jams={$buffBar.jamTimers.get(name)} buff={buffTimers[name]}
+          clockOffsetMs={$buffBar.clockOffsetMs} {effectSimNow} />
           <span class="buff-slot-name">{said(slot.hint) || "An effect on your ship"}</span>
         </button>
       {/if}

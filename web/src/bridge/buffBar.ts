@@ -424,7 +424,12 @@ export function jamNoticed(state: BuffBarState, notice: JamNotice, ownShipID: nu
   const key = jammerKey(sourceID, moduleID, targetID);
   const jamTimers = new Map(state.jamTimers);
   const timers = (jamTimers.get(jammingType) ?? []).filter(timer => timer.key !== key && jamRemaining(timer, nowMs, simNowMs) > 0);
-  if (notice.active) timers.push({ ...run, key, sourceID });
+  if (notice.active) {
+    // shipUI.OnJamStart gives the HUD only the time still to run when the
+    // notice arrives. The attacker's target icon keeps the full paid cycle.
+    const duration = notice.durationMs + (startSimMs !== undefined && simNowMs !== undefined ? startSimMs - simNowMs : 0);
+    timers.push({ key, sourceID, startMs: nowMs, endMs: nowMs + duration, startSimMs: simNowMs ?? startSimMs });
+  }
   if (timers.length) jamTimers.set(jammingType, timers);
   else jamTimers.delete(jammingType);
   return { ...state, activeJams, jamTimers };
@@ -456,18 +461,34 @@ export function jammersWithout(state: BuffBarState, present: (ballID: number) =>
   return changed ? { ...state, jammers, activeJams, jamTimers } : state;
 }
 
-/** Newest running timer, projected onto the same time axis as HUD buffs. */
-export function slotJamTimer(slot: BuffSlot, state: BuffBarState, nowMs: number, simNowMs?: number): JamTimer | null {
-  const timers = state.jamTimers.get(slot.slot);
-  if (timers) for (let i = timers.length - 1; i >= 0; i--) {
-    const timer = timers[i]!;
-    const left = jamRemaining(timer, nowMs, simNowMs);
-    if (left > 0) {
-      const endMs = nowMs + left;
-      return { ...timer, startMs: endMs - (timer.endMs - timer.startMs), endMs };
-    }
+export interface BuffTimer {
+  readonly fromMs: number;
+  readonly endMs: number;
+}
+
+export interface BuffRing {
+  readonly key: string;
+  readonly left: number;
+}
+
+/** One DBuff timer and a separate translucent ring per incoming module.
+ * A miss has an attacker entry but no timer. Timers can expire before a stop notice. */
+export function slotTimerRings(
+  timers: readonly JamTimer[] | undefined,
+  buff: BuffTimer | undefined,
+  nowMs: number,
+  clockOffsetMs: number,
+  simNowMs?: number,
+): BuffRing[] {
+  const rings: BuffRing[] = [];
+  function add(key: string, remaining: number, duration: number): void {
+    if (remaining > 0 && duration > 0) rings.push({ key, left: Math.min(1, remaining / duration) });
   }
-  return null;
+  if (buff) add("dbuff", buff.endMs - (nowMs + clockOffsetMs), buff.endMs - buff.fromMs);
+  if (timers) for (const timer of timers) {
+    add(timer.key, jamRemaining(timer, nowMs, simNowMs), timer.endMs - timer.startMs);
+  }
+  return rings;
 }
 
 /** One row of a hint (buffButtonsUtil.HintRow): its three columns, or a text across them. */
