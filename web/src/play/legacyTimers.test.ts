@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { advanceRackTimers, rackSlotBusy, type RackTimers, cycleRamp, groupPulse, reactivationDial, reloadRamp } from "./legacyTimers.ts";
+import { advanceRackTimers, rackSlotBusy, rackStopping, type RackTimers, cycleRamp, groupPulse, reactivationDial, reloadRamp } from "./legacyTimers.ts";
 
 test("group rings share a pulse, pause with the simulation and use wall time without a park", () => {
   const start = { wall: 1000, sim: 90000 };
@@ -123,11 +123,13 @@ test("a delayed stop and a reload stay busy through a paused clock and finish on
     for (const wall of [20000, 60000]) {
       const now = { wall, sim: 7100 };
       assert.equal(rackSlotBusy(slot, now), true);
+      assert.equal(rackStopping(slot, now), key === "windingDown");
       advanceRackTimers(slot, now);
       assert.equal(slot[key]?.startedAtMs, wall - 100);
     }
     const end = { wall: 60001, sim: 12000 };
     assert.equal(rackSlotBusy(slot, end), false);
+    assert.equal(rackStopping(slot, end), false);
     assert.equal(advanceRackTimers(slot, end), true);
     assert.equal(slot[key], null);
     assert.equal(advanceRackTimers(slot, end), false);
@@ -141,6 +143,8 @@ test("a pending cycle stop checks its simulation boundary between equipment read
   assert.equal(slot.windingDown?.durationMs, 7500);
   assert.equal(rackSlotBusy(slot, { wall: 90000, sim: 107499 }), true);
   assert.equal(rackSlotBusy(slot, { wall: 90001, sim: 107500 }), false);
+  assert.equal(rackStopping(slot, { wall: 90000, sim: 107499 }), true);
+  assert.equal(rackStopping(slot, { wall: 90001, sim: 107500 }), false);
   advanceRackTimers(slot, { wall: 90001, sim: 107500 });
   assert.equal(slot.windingDown, null);
   assert.equal(slot.cycle, null);

@@ -31,7 +31,8 @@ import { LegacyHudControls, LEGACY_CONTROL_STYLE } from "./legacyHudControls.ts"
 import { HUD_POINTERS } from "./legacyHudPointers.ts";
 import { modulePointerName } from "./legacyModulePointers.ts";
 import { hex, loadImage, spritePixels, texturePixels, tinted, type RGBA } from "./hudSprite.ts";
-import { advanceRackTimers, groupPulse, rackSlotBusy, type RackClock, type RackTimers, reloadRamp } from "./legacyTimers.ts";
+import { advanceRackTimers, groupPulse, rackSlotBusy, rackStopping, type RackClock, type RackTimers, reloadRamp } from "./legacyTimers.ts";
+import { LegacyModuleActivations } from "./legacyModuleInput.ts";
 import type { LoadedCharge } from "../store/types.ts";
 import { moduleElapsed, type ModuleWindow } from "../bridge/moduleTiming.ts";
 import { gfx } from "./gfxSettings.ts";
@@ -295,7 +296,7 @@ const CSS = `
 .ship-hud-root .rack-overload { clip-path: circle(8px); background: radial-gradient(circle, #05080cf0 0 5px, transparent 7px); }
 .ship-hud-root .rack-overload:hover:active,
 .ship-hud-root [data-name="overloadBtn"]:hover:active { translate: 0 1px; }
-.ship-hud-root :not(.dragging) > .module-slot.pressable:hover:active:not(:has([data-name="overloadBtn"]:active)) { translate: 0 2px; }
+.ship-hud-root :not(.dragging) > .module-slot.pressable:is(:not(.activating),.shift-heat):hover:active:not(:has([data-name="overloadBtn"]:active)) { translate: 0 2px; }
 .ship-hud-root .module-slot.shift-heat > [data-name="overloadBtn"] { filter: brightness(1.5); }
 .ship-hud-root.structure-control .rack-overload { display: none; }
 .ship-hud-root .module-slot {
@@ -357,6 +358,7 @@ const CSS = `
 export class ShipHud extends LegacyHudControls {
   onDropInventory?: (flag: number, moduleID: number | null, drop: RackInventoryDrop, shift: boolean) => void;
   readonly groupAll = new WeaponGroupButton(0, 9);
+  readonly activations = new LegacyModuleActivations();
   onStop: () => void = () => {};
   onFullSpeed: () => void = () => {};
   onModuleMenu: ((m: HudModule, x: number, y: number) => void) | null = null;
@@ -547,6 +549,7 @@ export class ShipHud extends LegacyHudControls {
 
   dispose(): void {
     this.endReorder();
+    this.activations.clear();
     this.retiringRack?.remove();
     this.unbindShortcuts();
     this.disposeControls();
@@ -811,9 +814,7 @@ export class ShipHud extends LegacyHudControls {
 
   refuseIfUnavailable(itemID: number): boolean {
     const module = this.overloadButtons.get(itemID)?.module;
-    const busy = !!module && rackSlotBusy(module, { wall: Date.now(), sim: this.effectSimNow?.() });
-    if (busy) this.slotElement(itemID)?.animate([{ filter: "brightness(2.3) sepia(1) saturate(6)" }, { filter: "none" }], { duration: 270 });
-    return busy;
+    return !!module && rackSlotBusy(module, { wall: Date.now(), sim: this.effectSimNow?.() });
   }
 
   onOverloadLocked: () => void = () => this.onRackDisabled();
@@ -846,6 +847,7 @@ export class ShipHud extends LegacyHudControls {
   }
 
   setModules(modules: readonly HudModule[], onModule: (m: HudModule, ctrlRepeat?: boolean) => void, overload?: HudOverload): void {
+    this.activations.observe(modules);
     const { high, mid, low } = this.slotCounts;
     const layout = [high, mid, low, this.slotCounts.vacant?.join('.'), ...this.slotOrder, hudSettingNow("showPassiveModules"), hudSettingNow("showEmptySlots"), hudSettingNow("lockModules")];
     const sig = layout.join(",") + "|" + modules.map((m) => `${m.family}${m.index}:${m.itemID}:${m.typeID}:${m.groupID}:${m.online}:${!!m.passive}:${m.groupSize ?? 1}`).join("|");
@@ -922,6 +924,9 @@ export class ShipHud extends LegacyHudControls {
     const window = m.windingDown;
     const remaining = window && window.durationMs > 0 ? (now - window.startedAtMs) / window.durationMs : -1;
     const winding = remaining >= 0 && remaining < 1;
+    const button = slot?.icon.parentElement;
+    button?.classList.toggle("pressable", !m.passive && !winding);
+    button?.classList.toggle("activating", this.activations.pending(m.itemID));
     const g = this.glows.get(m.itemID);
     if (g) {
       g.style.display = m.active || m.repair || winding ? "" : "none";
@@ -1231,16 +1236,18 @@ export class ShipHud extends LegacyHudControls {
           const entry = { img: ol, module, state: "" };
           this.moduleTip(slot, () => entry.module);
           // ShipModuleButton.OnClick is the pointer path. F-keys enter Click directly.
-          slot.classList.toggle("pressable", !module.passive);
+          slot.addEventListener("mousedown", () => {
+            slot.classList.toggle("activating", this.activations.pending(entry.module.itemID));
+          });
           slot.addEventListener("mouseover", e => {
             // The module and its heat strip each receive one hover on entry.
             if (!this.drag && !e.buttons) void playUiEvent("ui_button_soft1_play");
           });
           slot.addEventListener("click", e => {
             e.stopPropagation();
-            if (this.drag || box !== this.slotsBox) return;
-            void playUiEvent("ui_button_soft4_play");
             const m = entry.module;
+            if (this.drag || box !== this.slotsBox || rackStopping(m, { wall: Date.now(), sim: this.effectSimNow?.() })) return;
+            void playUiEvent("ui_button_soft4_play");
             if (e.shiftKey) { this.toggleModuleOverload(m.itemID); return; }
             if (!this.refuseIfUnavailable(m.itemID)) onModule?.(m, e.ctrlKey);
           });

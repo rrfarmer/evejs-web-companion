@@ -82,11 +82,16 @@ export interface RackTimers {
   windingDown?: ModuleWindow | null;
 }
 
-export function rackSlotBusy(module: RackTimers, clock: RackClock): boolean {
-  if (moduleWindow(module.reload, clock.wall, clock.sim)) return true;
+/** SetDeactivating disables the button body, including Shift-click. The
+ * separate overload strip and keyboard command still have their own path. */
+export function rackStopping(module: RackTimers, clock: RackClock): boolean {
   const cycle = module.cycleTimer;
   if (cycle?.asked) return !!cycleRamp(cycle.source, clock, cycle.asked)?.windingDown;
   return !!moduleWindow(module.windingDown, clock.wall, clock.sim);
+}
+
+export function rackSlotBusy(module: RackTimers, clock: RackClock): boolean {
+  return !!moduleWindow(module.reload, clock.wall, clock.sim) || rackStopping(module, clock);
 }
 
 /** Advance the same snapshot used by the button, tooltip and stop glow.

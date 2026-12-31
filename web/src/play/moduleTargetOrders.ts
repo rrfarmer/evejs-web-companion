@@ -42,6 +42,13 @@ export class ModuleTargetOrders {
 
   waiting(moduleID: number): boolean { return !!this.orders.get(moduleID)?.mode; }
 
+  /** A lookup in progress has no cursor to cancel yet. After right-click a
+   * fresh press may replace that lookup without waiting for its answer. */
+  preparing(moduleID: number): boolean {
+    const order = this.orders.get(moduleID);
+    return !!order && !order.mode && !order.cancelTarget;
+  }
+
   /** Whether this press was consumed by canceling a previous press. */
   cancel(moduleID: number): boolean {
     const order = this.orders.get(moduleID);

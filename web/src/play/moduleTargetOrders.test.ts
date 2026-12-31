@@ -115,6 +115,22 @@ test("ship changes invalidate unfinished lookups and lost, active or offline mod
   assert.equal(orders.size, 0);
 });
 
+test("a duplicate press during effect lookup differs from canceling the cursor or rearming after a right click", () => {
+  const orders = new ModuleTargetOrders();
+  const arm = orders.prepare(8);
+  assert.equal(orders.preparing(8), true);
+  assert.equal(orders.waiting(8), false);
+  orders.release(null);
+  assert.equal(orders.preparing(8), false);
+  const next = orders.prepare(8);
+  assert.equal(arm(null, false), "canceled");
+  assert.equal(next("lock", true), "waiting");
+  assert.equal(orders.preparing(8), false);
+  assert.equal(orders.waiting(8), true);
+  assert.equal(orders.cancel(8), true);
+  assert.equal(orders.preparing(8), false);
+});
+
 test("right click during effect lookup cancels late targeted actions, even when a lock arrived in the meantime", () => {
   for (const canWait of [true, false]) for (const mode of ["lock", "passive"] as const) {
     const { orders } = harness();
