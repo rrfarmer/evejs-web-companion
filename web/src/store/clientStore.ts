@@ -1530,6 +1530,13 @@ export function createClientStore(): ClientStore {
         fitting.set({ ...fitting.get(), reloads });
         break;
       }
+      case "dogma/fitted-attributes": {
+        const before = dogma.get();
+        dogma.set({ ...before, allInfo: event.allInfo });
+        const current = fitting.get();
+        if (current.dogma === before.allInfo) fitting.set({ ...current, dogma: event.allInfo });
+        break;
+      }
       case "dogma/loaded": {
         // The dedicated UI slice and the legacy fitting reader share one
         // snapshot. A failed refresh keeps the last reading and its new error.

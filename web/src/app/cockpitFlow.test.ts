@@ -768,6 +768,13 @@ test("C: in space a gun's rounds and its cycle come inside an OnMultiEvent, and 
   const GUN_ID = 7700003;
   const CHARGE_TYPE = 222; // a gun's charge: the rack reads its count off the (ship, flag, type) tuple
   store.apply({
+    type: "dogma/loaded", error: null, allInfo: {
+      activeShipID: SHIP_ID, characterID: CHARACTER_ID,
+      ships: [{ itemID: GUN_ID, ownerID: CHARACTER_ID, locationID: SHIP_ID, typeID: OUR_WEAPON_TYPE, flagID: 27,
+        attributes: [{ attributeID: 54, value: 500 }] }],
+    },
+  } as never);
+  store.apply({
     type: "fitting/loaded",
     activeShipID: SHIP_ID,
     slots: [{ family: "high", index: 0, module: { itemID: GUN_ID, typeID: OUR_WEAPON_TYPE, groupID: null, online: true, charge: { itemID: [SHIP_ID, 27, CHARGE_TYPE], typeID: CHARGE_TYPE, quantity: 40 } } }],
@@ -799,6 +806,19 @@ test("C: in space a gun's rounds and its cycle come inside an OnMultiEvent, and 
 
   source.emit(notificationFrame("OnModuleAttributeChange", shot(37).slice(1), 2));
   assert.equal(rounds(), 37, "one change alone takes the count down too");
+
+  // Changing a gun's effective range must not re-prime its magazine from
+  // GetAllInfo or reset the active cycle while the tooltip is open.
+  const before = store.get();
+  const range = ["OnModuleAttributeChange", CHARACTER_ID, GUN_ID, 54, at(3), 237.03125, 500, at(3)];
+  source.emit(notificationFrame("__MultiEvent", [["OnMultiEvent", [[[range, at(3)]]]]], 3));
+  const after = store.get();
+  assert.equal(after.dogma.allInfo?.ships[0]?.attributes[0]?.value, 237.03125);
+  assert.equal(after.fitting.dogma, after.dogma.allInfo);
+  assert.equal(after.fitting.slots, before.fitting.slots);
+  assert.equal(after.fitting.reloads, before.fitting.reloads);
+  assert.equal(after.targeting.moduleCycles[GUN_ID], cycle);
+  assert.equal(rounds(), 37);
 });
 
 // --- Slice D: the LIVE hold --------------------------------------------------

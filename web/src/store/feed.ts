@@ -355,14 +355,8 @@ export type FeedEvent =
   | { readonly type: "fitting/cleared" }
   // A fitted module's isOnline as godma hears it (fittingController.OnAttribute).
   | { readonly type: "fitting/module-online"; readonly shipID: number; readonly itemID: number; readonly online: boolean }
-  // R21 slice B — the bound-dogma snapshot (active ship + fitted modules with
-  // their SERVER-effective attributes), loaded alongside the fitting slice. A
-  // failed read carries its own error and never blanks the fit.
-  | {
-      readonly type: "dogma/loaded";
-      readonly allInfo: BoundDogmaAllInfo | null;
-      readonly error: string | null;
-    }
+  // An in-place reading of the existing fit. No changes to slots or reloads.
+  | { readonly type: "dogma/fitted-attributes"; readonly allInfo: BoundDogmaAllInfo }
   // Drop the dogma snapshot (character offline / logged out).
   | { readonly type: "dogma/cleared" }
   // Goal R15 — the Industry page. A full panel load: the player's blueprints

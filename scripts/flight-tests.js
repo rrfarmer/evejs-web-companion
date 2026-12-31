@@ -93,6 +93,7 @@ const tests = [
   "web/src/app/systemWideEffects.test.ts",
   "web/src/bridge/moonSurvey.test.ts",
   "web/src/bridge/shipAttributeNotifications.test.ts",
+  "web/src/bridge/fittedAttributeChanges.test.ts",
   "web/src/app/moonSurvey.test.ts",
   "web/src/ui/moonScanner.test.ts",
   "web/src/ui/activityPanel.test.ts",

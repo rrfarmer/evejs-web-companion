@@ -1,16 +1,10 @@
-// The server's word of an item's attribute changing, read for one item: the pilot's own ship, whose attributes the
-// Fitting window's figures are made of.
+// The hull, rack and ammunition share one dogma feed. Its pushes can arrive
+// after a command has already returned, including the initial CPU and power
+// changes after bringing a fitted module online.
 //
-// godma keeps the ship's attributes as the server tells of each change (godma.OnModuleAttributeChange and its batch,
-// OnModuleAttributeChanges; and the changes riding an OnMultiEvent, which godma's OnMultiEvent scatters one by one),
-// and the client's windows read them from there. A module fitted and put online docked is a change of the ship's
-// cpuLoad and powerLoad the server sends at its next tick, in an OnMultiEvent, after the call that onlined it has
-// been answered: the page's re-read of the fit, made on that answer, comes before it (2026-10-16, a Damage Control
-// fitted on the game port: the re-read said CPU 19 and the push that followed said 19 to 44).
+// One EveSharper dogma change, as consumed by godma.OnModuleAttributeChange
 //
-// Wire shape of one change (attributeChangeNotification.js buildAttributeChange; godma's OnModuleAttributeChange):
-//
-//   ["OnModuleAttributeChange", ownerID, itemID, attributeID, time, newValue, oldValue, time]
+//   ["OnModuleAttributeChange", ownerID, itemID, attributeID, simulationTime, newValue, oldValue, wallclockTime]
 //
 // OnModuleAttributeChange carries it as its arguments; OnModuleAttributeChanges as a list in its first; an
 // OnMultiEvent as entries of its first, each [the change, when it was made].
@@ -36,93 +30,123 @@ function numberOf(value: unknown): number | null {
   return whole === null ? null : Number(whole);
 }
 
-/**
- * The attribute changes a notice tells of for one item, by attribute: its new value each, the last told where one
- * is told twice. Null where the notice tells of none for that item.
- */
+/** A fitted charge has a location key, even when its inventory item has no usable item ID. */
+function loadedChargeKey(value: unknown): readonly [number, number, number] | null {
+  const parts = itemsOf(value);
+  if (parts?.length !== 3) return null;
+  const ship = Number(unwrapLong(parts[0])), flag = Number(unwrapLong(parts[1])), type = Number(unwrapLong(parts[2]));
+  return [ship, flag, type].every(id => Number.isSafeInteger(id) && id > 0) ? [ship, flag, type] : null;
+}
+
+export interface ModuleAttributeChange {
+  readonly owner: bigint | null;
+  readonly item: bigint | readonly [number, number, number];
+  readonly attribute: number;
+  readonly value: number;
+  readonly time: bigint;
+  readonly wall: bigint | null;
+}
+
+export const ATTRIBUTE_QUANTITY = 805;
+
+function readChange(row: readonly unknown[] | null): ModuleAttributeChange | null {
+  if (row?.[0] !== "OnModuleAttributeChange") return null;
+  const item = unwrapLong(row[2]) ?? loadedChargeKey(row[2]);
+  const attribute = unwrapLong(row[3]);
+  const value = numberOf(row[5]);
+  if (item === null || attribute === null || value === null || !Number.isFinite(value)) return null;
+  return { owner: unwrapLong(row[1]), item, attribute: Number(attribute), value,
+    time: unwrapLong(row[4]) ?? 0n, wall: unwrapLong(row[7]) };
+}
+
+function batch(value: unknown): ModuleAttributeChange[] {
+  const result: ModuleAttributeChange[] = [];
+  for (const row of itemsOf(value) ?? []) {
+    const change = readChange(itemsOf(row));
+    if (change) result.push(change);
+  }
+  return result;
+}
+
+// godma.OnModuleAttributeChanges discards other edits to a charge being
+// removed in this batch. A later moment can load that same type again.
+function withoutEmptyCharges(changes: ModuleAttributeChange[]): ModuleAttributeChange[] {
+  const empty = new Set<string>();
+  for (const change of changes) {
+    if (typeof change.item !== "bigint" && change.attribute === ATTRIBUTE_QUANTITY && change.value === 0) {
+      empty.add(`${change.owner}|${change.item}`);
+    }
+  }
+  return empty.size ? changes.filter(change => change.attribute === ATTRIBUTE_QUANTITY ||
+    !empty.has(`${change.owner}|${change.item}`)) : changes;
+}
+
+const byTime = (a: ModuleAttributeChange, b: ModuleAttributeChange) => a.time < b.time ? -1 : a.time > b.time ? 1 : 0;
+
+/** One ordered pass for the rack, hull, ammunition and dogma location.
+ * OnMultiEvent scatters explicit batches and then BroadcastFilteredMAC
+ * keeps the last change per owner, item and attribute at each moment. */
+export function moduleAttributeChanges(method: string | null, args: readonly unknown[]): readonly ModuleAttributeChange[] {
+  if (method === "OnModuleAttributeChange") {
+    const change = readChange([method, ...args]);
+    return change ? [change] : [];
+  }
+  if (method === "OnModuleAttributeChanges") return withoutEmptyCharges(batch(args[0]));
+  if (method !== "OnMultiEvent") return [];
+  const moments = new Map<bigint, (readonly unknown[])[]>();
+  for (const entry of itemsOf(args[0]) ?? []) {
+    const pair = itemsOf(entry);
+    const row = itemsOf(pair?.[0]);
+    if (row?.[0] !== "OnModuleAttributeChange" && row?.[0] !== "OnModuleAttributeChanges") continue;
+    const when = unwrapLong(pair?.[1]) ?? 0n;
+    if (!moments.has(when)) moments.set(when, []);
+    moments.get(when)!.push(row);
+  }
+  const changes: ModuleAttributeChange[] = [];
+  for (const when of [...moments.keys()].sort((a, b) => a < b ? -1 : a > b ? 1 : 0)) {
+    const last = new Map<string, ModuleAttributeChange>();
+    for (const row of moments.get(when)!) {
+      if (row[0] === "OnModuleAttributeChanges") {
+        changes.push(...withoutEmptyCharges(batch(row[1])));
+        continue;
+      }
+      const change = readChange(row);
+      if (!change) continue;
+      const key = `${change.owner}|${change.item}|${change.attribute}`;
+      const previous = last.get(key);
+      if (!previous || previous.time <= change.time) last.set(key, change);
+    }
+    changes.push(...withoutEmptyCharges([...last.values()].sort(byTime)));
+  }
+  return changes;
+}
+
 export function decodeItemAttributeChanges(
-  method: string | null,
-  args: readonly unknown[],
-  itemID: number,
+  method: string | null, args: readonly unknown[], itemID: number, changes = moduleAttributeChanges(method, args),
 ): ReadonlyMap<number, number> | null {
   const found = new Map<number, number>();
-  const take = (change: readonly unknown[] | null) => {
-    if (!change || change[0] !== "OnModuleAttributeChange") return;
-    const item = unwrapLong(change[2]);
-    if (item === null || Number(item) !== itemID) return;
-    const attributeID = unwrapLong(change[3]);
-    const value = numberOf(change[5]);
-    if (attributeID === null || value === null) return;
-    found.set(Number(attributeID), value);
-  };
-  if (method === "OnModuleAttributeChange") {
-    take(["OnModuleAttributeChange", ...args]);
-  } else if (method === "OnModuleAttributeChanges") {
-    for (const change of itemsOf(args[0]) ?? []) take(itemsOf(change));
-  } else if (method === "OnMultiEvent") {
-    for (const entry of itemsOf(args[0]) ?? []) {
-      const told = itemsOf(itemsOf(entry)?.[0]);
-      if (!told) continue;
-      if (told[0] === "OnModuleAttributeChange") take(told);
-      else if (told[0] === "OnModuleAttributeChanges") for (const change of itemsOf(told[1]) ?? []) take(itemsOf(change));
-    }
-  } else {
-    return null;
+  for (const { item, attribute, value } of changes) {
+    if (typeof item === "bigint" && Number(item) === itemID) found.set(attribute, value);
   }
   return found.size > 0 ? found : null;
 }
 
-/** One change of an item's attribute, as the server tells of it. */
 export interface AttributeChange {
   readonly itemID: number;
   readonly attributeID: number;
   readonly value: number;
 }
 
-/**
- * The changes the client's dogma location hears (clientDogmaLocation.OnModuleAttributeChanges), in the order it takes
- * them: an OnModuleAttributeChanges batch, sorted by the changes' times; and those riding an OnMultiEvent, which godma
- * takes a moment at a time (OnMultiEvent: grouped by when they were made) and passes on as a batch of the last change
- * of each owner, item and attribute, sorted by time (BroadcastFilteredMAC). An OnModuleAttributeChange alone is
- * godma's only. A change of a sublocation (a charge in a slot) is left out.
- */
-export function locationAttributeChanges(method: string | null, args: readonly unknown[]): readonly AttributeChange[] {
-  type Told = { readonly owner: string; readonly change: AttributeChange; readonly time: bigint };
-  const told = (change: readonly unknown[] | null): Told | null => {
-    if (!change || change[0] !== "OnModuleAttributeChange") return null;
-    const item = unwrapLong(change[2]);
-    const attributeID = unwrapLong(change[3]);
-    const value = numberOf(change[5]);
-    if (item === null || attributeID === null || value === null) return null;
-    return {
-      owner: String(unwrapLong(change[1])),
-      change: { itemID: Number(item), attributeID: Number(attributeID), value },
-      time: unwrapLong(change[4]) ?? 0n,
-    };
-  };
-  const byTime = (left: Told, right: Told): number => (left.time < right.time ? -1 : left.time > right.time ? 1 : 0);
-  if (method === "OnModuleAttributeChanges") {
-    const batch = (itemsOf(args[0]) ?? []).map((change) => told(itemsOf(change))).filter((change) => change !== null);
-    return batch.sort(byTime).map((entry) => entry.change);
-  }
-  if (method !== "OnMultiEvent") return [];
-  const moments: { readonly when: bigint; readonly change: Told }[] = [];
-  for (const entry of itemsOf(args[0]) ?? []) {
-    const pair = itemsOf(entry);
-    const change = told(itemsOf(pair?.[0]));
-    if (change) moments.push({ when: unwrapLong(pair?.[1]) ?? 0n, change });
-  }
-  moments.sort((left, right) => (left.when < right.when ? -1 : left.when > right.when ? 1 : 0));
+/** clientDogmaLocation takes numeric items from batches ordered by simulation
+ * time. Single notices and sublocations belong to godma alone. */
+export function locationAttributeChanges(
+  method: string | null, args: readonly unknown[], changes = moduleAttributeChanges(method, args),
+): readonly AttributeChange[] {
+  if (method === "OnModuleAttributeChange") return [];
+  const ordered = method === "OnModuleAttributeChanges" ? changes.slice().sort(byTime) : changes;
   const heard: AttributeChange[] = [];
-  for (let start = 0; start < moments.length; ) {
-    let end = start;
-    while (end < moments.length && moments[end]!.when === moments[start]!.when) end += 1;
-    const last = new Map<string, Told>();
-    for (const { change } of moments.slice(start, end).sort((left, right) => byTime(left.change, right.change))) {
-      last.set(`${change.owner}|${change.change.itemID}|${change.change.attributeID}`, change);
-    }
-    heard.push(...[...last.values()].sort(byTime).map((entry) => entry.change));
-    start = end;
+  for (const { item, attribute, value } of ordered) {
+    if (typeof item === "bigint") heard.push({ itemID: Number(item), attributeID: attribute, value });
   }
   return heard;
 }

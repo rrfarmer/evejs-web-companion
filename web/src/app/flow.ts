@@ -68,7 +68,8 @@ import { fittedTravelPropulsion, travelPropulsionActivation } from "../nav/trave
 import { DroneRecoveryShipGone, DroneRecoveryUnreadable, readRecoveryDrones, recoverLostDroneFlight, type DroneRecoveryState } from "../nav/lostDroneRecovery.ts";
 import { createSignal, readonlySignal, type ReadableSignal } from "../store/signals.ts";
 import { buildSlots, decodeChargeFits, decodeResources, decodeShipAttributes, planFittingApply, resourcesOf, slotFlagOf } from "../bridge/fitting.ts";
-import { decodeItemAttributeChanges, locationAttributeChanges, multiEventShipEffects, multiEventDamageMessages, PRECURSOR_SPOOL } from "../bridge/shipAttributeNotifications.ts";
+import { moduleAttributeChanges, decodeItemAttributeChanges, locationAttributeChanges, multiEventShipEffects, multiEventDamageMessages, PRECURSOR_SPOOL } from "../bridge/shipAttributeNotifications.ts";
+import { FittedAttributeChanges } from "../bridge/fittedAttributeChanges.ts";
 import { deriveShipStats, known, lockLimitOf, unavailable, type ShipStats } from "../bridge/shipStats.ts";
 import { capacitorSimulator, capSimulatorValues, isOnlineModule } from "../bridge/dogma/capacitor.ts";
 import { offense } from "../bridge/dogma/offense.ts";
@@ -10052,11 +10053,9 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       return;
     }
     // Each OnMultiEvent has a single effect pass, even when carried by __MultiEvent.
-    // Publish ammunition first so every stop sees the remaining rounds. BroadcastFilteredGSF
+    // Rounds are already current when a stop triggers auto reload. BroadcastFilteredGSF
     // keeps the last change per item and effect at each moment. A second pass reloads twice.
     if (method === "OnMultiEvent") {
-      const changes = decodeChargeQuantityChanges(method, args);
-      if (changes.length) store.apply({ type: "fitting/charge-quantity", changes });
       for (const effect of multiEventShipEffects(args)) applyPushedNotification("OnGodmaShipEffect", effect, receivedAtMs, true);
       // godma.OnMultiEvent_ gathers the damage messages too and hands each on (OnDamageMessages): the server sends a
       // shot's this way, so the damage log hears it only through here.
@@ -10087,15 +10086,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       if (Number(args[3]) !== 1) void autoReloadOnStop(moduleID, Number(args[1]) || 0).catch(() => {});
       return;
     }
-    // The batch, or one change alone: a session no destiny tick reaches has its dogma events sent at once, each by
-    // its own name (runtime/dogmaEvents.js queueDogmaEvent).
-    if (method === "OnModuleAttributeChanges" || method === "OnModuleAttributeChange") {
-      const changes = decodeChargeQuantityChanges(method, args);
-      if (changes.length > 0) {
-        store.apply({ type: "fitting/charge-quantity", changes });
-      }
-      return;
-    }
+    if (method === "OnModuleAttributeChanges" || method === "OnModuleAttributeChange") return;
     const chargeLoad = decodeChargeLoadNotification(method, args);
     if (chargeLoad !== null) {
       observeChargeLoad(chargeLoad, receivedAtMs);
@@ -10405,6 +10396,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     }, INVENTORY_REFRESH_COALESCE_MS);
   }
   const rackRefreshes = reloadRefreshes(loadFitting);
+  const fittedAttributes = new FittedAttributeChanges();
   const scheduleReloadRefresh = rackRefreshes.start;
 
   function observeChargeLoad(load: ChargeLoadEvent, atMs: number): void {
@@ -10531,6 +10523,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     academyTravelConversation.set(false);
     systemEffects.observe(null);
     rackRefreshes.clear();
+    fittedAttributes.clear();
     resetDroneReads();
     jumpTimersRevision++;
     jumpTimers.set(null);
@@ -12308,7 +12301,16 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
 
   /** The active ship's attribute changes a notice tells of, worked into the fit as read (fitting/ship-attributes). */
   function applyShipAttributeChanges(method: string | null, args: readonly unknown[]): void {
-    const heard = locationAttributeChanges(method, args);
+    const rows = moduleAttributeChanges(method, args);
+    if (!rows.length) return;
+    const counts = decodeChargeQuantityChanges(method, args, rows);
+    if (counts.length) store.apply({ type: "fitting/charge-quantity", changes: counts });
+    const info = store.dogma.get().allInfo;
+    if (info) {
+      const allInfo = fittedAttributes.receive(info, rows);
+      if (allInfo !== info) store.apply({ type: "dogma/fitted-attributes", allInfo });
+    }
+    const heard = locationAttributeChanges(method, args, rows);
     for (const change of heard) {
       if (change.attributeID === PRECURSOR_SPOOL.current || change.attributeID === PRECURSOR_SPOOL.deadline) {
         const spool = precursorSpools.get(change.itemID) ?? {};
@@ -12332,7 +12334,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     }
     const current = store.fitting.get();
     if (current.activeShipID === null || current.shipAttributes === undefined) return;
-    const changed = decodeItemAttributeChanges(method, args, current.activeShipID);
+    const changed = decodeItemAttributeChanges(method, args, current.activeShipID, rows);
     if (changed === null) return;
     const attributes = new Map<number, number | null>(
       Object.entries(current.shipAttributes).map(([attributeID, value]) => [Number(attributeID), value]),
@@ -12441,7 +12443,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     primeEffects(decoded.allInfo.value);
     store.apply({
       type: "dogma/loaded",
-      allInfo: decoded.allInfo.value,
+      allInfo: fittedAttributes.prime(decoded.allInfo.value),
       error: decoded.allInfo.error,
     });
     void reckonActiveShip().catch(() => {});
@@ -33187,6 +33189,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       pendingOverloads.reset();
       moduleReactivations.reset();
       rackRefreshes.clear();
+      fittedAttributes.clear();
       resetDroneReads();
     }
     trackerOnPlaceChange(store.flight.get().status, status);

@@ -2,7 +2,8 @@
 // charge type (or null) and duration in milliseconds. The inventory can
 // reserve that stack before the effective charge appears on the module.
 
-import { isListValue, unwrapLong, unwrapReal } from "./wire.ts";
+import { isListValue, unwrapLong } from "./wire.ts";
+import { ATTRIBUTE_QUANTITY, moduleAttributeChanges } from "./shipAttributeNotifications.ts";
 import { slotFlagOf } from "./fitting.ts";
 import type { FittingSlot } from "../store/types.ts";
 
@@ -37,59 +38,11 @@ export function decodeChargeLoadNotification(
   return { moduleIDs, chargeTypeID, durationMs };
 }
 
-// `OnModuleAttributeChanges` carrying a loaded charge's QUANTITY — the round
-// count going down as a gun fires.
-//
-// Wire shape (attributeChangeNotification.js `buildAttributeChange`, sent per
-// shot by loadedChargeState.js `notifyChargeQuantityChangeToSession`):
-//
-//   [ list of [ "OnModuleAttributeChange", charID, itemID, attributeID,
-//               time, newValue, oldValue, time ] ]
-//
-// where a loaded charge's itemID is the (shipID, slot flagID, chargeTypeID)
-// tuple and attribute 805 is quantity. Nothing else in the client re-reads the
-// fit while guns are firing, so without this the rack's counts froze at the
-// last reload.
-
-const ATTRIBUTE_QUANTITY = 805;
-
 export interface ChargeQuantityChange {
   readonly shipID: number;
   readonly flagID: number;
   readonly chargeTypeID: number;
   readonly quantity: number;
-}
-
-function itemsOf(value: unknown): readonly unknown[] | null {
-  if (Array.isArray(value)) {
-    return value;
-  }
-  if (
-    typeof value === "object" &&
-    value !== null &&
-    Array.isArray((value as { items?: unknown }).items)
-  ) {
-    return (value as { items: unknown[] }).items;
-  }
-  return null;
-}
-
-/**
- * The events of an OnMultiEvent, each `[name, ...args]`, in the order of the
- * times they are paired with (godma.OnMultiEvent_ takes them a moment at a
- * time); those of one moment in the order sent.
- */
-function multiEventEvents(args: readonly unknown[]): readonly (readonly unknown[])[] {
-  const timed: { readonly when: bigint; readonly event: readonly unknown[] }[] = [];
-  for (const entry of itemsOf(args[0]) ?? []) {
-    const pair = itemsOf(entry);
-    const event = itemsOf(pair?.[0]);
-    if (event) timed.push({ when: unwrapLong(pair?.[1]) ?? 0n, event });
-  }
-  return timed
-    .map((each, at) => ({ ...each, at }))
-    .sort((left, right) => (left.when < right.when ? -1 : left.when > right.when ? 1 : left.at - right.at))
-    .map((each) => each.event);
 }
 
 /**
@@ -100,36 +53,13 @@ function multiEventEvents(args: readonly unknown[]): readonly (readonly unknown[
 export function decodeChargeQuantityChanges(
   method: string | null,
   args: readonly unknown[],
+  rows = moduleAttributeChanges(method, args),
 ): readonly ChargeQuantityChange[] {
-  let told: readonly unknown[];
-  if (method === "OnModuleAttributeChanges") {
-    told = itemsOf(args[0]) ?? [];
-  } else if (method === "OnModuleAttributeChange") {
-    told = [["OnModuleAttributeChange", ...args]];
-  } else if (method === "OnMultiEvent") {
-    told = multiEventEvents(args).flatMap((event) =>
-      event[0] === "OnModuleAttributeChanges" ? itemsOf(event[1]) ?? [] : [event]);
-  } else {
-    return [];
-  }
   const changes: ChargeQuantityChange[] = [];
-  for (const entry of told) {
-    const change = itemsOf(entry);
-    if (!change || change[0] !== "OnModuleAttributeChange" || Number(unwrapLong(change[3])) !== ATTRIBUTE_QUANTITY) {
-      continue;
-    }
-    // Only the charge tuple: a quantity change on a real item id is some
-    // other stack, not the rounds in a gun.
-    const tuple = itemsOf(change[2]);
-    if (!tuple || tuple.length !== 3) {
-      continue;
-    }
-    const [shipID, flagID, chargeTypeID] = tuple.map(positiveID);
-    const quantity = unwrapReal(change[5]) ?? Number(unwrapLong(change[5]) ?? Number.NaN);
-    if (shipID === null || flagID === null || chargeTypeID === null || !Number.isFinite(quantity) || quantity < 0) {
-      continue;
-    }
-    changes.push({ shipID: shipID!, flagID: flagID!, chargeTypeID: chargeTypeID!, quantity: Math.trunc(quantity) });
+  for (const { item, attribute, value } of rows) {
+    if (attribute !== ATTRIBUTE_QUANTITY || typeof item === "bigint" || value < 0) continue;
+    const [shipID, flagID, chargeTypeID] = item;
+    changes.push({ shipID, flagID, chargeTypeID, quantity: Math.trunc(value) });
   }
   return changes;
 }
