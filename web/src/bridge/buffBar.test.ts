@@ -54,6 +54,33 @@ test("a fleet burst renews one ring and its icon waits for the fleet member’s 
   assert.equal(slotShows(slot, { ...NO_BUFFS, incoming: cleared }, sim + 160_000), false);
 });
 
+test("a weaker fleet pulse extends the slot, then takes over without restarting its ring", () => {
+  const slot = buffSlotOf("skirmishBurst")!;
+  const facts = new Map([
+    [20, { name: "Signature Radius bonus", operationName: "PostPercent", showOutputValueInUI: "Show" }],
+    [60, { name: "Agility bonus", operationName: "PostPercent", showOutputValueInUI: "ShowInverted" }],
+  ]);
+  const write = { valueAndUnit: (v: number) => v.toPrecision(3) + "%", interval: (t: bigint) => Number(t / 10000000n) + "s" };
+  const pulse = (strength: number, end: number) => decodeDbuffUpdate([42, [
+    [60, [strength, stamp(sim + end)]], [20, [strength, stamp(sim + end)]],
+  ]], 42)!;
+  // The ship receives the effective strength and the last expiry. It does not combine sources locally.
+  const first = pulse(-12.375, 99_000);
+  const timer = updateBuffTimer(undefined, "dbuff", slotBuffEndMs(slot, first)!, sim);
+  const both = pulse(-12.375, 129_000);
+  const extended = updateBuffTimer(timer, "dbuff", slotBuffEndMs(slot, both)!, sim + 30_000);
+  assert.equal(extended.fromMs, sim + 30_000);
+  assert.deepEqual(buffHintRows(slot, both, facts, write, sim + 31_000).map(row => row.value), ["-12.4%", "12.4%"]);
+  const weaker = pulse(-9.9, 129_000);
+  const carry = updateBuffTimer(extended, "dbuff", slotBuffEndMs(slot, weaker)!, sim + 99_000);
+  assert.equal(carry, extended);
+  assert.deepEqual(slotTimerRings([], carry, wall, 0, sim + 99_000), [{ key: "dbuff", left: 30 / 99 }]);
+  assert.deepEqual(buffHintRows(slot, weaker, facts, write, sim + 99_000), [
+    { value: "-9.90%", name: "Signature Radius bonus", timeLeft: "30s" },
+    { value: "9.90%", name: "Agility bonus", timeLeft: "30s" },
+  ]);
+});
+
 test("without a grid clock the last server offset applies, and a clock reading of zero is valid", () => {
   const timer = updateBuffTimer(undefined, "dbuff", 11000, buffClock(3000, 4000));
   assert.deepEqual(slotTimerRings(undefined, timer, 5000, 4000), [{ key: "dbuff", left: 0.5 }]);

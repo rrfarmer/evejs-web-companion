@@ -386,6 +386,62 @@ test("a second ship tethering to the same structure never grants or releases our
   assert.deepEqual(await link(SHIP_ID, false), []);
 });
 
+test("command bonuses switch to the session hull before the next flight read", async () => {
+  const { flow, store, source } = await onlineFlow();
+  await flow.loadFlightStatus();
+  let sequence = 0;
+  const send = (method: string, ...args: unknown[]) => source.emit(notificationFrame(method, args, ++sequence));
+  const pulse = (ship: number, value: number) => send("OnDbuffUpdated", ship, [[20, [value, null]]]);
+  const strength = () => flow.buffBar.get().incoming.get(20)?.value;
+  const next = SHIP_ID + 1;
+  pulse(SHIP_ID, -9.9);
+  await settle();
+  assert.equal(strength(), -9.9);
+  send("OnSessionChanged", { shipid: [SHIP_ID, { type: "long", value: String(next) }] });
+  pulse(next, -12);
+  await settle();
+  assert.equal(store.flight.get().status?.shipID, SHIP_ID, "the previous flight status is still on screen");
+  assert.equal(strength(), -12);
+  send("OnDbuffUpdated", SHIP_ID, []);
+  send("OnSessionChanged", { corpid: [10, 11] });
+  await settle();
+  assert.equal(strength(), -12);
+  send("OnSessionChanged", { shipid: [next, null] });
+  pulse(SHIP_ID, -9.9);
+  pulse(next, -12);
+  await settle();
+  assert.equal(strength(), undefined);
+});
+
+test("tether and incoming jam timers belong to the new hull during an in-space ship change", async () => {
+  const { flow, source } = await onlineFlow();
+  await flow.loadFlightStatus();
+  let sequence = 0;
+  const send = (name: string, ...args: unknown[]) => source.emit(notificationFrame(name, args, ++sequence));
+  const arrival = (ship: number, moduleID: number, effect: string) => {
+    send("OnSpecialFX", ship, null, null, 101, null, effect, false, true, true, -1, null, null, 0);
+    send("OnEwarStart", RAT_ID, moduleID, ship, "electronic");
+    send("OnJamStart", RAT_ID, moduleID, ship, "electronic", 0, 20_000);
+  };
+  const next = SHIP_ID + 1;
+  send("OnSessionChanged", { shipid: [SHIP_ID, next] });
+  arrival(SHIP_ID, 80, "effects.TetheringRepair");
+  arrival(next, 90, "effects.Tethering");
+  await settle();
+  const bar = flow.buffBar.get();
+  assert.deepEqual(bar.shipEffects.map(fx => fx.guid), ["effects.Tethering"]);
+  assert.deepEqual(bar.jammers.get("electronic")?.map(fx => fx.moduleID), [90]);
+  assert.deepEqual(bar.activeJams.map(fx => fx.moduleID), [90]);
+  assert.equal(bar.jamTimers.get("electronic")?.length, 1);
+  send("OnSessionChanged", { shipid: [next, null] });
+  arrival(next, 90, "effects.Tethering");
+  await settle();
+  assert.equal(flow.buffBar.get().shipEffects.length, 0);
+  assert.equal(flow.buffBar.get().jammers.size, 0);
+  assert.equal(flow.buffBar.get().activeJams.length, 0);
+  assert.equal(flow.buffBar.get().jamTimers.size, 0);
+});
+
 test("death zone updates follow the local system and active ship, with an explicit protected state", async () => {
   const { flow, source } = await onlineFlow();
   await flow.loadFlightStatus();

@@ -9434,7 +9434,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     // tactical.OnEwarStart and OnEwarEnd: another ship's module working on the pilot's, counted for the buff bar.
     const ewar = method === null ? null : decodeEwarNotice(method, args as readonly JsonValue[]);
     if (ewar !== null) {
-      buffBarSignal.set(ewarNoticed(buffBarSignal.get(), ewar, store.flight.get().status?.shipID ?? null));
+      buffBarSignal.set(ewarNoticed(buffBarSignal.get(), ewar, hudEffectShipID()));
       fighters.ewar(ewar);
       return;
     }
@@ -9442,8 +9442,9 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     // result to its locked target without triggering incoming fleet alerts.
     const jam = decodeJamNotification(method, args, receivedAtMs);
     if (jam !== null) {
+      if (pendingEffectShipID === null) return;
       const space = store.space.get().snapshot;
-      const shipID = store.flight.get().status?.shipID ?? space?.ship?.itemID ?? space?.shipID ?? null;
+      const shipID = hudEffectShipID(space?.ship?.itemID ?? space?.shipID ?? null);
       const incoming = shipID === jam.targetBallID || (shipID === null && !options.gamePortStreamOnly);
       if (!incoming && (shipID !== jam.sourceBallID || jam.jammingType !== "electronic" || (jam.active && jam.durationMs === null))) return;
       const previous = buffBarSignal.get();
@@ -9774,6 +9775,13 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     }
     if (method === "OnCorpLPChange") corporationWalletLpSignal.update(revision => revision + 1);
     const sessionNames = sessionChangeNames(method, args);
+    if (sessionNames?.includes("charid")) pendingEffectShipID = undefined;
+    if (sessionNames?.includes("shipid")) {
+      const value = sessionChangeValue(method, args, "shipid");
+      const id = Number(wholeDigits(value));
+      if (value === null) pendingEffectShipID = null;
+      else if (Number.isSafeInteger(id) && id > 0) pendingEffectShipID = id;
+    }
     // fleetSvc.ProcessSessionChange. Registration follows entry into space, including
     // an undock in the same system. A simultaneous departure invalidates the old list.
     if (sessionNames?.includes("solarsystemid") && Number(wholeDigits(sessionChangeValue(method, args, "solarsystemid"))) > 0) {
@@ -10194,7 +10202,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     if (method === "OnDeathzoneStateUpdate") {
       const pilot = store.flight.get().status;
       if (!pilot?.inSpace) return;
-      const deathZone = decodeDeathZone(args, pilot.solarSystemID ?? null, pilot.shipID ?? null);
+      const deathZone = decodeDeathZone(args, pilot.solarSystemID ?? null, hudEffectShipID());
       if (deathZone !== null) {
         buffBarSignal.set({ ...buffBarSignal.get(), deathZone, clockOffsetMs: serverNow() - Date.now() });
         readBuffBarFacts([]);
@@ -10215,7 +10223,8 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     // michelle.OnDbuffUpdated (1574): IncomingDbuffTracker.OnDbuffUpdated, of the pilot's own ship alone; the game port
     // hands on the state's too (SetState, 1002).
     if (method === "OnDbuffUpdated") {
-      const incoming = decodeDbuffUpdate(args as readonly JsonValue[], store.flight.get().status?.shipID ?? null);
+      if (pendingEffectShipID === null) return;
+      const incoming = decodeDbuffUpdate(args as readonly JsonValue[], hudEffectShipID());
       if (incoming !== null) {
         buffBarSignal.set({ ...buffBarSignal.get(), incoming, clockOffsetMs: serverNow() - Date.now() });
         readBuffBarFacts([...incoming.keys()]);
@@ -10228,7 +10237,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       // hands on these and the travel effects, and no other.
       const special = decodeSpecialFx(fx);
       if (special !== null && BUFF_BAR_FX_GUIDS.has(special.guid)) {
-        buffBarSignal.set(shipEffectNoticed(buffBarSignal.get(), special, store.flight.get().status?.shipID ?? null, Date.now()));
+        buffBarSignal.set(shipEffectNoticed(buffBarSignal.get(), special, hudEffectShipID(), Date.now()));
         return;
       }
       const shipID = Number(unwrapLong(fx[0]) ?? NaN);
@@ -16505,6 +16514,12 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
   // The ship HUD's buff bar (bridge/buffBar.ts): the buffs the server said are on the pilot's ship, and the collections
   // and icons the bar shows them with, each read of the BFF once.
   const buffBarSignal = createSignal<BuffBarState>(NO_BUFFS);
+  // The new grid's effects can follow OnSessionChanged in the same batch,
+  // before the next flight read. An explicit empty seat also retires the old ship.
+  let pendingEffectShipID: number | null | undefined;
+  function hudEffectShipID(fallback: number | null = null): number | null {
+    return pendingEffectShipID === undefined ? store.flight.get().status?.shipID ?? fallback : pendingEffectShipID;
+  }
   let buffBarWanted = false;
   const systemEffects = createSystemWideEffects(sources => {
     buffBarSignal.set({ ...buffBarSignal.get(), systemEffects: sources });
@@ -33330,6 +33345,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       scannerLoadGeneration += 1;
     }
     const newEffectLocation = systemEffects.observe(status);
+    if (pendingEffectShipID !== null && pendingEffectShipID === status.shipID) pendingEffectShipID = undefined;
     store.apply({ type: "flight/status", status });
     shipSharing.observe();
     if (newEffectLocation && buffBarWanted && !refresh?.dogma) void loadDogma().catch(() => {});
@@ -39880,6 +39896,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     retireInventoryPasswords();
     closeMedalDesigner();
     sessionCloseGeneration += 1;
+    pendingEffectShipID = undefined;
     pendingOverloads.reset();
     safeLogoff.reset();
     // Stop producers before attempting release. A refused or ambiguous release
