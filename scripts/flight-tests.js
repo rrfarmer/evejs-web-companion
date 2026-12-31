@@ -63,6 +63,7 @@ const tests = [
   "web/src/ui/industryPanel.test.ts",
   "test/flightAudit.test.js",
   "test/systemObjectsSde.test.js",
+  "test/shipEffectEmitters.test.js",
   "test/holdCapacity.test.js",
   "web/src/bridge/shipBays.test.ts",
   "test/droneDamage.test.js",

@@ -1144,8 +1144,29 @@ function readParticleSystemChild(o, skipped) {
   return {
     k: "particles", id: idOf(o), name: o.name ?? null, m: srt(o), ...parts(o), geometry: String(o.mesh.geometryResPath).toLowerCase(),
     meshIndex: o.mesh.meshIndex ?? 0, minScreenSize: o.minScreenSize ?? 0, areas, meshSystem, systems, emitters,
+    ...staticEmitterSource(emitters, systems, meshSystem, areas),
     updated: updated.length ? updated : [meshSystem],
     modifiers: (o.transformModifiers ?? []).map((t) => t.type),
+  };
+}
+
+/** A non-aging static emitter supplies a fixed set of sprite positions. Command bursts
+ * use two materials on the same points. Leave other declarations on the CPU path. */
+export function staticEmitterSource(emitters, systems, meshSystem, areas) {
+  const e = emitters[0], system = systems[meshSystem];
+  if (emitters.length !== 1 || e.type !== "Tr2StaticEmitter" || e.particleSystem?.system !== meshSystem
+      || system?.applyAging !== false || system.linkID !== undefined || !e.geometryResourcePath
+      || !Number.isInteger(system.maxParticleCount) || system.maxParticleCount < 1
+      || system.forces?.length || system.constraints?.length
+      || !areas.every((a) => a.effect === "1layernoatlasv2" || a.effect === "2layerdynmaskv2")) return null;
+  const elements = system.elements ?? [];
+  const stream = (name, index, width) => elements.some((v) => v.customName === name
+    && (v.usageIndex ?? 0) === index && (v.dimension ?? 1) === width);
+  if (!elements.some((v) => v.elementType === 1) || !stream("size", 0, 1)
+      || !stream("rotation", 1, 1) || !stream("color", 2, 4)) return null;
+  return {
+    instanceSource: e.geometryResourcePath.toLowerCase(), instanceMeshIndex: e.meshIndex ?? 0,
+    instanceLimit: system.maxParticleCount,
   };
 }
 

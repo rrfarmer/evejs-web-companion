@@ -215,6 +215,10 @@ async function copyChildGraphAssets(rf, roots, outRoot) {
         })
         : [];
       if (decal) n.staticInstanceStride = 14;
+      if (n.instanceLimit !== undefined) {
+        n.staticInstances = n.staticInstances.slice(0, n.instanceLimit * (n.staticInstanceStride ?? 9));
+        delete n.instanceLimit;
+      }
       delete n.instanceSource;
       delete n.instanceMeshIndex;
     }
@@ -537,7 +541,7 @@ async function extractFxGraphic(rf, clientDir, sde, guid, outRoot) {
   const ship = fx?.type === "ShipEffect" && graphicFile ? readEffectFile(rf, graphicFile) : null;
   if (ship?.root) await copyChildGraphAssets(rf, [ship.root, ...Object.values(ship.childEffects ?? {})], outRoot);
   const out = {
-    fxBuild: 4, guid, type: fx?.type ?? null, graphicID: fx?.graphicID ?? null, graphicFile, duration: fx?.duration ?? null,
+    fxBuild: 5, guid, type: fx?.type ?? null, graphicID: fx?.graphicID ?? null, graphicFile, duration: fx?.duration ?? null,
     sourceDamage: fx?.sourceDamage ?? null, targetDamage: fx?.targetDamage ?? null,
     stretches: stretches.map((s) => ({ type: "EveStretch3", ...s })),
     shipEffect: ship?.root ? { root: ship.root, childEffects: ship.childEffects ?? {}, skipped: ship.skipped ?? {}, transformFlags: fx.transformFlags ?? [], timeScale: !!fx.timeScale, firstSet: ship.firstSet ?? null } : null,

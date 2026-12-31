@@ -525,11 +525,12 @@ export function motionVectorParticleMaterial(area: Area, textureOf: TextureOf, d
  * dynamic/2layerdynmaskv2.fx keeps zero-alpha mask samples, uses unit brightness and has no offsets or near
  * distance fade. Its depth-profile width is fixed at one third of the particle size. Fog attenuates alpha.
  */
-export function twoLayerMaskParticleMaterial(area: Area, textureOf: TextureOf, dynMaskV2 = false): THREE.ShaderMaterial | null {
+export function twoLayerMaskParticleMaterial(area: Area, textureOf: TextureOf, dynMaskV2 = false, fixedEmitter = false): THREE.ShaderMaterial | null {
   const o = area.options as Record<string, string>;
   const type = dynMaskV2 ? "PARTICLE_DYNAMIC" : o.PARTICLE_TYPE ?? "PARTICLE_STATIC";
   if (!dynMaskV2 && ((type !== "PARTICLE_DYNAMIC" && type !== "PARTICLE_STATIC") || (o.NEBULA_BLEEDING ?? "NEBULA_BLEEDING_DISABLED") !== "NEBULA_BLEEDING_DISABLED")) return null;
-  const isStatic = type === "PARTICLE_STATIC";
+  // Fixed emitters supply a position, size and rotation with no velocity or age stream.
+  const isStatic = fixedEmitter || type === "PARTICLE_STATIC";
   const lit = !dynMaskV2 && o.LIGHTING_MODE === "LIGHTING_ALL_LIGHT";
   const litByTiles = lit && !isStatic;
   if (!dynMaskV2 && !lit && (o.LIGHTING_MODE ?? "LIGHTING_DISABLED") !== "LIGHTING_DISABLED") return null;
@@ -1047,7 +1048,7 @@ function solarFlareMaterial(area: Area, textureOf: TextureOf): THREE.ShaderMater
 }
 
 /** An area's particle material, by its effect file; null for an effect or permutation not drawn here. */
-function particleMaterial(area: Area, textureOf: TextureOf): THREE.ShaderMaterial | THREE.ShaderMaterial[] | null {
+function particleMaterial(area: Area, textureOf: TextureOf, fixedEmitter: boolean): THREE.ShaderMaterial | THREE.ShaderMaterial[] | null {
   const path = (area as { path?: string }).path ?? "";
   if (area.kind === "distortion") return area.effect === "1layerdyndistortionv2" ? dynamicDistortionMaterial(area, textureOf) : null;
   if (area.effect === "1layernoatlasv2") return staticNoAtlasParticleMaterial(area, textureOf);
@@ -1068,7 +1069,7 @@ function particleMaterial(area: Area, textureOf: TextureOf): THREE.ShaderMateria
   if (path.endsWith("/specialfx/particles/gateparticles.fx")) return gateParticlesMaterials(area, textureOf);
   if (path.endsWith("/specialfx/particles/dynamic/3ddyndecalv2.fx")) return dynDecalMaterial(area, textureOf);
   if (path.endsWith("/specialfx/particles/2layermask.fx")) return twoLayerMaskParticleMaterial(area, textureOf);
-  if (path.endsWith("/specialfx/particles/dynamic/2layerdynmaskv2.fx")) return twoLayerMaskParticleMaterial(area, textureOf, true);
+  if (path.endsWith("/specialfx/particles/dynamic/2layerdynmaskv2.fx")) return twoLayerMaskParticleMaterial(area, textureOf, true, fixedEmitter);
   return null;
 }
 
@@ -1125,16 +1126,19 @@ const ATTRIBUTES: { name: string; size: number; key: (usage: Map<number, string>
  * the emitters and systems stepped each frame it is drawn (a model's copies share it), the system's GPU elements
  * copied into the instance attributes (a custom element by its usage index: TEXCOORD8 + it).
  * The first supported colour area and the first supported distortion area share the same particle positions.
+ * Fixed emitters draw each sprite area, with independent colour bindings for the glow and arcs.
  */
 export function particleObject(node: SofChildParticles, quad: THREE.BufferGeometry, textureOf: (res: string | null | undefined) => Promise<THREE.Texture | null>,
   registerEmitter?: (id: number, get: (attr: string) => number | number[] | undefined, set: (attr: string, v: number | number[]) => void, spawn?: (rate: number) => void) => void,
   registerUniform?: (id: number, uniform: THREE.IUniform | undefined) => void,
   linkedSystems = new Map<number, ParticleSim>()): THREE.Object3D | null {
+  if (node.staticInstances && !node.staticInstances.length) return null;
+  const fixedEmitter = !!node.staticInstances && node.emitters[0]?.type === "Tr2StaticEmitter";
   const materials: THREE.ShaderMaterial[] = [];
   for (const distortion of [false, true]) {
     for (const area of node.areas) {
       if ((area.kind === "distortion") !== distortion) continue;
-      const made = particleMaterial(area, textureOf);
+      const made = particleMaterial(area, textureOf, fixedEmitter);
       if (!made) continue;
       for (const mat of Array.isArray(made) ? made : [made]) {
         for (const [name, id] of Object.entries(area.paramIds ?? {})) {
@@ -1144,17 +1148,16 @@ export function particleObject(node: SofChildParticles, quad: THREE.BufferGeomet
         }
         materials.push(mat);
       }
-      break;
+      if (!fixedEmitter) break;
     }
   }
   const material = materials[0];
   if (!material) return null;
   if (node.staticInstances) {
-    if (!node.staticInstances.length) return null;
-    if (node.staticShaderQualityMask !== undefined) {
+    if (node.staticShaderQualityMask !== undefined) for (const mat of materials) {
       const mask = node.staticShaderQualityMask;
-      let textureReady = material.visible;
-      Object.defineProperty(material, "visible", {
+      let textureReady = mat.visible;
+      Object.defineProperty(mat, "visible", {
         enumerable: true,
         get: () => textureReady && !!(mask & (1 << (gfx().shaderQuality - 1))),
         set: (value: boolean) => { textureReady = value; },
@@ -1175,10 +1178,14 @@ export function particleObject(node: SofChildParticles, quad: THREE.BufferGeomet
       geometry.setAttribute("iT11", new THREE.InterleavedBufferAttribute(instances, 1, 9));
       geometry.setAttribute("iT12", new THREE.InterleavedBufferAttribute(instances, 4, 10));
     }
-    const mesh = new THREE.Mesh(geometry, material);
-    mesh.name = `child-static-particles:${node.name ?? ""}`;
-    mesh.renderOrder = 3;
-    mesh.frustumCulled = false;
+    const passes = materials.map((mat) => {
+      const pass = new THREE.Mesh(geometry, mat);
+      pass.name = `child-static-particles:${node.name ?? ""}`;
+      pass.renderOrder = 3;
+      pass.frustumCulled = false;
+      return pass;
+    });
+    const mesh = passes.length === 1 ? passes[0]! : new THREE.Group().add(...passes);
     if (node.minScreenSize > 0) {
       quad.computeBoundingBox();
       const quadBounds = quad.boundingBox!;
