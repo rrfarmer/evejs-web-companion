@@ -130,6 +130,7 @@ test("the writes the page makes itself are writes, each named once", () => {
   const others = BRIDGE_WRITE_PAIR_KEYS.filter((pair) => !PAGE_WRITE_PAIR_KEYS.includes(pair));
   // The flight UI now owns the carrier and clone host writes that were once transport-only.
   const flightWrites = [
+    "superWeaponMgr.ActivateSinglePointTargetedModule", "superWeaponMgr.ActivateSlashModule",
     "fighterMgr.LoadFightersToTube", "fighterMgr.UnloadTubeToFighterBay",
     "fighterMgr.LaunchFightersFromTubes", "fighterMgr.RecallFightersToTubes",
     "fighterMgr.ExecuteMovementCommandOnFighters", "fighterMgr.CmdActivateAbilitySlots",

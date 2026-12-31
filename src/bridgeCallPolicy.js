@@ -99,6 +99,7 @@ const ORGANIZATION_ENLISTMENT_METHODS = Object.freeze([
 ]);
 const FEATURE_WRITE_METHODS = freezeMethodMap({
   shipStanceMgr: ["SetShipStance"],
+  superWeaponMgr: ["ActivateSinglePointTargetedModule", "ActivateSlashModule"],
   shipCosmeticsMgr: ["ActivateSkinLicense"],
   FastCheckoutService: ["BuyOffer"],
   ownerGroupManager: ["Create", "UpdateName", "UpdateDescription", "Delete", "AddMembers", "UpdateMembershipTypes", "DeleteMembers"],
@@ -986,6 +987,7 @@ const PAGE_WRITE_PAIR_KEYS = Object.freeze([
   "structureCynoBeaconMgr.CmdGroupJumpToStructureBeacon",
   "beyonce.CmdJumpToFleetDeployableBeacon", "beyonce.CmdGroupJumpToFleetDeployableBeacon", "beyonce.CmdBridgeToFleetDeployableBeacon",
   "shipStanceMgr.SetShipStance",
+  "superWeaponMgr.ActivateSinglePointTargetedModule", "superWeaponMgr.ActivateSlashModule",
   "fighterMgr.LoadFightersToTube",
   "fighterMgr.UnloadTubeToFighterBay",
   "fighterMgr.LaunchFightersFromTubes",

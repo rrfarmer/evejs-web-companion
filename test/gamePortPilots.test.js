@@ -665,6 +665,43 @@ const WHOSE = { userid: ACCOUNT };
 /** The first updates of a real undock, as the session hands them on. */
 const recordedUpdates = recordedNotifications(undockRecording).filter((notification) => notification.method === "DoDestinyUpdate");
 
+test("point and slash module orders keep real offsets on the named superWeaponMgr service", async () => {
+  const service = "superWeaponMgr", point = "ActivateSinglePointTargetedModule", slash = "ActivateSlashModule";
+  const id = 1990000401, raw = [-6402, 2.5, 0], end = [123.25, 0, -25000];
+  const real = value => ({ type: "real", value });
+  const answers = { ...IN_SPACE.answers, [service + "." + point]: 1, [service + "." + slash]: null };
+  const { pilots, handle, session } = await selected({ ...IN_SPACE, answers },
+    { ...handTicked().options, allowed: require("../src/gamePort/callPolicy").pilotCallSet() });
+  const call = (method, args, kw = null) => pilots.callMethod(service, method, args, kw, FIELDS, handle);
+  assert.equal((await call(point, [id, 6513, raw])).result, 1);
+  assert.equal((await call(slash, [id, raw, end])).result, null);
+  const invalid = [
+    [point, [id, 6513, raw], { target: 42 }], [point, [id, 6513, raw, null]], [point, [0, 6513, raw]],
+    [point, [id, "6513", raw]], [point, [id, 6201, raw]], [point, [id, 6513, []]],
+    [point, [id, 6513, [3, 5, Infinity]]], [point, [id, 6513, { type: "list", items: raw }]],
+    [slash, [id, 6201, end]], [slash, [id, raw, null]], [slash, [id, raw, end, 0]],
+    [slash, [id, raw, [1, "0", -2]]], [slash, [id, raw, end], { effect: 6201 }],
+  ];
+  for (const [method, args, kw] of invalid) await assert.rejects(call(method, args, kw), { code: "CALL_INVALID" });
+  session.attributes.shipid = null;
+  await assert.rejects(call(point, [id, 6513, raw]), { code: "CALL_INVALID" });
+  const offset = [real(-6402), 2.5, real(0)];
+  assert.deepEqual(session.calls.filter(c => c.service === service), [
+    { service, method: point, args: [id, 6513, offset], kwargs: null },
+    { service, method: slash, args: [id, offset, [123.25, real(0), real(-25000)]], kwargs: null },
+  ]);
+});
+
+test("fighter destination components with whole values go as reals like the fighter ability point", async () => {
+  const service = "fighterMgr", method = "ExecuteMovementCommandOnFighters";
+  const { pilots, handle, session } = await selected({ ...IN_SPACE, answers: { ...IN_SPACE.answers, [service + "." + method]: true } },
+    { ...handTicked().options, allowed: require("../src/gamePort/callPolicy").pilotCallSet() });
+  const ids = { type: "list", items: [1990000400] };
+  await pilots.callMethod(service, method, [ids, "GOTO_POINT", [0, -12.5, 4625]], null, FIELDS, handle);
+  assert.deepEqual(session.calls.find(c => c.service === service && c.method === method).args,
+    [ids, "GOTO_POINT", [{ type: "real", value: 0 }, -12.5, { type: "real", value: 4625 }]]);
+});
+
 test("a pilot left in space is selected in space and given a ballpark as the client makes one", async () => {
   const hand = handTicked();
   const built = build(IN_SPACE, hand.options);

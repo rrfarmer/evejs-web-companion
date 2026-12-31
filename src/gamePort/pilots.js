@@ -1051,6 +1051,10 @@ const positive = (value) => {
 };
 /** idCheckers.IsStation: a station by its number alone (minStation to maxStation). */
 const isStation = (itemID) => itemID >= 60000000 && itemID <= 63999999;
+const isFlightPoint = value => Array.isArray(value) && value.length === 3 && value.every(Number.isFinite);
+// SuperWeaponProfile.SinglePoint and BurstProjectorFitting.IsProjectorEffect in EveSharper.
+// The separate sweep call carries two points and no effect ID.
+const pointWeaponEffects = new Set([6472, 6473, 6474, 6476, 6477, 6478, 6479, 6481, 6482, 6513, 11691]);
 
 /** JSON arguments as the BFF sends them, into what the client's marshaller takes. */
 function argumentsToWire(value) {
@@ -2808,6 +2812,13 @@ function createGamePortPilots({
       return { service, method, result: wireToBridgeJson(result ?? null), notifications: drain(entry) };
     }
     assertAllowed(service, method, entry, args, kwargs);
+    if (service === "superWeaponMgr") {
+      const valid = Array.isArray(args) && args.length === 3 && kwargs === null &&
+        positive(attribute(entry, "shipid")) !== null && Number.isSafeInteger(args[0]) && args[0] > 0 &&
+        isFlightPoint(args[2]) && (method === "ActivateSlashModule" ? isFlightPoint(args[1]) :
+          method === "ActivateSinglePointTargetedModule" && pointWeaponEffects.has(args[1]));
+      if (!valid) throw fail("CALL_INVALID", "An aimed module requires its item ID and a valid point or pair of points.");
+    }
     if (service === "fighterMgr" && ["LoadFightersToTube", "UnloadTubeToFighterBay", "LaunchFightersFromTubes",
       "RecallFightersToTubes", "ExecuteMovementCommandOnFighters", "CmdActivateAbilitySlots", "CmdDeactivateAbilitySlots",
       "CmdAbandonFighter", "CmdScoopAbandonedFighterFromSpace"].includes(method)) {
@@ -2816,16 +2827,15 @@ function createGamePortPilots({
       const batch = (check) => isAPythonList(args[0]) &&
         args[0].items.length > 0 && args[0].items.length <= 5 && args[0].items.every(check) &&
         new Set(args[0].items).size === args[0].items.length;
-      const point = value => Array.isArray(value) && value.length === 3 && value.every(Number.isFinite);
       const ability = () => batch(item) && Number.isSafeInteger(args[1]) && args[1] >= 0 && args[1] <= 2 &&
-        (args.length === 2 || (method === "CmdActivateAbilitySlots" && args.length === 3 && (item(args[2]) || point(args[2]))));
+        (args.length === 2 || (method === "CmdActivateAbilitySlots" && args.length === 3 && (item(args[2]) || isFlightPoint(args[2]))));
       const movement = () => {
         if (!batch(item)) return false;
         switch (args[1]) {
           case "STOP": return args.length === 2;
           case "ORBIT":
           case "FOLLOW": return args.length === 4 && item(args[2]) && Number.isFinite(args[3]) && args[3] >= 0;
-          case "GOTO_POINT": return args.length === 3 && point(args[2]);
+          case "GOTO_POINT": return args.length === 3 && isFlightPoint(args[2]);
           default: return false;
         }
       };

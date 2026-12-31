@@ -125,6 +125,8 @@ const wholeAndPositive = (value) => typeof value === "number" && Number.isSafeIn
  * quotient, GetDelta): a whole number given for one would go out an int (clientMarshal.js), and goes as a real.
  */
 const asFloat = (value) => (typeof value === "number" && Number.isInteger(value) ? { type: "real", value } : value);
+// Module destinations are tuples of reals, including axes exactly on the origin.
+const weaponOffsets = (args, kwargs) => ({ args: args.map(a => Array.isArray(a) ? a.map(asFloat) : a), kwargs });
 
 /**
  * sellMulti.py 483, GetValidatedItem: one item of a sale, as the window makes it,
@@ -756,6 +758,7 @@ const GAME_PORT_ONLY_CALLS = Object.freeze([
   "structureCynoBeaconMgr.CmdBridgeToStructureBeacon",
   "structureCynoBeaconMgr.CmdGroupJumpToStructureBeacon",
   "shipStanceMgr.SetShipStance",
+  "superWeaponMgr.ActivateSinglePointTargetedModule", "superWeaponMgr.ActivateSlashModule",
   "shipCosmeticsMgr.GetEnabledCosmetics",
   "shipCosmeticsMgr.GetLicencedSkins", "shipCosmeticsMgr.GetLicencedSkinsForShipType", "shipCosmeticsMgr.ApplySkinToShip", "shipCosmeticsMgr.ActivateSkinLicense",
   "invbroker.WithdrawPlexFromVault", "invbroker.DepositPlexToVault", "marketProxy.GetPlexOrders", "marketProxy.PlacePlexSellOrder",
@@ -2388,11 +2391,19 @@ function scanProbes(given, probeMetadata) {
 
 const RETAIL_CALLS = Object.freeze({
   "shipStanceMgr.SetShipStance": same("eve/client/script/ui/inflight/shipstance.py:31", "SetShipStance(shipID, stanceID) on the service by name."),
+  "superWeaponMgr.ActivateSinglePointTargetedModule": reshaped("eve/client/script/ui/inflight/positionalControl.py:114",
+    weaponOffsets,
+    "The fitted module ID and effect ID followed by a tuple of three ship-relative coordinates."),
+  "superWeaponMgr.ActivateSlashModule": reshaped("eve/client/script/ui/inflight/positionalControl.py:120",
+    weaponOffsets,
+    "The module ID and the start and end offsets of the sweep. Both points are tuples of reals."),
   "fighterMgr.LoadFightersToTube": same("eve/client/script/parklife/fightersSvc.py:102", "Load the bay stack by item ID into the specified tube flag."),
   "fighterMgr.UnloadTubeToFighterBay": same("eve/client/script/parklife/fightersSvc.py:107", "Unload the specified tube flag to the active ship's fighter bay."),
   "fighterMgr.LaunchFightersFromTubes": same("eve/client/script/parklife/fightersSvc.py:115", "One Python list of ready tube flags."),
   "fighterMgr.RecallFightersToTubes": same("eve/client/script/parklife/fightersSvc.py:136", "One Python list of deployed squadron item IDs."),
-  "fighterMgr.ExecuteMovementCommandOnFighters": same("eve/client/script/parklife/fightersSvc.py:95", "Deployed fighter IDs, the movement order and its positional arguments."),
+  "fighterMgr.ExecuteMovementCommandOnFighters": reshaped("eve/client/script/parklife/fightersSvc.py:95",
+    (args, kwargs) => ({ args: args[1] === "GOTO_POINT" && Array.isArray(args[2]) ? [args[0], args[1], args[2].map(asFloat)] : args, kwargs }),
+    "Deployed fighter IDs, the movement order and its positional arguments. A GOTO point has three real coordinates."),
   "fighterMgr.CmdActivateAbilitySlots": reshaped("eve/client/script/parklife/fightersSvc.py:192",
     (args, kwargs) => ({ args: Array.isArray(args[2]) ? [args[0], args[1], args[2].map(asFloat)] : args, kwargs }),
     "Deployed fighter IDs and a zero-based slot, followed by a target ID or a point tuple only when required."),
