@@ -117,6 +117,7 @@ const tests = [
   "web/src/bridge/dogma/capacitor.test.ts",
   "web/src/app/fittingFlow.test.ts",
   "web/src/bridge/gmWrites.test.ts",
+  "web/src/bridge/rackGm.test.ts",
   "web/src/app/gmFlow.test.ts",
   "web/src/bridge/structureFitting.test.ts",
   "web/src/app/accessGroupsFlow.test.ts",

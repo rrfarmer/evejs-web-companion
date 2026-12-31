@@ -1388,6 +1388,7 @@ import { connectJob, decodeFacilityPlaces, disconnectJob, installJob, jobDump, j
 import { NO_OPTIONAL_MATERIAL } from "../bridge/industryReckonings.mjs";
 import { giveUpOffice, impoundReleaseCost, quoteOffice, rentOffice, type DockedIn } from "../bridge/officeWrites.ts";
 import { hasGmMenu, runSlashCommand } from "../bridge/gmWrites.ts";
+import { rackGmCommands, type RackGmCommand } from "../bridge/rackGm.ts";
 import { IntDict, hashedSetOrder, intDictOf, intDictOrder, strDictOrder, tupleHashOf, wholeHashOf } from "../bridge/py27DictOrder.ts";
 import { hudSettingNow, setSlotOrder, slotOrderOf } from "../store/hudSettings.ts";
 import { abandonPlanet, changeColonyNetwork, deployCommandCenter, launchCommodities as launchCommoditiesCall, rerouteExtractorRoutes, routeEditCommands, transferPlanetCargo, type NewRoute } from "../bridge/planetWrites.ts";
@@ -1781,6 +1782,7 @@ export interface RackInspection extends RackUnload {
   readonly moduleEffect: { id: number; name: string } | null;
   readonly chargeEffect: { id: number; name: string } | null;
   readonly current: () => boolean;
+  readonly commands: readonly RackGmCommand[];
 }
 
 /**
@@ -45500,6 +45502,21 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
         groupID: module.groupID ?? facts?.groupID ?? null, groupName: names[nameKey("typeGroup", typeID)] ?? null,
         categoryID: facts?.categoryID ?? null, categoryName: names[nameKey("typeCategory", typeID)] ?? null,
         moduleEffect: effect(typeID), chargeEffect: ammo ? effect(ammo) : null,
+        commands: structure === null && facts?.categoryID === 7 && store.flight.get().status?.inSpace ? rackGmCommands({
+          moduleID, typeID, role, current,
+          damaged: () => (store.space.get().snapshot?.ship?.moduleDamage?.[moduleID] ?? 0) > 0,
+          quantity: (caption, max, valid) => askQuantity({ min: 1, max, value: 1, caption, hintLabel: "UI/Common/Quantity", hint: "Quantity" }, valid),
+          send: async line => {
+            try {
+              await runGmCommand(line);
+              if (sameHull()) await loadMiningHolds().catch(() => {});
+              return true;
+            } catch (error) {
+              if (!sameHull() || sayRefusalDialog(error, errorWords(error))) return false;
+              throw error;
+            }
+          },
+        }) : [],
       };
     },
     async rackModuleTargeting(moduleID) {

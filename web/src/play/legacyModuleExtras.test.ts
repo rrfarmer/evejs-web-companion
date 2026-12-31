@@ -7,7 +7,7 @@ import { legacyModuleExtras } from "./legacyModuleExtras.ts";
 const fitted: RackInspection = {
   shipID: 9001, flag: 27, moduleID: 5001, moduleTypeID: 484, charge: { typeID: 185, itemID: [9001, 27, 185] },
   typeName: "Rail", groupID: 55, groupName: "Hybrid Weapon", categoryID: 7, categoryName: "Module",
-  moduleEffect: { id: 12, name: "turretFitted" }, chargeEffect: { id: 34, name: "charge" }, current: () => true,
+  moduleEffect: { id: 12, name: "turretFitted" }, chargeEffect: { id: 34, name: "charge" }, current: () => true, commands: [],
 };
 
 function menu(role: string | null = String(ROLE_GML), patch: Partial<RackInspection> = {}, fail = false) {
@@ -24,7 +24,7 @@ function menu(role: string | null = String(ROLE_GML), patch: Partial<RackInspect
       if (fail) throw new Error("Clipboard unavailable");
       copied.push(value);
     },
-    error: reason => errors.push(reason),
+    error: reason => errors.push(reason), commandError: reason => errors.push(reason),
   });
   return { entry, reads, copied, errors, revoke: () => { role = null; } };
 }
@@ -86,4 +86,30 @@ test("a changed slot or role retires both a pending lookup and entries already o
       assert.deepEqual(m.reads, [484, 484]);
     }
   }
+});
+
+test("the clicked command receives Shift and surfaces operator refusals while the slot is current", async () => {
+  const clicks: boolean[] = [];
+  let active = true;
+  const m = menu(String(ROLE_GML), {
+    current: () => active,
+    commands: [{ label: "Fit", run: async shift => {
+      clicks.push(shift);
+      if (shift) throw new Error("Slot full");
+    } }],
+  });
+  const rows = await m.entry!.loadSub!();
+  assert.equal(rows.at(-2), null);
+  const run = rows.at(-1)!.run!;
+  run();
+  run({ shiftKey: true } as MouseEvent);
+  await Promise.resolve();
+  assert.match(String(m.errors[0]), /Slot full/);
+  active = false;
+  run();
+  active = true;
+  m.revoke();
+  run({ shiftKey: true } as MouseEvent);
+  assert.deepEqual(clicks, [false, true]);
+  assert.deepEqual(m.copied, []);
 });

@@ -20,6 +20,7 @@ interface ModuleExtras {
   graphic: (typeID: number) => Promise<Graphic | null>;
   copy: (value: string) => Promise<void>;
   error: (cause: unknown) => void;
+  commandError: (cause: unknown) => void;
 }
 
 /** ShipModuleButton's elevated menu. Read it on hover, including the current
@@ -63,6 +64,12 @@ export function legacyModuleExtras(typeID: number, actions: ModuleExtras): Conte
       if (graphic?.graphicID) {
         copy(`graphicID: ${graphic.graphicID}`, graphic.graphicID);
         if (graphic.graphicFile) copy(`graphicFile: ${graphic.graphicFile}`, graphic.graphicFile);
+      }
+      if (rack.commands.length) {
+        entries.push(null);
+        for (const cmd of rack.commands) entries.push({ label: cmd.label, run: event => {
+          if (allowed() && rack.current()) void cmd.run(!!event?.shiftKey).catch(actions.commandError);
+        } });
       }
       return entries;
     },

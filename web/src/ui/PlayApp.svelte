@@ -1856,6 +1856,7 @@
         graphic: moduleGraphic,
         copy: async text => navigator.clipboard.writeText(text),
         error: () => notify({ kind: "danger", title: "GM / WM Extras", detail: "Could not copy to the clipboard." }),
+        commandError: cause => notify({ kind: "danger", title: "GM / WM Extras", detail: cause instanceof Error ? cause.message : String(cause) }),
       });
       if (entry) ranked.push({ rank: 0, entry });
     }

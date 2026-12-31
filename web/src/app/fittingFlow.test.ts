@@ -200,7 +200,7 @@ async function rackFlow(groupID = 28, loaded = false, forbidden = false) {
     return prompt.n;
   };
   const writes = () => requests.filter(r => ["Add", "LoadAmmo", "UnloadAmmo"].includes(String(r.body.method))).map(r => r.body);
-  return { flow, store, flight, ammo, hardware, fuel, drop, ask, writes };
+  return { flow, store, flight, ammo, hardware, fuel, drop, ask, writes, requests };
 }
 
 test("Load Charges takes one stack from the selected Ammo Hold, even when cargo lacks it", async () => {
@@ -405,6 +405,28 @@ test("operator inspection tracks the active module and retires when the role or 
   assert.equal(before.current(), false);
   assert.equal(await flow.inspectRackModule(5001), null);
   assert.deepEqual(writes(), []);
+});
+
+test("an operator fits twice via the original module menu and a ship change cancels a third order", async () => {
+  const { store, flow, flight, requests } = await rackFlow(28, true);
+  store.apply({ type: "character/session-changed", role: "18014398509481984" });
+  const menu = await flow.inspectRackModule(5001);
+  const fit = menu?.commands.find(x => x.label === "GM: /fit me this type");
+  assert.ok(fit);
+  const calls = () => requests.filter(r => r.body.service === "slash").map(r => [r.body.method, r.body.args]);
+  const pending = fit.run(true);
+  const ask = flow.quantityAsked.get();
+  assert.equal(ask?.max, 8);
+  assert.deepEqual(calls(), []);
+  flow.answerQuantity(ask!.n, 2);
+  await pending;
+  assert.deepEqual(calls(), [["SlashCmd", ["/fit me 484"]], ["SlashCmd", ["/fit me 484"]]]);
+  const cancelled = fit.run(true);
+  assert.ok(flow.quantityAsked.get());
+  store.apply({ type: "flight/status", status: { ...flight, shipID: 9002 } });
+  await cancelled;
+  assert.equal(flow.quantityAsked.get(), null);
+  assert.equal(calls().length, 2);
 });
 
 test("the fitted item and destination must survive validation and the unfit restriction", async () => {
