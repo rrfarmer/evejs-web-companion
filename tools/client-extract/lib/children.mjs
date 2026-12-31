@@ -1361,9 +1361,12 @@ export function readEffectFile(rf, path, selectRoot = (root) => root, { allShade
     firstSet: firstSetOf(o) };
 }
 
-/** Only the tether needs a new local definition. Other effects keep their cached geometry. */
+const cloakGraphics = new Set(["effects.Cloak", "effects.CloakingCovertOps", "effects.CloakingPrototype", "effects.CloakNoAmim"]);
+export const hasCloakOverlay = (guid) => cloakGraphics.has(guid);
+
+/** Invalidate only changed effect definitions. Unrelated effects keep their cached geometry. */
 export function fxBuildFor(guid) {
-  return guid === "effects.Tethering" ? 6 : 5;
+  return guid === "effects.Tethering" || hasCloakOverlay(guid) ? 6 : 5;
 }
 
 /** Keep a targeted link's mesh in its own frame. The two live balls replace its preview orientation.
@@ -1505,9 +1508,9 @@ export async function readSpriteInstances(rf, res, meshIndex, decal) {
  * pass's effects - the shader's file name, its parameters (constParameters / Tr2*Parameter values) and textures (res:
  * paths, copied by the caller). Read after readHullControllers. A file not shipped is null.
  */
-export function hullOverlays(rf) {
+export function hullOverlays(rf, paths = overlayPaths) {
   const out = {};
-  for (const res of overlayPaths) {
+  for (const res of paths) {
     if (!rf.has(res)) { out[res] = null; continue; }
     try {
       const o = readBlack(rf.read(res), res);
@@ -1533,6 +1536,14 @@ export function hullOverlays(rf) {
       const cs = o?.curveSet;
       const raw = (cs?.curves ?? []).filter(isCurve);
       const curves = cs ? readCurveSet(cs).curves : [];
+      // Bindings named self_* target the ship itself. There is no destination
+      // object in the file for these two scalar curves.
+      const owner = {};
+      for (const b of cs?.bindings ?? []) {
+        if (!b?.name?.startsWith("self") || !["clipSphereFactor", "activationStrength"].includes(b.destinationAttribute)) continue;
+        const curve = curves[raw.indexOf(b.sourceObject)];
+        if (curve) owner[b.destinationAttribute] = curve;
+      }
       const animated = raw.map((c, i) => ({
         curve: curves[i] ?? null,
         targets: (cs?.bindings ?? []).filter((b) => b?.sourceObject === c).map((b) => {
@@ -1542,7 +1553,8 @@ export function hullOverlays(rf) {
         }).filter(Boolean),
       })).filter((x) => x.curve && x.targets.length);
       out[res] = { name: o?.name ?? null, opaque: pass("opaqueEffects"), transparent: pass("transparentEffects"), additive: pass("additiveEffects"),
-        decal: pass("decalEffects"), distortion: pass("distortionEffects"), ...(animated.length ? { curves: animated } : {}) };
+        decal: pass("decalEffects"), distortion: pass("distortionEffects"), ...(Object.keys(owner).length ? { owner } : {}),
+        ...(animated.length ? { curves: animated } : {}) };
     } catch {
       out[res] = null;
     }

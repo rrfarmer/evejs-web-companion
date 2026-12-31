@@ -345,8 +345,8 @@ export function playWorldLoop(name: string, at: Vec3, signal?: AbortSignal, scal
 }
 
 /** A moving emitter's event, with the loop flags from its sound bank. */
-export function playMovingWorldEvent(name: string, at: Vec3, signal?: AbortSignal): Promise<WorldLoop & { readonly active: boolean }> {
-  return playMovingWorldSound(name, at, false, signal);
+export function playMovingWorldEvent(name: string, at: Vec3, signal?: AbortSignal, scale = 1): Promise<WorldLoop & { readonly active: boolean }> {
+  return playMovingWorldSound(name, at, false, signal, scale);
 }
 
 async function playMovingWorldSound(name: string, at: Vec3, forceLoop: boolean, signal?: AbortSignal, scale = 1): Promise<WorldLoop & { readonly active: boolean }> {

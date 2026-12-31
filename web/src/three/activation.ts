@@ -6,6 +6,88 @@
 // uniforms again only when it changes material otherwise).
 
 import * as THREE from "three";
+import { setControllerVariable } from "./controllerVariables.ts";
+
+/**
+ * A ship's activation strength (EveSpaceObject2: Shipdata.y and the ActivationStrength controller variable; the damage
+ * overlay's flicker, impactOverlay.ts): its hull glow's strength (quadv5's GeneralGlowColor x activation x
+ * GlowMap^2.4: three's emissive intensity, so the ship's glowing materials are its own copies once it is not 1 - each
+ * sharing its program), its children's fx attributes (hullChildren.ts) and the controllers' variable.
+ */
+export function setActivationStrength(model: THREE.Object3D, impact: number): void {
+  model.userData.impactActivation = impact;
+  applyActivation(model);
+}
+
+/**
+ * The space object's own activationStrength (EveSpaceObject2.activationStrength, set by its controllers - structure.red,
+ * buildable.red and the like): EveMobile / EveStation2::PrepareShaderData multiply the impact overlay's by it.
+ */
+export function setOwnerActivation(model: THREE.Object3D, value: number): void {
+  model.userData.ownerActivation = value;
+  applyActivation(model);
+}
+
+function applyActivation(model: THREE.Object3D): void {
+  const value = ((model.userData.impactActivation as number | undefined) ?? 1) * ((model.userData.ownerActivation as number | undefined) ?? 1);
+  if (model.userData.activation === value) return;
+  model.userData.activation = value;
+  setControllerVariable(model, "ActivationStrength", value);
+  if (value === 1 && !model.userData.ownGlow) return;
+  model.userData.ownGlow = true;
+  model.traverse((o) => {
+    const mesh = o as THREE.Mesh;
+    const mat = mesh.material as THREE.MeshStandardMaterial | undefined;
+    if (!mesh.isMesh || !mat || Array.isArray(mat) || !mat.isMeshStandardMaterial || !mat.emissiveMap) return;
+    if (mesh.userData.glowBase === undefined) mesh.userData.glowBase = ownMaterial(mesh).emissiveIntensity;
+    (mesh.material as THREE.MeshStandardMaterial).emissiveIntensity = (mesh.userData.glowBase as number) * value;
+  });
+}
+
+/**
+ * The mesh's own copy of its (standard) material, made once: what clone leaves - the shader changes and the per-draw
+ * hook - shared, so the program is the same one. three uploads a standard material's own uniforms only when the draw's
+ * material changes, so an object whose per-draw values differ from its type's other copies draws with its own.
+ */
+export function ownMaterial(mesh: THREE.Mesh): THREE.MeshStandardMaterial {
+  const mat = mesh.material as THREE.MeshStandardMaterial;
+  if (mesh.userData.ownMaterial) return mat;
+  const own = mat.clone();
+  own.onBeforeCompile = mat.onBeforeCompile;
+  own.customProgramCacheKey = mat.customProgramCacheKey;
+  own.onBeforeRender = mat.onBeforeRender;
+  own.userData = mat.userData;
+  mesh.material = own;
+  mesh.userData.ownMaterial = true;
+  return own;
+}
+
+/**
+ * The space object's clip spheres (EveSpaceObject2::PrepareShaderData), from its clipSphereFactor / -2 and clip sphere
+ * centre (userData, hullChildren.ts; the centre 0 until a ResetClipSphereCenter) and the hull's bounding sphere (EVE's
+ * model space, modelScale 1): R' = R + |c|, inside = min(1, |c| / R'), radius = factor x R' x (1 + inside), each kept
+ * as its signed square; the centre c + the bounding sphere's centre. userData.clip [cx, cy, cz, r1Sq, r2Sq] (null while
+ * neither factor is set: SOC_DISABLED), read per draw by the hull's materials (activation.ts followClip); its standard
+ * materials become its own copies the first time it clips.
+ */
+export function setClipSphere(object: THREE.Object3D, model: THREE.Object3D): void {
+  const f1 = (object.userData.clipSphereFactor as number | undefined) ?? 0, f2 = (object.userData.clipSphereFactor2 as number | undefined) ?? 0;
+  if (f1 === 0 && f2 === 0) { object.userData.clip = null; return; }
+  const bs = (model.userData.boundingSphere as number[] | null | undefined) ?? [0, 0, 0, (model.userData.radius as number | undefined) ?? 0];
+  const c = (object.userData.clipSphereCenter as number[] | undefined) ?? [0, 0, 0];
+  const offset = Math.hypot(c[0]!, c[1]!, c[2]!);
+  const r = (bs[3] ?? 0) + offset;
+  const inside = r > 0 ? Math.min(1, offset / r) : 0;
+  const sq = (f: number) => { const d = f * r * (1 + inside); return Math.sign(d) * d * d; };
+  object.userData.clip = [c[0]! + (bs[0] ?? 0), c[1]! + (bs[1] ?? 0), c[2]! + (bs[2] ?? 0), sq(f1), sq(f2)];
+  if (object.userData.ownClip) return;
+  object.userData.ownClip = true;
+  object.traverse((o) => {
+    const mesh = o as THREE.Mesh;
+    const mat = mesh.material as THREE.Material | undefined;
+    if (mesh.isMesh && mat && !Array.isArray(mat) && (mat as THREE.MeshStandardMaterial).isMeshStandardMaterial && mat.userData.followsClip) ownMaterial(mesh);
+  });
+}
 
 /** The activation strength of the ship an object is part of; 1 where none is set. */
 export function activationOf(o: THREE.Object3D): number {

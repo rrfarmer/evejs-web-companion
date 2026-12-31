@@ -52,6 +52,8 @@ import { MissileFx } from "./missileFx.ts";
 import { MissileReports } from "./missileReports.ts";
 import { DamageDealers } from "./damageDealers.ts";
 import { ShipFx } from "./shipFx.ts";
+import { isCloakEvent, type CloakSound } from "./cloakTransition.ts";
+import { drawCloak, releaseCloak } from "./shipCloak.ts";
 import { TetherFx } from "./tetherFx.ts";
 import { tetherGraphic } from "./tetherLinks.ts";
 import { MiningSurveyWave, miningWaveSounds, miningWaveTargets } from "./miningSurveyWave.ts";
@@ -72,7 +74,7 @@ import { ENTRY_CAMERA_DURATION_MS, entryCameraFov, spaceEntryCamera, type EntryC
 import { explosionCameraFov, spaceExplosionCamera, type ExplosionCameraPath } from "./spaceExplosionCamera.ts";
 import { gfx, setGfx, onGfx, spaceRendering, lodSettings } from "./gfxSettings.ts";
 import { screenCamera, setSpaceProjection } from "./cameraCenter.ts";
-import { playUiEvent, playWorldEvent, setListener, fxSoundsOf, explosionSoundsOf, pickExplosion, typeSoundsOf, playWorldLoop, effectAudioScale, stopEmitter, stopUiSound, type WorldLoop } from "./uiAudio.ts";
+import { playUiEvent, playWorldEvent, setListener, fxSoundsOf, explosionSoundsOf, pickExplosion, typeSoundsOf, playWorldLoop, playMovingWorldEvent, effectAudioScale, stopEmitter, stopUiSound, type WorldLoop } from "./uiAudio.ts";
 import { broadcastRadialDomButton, buttonBit, commandForKey, combatForModifiers, isCombatCommand, labelOf, scannerControlCommand, shortcutOf, type CombatCommand } from "./shortcutKeys.ts";
 import { navigationOrders } from "./navigationOrders.ts";
 import { pickPoint, pointAnchors, pointDestination, pointOrigin, type AimOrder, type PointSelection } from "./pointCommand.ts";
@@ -1441,6 +1443,35 @@ export class SpaceView {
   private readonly sizeGated = new WeakMap<THREE.Object3D, { list: THREE.Object3D[]; at: number }>();
   /** The effects whose sounds are under way, by emitter (OnSpecialFX's guid, ship and module). */
   private readonly fxEmitters = new Set<string>();
+  private readonly cloakAudio = new WeakMap<THREE.Object3D, { abort: AbortController; playing?: WorldLoop }>();
+
+  private stopCloakAudio(mark: THREE.Object3D): void {
+    const entry = this.cloakAudio.get(mark);
+    if (!entry) return;
+    this.cloakAudio.delete(mark);
+    entry.abort.abort();
+    entry.playing?.stop();
+  }
+
+  private moveCloakAudio(mark: THREE.Object3D, sound: CloakSound | null, radius: number): void {
+    if (!sound) {
+      this.cloakAudio.get(mark)?.playing?.move(mark.position);
+      return;
+    }
+    this.stopCloakAudio(mark);
+    const entry: { abort: AbortController; playing?: WorldLoop } = { abort: new AbortController() };
+    this.cloakAudio.set(mark, entry);
+    const { signal } = entry.abort;
+    // The opening, ambience and reveal share a ship-scaled emitter. Only
+    // the ambience loops, according to the individual local sound records.
+    void effectAudioScale("effects.Cloak", radius).then(async scale => {
+      if (signal.aborted) return;
+      const playing = await playMovingWorldEvent(sound, mark.position, signal, scale);
+      if (signal.aborted) playing.stop();
+      else entry.playing = playing;
+    });
+  }
+
   private readonly hearFx = (name: string, args: readonly unknown[]) => {
     if (name === "OnSlimItemChange") {
       const id = Number(args[0]);
@@ -1509,13 +1540,15 @@ export class SpaceView {
       if (!this.gateJump && start && ship === ownShip && target > 0 && guids.includes("effects.JumpOutWormhole")) {
         this.beginJumpCamera(target);
       } else if (!this.gateJump && isOwnStargateDeparture(guids, ship, start, ownShip)) this.beginJumpCamera();
+      // A cloak and its module subtype share one reversible effect and one sound.
+      const emitters = guids.filter(g => !isCloakEvent(g));
       const emitterOf = (g: string) => `fx:${g}:${ship}:${String(args[1])}`;
       if (!start) {
-        for (const g of guids) { this.fxEmitters.delete(emitterOf(g)); stopEmitter(emitterOf(g)); }
-      } else {
-        for (const g of guids) this.fxEmitters.add(emitterOf(g));
+        for (const g of emitters) { this.fxEmitters.delete(emitterOf(g)); stopEmitter(emitterOf(g)); }
+      } else if (emitters.length) {
+        for (const g of emitters) this.fxEmitters.add(emitterOf(g));
         void fxSoundsOf().then((table) => {
-          for (const g of guids) for (const s of table[g] ?? []) {
+          for (const g of emitters) for (const s of table[g] ?? []) {
             const id = s.at === "target" ? target : ship;
             if (!Number.isFinite(id) || id <= 0) continue;
             window.setTimeout(() => {
@@ -2506,6 +2539,8 @@ export class SpaceView {
     this.wormholeAudio.clear();
     this.clearWormholeCollapses();
     for (const mark of this.marks.values()) {
+      releaseCloak(mark);
+      this.stopCloakAudio(mark);
       (mark.userData.vortex as ObservatoryVortex | undefined)?.dispose();
       hideMetenoxBeam(mark);
     }
@@ -7238,6 +7273,12 @@ export class SpaceView {
       mark.userData.boostersAlwaysOn = e.kind === "drone";
       if (e.maxVelocity || mark.userData.boostersAlwaysOn) setThrust(mark, e.maxVelocity ? Math.hypot(e.velocity.x, e.velocity.y, e.velocity.z) / e.maxVelocity : 0, this.accelOf(mark, e));
       setShipSpeed(mark, Math.hypot(e.velocity.x, e.velocity.y, e.velocity.z), e.maxVelocity ?? 0);
+      if (e.isSelf || e.kind === "ship") {
+        const cloak = this.live.cloaks.sample(e.itemID, bracketSimNow ?? this.live.simNow());
+        drawCloak(mark, cloak, e.isSelf);
+        if (cloak) this.moveCloakAudio(mark, this.live.cloaks.takeSound(e.itemID), e.radius);
+        else if (this.cloakAudio.has(mark)) this.stopCloakAudio(mark);
+      }
       // the ship's warp (ship.py: EnterWarp / ExitWarp set IsWarping; on load, a ball in warp mode)
       setControllerVariable(mark, "IsWarping", e.mode === "WARP" ? 1 : 0);
       if (e.hackingSecurityState !== undefined) setControllerVariable(mark, "SecurityState", e.hackingSecurityState);
@@ -7463,6 +7504,8 @@ export class SpaceView {
       this.wormholeAudio.delete(id);
       (m.userData.vortex as ObservatoryVortex | undefined)?.dispose();
       hideMetenoxBeam(m);
+      releaseCloak(m);
+      this.stopCloakAudio(m);
       this.marks.delete(id);
     }
     this.collectionExplosions.update(origin, this.live.simNow());
@@ -8093,7 +8136,13 @@ export class SpaceView {
       if (!model || this.stopped || state.request !== request || this.marks.get(e.itemID) !== holder) return;
       if (!holder.userData.useAuthoredBounds) model.rotation.y = Math.PI;
       const previous = holder.userData.model as THREE.Object3D | undefined;
-      if (previous) holder.remove(previous);
+      if (previous) {
+        releaseCloak(holder);
+        holder.remove(previous);
+        // Material copies and clip membership belonged to the old hull.
+        delete holder.userData.ownClip;
+        delete holder.userData.activation;
+      }
       if (state.standIn) {
         holder.remove(state.standIn);
         state.standIn.geometry.dispose();

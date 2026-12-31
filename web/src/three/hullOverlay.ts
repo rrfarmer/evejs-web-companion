@@ -31,26 +31,36 @@ import * as THREE from "three";
 import { logDepth } from "./logDepth.ts";
 import { clipOf } from "./activation.ts";
 import { loadDds, loadDds3D } from "./ddsTexture.ts";
-import { colorValue, curveValue, vector3Value } from "./curves.ts";
+import { colorValue, curveValue, vector3Value, type Curve } from "./curves.ts";
+import { cloakMaterial } from "./cloakMaterial.ts";
+import { DISTORTION_LAYER } from "./distortion.ts";
 
 export interface SofOverlayFx { name: string | null; shader: string; params: Record<string, number[]>; textures: Record<string, string | null> }
 /** A curve of the overlay's curve set and the effect parameters its bindings drive (pass, place, name, component). */
 export interface SofOverlayCurve { curve: Record<string, unknown>; targets: { pass: string; index: number; param: string; comp: string | null; scale?: number; offset?: number[] }[] }
-export interface SofOverlay { name: string | null; opaque: SofOverlayFx[]; transparent: SofOverlayFx[]; additive: SofOverlayFx[]; decal: SofOverlayFx[]; distortion: SofOverlayFx[]; curves?: SofOverlayCurve[] }
+export interface SofOverlay {
+  name: string | null;
+  opaque: SofOverlayFx[]; transparent: SofOverlayFx[]; additive: SofOverlayFx[]; decal: SofOverlayFx[]; distortion: SofOverlayFx[];
+  curves?: SofOverlayCurve[];
+  owner?: { clipSphereFactor?: Curve; activationStrength?: Curve };
+}
 
 /** The overlay parameters a curve set can drive, by name: the uniform each material holds them in. */
-const OVERLAY_UNIFORMS: Record<string, string> = { NoiseFactors: "noiseFactors", FxColor: "fxColor", BaseColor: "baseColor" };
+const OVERLAY_UNIFORMS: Record<string, string> = { NoiseFactors: "noiseFactors", FxColor: "fxColor", BaseColor: "baseColor",
+  FresnelFactors: "fresnelFactors", DistortionFactors: "distortionFactors" };
 const COMPONENTS: Record<string, number> = { x: 0, y: 1, z: 2, w: 3, r: 0, g: 1, b: 2, a: 3 };
 
 /**
  * The overlays' curve sets (EveMeshOverlayEffect.curveSet, played from the adding) at the time since each was added:
  * each bound parameter set on its pass's materials (the transparent and additive passes' materials as added).
+ * A reversible ship effect supplies its own simulation time and only advances its own bindings.
  */
-export function stepOverlays(model: THREE.Object3D): void {
+export function stepOverlays(model: THREE.Object3D, key?: string, seconds?: number): void {
   const anims = model.userData.overlayAnims as Record<string, { start: number; curves: SofOverlayCurve[]; mats: Record<string, (THREE.ShaderMaterial | null)[]> }> | undefined;
   if (!anims) return;
-  for (const anim of Object.values(anims)) {
-    const t = (performance.now() - anim.start) / 1000;
+  for (const anim of key === undefined ? Object.values(anims) : [anims[key]]) {
+    if (!anim) continue;
+    const t = seconds ?? (performance.now() - anim.start) / 1000;
     for (const { curve, targets } of anim.curves) {
       const type = String(curve.type ?? "");
       const value: number | number[] = type === "Tr2CurveColor" ? colorValue(curve as never, t)
@@ -316,10 +326,16 @@ function buildLines(source: THREE.Mesh, fx: SofOverlayFx, radius: number): THREE
 const v4 = (a: number[] | undefined, d: number[]) => new THREE.Vector4(a?.[0] ?? d[0], a?.[1] ?? d[1], a?.[2] ?? d[2], a?.[3] ?? d[3]);
 
 /** One overlay effect's material (null for a shader not drawn here), its clip uniforms set per draw from the object's. */
-function overlayMaterial(fx: SofOverlayFx, radius: number, pass: "opaque" | "transparent" | "additive"): THREE.ShaderMaterial | null {
+function overlayMaterial(fx: SofOverlayFx, radius: number, pass: "opaque" | "transparent" | "additive" | "distortion"): THREE.ShaderMaterial | null {
   if (fx.shader === "fxbuildv5") return pass === "additive" ? buildMaterial(fx, radius) : null;
   if (fx.shader === "fx3dv5") return pass === "additive" ? fx3dMaterial(fx) : null;
-  if (pass === "additive") return null;
+  if (pass === "additive" || pass === "distortion") {
+    if (fx.shader !== (pass === "distortion" ? "fxcloakdistortionv5" : "fxcloakv5")) return null;
+    const clipData = { value: new THREE.Vector4() }, clip2 = { value: 0 };
+    const mat = cloakMaterial(fx, radius, clipData, clip2, clock);
+    followClipData(mat, clipData, clip2);
+    return mat;
+  }
   const capper = fx.shader === "fxholecapperv5";
   if (!capper && fx.shader !== "fxtransitionv5") return null;
   if (capper !== (pass === "opaque")) return null;
@@ -401,10 +417,11 @@ export function addOverlay(model: THREE.Object3D, key: string, overlay: SofOverl
   const byPass = {
     transparent: overlay.transparent.map((fx) => overlayMaterial(fx, radius, "transparent")),
     additive: overlay.additive.map((fx) => overlayMaterial(fx, radius, "additive")),
+    distortion: overlay.distortion.map((fx) => overlayMaterial(fx, radius, "distortion")),
   };
   const materials = {
     opaque: overlay.opaque.map((fx) => overlayMaterial(fx, radius, "opaque")).filter((m): m is THREE.ShaderMaterial => !!m),
-    transparent: [...byPass.transparent, ...byPass.additive].filter((m): m is THREE.ShaderMaterial => !!m),
+    transparent: [...byPass.transparent, ...byPass.additive, ...byPass.distortion].filter((m): m is THREE.ShaderMaterial => !!m),
   };
   // its curve set, played from now (stepOverlays)
   if (overlay.curves?.length) {
@@ -423,6 +440,7 @@ export function addOverlay(model: THREE.Object3D, key: string, overlay: SofOverl
       const draw = new THREE.Mesh(mesh.geometry, m);
       draw.name = `overlay:${key}`;
       draw.userData.overlay = key;
+      if (m.userData.distortion) draw.layers.set(DISTORTION_LAYER);
       draw.frustumCulled = mesh.frustumCulled;
       mesh.add(draw);
     }

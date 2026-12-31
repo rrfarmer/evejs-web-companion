@@ -8,6 +8,7 @@ import { MoonDrillGrid } from "./moonDrillGrid.ts";
 import { MountedEffects } from "../bridge/mountedEffects.ts";
 import { Tethers } from "../bridge/tether.ts";
 import { MissileFrames } from "./missileFrames.ts";
+import { CloakTransitions } from "../play/cloakTransition.ts";
 import { Park, Ballpark, kindOf, marshalDecode, readFeedItem, applyToPark, type Ball, type FeedItem } from "virtual:destiny";
 
 interface ClockSample { simTime: number; simDilation?: number }
@@ -17,6 +18,7 @@ export class LivePark {
   readonly moonDrills = new MoonDrillGrid();
   readonly mountedEffects = new MountedEffects();
   readonly tethers = new Tethers();
+  readonly cloaks = new CloakTransitions();
   readonly missileFrames = new MissileFrames(kindOf);
   park = this.wire(new Park({ ballpark: new Ballpark() }));
   /** The hull whose SetState, including replayed effects, has been applied. */
@@ -50,6 +52,7 @@ export class LivePark {
         this.moonDrills.reset();
         this.mountedEffects.reset();
         this.tethers.reset();
+        this.cloaks.reset();
         this.missileFrames.clear();
         this.park = this.wire(new Park({ ballpark: new Ballpark() }));
         this.items = 0;
@@ -65,6 +68,7 @@ export class LivePark {
       if (delta) {
         this.park.adjustTimes(delta);
         this.mountedEffects.adjustTimes(delta);
+        this.cloaks.adjustTimes(delta);
       }
       if (this.hello.reset || delta) {
         this.offset = null;
@@ -94,6 +98,7 @@ export class LivePark {
     park.onBallClear = () => {
       this.mountedEffects.reset();
       this.tethers.reset();
+      this.cloaks.reset();
       this.missileFrames.clear();
     };
     park.onBallsRemoved = gone => this.missileFrames.removed(gone, park.ballpark.balls, performance.now());
@@ -102,6 +107,9 @@ export class LivePark {
         this.moonDrills.onEffect(args);
         this.mountedEffects.hear(args, this.effectSimNow() ?? this.simNow());
         this.tethers.hear(args);
+      }
+      if (name === "OnSpecialFX" || name === "CloakBall" || name === "UncloakBall") {
+        this.cloaks.hear(name, args, this.effectSimNow() ?? this.simNow());
       }
       for (const fn of this.fxListeners) { try { fn(name, args); } catch { /* a listener's failure is its own */ } }
     };
@@ -115,6 +123,7 @@ export class LivePark {
     this.moonDrills.reset();
     this.mountedEffects.reset();
     this.tethers.reset();
+    this.cloaks.reset();
     this.missileFrames.clear();
     this.readyHull.set(null);
   }
@@ -148,7 +157,11 @@ export class LivePark {
     applyToPark(this.park, method, args, (name, fn) => {
       try { fn(); } catch (e) { this.failures.push(`${name}: ${(e as Error).message}`); }
     });
-    if (before !== this.park.timeAdjusted) this.mountedEffects.adjustTimes(this.park.timeAdjusted - before);
+    if (before !== this.park.timeAdjusted) {
+      const delta = this.park.timeAdjusted - before;
+      this.mountedEffects.adjustTimes(delta);
+      this.cloaks.adjustTimes(delta);
+    }
     this.items++;
     this.syncReadyHull();
   }
@@ -182,8 +195,12 @@ export class LivePark {
     const steps = this.park.onTick(this.simNow());
     if (steps > 0) this.syncReadyHull();
     if (this.park.validState) {
-      this.mountedEffects.step(this.effectSimNow() ?? this.simNow(), this.park.ballpark.balls);
-      this.tethers.prune(this.park.ballpark.balls);
+      const now = this.effectSimNow() ?? this.simNow();
+      const { ballpark, ego } = this.park;
+      this.mountedEffects.step(now, ballpark.balls);
+      this.tethers.prune(ballpark.balls);
+      if (ego !== null && Number(ballpark.ball(ego)?.isCloaked) > 0) this.cloaks.recover(Number(ego), now);
+      this.cloaks.prune(ballpark.balls, now);
     }
     return steps;
   }

@@ -45,7 +45,7 @@ import { isPaperDollPreviewHair, paperDollOutfitTypeName, paperDollYaml, paperDo
 import portraitHair from "../../src/clientData/portraitHair.js";
 import portraitHeadScars from "../../src/clientData/portraitHeadScars.js";
 import { openResFiles, clientBuild, findClient } from "./lib/resfiles.mjs";
-import { childEffectRoots, fxBuildFor, hullOverlays, linkEffectRoot, readEffectFile, readHullChildren, readHullControllers, readSpriteInstances, readTrafficInstances, readTurretStretch3, usedLocatorSets } from "./lib/children.mjs";
+import { childEffectRoots, fxBuildFor, hasCloakOverlay, hullOverlays, linkEffectRoot, readEffectFile, readHullChildren, readHullControllers, readSpriteInstances, readTrafficInstances, readTurretStretch3, usedLocatorSets } from "./lib/children.mjs";
 import { readGranny } from "./lib/granny.mjs";
 import { readAnimations } from "./lib/grannyAnim.mjs";
 import { meshArrays, meshSkinArrays } from "./lib/mesh.mjs";
@@ -254,11 +254,7 @@ export async function extractSof(rf, gr2, hullName, factionName, outRoot, raceNa
   built.hullControllers = readHullControllers(rf, sof.hulls.get(String(hullName).toLowerCase()), factionName ? sof.factions.get(String(factionName).toLowerCase()) ?? null : null);
   // the overlays those controllers add (Tr2ActionOverlay: construction, teardown, cloaks), their textures copied
   built.overlays = hullOverlays(rf);
-  for (const ov of Object.values(built.overlays)) {
-    for (const fx of ov ? [...ov.opaque, ...ov.transparent, ...ov.additive, ...ov.decal, ...ov.distortion] : []) {
-      for (const [name, res] of Object.entries(fx.textures)) fx.textures[name] = rf.has(res) ? copyRes(rf, res, outRoot) : null;
-    }
-  }
+  for (const ov of Object.values(built.overlays)) copyOverlayTextures(rf, ov, outRoot);
   // the hull's locator sets its children's effect propagators name: each locator [x, y, z, qx, qy, qz, qw]
   const locatorHull = sof.hulls.get(String(hullName).toLowerCase());
   // (and its hangar_drones: the hangar VFX's drone propagators, added to the ship, take them - entry 212)
@@ -448,11 +444,7 @@ async function extractEffectGraphic(rf, sde, graphicID, outRoot) {
   if (read?.root) await copyChildGraphAssets(rf, [read.root, ...Object.values(read.childEffects ?? {})], outRoot);
   // the overlays its actions add (Tr2ActionOverlay, onto itself or another owner), their textures copied
   const overlays = read?.root ? hullOverlays(rf) : {};
-  for (const ov of Object.values(overlays)) {
-    for (const fx of ov ? [...ov.opaque, ...ov.transparent, ...ov.additive, ...ov.decal, ...ov.distortion] : []) {
-      for (const [name, res] of Object.entries(fx.textures)) fx.textures[name] = rf.has(res) ? copyRes(rf, res, outRoot) : null;
-    }
-  }
+  for (const ov of Object.values(overlays)) copyOverlayTextures(rf, ov, outRoot);
   const out = {
     effectBuild: Number(graphicID) === 26201 ? 8 : bindExternalTextures ? 7 : allShaderQualities ? 6 : 4,
     graphicID: Number(graphicID), graphicFile,
@@ -525,6 +517,13 @@ async function extractWarpTunnel(rf, outRoot, sde) {
   }));
 }
 
+function copyOverlayTextures(rf, overlay, outRoot) {
+  if (!overlay) return;
+  for (const fx of [...overlay.opaque, ...overlay.transparent, ...overlay.additive, ...overlay.decal, ...overlay.distortion]) {
+    for (const [name, res] of Object.entries(fx.textures)) fx.textures[name] = rf.has(res) ? copyRes(rf, res, outRoot) : null;
+  }
+}
+
 /**
  * An effect guid's own graphic (the effects table's graphicID, the SDE's graphicFile for it), written as fx/<guid>.json:
  * the effect's class, duration and damage timings, and - where the graphic is EveStretch3s (the Vorton projectors'
@@ -534,7 +533,10 @@ async function extractFxGraphic(rf, clientDir, sde, guid, outRoot) {
   const fx = effectsTable(rf, clientDir, outRoot)[guid] ?? null;
   const graphicFile = fx?.graphicID ? sdeGraphic(sde, fx.graphicID)?.graphicFile ?? null : null;
   const targeted = fx?.type === "ShipRenderTargetedEffect";
-  const read = graphicFile && !targeted ? readTurretStretch3(rf, graphicFile) : null;
+  const cloakFile = hasCloakOverlay(guid) && graphicFile ? graphicFile.toLowerCase().replace(/\.red$/, ".black") : null;
+  const cloakOverlay = cloakFile ? hullOverlays(rf, [cloakFile])[cloakFile] : null;
+  copyOverlayTextures(rf, cloakOverlay, outRoot);
+  const read = graphicFile && !targeted && !cloakFile ? readTurretStretch3(rf, graphicFile) : null;
   const stretches = (read?.stretches ?? []).filter(Boolean);
   if (stretches.length) await copyChildGraphAssets(rf, [...stretches.map((s) => s.root), ...Object.values(read.childEffects ?? {})], outRoot);
   // a ShipEffect's graphic (GenericEffect.py ShipEffect: an EveTransform, an EveChildContainer or an effect root) read
@@ -548,6 +550,7 @@ async function extractFxGraphic(rf, clientDir, sde, guid, outRoot) {
     sourceDamage: fx?.sourceDamage ?? null, targetDamage: fx?.targetDamage ?? null,
     stretches: stretches.map((s) => ({ type: "EveStretch3", ...s })),
     shipEffect: ship?.root ? { root: ship.root, childEffects: ship.childEffects ?? {}, skipped: ship.skipped ?? {}, transformFlags: fx.transformFlags ?? [], timeScale: !!fx.timeScale, firstSet: ship.firstSet ?? null } : null,
+    ...(cloakFile ? { cloakOverlay } : {}),
     ...(targeted ? { linkEffect: link?.root ? { root: link.root, skipped: link.skipped } : null } : {}),
   };
   const file = path.join(outRoot, "fx", `${guid}.json`);
