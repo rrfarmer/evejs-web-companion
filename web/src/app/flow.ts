@@ -1418,7 +1418,7 @@ import {
   type ChargeLoadEvent,
   decodeChargeQuantityChanges,
 } from "../bridge/reloadNotifications.ts";
-import { moduleWindow, type ModuleWindow } from "../bridge/moduleTiming.ts";
+import { moduleRepairProgress, moduleWindow, type ModuleRepairProgress, type ModuleWindow } from "../bridge/moduleTiming.ts";
 import type { BotScript, WorldRef } from "../bots/botScript.ts";
 import { decodeScriptValue } from "../bots/scriptCodec.ts";
 import { createAgentCorporationsReader, readAgentCorporations, type AgentCorporationsResult, type AgentFinderKind } from "../bots/agentCorporations.ts";
@@ -5121,8 +5121,10 @@ export interface AppFlow {
   /** The star map's universe (api.loadStarMap), read once a flow. */
   loadStarMap(): Promise<import("./api.ts").StarMapData>;
   starMapActivity(mode: StarMapActivityMode): Promise<{ systems: readonly StarMapActivity[]; homeSystemID: number | null }>;
-  /** A module's repair begun by this page (its bank's: the module's own, else a slave's), or null. */
+  /** Longest active repair on this button or its linked guns, or null. */
   moduleRepairOf(itemID: number): ModuleWindow | null;
+  /** Live bank damage and time left for the module tooltip. */
+  moduleRepairProgressOf(itemID: number): ModuleRepairProgress | null;
   /** The last effective stop and next activation, in simulation milliseconds. */
   moduleReactivationOf(itemID: number, facts: DogmaTypeFacts | null, simNow: number): readonly [number, number] | null;
   /** A precursor turret's current bonus and max-damage deadline as last sent by dogma. */
@@ -7851,6 +7853,13 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       if (repair && (!longest || repair.durationMs > longest.durationMs)) longest = repair;
     }
     return longest;
+  }
+
+  function moduleRepairProgressOf(moduleID: number) {
+    return moduleRepairProgress(
+      [moduleID, ...rackMembers(moduleID)], moduleRepairs.repairOf,
+      store.space.get().snapshot?.ship?.moduleDamage, Date.now(), options.effectSimNow?.(),
+    );
   }
 
   /** slotsContainer.GetModuleType (127 to 134): the module whose button is in the slot of this flag, a slave having none. */
@@ -47626,6 +47635,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     starMapActivity,
     precursorSpoolOf: (itemID) => precursorSpools.get(itemID),
     moduleRepairOf,
+    moduleRepairProgressOf,
     moduleReactivationOf: (itemID, facts, simNow) => moduleReactivations.period(itemID, facts, simNow),
     repairModule,
     setWeaponBanks,

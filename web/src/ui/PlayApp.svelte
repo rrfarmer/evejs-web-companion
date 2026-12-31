@@ -6713,7 +6713,7 @@
       // GetModuleShortcut: the key of the place the module's flag has in the ship's slot order
       const place = slotOrderOf(fitted.activeShipID).indexOf(moduleFlag(m));
       const shortcut = facts && (facts.defaultEffectID ?? null) !== null && place >= 0 ? shortcutOf(rackCommand(place)) || null : null;
-      const repair = s.flow.moduleRepairOf(m.itemID);
+      const repair = s.flow.moduleRepairProgressOf(m.itemID);
       const maximum = readings.groupID === 1986 && m.active ? attrOf(item, PRECURSOR_SPOOL.maximum) ?? 0 : 0;
       let precursorSpool = null;
       if (maximum > 0) {
@@ -6739,8 +6739,11 @@
           ? shortFormInterval(BigInt(Math.ceil(m.reactivation.remainingMs)) * 10_000n, s.store.words.get().templates, "minute", "second")
           : null,
         reload: m.reload ? { remainingMs: m.reload.startedAtMs + m.reload.durationMs - Date.now(), durationMs: m.reload.durationMs } : null,
-        damagePercent: (m.damage ?? 0) * 100,
+        damagePercent: (repair?.damage ?? m.damage ?? 0) * 100,
         repairing: repair !== null,
+        repairTimeText: repair && repair.remainingMs > 0
+          ? shortFormInterval(BigInt(Math.trunc(repair.remainingMs * 10_000)), s.store.words.get().templates, "minute", "second")
+          : null,
         shipAttr: (id) => { const v = fitted.shipAttributes?.[id]; return typeof v === "number" ? v : null; },
         launcher: facts?.effects.includes(40) ?? false,
         turret: facts?.effects.includes(42) ?? false,

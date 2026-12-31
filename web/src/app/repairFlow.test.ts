@@ -64,6 +64,7 @@ async function harness(options: {
   readonly damage?: number;
   readonly multiplier?: number;
   readonly bank?: readonly [number, number];
+  readonly effectSimNow?: () => number | undefined;
 } = {}) {
   const store = createClientStore();
   store.apply({ type: "character/online", character: {
@@ -78,7 +79,7 @@ async function harness(options: {
   options.bank?.forEach((share, i) => { if (share > 0) damaged[guns[i]!.itemID] = share; });
   /** Notices the server has for the pilot: they come with the next reading of the ship. */
   const pending: unknown[] = [];
-  const flow = createAppFlow(store, { livePush: false, fetch: async (input, init) => {
+  const flow = createAppFlow(store, { livePush: false, effectSimNow: options.effectSimNow, fetch: async (input, init) => {
     const path = new URL(String(input), "http://bff.test").pathname;
     const body = init?.body ? JSON.parse(String(init.body)) : {};
     let result: unknown = { ok: true };
@@ -234,6 +235,31 @@ test("a grouped button follows its most damaged gun, including a longer repair o
   await settle();
   assert.deepEqual(calls.slice(3), [call("StopModuleRepair", MEMBER)]);
   assert.equal(flow.moduleRepairOf(MASTER), null);
+});
+
+test("the rack tooltip projects linked repairs in simulation time and excludes the stop allowance", async context => {
+  context.mock.timers.enable({ apis: ["setTimeout"] });
+  let sim = 20_000;
+  const { flow, store, calls } = await harness({ bank: [.125, .25], effectSimNow: () => sim });
+  const progress = () => flow.moduleRepairProgressOf(MASTER);
+  assert.equal(progress(), null);
+  await flow.repairRackModule(MASTER);
+  const mark = flow.moduleRepairOf(MASTER);
+  assert.deepEqual(progress(), { remainingMs: 60_000, damage: .25 });
+  sim += 15_000;
+  context.mock.timers.tick(31_000);
+  await settle();
+  assert.deepEqual(progress(), { remainingMs: 45_000, damage: .1875 });
+  assert.equal(store.space.get().snapshot?.ship?.moduleDamage?.[MEMBER], .25);
+  assert.equal(flow.moduleRepairOf(MASTER), mark);
+  assert.equal(calls.length, 2);
+  sim += 45_000;
+  assert.deepEqual(progress(), { remainingMs: 0, damage: 0 });
+  assert.equal(flow.moduleRepairOf(MASTER), mark, "the stop is still pending");
+  await flow.cancelRackRepair(MASTER);
+  await settle();
+  assert.equal(progress(), null);
+  assert.deepEqual(calls.slice(2), [call("StopModuleRepair", MASTER), call("StopModuleRepair", MEMBER)]);
 });
 
 test("one Cancel Repair on a bank stops each started gun exactly once", async context => {

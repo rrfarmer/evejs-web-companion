@@ -48,6 +48,9 @@ test("the legacy and preview racks use the module delay, independent of the gene
 });
 
 const TEMPLATES: Record<string, string> = {
+  "UI/Inflight/ModuleRacks/ModuleDamaged": "{percentageNum}% damaged",
+  "UI/Inflight/ModuleRacks/Tooltips/ModuleRepairing": " (repairing)",
+  "UI/Inflight/ModuleRacks/Tooltips/RepairTimeLeft": "Time to repair",
   "UI/Inflight/ModuleRacks/Range": "Range within {optimalRange}",
   "UI/Inflight/ModuleRacks/AreaOfEffect": "Area of effect {range}",
   "UI/Inflight/ModuleRacks/MaxRange": "Maximum range {maxRange}",
@@ -126,6 +129,23 @@ test("a reactivation reading uses its local attribute label ahead of a simultane
   const rows = moduleTooltipRows({ ...base, reactivationText: "02:17" }, word, fmtDist);
   assert.deepEqual(rows.slice(1).map(row => [row.text, row.value]), [["Reactivation Delay", "02:17"], ["Reloading, 6s", undefined]]);
   assert.equal(moduleTooltipRows(base, word, fmtDist).length, 2);
+});
+
+test("repairing modules round damage up and show the localized clock after the other countdowns", () => {
+  const base = facts({ damagePercent: 7.001, repairing: true, repairTimeText: "00:19", attrs: { 54: 100 },
+    reactivationText: "00:12", reload: { remainingMs: 4300, durationMs: 5000 } });
+  const rows = moduleTooltipRows(base, word, fmtDist);
+  assert.match(rows[0]!.text, /8% damaged \(repairing\)/);
+  assert.deepEqual(rows.slice(1).map(row => row.text), ["Range within 100 m", "Turret Tracking", "Reloading, 5s", "Time to repair"]);
+  assert.deepEqual(rows.at(-1), { icon: null, iconSize: 24, text: "Time to repair", value: "00:19" });
+  const pending = moduleTooltipRows({ ...base, chargePending: true }, word, fmtDist);
+  assert.deepEqual(pending.slice(1), rows.slice(2));
+  const ended = moduleTooltipRows({ ...base, damagePercent: 0, repairTimeText: null }, word, fmtDist);
+  assert.doesNotMatch(ended[0]!.text, /damaged|repairing/);
+  assert.equal(ended.at(-1)?.text, "Reloading, 5s");
+  const canceled = moduleTooltipRows({ ...base, damagePercent: .07 * 100, repairing: false }, word, fmtDist);
+  assert.match(canceled[0]!.text, /7% damaged$/);
+  assert.equal(canceled.at(-1)?.text, "Reloading, 5s");
 });
 
 test("a reload can arrive before the charge type, quantity and effective range", () => {

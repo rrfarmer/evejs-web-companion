@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { moduleElapsed } from "./moduleTiming.ts";
+import { moduleElapsed, moduleRepairProgress } from "./moduleTiming.ts";
 import { createModuleRepairs, createOverloadEffects, createWeaponGrouping, loadAmmo, rackOverloadIDs, repairWaitMs, setOverload, unloadAmmo } from "./dogmaWrites.ts";
 import type { Ask } from "./ask.ts";
 import type { JsonValue } from "./wire.ts";
@@ -93,6 +93,28 @@ test("a repair's time is the damage over the repair rate, in minutes, cut to who
   assert.equal(repairWaitMs(1, 7), 9_571);
   assert.equal(repairWaitMs(2, 7), 18_142);
   assert.equal(repairWaitMs(0.5, 20), 2_500);
+});
+
+test("repair time and remaining damage can peak on different members, ignoring rejected repairs", () => {
+  const timers = new Map([
+    [1, { startedAtMs: 1000, durationMs: 10_000 }],
+    [2, { startedAtMs: 2000, durationMs: 2000 }],
+  ]);
+  const shares = { 1: .1, 2: .5, 3: 1 };
+  const read = (now: number) => moduleRepairProgress([1, 2, 3], id => timers.get(id) ?? null, shares, now);
+  assert.deepEqual(read(3000), { remainingMs: 8000, damage: .25 });
+  assert.deepEqual(read(6000), { remainingMs: 5000, damage: .05 });
+  assert.deepEqual(read(11_600), { remainingMs: 0, damage: 0 });
+  timers.clear();
+  assert.equal(read(12_000), null);
+});
+
+test("a clean linked gun or a clock still behind the start cannot invent damage", () => {
+  const timer = { startedAtMs: 3000, startedAtSimMs: 5000, durationMs: 2500 };
+  const read = (durationMs: number) => moduleRepairProgress([1], () => ({ ...timer, durationMs }), { 1: .25 }, 50_000, 4100);
+  assert.deepEqual(read(2500), { remainingMs: 2500, damage: .25 });
+  assert.deepEqual(read(0), { remainingMs: 0, damage: 0 });
+  assert.deepEqual(moduleRepairProgress([1], () => timer, {}, 4000), { remainingMs: 1500, damage: 0 });
 });
 
 /** Repairs over a stand-in: what was asked, the waits armed (each with what it does when its time is up), and what was said to have ended. */

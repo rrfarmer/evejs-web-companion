@@ -51,6 +51,7 @@ export interface ModuleTooltipFacts {
   /** Its damage in percent (GetModuleGroupDamage), and whether a repair of it is under way. */
   readonly damagePercent: number;
   readonly repairing: boolean;
+  readonly repairTimeText?: string | null;
   readonly charge: { readonly typeID: number; readonly groupID: number | null; readonly quantity: number; readonly name: string } | null;
   readonly reactivationText?: string | null;
   readonly reload?: { remainingMs: number; durationMs: number } | null;
@@ -499,7 +500,9 @@ export function moduleTooltipRows(f: ModuleTooltipFacts, word: TooltipWord, fmtD
   // GetTypeText and AddTypeAndIcon: the name in bold (with the bank's size), its damage under it.
   let label = `<b>${f.numInGroup ? word("UI/Inflight/ModuleRacks/TypeNameWithNumInGroup", { numInGroup: f.numInGroup, typeName: f.typeName }) ?? f.typeName : f.typeName}</b>`;
   if (f.damagePercent > 0) {
-    const damaged = word("UI/Inflight/ModuleRacks/ModuleDamaged", { color: "<color=red>", percentageNum: f.damagePercent });
+    // Round damage up without turning e.g. 0.07 * 100 into eight percent.
+    const percentageNum = Math.ceil(f.damagePercent - f.damagePercent * Number.EPSILON);
+    const damaged = word("UI/Inflight/ModuleRacks/ModuleDamaged", { color: "<color=red>", percentageNum });
     const repairing = f.repairing ? word("UI/Inflight/ModuleRacks/Tooltips/ModuleRepairing", {}) ?? "" : "";
     if (damaged !== null) label += `<br>${damaged}${repairing}`;
   }
@@ -511,6 +514,21 @@ export function moduleTooltipRows(f: ModuleTooltipFacts, word: TooltipWord, fmtD
     const text = crystal ? `<b>${f.charge.name}</b>` : word("UI/Inflight/ModuleRacks/AmmoNameWithQty", { qty: f.charge.quantity, ammoTypeID: f.charge.typeID });
     if (text !== null) out.push({ icon: f.typeIcon(f.charge.typeID), iconSize: 26, tech: f.typeTech?.(f.charge.typeID) ?? null, text });
   }
+  // A stack is reserved before its sublocation exists. Mixing it with the previous
+  // gun attributes would display a false zero DPS and the unloaded optimal range.
+  if (!f.chargePending) {
+    const range = rangeText(f, word, fmtDist);
+    if (range !== null) out.push({ icon: "/client-res/ui/texture/icons/22_32_15.png", iconSize: 24, text: range });
+    // ShouldAddDps: a module that takes charges (GetChargeTypeAndQty answers a quantity, nought where none is loaded)
+    if (compatible) dpsRows(f, word, out);
+    if (f.groupID !== null) INFO_BY_GROUP.get(f.groupID)?.(f, word, out, seconds);
+    // AddTrackingSpeed: a turret's tracking, by the attribute's name.
+    const tracking = f.attr(ATTR.trackingSpeed) ?? 0;
+    if (tracking !== 0) {
+      const text = word("UI/Inflight/ModuleRacks/Tooltips/WeaponAccuracyScore", { activeName: f.attributeName(ATTR.trackingSpeed) ?? "", activeValue: tracking });
+      if (text !== null) out.push({ icon: f.attributeIcon(ATTR.trackingSpeed), iconSize: 24, text });
+    }
+  }
   if (f.reactivationText) {
     out.push({ icon: null, iconSize: 24, text: f.attributeName(REACTIVATION_DELAY) || "Reactivation Delay", value: f.reactivationText });
   }
@@ -519,19 +537,9 @@ export function moduleTooltipRows(f: ModuleTooltipFacts, word: TooltipWord, fmtD
     out.push({ icon: null, iconSize: 24, text: `Reloading, ${seconds(1000 * Math.ceil(remainingMs / 1000))}`,
       progress: Math.max(0, 1 - remainingMs / durationMs), progressLabel: "Reloading" });
   }
-  // A stack is reserved before its sublocation exists. Mixing it with the previous
-  // gun attributes would display a false zero DPS and the unloaded optimal range.
-  if (f.chargePending) return out;
-  const range = rangeText(f, word, fmtDist);
-  if (range !== null) out.push({ icon: "/client-res/ui/texture/icons/22_32_15.png", iconSize: 24, text: range });
-  // ShouldAddDps: a module that takes charges (GetChargeTypeAndQty answers a quantity, nought where none is loaded)
-  if (compatible) dpsRows(f, word, out);
-  if (f.groupID !== null) INFO_BY_GROUP.get(f.groupID)?.(f, word, out, seconds);
-  // AddTrackingSpeed: a turret's tracking, by the attribute's name.
-  const tracking = f.attr(ATTR.trackingSpeed) ?? 0;
-  if (tracking !== 0) {
-    const text = word("UI/Inflight/ModuleRacks/Tooltips/WeaponAccuracyScore", { activeName: f.attributeName(ATTR.trackingSpeed) ?? "", activeValue: tracking });
-    if (text !== null) out.push({ icon: f.attributeIcon(ATTR.trackingSpeed), iconSize: 24, text });
+  if (f.repairing && f.repairTimeText) {
+    const text = word("UI/Inflight/ModuleRacks/Tooltips/RepairTimeLeft", {}) ?? "Repair time left";
+    out.push({ icon: null, iconSize: 24, text, value: f.repairTimeText });
   }
   return out;
 }
@@ -614,6 +622,7 @@ export const MODULE_TOOLTIP_LABELS: readonly string[] = [
   "UI/Inflight/ModuleRacks/Tooltips/EnergyVampireAmountPerTime", "UI/Inflight/ModuleRacks/Tooltips/EnergDestabilizedPerTime",
   "UI/Inflight/ModuleRacks/Tooltips/EnergyTransferredPerTime", "UI/Inflight/ModuleRacks/Tooltips/ShieldTransportedPerTime",
   "UI/Inflight/ModuleRacks/Tooltips/ArmorTransferredPerTime", "UI/Inflight/ModuleRacks/Tooltips/ModuleRepairing",
+  "UI/Inflight/ModuleRacks/Tooltips/RepairTimeLeft",
   "UI/Inflight/ModuleRacks/Tooltips/WeaponAccuracyScore", "UI/Inflight/ModuleRacks/Tooltips/VelocityReductionFromWeb",
   "UI/Inflight/ModuleRacks/Tooltips/WarpScramblerStrength", "/Carbon/UI/Common/WrittenDateTimeQuantityShort/Second",
   "UI/Inflight/ModuleRacks/DamagePerSecond", "UI/Inflight/ModuleRacks/Tooltips/OneDamageTypeText",
