@@ -308,6 +308,52 @@ test("a flag cruiser uses the pilot's specialized ammunition hold when unloading
   assert.deepEqual(writes().map(r => [r.method, r.args]), [["UnloadAmmo", [9001, 5001, [9001, 90000001, 143], null]]]);
 });
 
+async function launcherRack(chargeTypeID: number | null) {
+  const { flow, store, requests } = await dockedFlow(respondOk(path => {
+    if (path.startsWith("/api/client-data/dogma-types")) return { status: 200, body: { ok: true, available: true,
+      types: {
+        499: { groupID: 509, categoryID: 7, defaultEffectID: 101, effects: [101], attributes: [], requiredSkills: [] },
+        210: { groupID: 384, categoryID: 8, defaultEffectID: 201, effects: [201], attributes: [], requiredSkills: [] },
+      },
+      effects: { 101: { name: "useMissiles", category: 1 }, 201: { name: "missile", category: 2 } },
+    } };
+    if (path === "/api/bridge/fitting") return { status: 200, body: fittingPanel({ stationID: null,
+      slots: { type: "list", items: [
+        packedRow({ itemID: 5001, typeID: 499, groupID: 509, categoryID: 7, flagID: 27 }),
+        ...(chargeTypeID === null ? [] : [packedRow({ itemID: 6040, typeID: chargeTypeID, categoryID: 8, quantity: 3, flagID: 27 })]),
+      ] },
+    }) };
+    return null;
+  }), null);
+  store.apply({ type: "flight/status", status: { inSpace: true, docked: false, solarSystemID: 30000142, stationID: null,
+    structureID: null, shipID: 9001, shipMode: null, shipSpeedFraction: null, shipTypeID: 621, shipGroupID: 26, shipIsCapsule: false } });
+  return { flow, requests };
+}
+
+test("an empty missile launcher asks for neither a lock nor an activation, and names the launcher locally", async () => {
+  const { flow, requests } = await launcherRack(null);
+  assert.equal(await flow.rackModuleTargeting(5001), null);
+  assert.equal(flow.dialogsSaid.get().length, 0);
+  assert.equal(await flow.rackChargeReady(5001, null), false);
+  const warning = flow.dialogsSaid.get().at(-1);
+  assert.equal(warning?.dialog, "NoCharges");
+  assert.deepEqual(warning?.values, { type: "dict", entries: [["launcher", [4, 499]]] });
+  assert.equal(requests.some(r => r.body.service === "dogmaIM"), false);
+});
+
+test("loaded missiles arm targeting, a stale button does nothing and orbital ammunition stays silent", async () => {
+  const { flow } = await launcherRack(210);
+  assert.equal(await flow.rackModuleTargeting(5001), "lock");
+  assert.equal(await flow.rackChargeReady(5001, null), false);
+  assert.equal(await flow.rackChargeReady(5001, 210), true);
+  assert.equal(await flow.rackChargeReady(5002, 210), false);
+  assert.deepEqual(flow.dialogsSaid.get(), []);
+  const orbital = await launcherRack(32801);
+  assert.equal(await orbital.flow.rackModuleTargeting(5001), null);
+  assert.equal(await orbital.flow.rackChargeReady(5001, 32801), false);
+  assert.deepEqual(orbital.flow.dialogsSaid.get(), []);
+});
+
 const fromRack = { shipID: 9001, moduleID: 5001, moduleTypeID: 484, flag: 27, charge: null };
 const withAmmo = { ...fromRack, charge: { itemID: 6010, typeID: 185 } };
 

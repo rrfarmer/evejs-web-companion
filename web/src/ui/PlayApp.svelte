@@ -7665,7 +7665,8 @@
               // A refused stop leaves the effect running. A deferred one has its own timer.
               if (stopAskedAt.get(m.itemID) === asked) stopAskedAt.delete(m.itemID);
             }
-          } else if (!(await beginWeaponAim(m)) && !(await attackBlocked(m, targetID)) && fittedHere(m.itemID)) await s.flow.activateModule(m.itemID, {
+          } else if (await s.flow.rackChargeReady(m.itemID, m.charge?.typeID ?? null) && fittedHere(m.itemID) &&
+            !(await beginWeaponAim(m)) && !(await attackBlocked(m, targetID)) && fittedHere(m.itemID)) await s.flow.activateModule(m.itemID, {
             typeID: m.typeID, targetID, effect: override === "targetPassively" ? override : undefined,
             repeat: override === "repeat" ? -1 : undefined,
           });

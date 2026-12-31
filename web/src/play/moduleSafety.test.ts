@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { defaultTypeEffect, relevantModuleEffect } from "../bridge/dogmaWrites.ts";
+import { defaultTypeEffect, rackChargeIssue, relevantModuleEffect } from "../bridge/dogmaWrites.ts";
 import type { DogmaEffectFacts, DogmaStatic, DogmaTypeFacts } from "../bridge/dogma/location.ts";
 import { fighterSafety, moduleSafety, safetyWarning, safetyWarningRow, type TargetSafetyInput } from "./targetSafety.ts";
 
@@ -59,7 +59,7 @@ test("targeting and safety share charge resolution for launchers and focused dis
   });
   const effect = (name: string, category = 1): DogmaEffectFacts => ({ name, category, chanceAttributeID: null, modifiers: null });
   const data: DogmaStatic = {
-    types: { 1: type(101), 2: type(3380), 3: type(42), 4: type(73) }, attributes: {},
+    types: { 1: type(101), 2: type(3380), 3: type(42), 4: type(73), 5: { ...type(73), defaultEffectID: null }, 6: type(999) }, attributes: {},
     effects: {
       101: effect("useMissiles"), 3380: effect("warpDisruptSphere"), 42: { ...effect("turretFitted"), ...gun },
       73: { ...effect("missile"), ...gun },
@@ -77,6 +77,14 @@ test("targeting and safety share charge resolution for launchers and focused dis
   assert.equal(relevantModuleEffect(data, 3, 4)?.name, "turretFitted");
   assert.equal(relevantModuleEffect(null, 3, 4), null);
   assert.equal(moduleSafety(relevantModuleEffect(data, 1, 4), input), "criminal");
+  assert.equal(rackChargeIssue(data, 1, null), "NoCharges");
+  assert.equal(rackChargeIssue(data, 1, 4), null);
+  assert.equal(rackChargeIssue(data, 2, null), null);
+  assert.equal(rackChargeIssue(data, 2, 5), "NoCharges");
+  assert.equal(rackChargeIssue(data, 3, null), null);
+  assert.equal(rackChargeIssue(data, 1, 6), null);
+  assert.equal(rackChargeIssue(null, 1, null), null);
+  for (const type of [32799, 32801, 32803]) assert.equal(rackChargeIssue(data, 3, type), "orbital");
 });
 
 test("the same warning has a short text label, local words and a tinted icon in both trays", () => {

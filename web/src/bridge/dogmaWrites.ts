@@ -42,13 +42,27 @@ export function defaultTypeEffect(data: DogmaStatic | null, typeID: number): Dog
   return effectID == null ? null : data?.effects[effectID] ?? null;
 }
 
+function chargeEffect(effect: DogmaEffectFacts | null, chargeTypeID: number | null): boolean {
+  return effect?.name === "useMissiles" || (effect?.name === "warpDisruptSphere" && chargeTypeID !== null);
+}
+
 /** shipmodulebutton.GetRelevantEffect selects the effect that targets and Crimewatch see. */
 export function relevantModuleEffect(data: DogmaStatic | null, typeID: number, chargeTypeID: number | null): DogmaEffectFacts | null {
   const effect = defaultTypeEffect(data, typeID);
-  if (effect?.name === "useMissiles" || (effect?.name === "warpDisruptSphere" && chargeTypeID !== null)) {
+  if (chargeEffect(effect, chargeTypeID)) {
     return chargeTypeID === null ? null : defaultTypeEffect(data, chargeTypeID);
   }
   return effect;
+}
+
+/** ShipModuleButton.ActivateEffect checks the charge before acquiring a
+ * target. Tactical ammunition is reserved for orbital strikes. An unread
+ * type or effect alone is not evidence that the launcher is empty. */
+export function rackChargeIssue(data: DogmaStatic | null, typeID: number, chargeTypeID: number | null) {
+  if (chargeTypeID === 32801 || chargeTypeID === 32803 || chargeTypeID === 32799) return "orbital";
+  if (!chargeEffect(defaultTypeEffect(data, typeID), chargeTypeID)) return null;
+  if (chargeTypeID === null || data?.types[chargeTypeID]?.defaultEffectID === null) return "NoCharges";
+  return null;
 }
 
 /** EveSharper acknowledges a single order with its module ID. Only the snapshot proves the effect. */

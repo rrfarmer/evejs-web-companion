@@ -1399,7 +1399,7 @@ import { validExtractorDraft } from "../bridge/extractorSurvey.ts";
 import type { ExtractorHead } from "../store/types.ts";
 import { PendingOverloads } from "./pendingOverload.ts";
 import { ModuleReactivations, REACTIVATION_DELAY } from "../bridge/moduleReactivation.ts";
-import { defaultTypeEffect, relevantModuleEffect, activateModule as activateModuleCall, createDefaultEffects, createModuleRepairs, createOverloadEffects, createWeaponGrouping, deactivateModule as deactivateModuleCall, loadAmmo as loadAmmoCall, rackOverloadIDs, repairWaitMs, setModuleOnline as setModuleOnlineCall, setOverload as setOverloadCall, unloadAmmo as unloadAmmoCall, type ModuleActionResult, type ModuleDeps } from "../bridge/dogmaWrites.ts";
+import { defaultTypeEffect, relevantModuleEffect, rackChargeIssue, activateModule as activateModuleCall, createDefaultEffects, createModuleRepairs, createOverloadEffects, createWeaponGrouping, deactivateModule as deactivateModuleCall, loadAmmo as loadAmmoCall, rackOverloadIDs, repairWaitMs, setModuleOnline as setModuleOnlineCall, setOverload as setOverloadCall, unloadAmmo as unloadAmmoCall, type ModuleActionResult, type ModuleDeps } from "../bridge/dogmaWrites.ts";
 import { keptByType, keptTypeAttributes, keptWhereKnown } from "../bridge/keptTypeFacts.ts";
 import { moduleActivation, type ModuleActivation } from "../nav/moduleActivation.ts";
 import type { AmmoPlace, AmmoSession } from "../bridge/dogmaWrites.ts";
@@ -2761,6 +2761,9 @@ export interface AppFlow {
   unloadRackCharge(moduleID: number): Promise<void>;
   /** The HUD's target order follows the relevant effect, including a launcher's loaded charge. */
   rackModuleTargeting(moduleID: number): Promise<"lock" | "passive" | null>;
+  /** Recheck the ammunition before aiming or firing, including when the
+   * target was already locked or selected after the first button press. */
+  rackChargeReady(moduleID: number, chargeTypeID: number | null): Promise<boolean>;
   /** tactical.FindMaxRange uses the fitted module's default effect. */
   rackRangeAttribute(typeID: number): number | null;
   /** Synchronous lookup for the HUD using the module and charge type data already held. */
@@ -45474,11 +45477,30 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     async rackModuleTargeting(moduleID) {
       const module = store.fitting.get().slots.find((slot) => slot.module?.itemID === moduleID)?.module;
       if (!module) return null;
-      const chargeTypeID = module.charge?.typeID ?? null;
+      const chargeTypeID = module.charge && module.charge.quantity > 0 ? module.charge.typeID : null;
       const data = await dogmaStaticFor(chargeTypeID === null ? [module.typeID] : [module.typeID, chargeTypeID], []);
+      if (rackChargeIssue(data, module.typeID, chargeTypeID)) return null;
       const relevant = relevantModuleEffect(data, module.typeID, chargeTypeID);
       if (relevant?.category !== 2) return null;
       return relevant.name === "targetPassively" ? "passive" : "lock";
+    },
+
+    async rackChargeReady(moduleID, chargeTypeID) {
+      const fitted = () => store.fitting.get().slots.find(slot => slot.module?.itemID === moduleID)?.module;
+      const module = fitted();
+      if (!module) return false;
+      const sameHull = hullSession();
+      const data = await dogmaStaticFor(chargeTypeID === null ? [module.typeID] : [module.typeID, chargeTypeID], []).catch(() => null);
+      const current = fitted();
+      if (!sameHull() || !current?.online || current.typeID !== module.typeID || moduleReloading(moduleID)) return false;
+      const loaded = current.charge && current.charge.quantity > 0 ? current.charge.typeID : null;
+      if (loaded !== chargeTypeID) return false;
+      const issue = rackChargeIssue(data, current.typeID, loaded);
+      if (issue === "NoCharges") {
+        sayDialog(issue, { type: "dict", entries: [["launcher", [4, current.typeID]]] },
+          "This launcher has run out of charges.", "notify");
+      }
+      return issue === null;
     },
 
     async rackModuleMenu(moduleID) {
