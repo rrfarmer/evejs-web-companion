@@ -4,7 +4,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { formatTemplate } from "../bridge/clientWords.ts";
 import { fmtDist } from "../space/overview.ts";
-import { moduleRangeParts, moduleTooltipRows, waitingForCharge, type ModuleTooltipFacts } from "./moduleTooltip.ts";
+import { moduleRangeParts, moduleTooltipRows, reloadCountdown, waitingForCharge, type ModuleTooltipFacts } from "./moduleTooltip.ts";
 import { genericTooltipDelay, moduleTooltipDelay, tooltipWait } from "./radialSettings.ts";
 
 test("a reload keeps expected charges pending until its simulation clock catches up", () => {
@@ -124,28 +124,42 @@ test("a mining laser: its name and shortcut, its optimal range, its amount per c
   ]);
 });
 
+test("reload uses the live ring clock, including the last fraction, until it expires", () => {
+  const words = { "/Carbon/UI/Common/DateTimeQuantity/DateTimeShort2Elements": "{value1}:{value2}" };
+  const reload = { chargeTypeID: 222, durationMs: 61000, startedAtMs: 100, startedAtSimMs: 5000 };
+  assert.equal(reloadCountdown(reload, 200000, 5000, words), "01:01");
+  assert.equal(reloadCountdown(reload, 300000, 5001, words), "01:00");
+  assert.equal(reloadCountdown(reload, 400000, 5001, words), "01:00");
+  assert.equal(reloadCountdown(reload, 400000, 65999, words), "00:00");
+  assert.equal(reloadCountdown(reload, 400000, 66000, words), null);
+  assert.equal(reloadCountdown(reload, 3099, undefined, words), "00:58");
+  assert.equal(reloadCountdown(reload, 61100, undefined, words), null);
+  assert.equal(reloadCountdown(reload, 200, 5000, {}), null);
+  assert.equal(reloadCountdown(undefined, 200, 5000, words), null);
+});
+
 test("a reactivation reading uses its local attribute label ahead of a simultaneous reload", () => {
-  const base = facts({ attributeName: id => id === 669 ? "Reactivation Delay" : null, reload: { remainingMs: 6000, durationMs: 10000 } });
+  const base = facts({ attributeName: id => id === 669 ? "Cooldown" : id === 1795 ? "Ammunition" : null, reloadText: "00:06" });
   const rows = moduleTooltipRows({ ...base, reactivationText: "02:17" }, word, fmtDist);
-  assert.deepEqual(rows.slice(1).map(row => [row.text, row.value]), [["Reactivation Delay", "02:17"], ["Reloading, 6s", undefined]]);
+  assert.deepEqual(rows.slice(1).map(row => [row.text, row.value]), [["Cooldown", "02:17"], ["Ammunition", "00:06"]]);
   assert.equal(moduleTooltipRows(base, word, fmtDist).length, 2);
 });
 
 test("repairing modules round damage up and show the localized clock after the other countdowns", () => {
   const base = facts({ damagePercent: 7.001, repairing: true, repairTimeText: "00:19", attrs: { 54: 100 },
-    reactivationText: "00:12", reload: { remainingMs: 4300, durationMs: 5000 } });
+    reactivationText: "00:12", attributeName: () => null, reloadText: "00:04" });
   const rows = moduleTooltipRows(base, word, fmtDist);
   assert.match(rows[0]!.text, /8% damaged \(repairing\)/);
-  assert.deepEqual(rows.slice(1).map(row => row.text), ["Range within 100 m", "Turret Tracking", "Reloading, 5s", "Time to repair"]);
+  assert.deepEqual(rows.slice(1).map(row => row.text), ["Range within 100 m", "Reactivation Delay", "Reload Time", "Time to repair"]);
   assert.deepEqual(rows.at(-1), { icon: null, iconSize: 24, text: "Time to repair", value: "00:19" });
   const pending = moduleTooltipRows({ ...base, chargePending: true }, word, fmtDist);
   assert.deepEqual(pending.slice(1), rows.slice(2));
   const ended = moduleTooltipRows({ ...base, damagePercent: 0, repairTimeText: null }, word, fmtDist);
   assert.doesNotMatch(ended[0]!.text, /damaged|repairing/);
-  assert.equal(ended.at(-1)?.text, "Reloading, 5s");
+  assert.equal(ended.at(-1)?.text, "Reload Time");
   const canceled = moduleTooltipRows({ ...base, damagePercent: .07 * 100, repairing: false }, word, fmtDist);
   assert.match(canceled[0]!.text, /7% damaged$/);
-  assert.equal(canceled.at(-1)?.text, "Reloading, 5s");
+  assert.equal(canceled.at(-1)?.text, "Reload Time");
 });
 
 test("a crystal reports its own fractional wear on the charge row, apart from the gun's heat", () => {
@@ -174,8 +188,8 @@ test("a reload can arrive before the charge type, quantity and effective range",
   const notice = { chargeTypeID: 185, startedAtMs: 5000, durationMs: 10000 };
   const empty = facts({ typeID: 484, groupID: 55, turret: true, attrs: { 54: 1000 } });
   const chargePending = waitingForCharge(notice, undefined, false, 5001);
-  const rows = moduleTooltipRows({ ...empty, chargePending, reload: { remainingMs: 9999, durationMs: 10000 } }, word, fmtDist);
-  assert.equal(rows.at(-1)?.text, "Reloading, 10s");
+  const rows = moduleTooltipRows({ ...empty, chargePending, reloadText: "00:09", attributeName: () => null }, word, fmtDist);
+  assert.deepEqual(rows.at(-1), { icon: null, iconSize: 24, text: "Reload Time", value: "00:09" });
   assert.deepEqual(moduleRangeParts({ ...empty, chargePending }), [0, 0]);
   assert.ok(waitingForCharge(notice, 178, true, 5010));
   assert.ok(waitingForCharge(notice, 185, false, 15002));
@@ -188,9 +202,8 @@ test("a reserved stack counts down without combining its damage with an empty gu
   const base = facts({ typeID: 484, typeName: "125mm Gatling AutoCannon I", groupID: 55, turret: true,
     attrs: { 51: 2160, 64: 2.96484375, 54: 1000 }, charge: { typeID: 185, groupID: 83, name: "EMP S", quantity: 17 },
   });
-  const pending = moduleTooltipRows({ ...base, chargePending: true, reload: { remainingMs: 2400, durationMs: 10000 } }, word, fmtDist);
-  assert.equal(pending.at(-1)?.text, "Reloading, 3s");
-  assert.equal(pending.at(-1)?.progress, .76);
+  const pending = moduleTooltipRows({ ...base, chargePending: true, reloadText: "00:02", attributeName: () => null }, word, fmtDist);
+  assert.deepEqual(pending.at(-1), { icon: null, iconSize: 24, text: "Reload Time", value: "00:02" });
   assert.ok(!pending.some(row => /Damage Per Second|range within/.test(row.text)));
   const ready = moduleTooltipRows({ ...base, attr: id => id === 54 ? 500 : base.attr(id),
     chargeAttr: id => ({ 114: 9, 116: 2, 117: 1 } as Record<number, number>)[id] ?? null }, word, fmtDist);

@@ -71,7 +71,7 @@ export function drawModuleTooltip(panel: HTMLDivElement, rows: readonly ModuleTo
       Object.assign(text.style, { display: "grid", gridColumn: "2 / 4", gridTemplateColumns: "minmax(80px, 1fr) auto", gap: "8px", alignItems: "center", padding: "0 4px" });
       const track = document.createElement("div");
       track.setAttribute("role", "progressbar");
-      track.setAttribute("aria-label", row.progressLabel ?? "Damage ramp-up");
+      track.setAttribute("aria-label", "Damage ramp-up");
       track.setAttribute("aria-valuenow", String(Math.round(100 * row.progress)));
       Object.assign(track.style, { height: "6px", background: "rgba(255,255,255,0.15)" });
       const fill = document.createElement("div");

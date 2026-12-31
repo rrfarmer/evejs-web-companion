@@ -8,6 +8,19 @@ import { fmtDist } from "../space/overview.ts";
 import type { ModuleReload } from "../store/types.ts";
 import { REACTIVATION_DELAY } from "../bridge/moduleReactivation.ts";
 import { moduleWindow } from "../bridge/moduleTiming.ts";
+import { shortFormInterval } from "../bridge/timeInterval.ts";
+
+export const RELOAD_TIME = 1795;
+
+/** Read the same interval as the slot ring, even when simulation time pauses.
+ * Keep the final partial second visible until the window closes. */
+export function reloadCountdown(reload: ModuleReload | undefined, now: number, sim: number | undefined,
+  templates: Readonly<Record<string, string | null | undefined>>): string | null {
+  const window = moduleWindow(reload, now, sim);
+  if (!window) return null;
+  const left = window.durationMs - (now - window.startedAtMs);
+  return shortFormInterval(BigInt(Math.trunc(left * 10_000)), templates, "minute", "second");
+}
 
 /** A reload can beat both the hold's quantity and the new charge's effective attributes.
  * A completed reload stays in the fitting history after a subsequent unload. */
@@ -32,7 +45,6 @@ export interface ModuleTooltipRow {
   readonly value?: string | null;
   /** Fraction filled in a progress row, with its percentage in text. */
   readonly progress?: number;
-  readonly progressLabel?: string;
   /** AddAttributeRow: a row of attribute values, each its icon and its text, under a header row. */
   readonly values?: readonly { readonly icon: string | null; readonly text: string }[];
   /** AddRowAndHeaderForManyAttributes' header: 24 px high, its text at the foot. */
@@ -54,7 +66,7 @@ export interface ModuleTooltipFacts {
   readonly repairTimeText?: string | null;
   readonly charge: { readonly typeID: number; readonly groupID: number | null; readonly quantity: number; readonly name: string } | null;
   readonly reactivationText?: string | null;
-  readonly reload?: { remainingMs: number; durationMs: number } | null;
+  readonly reloadText?: string | null;
   readonly chargePending?: boolean;
   /** The distance attribute of the fitted module's default effect, if any. */
   readonly rangeAttributeID: number | null;
@@ -543,10 +555,8 @@ export function moduleTooltipRows(f: ModuleTooltipFacts, word: TooltipWord, fmtD
   if (f.reactivationText) {
     out.push({ icon: null, iconSize: 24, text: f.attributeName(REACTIVATION_DELAY) || "Reactivation Delay", value: f.reactivationText });
   }
-  if (f.reload && f.reload.durationMs > 0 && f.reload.remainingMs > 0) {
-    const { durationMs, remainingMs } = f.reload;
-    out.push({ icon: null, iconSize: 24, text: `Reloading, ${seconds(1000 * Math.ceil(remainingMs / 1000))}`,
-      progress: Math.max(0, 1 - remainingMs / durationMs), progressLabel: "Reloading" });
+  if (f.reloadText) {
+    out.push({ icon: null, iconSize: 24, text: f.attributeName(RELOAD_TIME) || "Reload Time", value: f.reloadText });
   }
   if (f.repairing && f.repairTimeText) {
     const text = word("UI/Inflight/ModuleRacks/Tooltips/RepairTimeLeft", {}) ?? "Repair time left";

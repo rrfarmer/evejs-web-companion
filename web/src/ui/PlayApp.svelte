@@ -297,7 +297,7 @@
   import { ACTIVATE_GATE_LABEL, IN_WARP_HINT_LABEL } from "../bridge/gateActivation.ts";
   import { bridgeShipCheck, JUMP_USING_BRIDGE } from "../play/gateTravel.ts";
   import type { HudModule } from "../play/shipHud.ts";
-  import { CRYSTAL_GROUPS, DOT_DURATION_ATTRIBUTE, MODULE_TOOLTIP_LABELS, moduleRange, moduleTooltipRows, waitingForCharge } from "../play/moduleTooltip.ts";
+  import { CRYSTAL_GROUPS, DOT_DURATION_ATTRIBUTE, MODULE_TOOLTIP_LABELS, RELOAD_TIME, reloadCountdown, moduleRange, moduleTooltipRows, waitingForCharge } from "../play/moduleTooltip.ts";
   import { cycleRamp, reactivationDial, type RackClock } from "../play/legacyTimers.ts";
   import { REACTIVATION_DELAY } from "../bridge/moduleReactivation.ts";
   import { NewShipHud } from "../play/newShipHud.ts";
@@ -6536,7 +6536,7 @@
       return typeFacts.get(typeID) ?? null;
     };
     // (and the pools' resonances for the HUD health tooltip: shield 271/274/273/272, armor 267/270/269/268, hull 113/110/109/111)
-    const TIP_ATTRIBUTES = [REACTIVATION_DELAY, 37, 160, 84, 83, 68, 67, 90, 97, 20, 105, 114, 118, 117, 116, DOT_DURATION_ATTRIBUTE, 271, 274, 273, 272, 267, 270, 269, 268, 113, 110, 109, 111];
+    const TIP_ATTRIBUTES = [REACTIVATION_DELAY, RELOAD_TIME, 37, 160, 84, 83, 68, 67, 90, 97, 20, 105, 114, 118, 117, 116, DOT_DURATION_ATTRIBUTE, 271, 274, 273, 272, 267, 270, 269, 268, 113, 110, 109, 111];
     const attributeLook = new Map<number, { readonly icon: string | null; readonly nameID: number | null }>();
     void s.flow.attributeDisplay(TIP_ATTRIBUTES).then((found) => {
       for (const [id, d] of found ?? []) attributeLook.set(id, { icon: d.iconFile ? `/client-res/${d.iconFile.replace(/^res:\//i, "").toLowerCase()}` : null, nameID: d.displayNameID });
@@ -6570,7 +6570,7 @@
         const volume = attrOf(charge, 161) ?? 0;
         if (!charge || !bonus || !volume) return null;
         const n = Math.trunc((attrOf(item, 38) ?? 0) / volume);
-        const reload = attrOf(item, 1795) ?? 0;
+        const reload = attrOf(item, RELOAD_TIME) ?? 0;
         const avg = n > 0 ? (n * bonus) / (n * duration + reload) * duration : 0;
         return -avg / cycle * 1000;
       }
@@ -6738,7 +6738,7 @@
         reactivationText: m.reactivation
           ? shortFormInterval(BigInt(Math.ceil(m.reactivation.remainingMs)) * 10_000n, s.store.words.get().templates, "minute", "second")
           : null,
-        reload: m.reload ? { remainingMs: m.reload.startedAtMs + m.reload.durationMs - Date.now(), durationMs: m.reload.durationMs } : null,
+        reloadText: reloadCountdown(fitted.reloads[m.itemID], Date.now(), live?.effectSimNow(), s.store.words.get().templates),
         damagePercent: (repair?.damage ?? m.damage ?? 0) * 100,
         repairing: repair !== null,
         repairTimeText: repair && repair.remainingMs > 0
