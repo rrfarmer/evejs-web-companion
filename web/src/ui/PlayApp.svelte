@@ -209,6 +209,7 @@
   import { commandForKey, COMBAT_WORDS, mouseButtonsAsKeys, onShortcutsChanged, scannerControlCommand, setElevatedPlayer, setJobBoardMode } from "../play/shortcutKeys.ts";
   import { hasElevatedPlayerRole } from "../bridge/gmWrites.ts";
   import { TARGET_LOCKED_LABEL } from "../play/targetLock.ts";
+  import { fleetTargetLabel } from "../play/fleetTagMenu.ts";
   import { TARGET_LIST_WORDS } from "../play/targetListAnchor.ts";
   import { ECM_TIME_LEFT, targetFighterWeapons } from "../play/targetWeapons.ts";
   import type { InfoWindowHost, PreviewInfoWindow } from "./infoWindowHost.ts";
@@ -7070,6 +7071,7 @@
         if (typeof t !== "string") s.flow.requestWords([label]);
         return { icon: BROADCAST_ICONS[b.name], hint: typeof t === "string" ? t : "" };
       },
+      fleetTargetTag: (itemID) => fleetTargetLabel(s.store.fleet.get(), itemID),
       fleetTagAndTarget: (itemID) => {
         const fleet = s.store.fleet.get();
         const b = fedBroadcasts(s).current(itemID, Date.now());
@@ -7080,8 +7082,7 @@
           if (typeof t !== "string") s.flow.requestWords([label]);
           code = typeof t === "string" ? plainText(formatTemplate(t, { targetID: b.target.number } as never, { nameOf: () => null } as never)) : String(b.target.number);
         }
-        const tag = fleet.availability === "ready" ? fleet.targetTags?.get(itemID) ?? "" : "";
-        return code && tag ? `${code} / ${tag}` : code || tag;
+        return fleetTargetLabel(fleet, itemID, code);
       },
       broadcastOnItem: (name, id, typeID) => void s.flow.broadcastOnItem(name, id, typeID).catch(() => {}),
       openShipHold: (key) => shipHoldTarget.ask(key),

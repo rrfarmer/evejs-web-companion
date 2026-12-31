@@ -4,6 +4,8 @@ import { playUiEvent } from "./uiAudio.ts";
 import { cancelGenericHint, scheduleGenericHint } from "./labelShortcutTooltip.ts";
 import type { MiningSurveyProgress } from "../store/types.ts";
 import { hudSettingNow } from "../store/hudSettings.ts";
+import { ContextMenu } from "./contextMenu.ts";
+import { holdToOpen } from "./radialMenu.ts";
 import { TargetCardDrag, TargetListAnchor } from "./targetListAnchor.ts";
 import { MAX_TARGET_WIDTH, arrangeTargetRows, reorderTarget, targetBarOrigin, targetCorner, targetGridSize, targetTracks,
   type TargetBarAnchor, type TargetGrid } from "./targetBarLayout.ts";
@@ -200,7 +202,7 @@ const CSS = `
 .target-bar .tb-insert.full { background: rgba(255,128,0,.5); }
 .target-bar .tb-target .tb-weapon { pointer-events: auto; }
 .target-bar .tb-target .tb-weapon.tb-linked { filter: brightness(1.5); }
-.target-bar .tb-fighter { border: none; padding: 0; background: transparent; color: #fff; }
+.target-bar .tb-fighter { min-height: 0; min-width: 0; border: none; padding: 0; background: transparent; color: #fff; }
 .target-bar .tb-fighter img { width: 100%; height: 100%; pointer-events: none; }
 .target-bar .tb-fighter::after { content: attr(data-squadron); position: absolute; top: -1px; left: -2px; padding: 0 3px; background: #152734ee; font: bold 11px/14px ${FONT}; }
 .target-bar .tb-fighter:disabled { opacity: .5; }
@@ -215,7 +217,10 @@ const CSS = `
   mask: radial-gradient(closest-side, transparent 81%, #000 86% 96%, transparent);
 }
 .target-bar .tb-hilite { display: none; }
-.target-bar .tb-bar:hover .tb-hilite { display: block; }
+.target-bar .tb-bar:is(:hover, .hovered, :focus-visible) .tb-hilite { display: block; }
+.target-bar .tb-bar:focus-visible { outline: 1px solid #99dcec; outline-offset: 1px; }
+.target-bar .tb-fleet-tag { position: absolute; left: calc(50% + 15px); bottom: 8px; transform: translateX(-50%);
+  color: rgba(255,255,255,.75); font: bold 13px/16px ${FONT}; text-shadow: 1px 1px 0 #000; pointer-events: none; }
 .target-bar .tb-icon { -webkit-mask: url("${TEX.shipMask}") center / 100% 100% no-repeat; mask: url("${TEX.shipMask}") center / 100% 100% no-repeat; }
 .target-bar .tb-label { position: absolute; left: 0; width: ${MAX_TARGET_WIDTH}px; height: ${LABEL_LINE}px; line-height: ${LABEL_LINE}px;
   font-size: 12px; font-family: ${FONT}; color: rgba(255,255,255,0.75); text-align: center; white-space: nowrap; overflow: hidden;
@@ -225,10 +230,6 @@ const CSS = `
 @keyframes tb-spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
 @keyframes tb-pulse { 0%, 100% { opacity: 0.2; } 50% { opacity: 0.5; } }
 .target-bar .tb-spin { animation: tb-spin 3.5s linear infinite, tb-pulse 3s cubic-bezier(0.3333, 0, 0.6667, 1) infinite; }
-.tb-menu { position: fixed; z-index: 1000; min-width: 140px; padding: 3px 0; background: rgba(12,14,16,0.95); border: 1px solid rgba(255,255,255,0.18);
-  font: 12px/1.35 ${FONT}; color: rgba(255,255,255,0.85); }
-.tb-menu div { padding: 3px 12px; cursor: default; }
-.tb-menu div:hover { background: rgba(255,255,255,0.12); }
 /* TargetedIndicator's targeting parts, for the in-space bracket */
 @keyframes tb-lock-shrink { from { width: 120px; height: 120px; opacity: 0.1; } to { width: 0; height: 0; opacity: 1; } }
 .tb-locking { position: absolute; left: calc(50% - ${ICON_SIZE / 2}px); top: calc(50% - ${ICON_SIZE / 2}px); width: ${ICON_SIZE}px; height: ${ICON_SIZE}px; pointer-events: none; }
@@ -266,6 +267,8 @@ export interface TargetBarEntry {
   typeName?: string | null;
   /** SetStandingIcon: the state flag's markup (overview.flagMarkup), at the icon's bottom centre. */
   flagHtml?: string | null;
+  fleetTag?: string;
+  hovered?: boolean;
   /** SetBracketIcon (an NPC entity): its bracket texture and GetIconColor, at the icon's bottom centre. */
   bracket?: { readonly url: string; readonly colour: string } | null;
   /** Surface distance in metres. */
@@ -326,7 +329,7 @@ class TargetInBar {
   readonly itemID: number;
   readonly root: HTMLDivElement;
   private readonly owner: TargetBar;
-  private readonly bar: HTMLDivElement;
+  readonly bar: HTMLDivElement;
   private readonly iconContainer: HTMLDivElement;
   private readonly circle: HTMLImageElement;
   private readonly indicator: HTMLDivElement;
@@ -394,7 +397,7 @@ class TargetInBar {
     this.icon.style.visibility = "hidden";
     this.icon.onload = () => { this.icon.style.visibility = ""; };
     this.icon.onerror = () => { this.icon.style.visibility = "hidden"; };
-    // labelContainer: TOTOP under the bar, then the 32 px assignedPar (module and drone icons; not drawn yet)
+    // The labels sit below the ring, followed by the assigned module, drone and fighter icons.
     this.labelBox = div(this.root, 0, BAR_HEIGHT, MAX_TARGET_WIDTH, 0, "tb-labels");
     for (let i = 0; i < 4; i++) {
       const l = div(this.labelBox, 0, 0, MAX_TARGET_WIDTH, LABEL_LINE, "tb-label");
@@ -433,8 +436,24 @@ class TargetInBar {
       });
       this.setHint(lines.join(String.fromCharCode(10)));
     });
-    this.bar.addEventListener("mouseleave", () => this.setHint(""));
-    this.bar.addEventListener("contextmenu", (e) => { e.preventDefault(); e.stopPropagation(); this.owner.openMenu(this.itemID, e.clientX, e.clientY); });
+    this.bar.tabIndex = 0;
+    this.bar.setAttribute("role", "button");
+    this.bar.setAttribute("aria-haspopup", "menu");
+    this.bar.addEventListener("mouseenter", () => this.owner.hoverCard(this.itemID, true));
+    this.bar.addEventListener("mouseleave", () => {
+      this.setHint("");
+      this.owner.hoverCard(this.itemID, false);
+    });
+    this.bar.addEventListener("keydown", e => {
+      const menu = e.key === "ContextMenu" || (e.key === "F10" && e.shiftKey);
+      if (!menu && (e.altKey || e.shiftKey || e.ctrlKey || e.metaKey || (e.key !== "Enter" && e.key !== " "))) return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.repeat) return;
+      if (!menu) { this.owner.onSelect(this.itemID); return; }
+      const box = this.bar.getBoundingClientRect();
+      this.owner.openMenu(this.itemID, box.left, box.bottom);
+    });
   }
 
   /**
@@ -453,6 +472,7 @@ class TargetInBar {
   /** Returns true when the target's height changed (the row is then laid out again). */
   update(e: TargetBarEntry, now: number): boolean {
     if (this.health.hidden !== !!e.noDamageBar) this.health.hidden = !!e.noDamageBar;
+    this.bar.classList.toggle("hovered", !!e.hovered);
     // damageValuseForTooltip: each layer's share, unknown as 1.0 (GetDamageHint's default)
     this.hintRatios = [e.shieldRatio ?? 1, e.armorRatio ?? 1, e.hullRatio ?? 1];
     if (e.typeID !== this.typeID) {
@@ -462,6 +482,7 @@ class TargetInBar {
     }
     if (e.active !== this.active) {
       this.active = e.active;
+      this.bar.setAttribute("aria-pressed", String(e.active));
       // ActiveTarget
       this.iconContainer.style.opacity = e.active ? "1" : "0.8";
       this.circle.style.opacity = e.active ? "0.5" : "0.25";
@@ -469,12 +490,12 @@ class TargetInBar {
     }
     // SetStandingIcon (AddAndSetFlagIcon CENTERBOTTOM top 8, the 10 px FlagIconWithState) and, for an NPC, SetBracketIcon
     // (a 16 px Sprite CENTERBOTTOM top 5 in its icon colour), both in the icon's container
-    const badgeKey = `${e.flagHtml ?? ""}|${e.bracket?.url ?? ""}|${e.bracket?.colour ?? ""}`;
+    const badgeKey = `${e.fleetTag ?? ""}|${e.flagHtml ?? ""}|${e.bracket?.url ?? ""}|${e.bracket?.colour ?? ""}`;
     if (badgeKey !== this.badgeKey) {
       this.badgeKey = badgeKey;
       this.badges?.remove();
       this.badges = null;
-      if (e.flagHtml || e.bracket) {
+      if (e.flagHtml || e.bracket || e.fleetTag) {
         const b = document.createElement("div");
         b.className = "tb-badges";
         if (e.bracket) {
@@ -491,6 +512,12 @@ class TargetInBar {
           fl.innerHTML = e.flagHtml;
           b.appendChild(fl);
         }
+        if (e.fleetTag) {
+          const tag = document.createElement("span");
+          tag.className = "tb-fleet-tag";
+          tag.textContent = e.fleetTag;
+          b.appendChild(tag);
+        }
         this.iconContainer.appendChild(b);
         this.badges = b;
       }
@@ -499,6 +526,7 @@ class TargetInBar {
     const name = e.name ?? "";
     const typeName = e.typeName ?? null;
     if (name !== this.name || typeName !== this.typeName) {
+      this.bar.setAttribute("aria-label", name || typeName || String(this.itemID));
       this.name = name; this.typeName = typeName;
       resized = this.setLabels();
     }
@@ -948,7 +976,14 @@ export class TargetBar {
     }
     return null;
   }
-  onUnlock: (itemID: number) => void = () => {};
+  onHover: (itemID: number, over: boolean) => void = () => {};
+  onMenu: (id: number, x: number, y: number, menu: ContextMenu, anchor: HTMLElement) => void = () => {};
+  onRadial: (id: number, x: number, y: number, button: number, broadcast?: boolean) => void = () => {};
+  radialNow: () => boolean = () => false;
+  private hoverID: number | null = null;
+  private menuID: number | null = null;
+  private readonly menu = new ContextMenu();
+  private readonly unhold: () => void;
   onUnlockAll: () => void = () => {};
   canMoveTarget: () => boolean = () => true;
   gaugeColor: HTMLImageElement | null = null;
@@ -983,6 +1018,7 @@ export class TargetBar {
   closeControls(): void {
     this.handle.close();
     this.drag.cancel();
+    if (this.hoverID !== null) this.hoverCard(this.hoverID, false);
     this.closeMenu();
   }
 
@@ -996,8 +1032,6 @@ export class TargetBar {
     this.closeControls();
     this.layout(true);
   }
-  private menu: HTMLDivElement | null = null;
-  private readonly onPointerDown = (e: PointerEvent): void => { if (this.menu && !this.menu.contains(e.target as Node)) this.closeMenu(); };
 
   constructor() {
     ensureStyle();
@@ -1013,7 +1047,16 @@ export class TargetBar {
       }
     });
     void loadImage(TEX.gaugeColor).then((img) => { this.gaugeColor = img; for (const t of this.targets.values()) t.redraw(); }).catch(() => {});
-    addEventListener("pointerdown", this.onPointerDown, true);
+    // Keep a right-button hold and its release together when the wheel is remapped.
+    // Assigned modules have their own buttons, outside the target's ring.
+    this.unhold = holdToOpen(this.root, (_x, _y, e) => {
+      const bar = (e.target as Element).closest(".tb-bar");
+      return Number(bar?.closest<HTMLElement>(".tb-target")?.dataset.itemId) || null;
+    }, (id, x, y, button, broadcast) => {
+      if (!this.targets.has(id)) return;
+      if (button === 2 && !broadcast) this.openMenu(id, x, y);
+      else this.onRadial(id, x, y, button, broadcast);
+    }, true, () => this.radialNow());
   }
 
   /** Where the Selected Item window is: the client places the target bar's origin from it. Null: no window. */
@@ -1112,6 +1155,9 @@ export class TargetBar {
     }
     for (const [id, t] of this.targets) {
       if (seen.has(id)) continue;
+      t.root.inert = true;
+      this.hoverCard(id, false);
+      if (this.menuID === id) this.closeMenu();
       if (this.depleted.delete(id) || (t.hasEmptyMiningGauge() && grid?.has(id) === false)) {
         this.showMiningDeparture(t);
       } else if (this.exploded.delete(id)) {
@@ -1179,31 +1225,30 @@ export class TargetBar {
     for (const [id, t] of this.targets) if (!this.rows.some((r) => r.includes(id))) t.root.style.display = "none";
   }
 
-  // ── the target's menu: the client's is the full CelestialMenu; only Unlock Target here ──
+  hoverCard(id: number, over: boolean): void {
+    if (over ? !this.targets.has(id) || this.hoverID === id : this.hoverID !== id) return;
+    this.hoverID = over ? id : null;
+    this.onHover(id, over);
+  }
 
-  openMenu(itemID: number, x: number, y: number): void {
-    this.closeMenu();
-    const m = document.createElement("div");
-    m.className = "tb-menu";
-    m.style.left = `${x}px`;
-    m.style.top = `${y}px`;
-    const unlock = document.createElement("div");
-    unlock.textContent = "Unlock Target";
-    unlock.addEventListener("click", () => { this.closeMenu(); this.onUnlock(itemID); });
-    m.appendChild(unlock);
-    document.body.appendChild(m);
-    this.menu = m;
+  /** TargetInBar.GetTargetMenu asks for the same CelestialMenu as the bracket. */
+  openMenu(id: number, x: number, y: number): void {
+    const target = this.targets.get(id);
+    if (!target) return;
+    cancelGenericHint();
+    this.menuID = id;
+    this.onMenu(id, x, y, this.menu, target.bar);
   }
 
   private closeMenu(): void {
-    this.menu?.remove();
-    this.menu = null;
+    this.menu.close();
+    this.menuID = null;
   }
 
   dispose(): void {
     this.hoverWeapon(null);
     this.clearMiningDepartures();
-    removeEventListener("pointerdown", this.onPointerDown, true);
+    this.unhold();
     this.closeControls();
     this.root.remove();
   }

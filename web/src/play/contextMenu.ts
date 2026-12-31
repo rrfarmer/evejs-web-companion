@@ -136,33 +136,41 @@ const tex = (path: string) => clientTexture(path);
 
 export class ContextMenu {
   private readonly panels: HTMLDivElement[] = [];
-  private anchor: HTMLButtonElement | null = null;
+  private readonly parents = new WeakMap<HTMLDivElement, HTMLDivElement>();
+  private readonly expand = new WeakMap<HTMLDivElement, (keyboard: boolean) => void>();
+  private anchor: HTMLElement | null = null;
   private cleanup: (() => void) | null = null;
   private readonly onDown = (e: MouseEvent) => {
     const target = e.target as Node;
     if (!this.anchor?.contains(target) && !this.panels.some(panel => panel.contains(target))) this.close();
   };
   private readonly onKey = (e: KeyboardEvent) => {
-    if (e.key === "Escape") {
-      // A mouse-opened menu has no button anchor. It still owns Escape,
-      // otherwise the same key also opens Settings or closes the map.
+    const active = document.activeElement;
+    const depth = this.anchor ? this.panels.findIndex(panel => panel.contains(active)) : -1;
+    const parent = depth > 0 ? this.parents.get(this.panels[depth]!) : null;
+    // A mouse-opened menu has no anchor. It still owns Escape so the same
+    // key cannot open Settings or close the map.
+    if (e.key === "Escape" || (parent && e.key === "ArrowLeft")) {
       e.preventDefault();
       e.stopPropagation();
-      this.close(true);
+      if (parent) { this.closeFrom(depth); parent.focus(); }
+      else this.close(true);
       return;
     }
-    if (!this.anchor) return;
-    const rows = this.focusableRows();
-    const index = rows.indexOf(document.activeElement as HTMLDivElement);
-    if (index === -1) return;
+    if (depth < 0) return;
+    const rows = this.focusableRows(depth);
+    const index = rows.indexOf(active as HTMLDivElement);
+    if (index < 0) return;
     const last = rows.length - 1;
+    const focus = (item: number) => { this.closeFrom(depth + 1); rows[item]?.focus(); };
     switch (e.key) {
-      case "ArrowDown": rows[index === last ? 0 : index + 1]?.focus(); break;
-      case "ArrowUp": rows[index === 0 ? last : index - 1]?.focus(); break;
-      case "Home": rows[0]?.focus(); break;
-      case "End": rows[last]?.focus(); break;
+      case "ArrowDown": focus(index === last ? 0 : index + 1); break;
+      case "ArrowUp": focus(index === 0 ? last : index - 1); break;
+      case "Home": focus(0); break;
+      case "End": focus(last); break;
+      case "ArrowRight": this.expand.get(rows[index]!)?.(true); break;
       case "Enter":
-      case " ": rows[index]?.click(); break;
+      case " ": rows[index]!.click(); break;
       case "Tab":
         this.close(true);
         return;
@@ -172,8 +180,8 @@ export class ContextMenu {
     e.stopPropagation();
   };
 
-  private focusableRows(): HTMLDivElement[] {
-    return [...(this.panels[0]?.querySelectorAll<HTMLDivElement>("[data-entry][tabindex]") ?? [])];
+  private focusableRows(depth = 0): HTMLDivElement[] {
+    return [...(this.panels[depth]?.querySelectorAll<HTMLDivElement>("[data-entry][tabindex]") ?? [])];
   }
 
   get isOpen(): boolean { return this.panels.length > 0; }
@@ -183,7 +191,7 @@ export class ContextMenu {
     return this.panels[0] ? [...this.panels[0].querySelectorAll<HTMLElement>("[data-entry], [data-divider]")].map((el) => (el.dataset.divider !== undefined ? "---" : el.dataset.entry ?? "")) : [];
   }
 
-  open(x: number, y: number, entries: readonly (ContextEntry | null)[], anchor?: HTMLButtonElement): (entries: readonly (ContextEntry | null)[]) => void {
+  open(x: number, y: number, entries: readonly (ContextEntry | null)[], anchor?: HTMLElement): (entries: readonly (ContextEntry | null)[]) => void {
     this.close();
     this.anchor = anchor ?? null;
     const panel = this.panel(entries, 0);
@@ -205,7 +213,7 @@ export class ContextMenu {
     this.bindPanel(panel, anchor);
   }
 
-  private bindPanel(panel: HTMLDivElement, anchor?: HTMLButtonElement): void {
+  private bindPanel(panel: HTMLDivElement, anchor?: HTMLElement): void {
     if (anchor) {
       anchor.setAttribute("aria-expanded", "true");
       panel.setAttribute("role", "menu");
@@ -232,7 +240,10 @@ export class ContextMenu {
   }
 
   private closeFrom(depth: number): void {
-    for (const p of this.panels.splice(depth)) p.remove();
+    for (const panel of this.panels.splice(depth)) {
+      this.parents.get(panel)?.setAttribute("aria-expanded", "false");
+      panel.remove();
+    }
   }
 
   /** MenuUtil's placing: at the cursor, kept on screen (flipped left or up where it would run off). */
@@ -282,6 +293,42 @@ export class ContextMenu {
     return panel;
   }
 
+  private addSubmenu(row: HTMLDivElement, entry: ContextEntry, depth: number): void {
+    const entries = entry.sub;
+    if (!entries) return;
+    if (this.anchor) {
+      row.setAttribute("aria-haspopup", "menu");
+      row.setAttribute("aria-expanded", "false");
+    }
+    this.expand.set(row, keyboard => {
+      this.closeFrom(depth + 1);
+      const show = (items: readonly (ContextEntry | null)[], focus: boolean) => {
+        const r = row.getBoundingClientRect();
+        const sub = this.panel(items, depth + 1);
+        this.place(sub, r.right + 8, r.top - 8, r.left - 8);
+        if (this.anchor) {
+          this.parents.set(sub, row);
+          row.setAttribute("aria-expanded", "true");
+          sub.setAttribute("role", "menu");
+          sub.setAttribute("aria-label", entry.label);
+          if (focus) this.focusableRows(depth + 1)[0]?.focus();
+        }
+        return sub;
+      };
+      const initial = show(entries, keyboard);
+      if (entry.loadSub) {
+        const replace = (items: readonly (ContextEntry | null)[]) => {
+          // A late directory response must never reopen or replace another menu.
+          if (this.panels[depth + 1] !== initial || !row.isConnected) return;
+          const focus = keyboard && (initial.contains(document.activeElement) || document.activeElement === row);
+          this.closeFrom(depth + 1);
+          show(items, focus);
+        };
+        void entry.loadSub().then(replace, () => replace([{ label: "Unavailable", disabled: "Could not load this menu." }]));
+      }
+    });
+  }
+
   private row(entry: ContextEntry, depth: number, hasIcons = true, first = false): HTMLDivElement {
     const row = document.createElement("div");
     if (entry.caption) {
@@ -318,7 +365,7 @@ export class ContextMenu {
     row.dataset.entry = entry.label;
     if (entry.pointer) row.dataset.uiPointer = entry.pointer;
     const disabled = !!entry.disabled;
-    if (this.anchor && depth === 0) {
+    if (this.anchor) {
       row.setAttribute("role", entry.checked === undefined ? "menuitem" : entry.checkbox ? "menuitemcheckbox" : "menuitemradio");
       if (disabled) row.setAttribute("aria-disabled", "true");
       else row.tabIndex = -1;
@@ -379,7 +426,7 @@ export class ContextMenu {
         mark.setAttribute("style", `position:absolute;inset:0;background:rgb(89,166,191);mask:${m};-webkit-mask:${m};`);
         dot.append(mark);
       }
-      if (entry.checkbox || (this.anchor && depth === 0)) row.setAttribute("aria-checked", String(entry.checked));
+      if (entry.checkbox || this.anchor) row.setAttribute("aria-checked", String(entry.checked));
       row.append(dot);
     } else if (entry.icon !== null && (entry.icon || actionIcon(entry.path))) {
       const i = document.createElement("img");
@@ -405,6 +452,7 @@ export class ContextMenu {
       arrow.src = tex("res:/UI/Texture/Icons/1_16_14.png");
       Object.assign(arrow.style, { position: "absolute", right: "0", top: "3px", width: "16px", height: "16px", opacity: "0.75" });
       row.append(arrow);
+      if (!disabled) this.addSubmenu(row, entry, depth);
     }
     row.addEventListener("mouseenter", () => {
       // MenuEntryView.OnMouseEnter (g371): its MenuEntryUnderlay fill SMOKE_BLUE at 0.2, the label and icon to 0.9 (from 0.75)
@@ -413,25 +461,9 @@ export class ContextMenu {
         row.style.color = "rgba(255,255,255,0.9)";
         for (const i of row.querySelectorAll<HTMLImageElement>(":scope > img")) i.style.opacity = "0.9";
       }
-      this.closeFrom(depth + 1);
-      if (entry.sub && !disabled) {
-        const show = (items: readonly (ContextEntry | null)[]) => {
-          const r = row.getBoundingClientRect();
-          const sub = this.panel(items, depth + 1);
-          this.place(sub, r.right + 8, r.top - 8, r.left - 8);
-          return sub;
-        };
-        const initial = show(entry.sub);
-        if (entry.loadSub) {
-          const replace = (items: readonly (ContextEntry | null)[]) => {
-            // A late directory response must never reopen or replace another menu.
-            if (this.panels[depth + 1] !== initial || !row.isConnected) return;
-            this.closeFrom(depth + 1);
-            show(items);
-          };
-          void entry.loadSub().then(replace, () => replace([{ label: "Unavailable", disabled: "Could not load this menu." }]));
-        }
-      }
+      const show = this.expand.get(row);
+      if (show) show(false);
+      else this.closeFrom(depth + 1);
     });
     row.addEventListener("mouseleave", () => {
       row.style.background = "";
@@ -440,7 +472,11 @@ export class ContextMenu {
     });
     row.addEventListener("click", (e) => {
       e.stopPropagation();
-      if (disabled || !entry.run) return;
+      if (disabled) return;
+      if (!entry.run) {
+        if (e.detail === 0 && this.anchor) this.expand.get(row)?.(true);
+        return;
+      }
       this.close(true);
       entry.run(e);
     });

@@ -118,6 +118,7 @@ import { ownJumpIndication, travelCaption, type TravelIndication } from "./trave
 import { canScoopVessel, SCOOP_VESSEL_LABEL, STORE_VESSEL_LABEL, type StorageMenu, type StorageOffer } from "../app/shipStorage.ts";
 import type { FlightNow, ShipManeuver } from "../bridge/movementWrites.ts";
 import { TargetBar, type TargetBarEntry } from "./targetBar.ts";
+import { fleetTagMenu } from "./fleetTagMenu.ts";
 import { hideCombatViewWindows } from "./combatView.ts";
 import { ECM_TIME_LEFT, targetWeapons, type TargetWeapon } from "./targetWeapons.ts";
 import type { ActiveJamCycle } from "../bridge/buffBar.ts";
@@ -503,6 +504,8 @@ export interface SpaceActions {
   currentBroadcastOn?(itemID: number): { icon: string; hint: string } | null;
   /** InSpaceBracket.UpdateFleetTagAndTarget's text: the Target code, " / ", the fleet's target tag; "" for none. */
   fleetTagAndTarget?(itemID: number): string;
+  /** The target ring shows the persistent tag alone, even during a numbered broadcast. */
+  fleetTargetTag?(itemID: number): string;
   /** The pilot is in a fleet (session.IsPilotFleetMember). */
   inFleet?(): boolean;
   /** session.IsPilotFleetCommander: the pilot's fleet role one of fleetCmdrRoles (leader, wing or squad commander). */
@@ -2035,7 +2038,17 @@ export class SpaceView {
     // Weapon.ClickWeapon: the module clicked, as its slot would be (switched off)
     this.targetBar.onWeaponClick = (moduleID) => { const m = this.options.rack?.modules().find((each) => each.itemID === moduleID); if (m) void this.useRackModule(m); };
     this.targetBar.onFighterClick = (fighter, slot, target) => this.actions.stopFighterWeapon?.(fighter, slot, target);
-    this.targetBar.onUnlock = (id) => void this.act("Unlock Target", () => this.unlockTracked(id)).then(() => this.refreshTargets());
+    this.targetBar.onHover = (id, over) => {
+      if (over) this.setHovered(id);
+      else if (this.hoveredID === id) this.setHovered(null);
+    };
+    this.targetBar.onMenu = (id, x, y, menu, anchor) => {
+      // GetTargetMenu has no click action. Leave the active target and any held command alone.
+      const entity = this.snapshot?.entities.find(e => e.itemID === id);
+      if (!entity || !this.locked.has(id) || entity.isMoribund) return;
+      this.radial.close();
+      this.openEntityMenu(entity, x, y, bays => this.contextEntries(entity, [], bays), menu, anchor);
+    };
     this.targetBar.onUnlockAll = () => this.unlockAllTargets();
     this.targetBar.canMoveTarget = () => !this.radial.isOpen && !this.combat;
     this.selectedEl.classList.add("space-only-window");
@@ -2169,7 +2182,8 @@ export class SpaceView {
     // (the broadcast radial's own mouse button: holdToOpen's broadcast)
     const openRadialFrom = (from: () => RadialFrom) => (id: number, x: number, y: number, button: number, broadcast = false) => (button === 2 && !broadcast ? this.openContext(id, x, y)
       : broadcast || this.combat?.cmd === "CmdOpenBroadcastRadialMenu" ? this.openBroadcastRadial(id, x, y, button) : this.openRadial(id, x, y, button, from()));
-    const openRadial = openRadialFrom(() => null);
+    this.targetBar.onRadial = openRadialFrom(() => null);
+    this.targetBar.radialNow = radialNow;
     // RadialMenu.UpdateIndicator: the clicked object's ShowRadialMenuIndicator - a bracket's (navigation's, for space,
     // is the bracket's too) or an overview entry's
     const openFromBracket = openRadialFrom(() => "bracket");
@@ -2375,13 +2389,6 @@ export class SpaceView {
       }, true, radialNow),
       holdToOpen(this.overview.window.body, rowID, openFromRow(this.overview.window.body), true, radialNow),
       holdToOpen(this.renderer.domElement, (x, y) => this.moveCmd || waitingForTarget() ? null : this.pickAt(x, y), openFromBracket, true, radialNow),
-      // TargetInBar.OnTargetMouseDown: a locked target's own radial (TryExpandActionMenu) - not off a weapon icon under it;
-      // its right click is its own CelestialMenu
-      holdToOpen(this.targetBar.root, (_x, _y, e) => {
-        const el = e.target as HTMLElement;
-        if (el.closest?.("[data-module]")) return null;
-        return Number(el.closest?.<HTMLElement>("[data-item-id]")?.dataset.itemId) || null;
-      }, openRadial, false, radialNow),
     );
     this.holdOverviewRow = (el) => holdToOpen(el, rowID, openFromRow(el), true, radialNow);
     // the overview windows the tabs were moved to before, opened again (OverviewWindow per windowInstanceID)
@@ -5530,8 +5537,11 @@ export class SpaceView {
     this.openEntityMenu(e, x, y, bays => this.contextEntries(e, [], bays));
   }
 
-  private openEntityMenu(e: Entity | null, x: number, y: number, build: (bays: readonly ContextEntry[]) => readonly (ContextEntry | null)[]): void {
-    const update = this.contextMenu.open(x, y, build([]));
+  private openEntityMenu(
+    e: Entity | null, x: number, y: number, build: (bays: readonly ContextEntry[]) => readonly (ContextEntry | null)[],
+    menu = this.contextMenu, anchor?: HTMLElement,
+  ): void {
+    const update = menu.open(x, y, build([]), anchor);
     // Resolve bay permissions only for an open, single-item menu. The menu's
     // updater drops the result if the pilot has closed or replaced it.
     if (!e || e.isSelf || (e.categoryID !== 6 && e.groupID !== 363) ||
@@ -6757,11 +6767,7 @@ export class SpaceView {
     // OfferFleetTagItem (not the pilot's own ship, a planet, moon or belt; a fleet commander): Tag Item - Number ( 0 to
     // 9) and Letter ( A to J, X, Y, Z) - and Untag Item
     if (!e.isSelf && !planetMoonBelt && this.actions.inFleet?.() && this.actions.fleetCommander?.() && this.actions.tagItem) {
-      const tagEntry = (t: string) => ({ label: ` ${t}`, run: () => this.actions.tagItem?.(id, t) });
-      out.push(null, { path: "UI/Fleet/FleetSubmenus/FleetTagItem", label: word("UI/Fleet/FleetSubmenus/FleetTagItem", "Tag Item"), sub: [
-        { path: "UI/Fleet/FleetTagNumber", label: word("UI/Fleet/FleetTagNumber", "Number"), sub: [..."0123456789"].map(tagEntry) },
-        { path: "UI/Fleet/FleetTagLetter", label: word("UI/Fleet/FleetTagLetter", "Letter"), sub: [..."ABCDEFGHIJXYZ"].map(tagEntry) },
-      ] }, { path: "UI/Fleet/FleetSubmenus/UntagItem", label: word("UI/Fleet/FleetSubmenus/UntagItem", "Untag Item"), run: () => this.actions.tagItem?.(id, null) });
+      out.push(null, ...fleetTagMenu(word, mark => this.actions.tagItem?.(id, mark)));
     }
     out.push(null, showInfo);
     // _CelestialMenu (2050): a ship with a pilot not the pilot's own, "Pilot (<name>)" with the CharacterMenu after Show Info, a group of its own (read through gridcheck)
@@ -8135,6 +8141,7 @@ export class SpaceView {
         // (has_damage_bar: none on an asteroid, a fighter, a harvestable cloud, an orbital target)
         noDamageBar: e.categoryID === 25 || e.categoryID === 87 || e.groupID === 711 || e.groupID === 1198,
         locking: false, active: id === this.activeTarget, mining,
+        hovered: this.hoveredID === id, fleetTag: this.actions.fleetTargetTag?.(id),
         weapons: [...targetWeapons(rackModules, jams, shipID, id, now, simNow,
           secondsLeft => this.actions.word?.(ECM_TIME_LEFT, { secondsLeft })), ...(this.actions.fighterWeapons?.(id) ?? [])],
         drones: this.targetDrones(id),
@@ -8156,7 +8163,7 @@ export class SpaceView {
     }
     const win = this.selectedWin.root.style;
     this.targetBar.setAnchor({
-      left: parseFloat(win.left) || innerWidth - 480, top: parseFloat(win.top) || 15, width: parseFloat(win.width) || 464,
+      left: win.left ? parseFloat(win.left) : innerWidth - 480, top: parseFloat(win.top) || 15, width: parseFloat(win.width) || 464,
       reservedTop: this.actions.targetBarInset?.() ?? 0,
     });
     const lockedText = pending.size ? this.actions.word?.(TARGET_LOCKED_LABEL) ?? undefined : undefined;

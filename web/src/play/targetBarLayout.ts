@@ -65,15 +65,24 @@ function anchorPixel(fraction: number, extent: number): number {
 /** GetOriginPosition uses the Selected Item window. Keep top-down rows below a docked gunner's controls. */
 export function targetBarOrigin(anchor: TargetBarAnchor | null, width: number, height: number, position: TargetPosition | null = null) {
   let x = width - 300, y = 16;
+  let growLeft: boolean | undefined;
   if (position) {
     x = anchorPixel(position[0], width);
     y = anchorPixel(position[1], height);
   } else if (anchor) {
     const left = anchor.left - 15;
-    if (left + anchor.width < width / 2) { x = left + anchor.width; y = anchor.top; }
-    else if (left >= width / 2) { x = left; y = anchor.top; }
+    const right = anchor.left + anchor.width;
+    if (right - 15 < width / 2) { x = right - 15; y = anchor.top; }
+    else if (left > width / 2) { x = left; y = anchor.top; }
+    else if (anchor.left < x + 8 && right > x - OBSERVED_TARGET_WIDTH) {
+      // The default 566 px stack can straddle the midpoint on narrow screens.
+      // If the stock fallback would sit behind it, use the less crowded side.
+      growLeft = left >= width - right - 15;
+      x = clampAnchor(growLeft ? left : right + 15, width);
+      y = anchor.top;
+    }
   }
-  const toLeft = x > width / 2, toTop = y > height / 2;
+  const toLeft = growLeft ?? x > width / 2, toTop = y > height / 2;
   return {
     baseLeft: toLeft ? width - x : x,
     baseTop: toTop ? height - y : Math.max(y, anchor?.reservedTop ?? 0),

@@ -2,6 +2,7 @@
 // window.tb exposes the entries so a check can set them from script.
 
 import { TargetBar, type TargetBarEntry } from "./targetBar.ts";
+import { fleetTagMenu } from "./fleetTagMenu.ts";
 
 const bar = new TargetBar();
 document.body.appendChild(bar.root);
@@ -19,7 +20,7 @@ addEventListener("resize", placeSelected);
 
 const sample: Omit<TargetBarEntry, "itemID" | "active" | "locking">[] = [
   { typeID: 587, name: "Rifter", distance: 12_400, shieldRatio: 1, armorRatio: 1, hullRatio: 1 },
-  { typeID: 24698, name: "Drake", typeName: "Drake", distance: 32_750, shieldRatio: 0.62, armorRatio: 1, hullRatio: 1 },
+  { typeID: 24698, name: "Drake", fleetTag: "A", typeName: "Drake", distance: 32_750, shieldRatio: 0.62, armorRatio: 1, hullRatio: 1 },
   { typeID: 17841, name: "Federation Navy Comet", distance: 8_500, shieldRatio: 0.2, armorRatio: 0.45, hullRatio: 0.9 },
   { typeID: 23707, name: "Hornet", distance: 650, shieldRatio: 0, armorRatio: 0, hullRatio: 0.3 },
   { typeID: 2006, name: "Pith Guardian Wreck Container With A Long Name", distance: 152_000_000_000, shieldRatio: null, armorRatio: null, hullRatio: null },
@@ -59,10 +60,37 @@ button("Lock one", () => {
   setTimeout(() => { e.locking = false; if (!entries.some((x) => x.active)) e.active = true; }, 3600);
 });
 button("Unlock first", () => { entries.shift(); if (entries.length && !entries.some((x) => x.active)) entries[0]!.active = true; });
+button("Assign fighters", () => {
+  const first = entries.find(entry => !entry.locking);
+  if (!first) return;
+  first.weapons = Array.from({ length: 5 }, (_, i) => ({
+    itemID: 8000 + i, typeID: 23057,
+    fighter: { slot: 0, squadron: i + 1, hint: `Stop · Squadron ${i + 1}`, disabled: false },
+  }));
+});
+bar.onFighterClick = (fighter, slot, target) => {
+  const entry = entries.find(e => e.itemID === target);
+  if (entry) entry.weapons = entry.weapons?.filter(w => w.itemID !== fighter || w.fighter?.slot !== slot) ?? [];
+  log.textContent = `fighter ${fighter} ${slot} ${target}`;
+};
 controls.appendChild(log);
 
 bar.onSelect = (id) => { for (const e of entries) e.active = e.itemID === id; log.textContent = `select ${id}`; };
-bar.onUnlock = (id) => { const i = entries.findIndex((e) => e.itemID === id); if (i >= 0) entries.splice(i, 1); log.textContent = `unlock ${id}`; };
+bar.onHover = (id, over) => { const entry = entries.find(e => e.itemID === id); if (entry) entry.hovered = over; };
+bar.onMenu = (id, x, y, menu, anchor) => {
+  const tags = fleetTagMenu((_path, label) => label, tag => {
+    const entry = entries.find(e => e.itemID === id);
+    if (entry) entry.fleetTag = tag ?? "";
+  });
+  menu.open(x, y, [
+    { label: "Unlock Target", run: () => {
+      const i = entries.findIndex(e => e.itemID === id);
+      if (i >= 0) entries.splice(i, 1);
+      log.textContent = `unlock ${id}`;
+    } },
+    null, ...tags,
+  ], anchor);
+};
 bar.onUnlockAll = () => {
   const locking = entries.filter(e => e.locking);
   log.textContent = `unlock ${entries.length - locking.length} targets`;

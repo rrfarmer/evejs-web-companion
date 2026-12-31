@@ -5,6 +5,17 @@ import {
   targetGridSize, targetTracks, type TargetGrid,
 } from "./targetBarLayout.ts";
 
+test("a wide Selected Item window leaves its target ring and handle on the unobstructed side", () => {
+  const right = { left: 442, top: 16, width: 566 };
+  assert.deepEqual(targetBarOrigin(right, 1024, 720), { baseLeft: 597, baseTop: 16, toLeft: true, toTop: false });
+  const left = { left: 16, top: 244, width: 566 };
+  assert.deepEqual(targetBarOrigin(left, 900, 720), { baseLeft: 597, baseTop: 244, toLeft: false, toTop: false });
+  assert.deepEqual(targetBarOrigin(right, 1024, 720, [.75, .25]),
+    { baseLeft: 256, baseTop: 180, toLeft: true, toTop: false });
+  const clear = { left: 496, top: 216, width: 340 };
+  assert.deepEqual(targetBarOrigin(clear, 1440, 900), { baseLeft: 300, baseTop: 16, toLeft: true, toTop: false });
+});
+
 test("a moved target anchor keeps the same proportion and can always be grabbed again", () => {
   const position = moveTargetAnchor(300, 675, 1200, 900);
   assert.deepEqual(position, [.25, .75]);
