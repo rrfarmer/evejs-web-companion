@@ -18,6 +18,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
+import type { EventSourceLike } from "./api.ts";
 import { createAppFlow } from "./flow.ts";
 import { createClientStore } from "../store/clientStore.ts";
 import { spaceBody, SHIP_ID, SOLAR_SYSTEM_ID } from "./botFixtures.ts";
@@ -92,6 +93,7 @@ interface Where {
  */
 function harness(options: {
   readonly where?: Where;
+  readonly stream?: EventSourceLike;
   /** No pilot is online: nothing has been chosen yet. */
   readonly nobody?: boolean;
   readonly states?: readonly Charge[];
@@ -155,7 +157,9 @@ function harness(options: {
     }
     return respond(200, { ok: true });
   }) as unknown as typeof fetch;
-  const flow = createAppFlow(store, { fetch: fakeFetch });
+  const flow = createAppFlow(store, { fetch: fakeFetch,
+    ...(options.stream ? { livePush: false, eventSource: () => options.stream!, gamePortStreamOnly: true } : {}),
+  });
   /** What the page asked of the dogma service, in order. */
   const calls = () => requests.filter((r) => r.path === "/api/bridge/call" && r.body.service === "dogmaIM").map((r) => r.body);
   /** The two routes, which nothing of the page's asks any more. */
@@ -164,6 +168,85 @@ function harness(options: {
 }
 
 const call = (method: string, args: unknown[]) => ({ service: "dogmaIM", method, args, kwargs: null, pilot: true, confirm: true });
+
+async function emptyGun(previous: Charge = { typeID: 185, quantity: 1 }) {
+  const stack = { itemID: CHARGE_ID, typeID: 185, quantity: 10, groupID: 83, categoryID: 8, flagID: FLAG_CARGO, singleton: false };
+  const stream: EventSourceLike = { onmessage: null, onopen: null, onerror: null, close() {} };
+  const h = harness({ stream, states: [previous, null, stack], stock: [[], [stack]] });
+  await h.flow.loadFitting();
+  await h.flow.loadFitting();
+  const notice = (method: string, itemID: unknown, column: number) => {
+    const row = { type: "packedrow", fields: { itemID, flagID: FLAG_CARGO, locationID: SHIP_ID } };
+    const args = [method === "OnItemsChanged" ? [row] : row, { type: "dict", entries: [[column, 27]] }, SHIP_ID];
+    h.flow.setLivePush(true);
+    try {
+      assert.ok(stream.onmessage);
+      stream.onmessage({ data: JSON.stringify({
+        source: "game-port", type: "event", cursor: { epoch: "rack", sequence: 1 },
+        event: { kind: "notification", notification: { kind: "client", service: null, method, args, kwargs: null } },
+      }) });
+    } finally {
+      h.flow.setLivePush(false);
+    }
+  };
+  return { ...h, notice };
+}
+
+test("reload remembers the latest rounds seen only in live quantity changes, even after the last one fires", async () => {
+  const h = await emptyGun({ typeID: 184, quantity: 5 });
+  for (const quantity of [1, 0]) {
+    h.store.apply({
+      type: "fitting/charge-quantity", changes: [{ shipID: SHIP_ID, flagID: 27, chargeTypeID: 185, quantity }],
+    });
+    const gun = h.store.fitting.get().slots.find(slot => slot.module?.itemID === MODULE_ID)?.module;
+    assert.ok(gun);
+    assert.equal(gun.charge?.quantity ?? 0, quantity);
+  }
+  assert.deepEqual(await h.flow.reloadAll(), [{ moduleID: MODULE_ID, outcome: "changed" }]);
+  assert.deepEqual(h.calls(), [call("LoadAmmo", [SHIP_ID, MODULE_ID, [CHARGE_ID], SHIP_ID])]);
+});
+
+for (const method of ["OnItemChange", "OnItemsChanged"]) {
+  test(`${method} forgets a weapon's ammo on a flag change even if the weapon is refitted before the next read`, async () => {
+    const h = await emptyGun();
+    h.notice(method, MODULE_ID, 4);
+    assert.deepEqual(await h.flow.reloadAll(), []);
+    assert.deepEqual(h.calls(), []);
+  });
+}
+
+test("moving the charge or changing a stack size preserves a gun's reload choice", async () => {
+  for (const [item, column] of [[CHARGE_ID, 4], [MODULE_ID, 9], [[SHIP_ID, 27, 185], 4]] as const) {
+    const h = await emptyGun();
+    h.notice("OnItemChange", item, column);
+    assert.deepEqual(await h.flow.reloadAll(), [{ moduleID: MODULE_ID, outcome: "changed" }]);
+  }
+});
+
+test("a failed slot read preserves the last choice, a successful read with the gun removed forgets it", async () => {
+  for (const slotsError of ["No reply", null]) {
+    const h = await emptyGun();
+    const fit = h.store.fitting.get();
+    h.store.apply({ ...fit, type: "fitting/loaded", slots: [], slotsError });
+    h.store.apply({ ...fit, type: "fitting/loaded" });
+    assert.deepEqual(await h.flow.reloadAll(), slotsError ? [{ moduleID: MODULE_ID, outcome: "changed" }] : []);
+  }
+});
+
+test("an empty gun cannot inherit a previous hull or physical slot's ammo choice", async () => {
+  for (const change of ["slot", "ship", "leave"]) {
+    const h = await emptyGun();
+    const fit = h.store.fitting.get();
+    if (change === "leave") h.store.apply({ type: "fitting/cleared" });
+    h.store.apply({
+      ...fit, type: "fitting/loaded", activeShipID: change === "ship" ? SHIP_ID + 1 : SHIP_ID,
+      slots: change === "slot" ? fit.slots.map(slot => ({ ...slot, index: slot.index + 1 })) : fit.slots,
+    });
+    assert.deepEqual(await h.flow.reloadAll(), []);
+    assert.equal(h.requests.filter(r => r.path === "/api/client-data/dogma-types").length, 0);
+    assert.deepEqual(h.calls(), []);
+  }
+});
 
 // A fresh rack can be visible before either inventory or bound dogma has loaded.
 async function pairedRack(mode: "linked" | "separate" | "linkPending" | "exhausted", online: boolean) {

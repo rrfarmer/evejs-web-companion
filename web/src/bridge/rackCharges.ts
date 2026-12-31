@@ -1,6 +1,46 @@
-import type { FittedModule, InventoryItemRow, LoadedCharge } from "../store/types.ts";
+import type { FittedModule, FittingSlot, FittingState, InventoryItemRow, LoadedCharge } from "../store/types.ts";
 import { BAY_FLAGS } from "./inventoryWrites.ts";
 import { inventoryDrag, type DragItem as Identity } from "./inventoryDrag.ts";
+
+/** godma.chargeTypeByModule and shipmodulebutton.SetCharge. Fitting reads,
+ * bound dogma and live quantity changes can each be the first sight of a
+ * charge. Spending the last one leaves the selection on that physical gun. */
+export class RackChargeHistory {
+  #shipID: number | null = null;
+  #slots: readonly FittingSlot[] | null = null;
+  #byModule = new Map<number, { family: FittingSlot["family"]; index: number; typeID: number }>();
+
+  observe({ activeShipID, slots, slotsError }: FittingState): void {
+    if (activeShipID === this.#shipID && slots === this.#slots) return;
+    if (activeShipID !== this.#shipID) this.#byModule.clear();
+    this.#shipID = activeShipID;
+    this.#slots = slots;
+    if (activeShipID === null || (slotsError && !slots.some(slot => slot.module))) return;
+
+    // A move can also happen during a gap in the live stream. Compare
+    // physical slots here, independent of the pilot's button order.
+    const fitted = new Set<number>();
+    for (const { family, index, module } of slots) {
+      if (!module) continue;
+      fitted.add(module.itemID);
+      const before = this.#byModule.get(module.itemID);
+      if (module.charge && module.charge.quantity !== 0) {
+        this.#byModule.set(module.itemID, { family, index, typeID: module.charge.typeID });
+      } else if (before && (before.family !== family || before.index !== index)) {
+        this.forget(module.itemID);
+      }
+    }
+    for (const id of this.#byModule.keys()) if (!fitted.has(id)) this.forget(id);
+  }
+
+  get(moduleID: number): number | undefined {
+    return this.#byModule.get(moduleID)?.typeID;
+  }
+
+  forget(moduleID: number): void {
+    this.#byModule.delete(moduleID);
+  }
+}
 
 export interface RackInventoryDrop {
   readonly source: { kind: "cargo" } | { kind: "shipBay"; bay: string } |

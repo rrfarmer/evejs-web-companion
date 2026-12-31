@@ -1259,7 +1259,7 @@ import { applySiteSignals, readScanFullState } from "../bridge/scanFullState.ts"
 import type { ScanFullState } from "../bridge/boundSmallServices.ts";
 import { createFlightSensors } from "./flightSensors.ts";
 import { ammoMenu, AMMO_MENU_ATTRIBUTES, ATTRIBUTE as AMMO_ATTRIBUTE, chargePortion, isChargeCompatibleWithLauncher, roomForReload, type AmmoMenuEntry } from "../bridge/ammoMenu.ts";
-import { cargoModule, rackChargePortion, rackChargeStacks, rackDestination, rackOrigin, sameRackItem, type RackInventoryDrop, type RackUnload } from "../bridge/rackCharges.ts";
+import { RackChargeHistory, cargoModule, rackChargePortion, rackChargeStacks, rackDestination, rackOrigin, sameRackItem, type RackInventoryDrop, type RackUnload } from "../bridge/rackCharges.ts";
 import { reloadRefreshes } from "./reloadRefreshes.ts";
 import { droneRefreshes } from "./droneRefreshes.ts";
 import { applyFitting, CHARGEABLE_GROUP_IDS, destroyRig as destroyRigCall, stripFitting as stripFittingCall, fitModule as fitModuleCall, GROUPABLE_GROUP_IDS, linkWeapons as linkWeaponsCall, unfitModule as unfitModuleCall, unloadChargeToCargo as unloadChargeToCargoCall, unloadChargeToContainer as unloadChargeToContainerCall, unloadModuleToCargo as unloadModuleToCargoCall, unloadModuleToContainer as unloadModuleToContainerCall, THE_HANGAR, type FittingPlace, type ModuleDestination, type WeaponBanks } from "../bridge/fitModule.ts";
@@ -7373,12 +7373,8 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     const shipID = store.fitting.get().activeShipID;
     return allInfo && shipID !== null && Number(allInfo.activeShipID) === shipID ? decodeWeaponBanks(allInfo.shipState) : new Map();
   }
-  /**
-   * godma's chargeTypeByModule (ChangeAmmoTypeForModule, GetAmmoTypeForModule): the charge type each module last held,
-   * set as the rack's buttons are given a charge (shipmodulebutton.SetCharge), kept when it is spent, let go when the
-   * module is switched on with none (1341) or is no longer in a slot (godma.OnItemChange).
-   */
-  const usedChargeTypes = new Map<number, number>();
+  const usedChargeTypes = new RackChargeHistory();
+  store.fitting.subscribe(fitting => usedChargeTypes.observe(fitting));
   /**
    * LoadChargesToModule as the page asks it (loadAmmo): one module that is a bank's slave asked for by its master
    * (988 to 989), the charge's skills checked first (986), then LoadAmmo.
@@ -9012,19 +9008,26 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
    */
   function oneItemChanged(args: readonly unknown[]): void {
     inventoryMoves.itemChanged(args[0], args[1]);
-    if (contractShipChanged) {
+    const columns = readDictPairs(args[1]);
+    const movedSlot = columns.some(([key]) => Number(key) === 4);
+    if (contractShipChanged || movedSlot) {
       const id = unwrapLong(readRowField(args[0], "itemID"));
-      if (id !== null) contractShipChanged(Number(id));
+      if (id !== null) {
+        // godma.OnItemChange forgets the module on ixFlag, even if it is
+        // refitted in the same slot before the coalesced fitting read.
+        if (movedSlot) usedChargeTypes.forget(Number(id));
+        contractShipChanged?.(Number(id));
+      }
     }
     const carrier = fighters.state.get().shipID;
     if (carrier && itemChangeLocations(args)?.includes(carrier) &&
         (Number(readRowField(args[0] as JsonValue, "flagID")) === 158 ||
-          readDictPairs(args[1]).some(([key, flag]) => Number(key) === 4 && Number(flag) === 158))) fighters.invalidate();
+          columns.some(([key, flag]) => Number(key) === 4 && Number(flag) === 158))) fighters.invalidate();
     const structureID = dockedStructureID();
     if (structureID !== null && store.flight.get().status?.shipID === structureID && itemChangeLocations(args)?.includes(structureID)) {
       structureCargoChanged.update(revision => revision + 1);
       if (Number(readRowField(args[0] as JsonValue, "flagID")) === 172 ||
-          readDictPairs(args[1]).some(([key, flag]) => Number(key) === 4 && Number(flag) === 172)) {
+          columns.some(([key, flag]) => Number(key) === 4 && Number(flag) === 172)) {
         moonFuelChanged.update(revision => revision + 1);
       }
     }
@@ -9057,7 +9060,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     // FittingController.OnDogmaItemChange344-365 updates slots when flag or
     // location changes on an item entering/leaving the displayed ship. Trade
     // cancellation can restore a fitted item without a fitting-window action.
-    if (fittingNow.activeShipID !== null && readDictPairs(args[1]).some(([key]) => Number(key) === 3 || Number(key) === 4)
+    if (fittingNow.activeShipID !== null && (movedSlot || columns.some(([key]) => Number(key) === 3))
         && itemChangeLocations(args)?.includes(fittingNow.activeShipID)) scheduleFittingRefresh();
     if (fittingNow.statsFrom === "page" && itemChangeTouchesDroneBay(args, fittingNow.activeShipID)) scheduleShipReckoning();
     // A hull with a fighter bay: any item moved into, out of or within the ship, its figures reckoned again
@@ -12452,15 +12455,6 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     });
     // Effect-stop notices can refer to a fitted module before its HUD tooltip has been opened.
     requestNames(slots.flatMap(({ module }) => module ? [{ kind: "type" as const, id: module.typeID }] : []));
-    // ChangeAmmoTypeForModule as the rack's buttons are given their charges (shipmodulebutton.SetCharge), and a module
-    // no longer in a slot let go (godma.OnItemChange).
-    const fittedIDs = new Set<number>();
-    for (const slot of store.fitting.get().slots) {
-      if (!slot.module) continue;
-      fittedIDs.add(slot.module.itemID);
-      if (slot.module.charge && slot.module.charge.quantity !== 0) usedChargeTypes.set(slot.module.itemID, slot.module.charge.typeID);
-    }
-    for (const moduleID of [...usedChargeTypes.keys()]) if (!fittedIDs.has(moduleID)) usedChargeTypes.delete(moduleID);
     // R24 slice C — seed each fitted module's BASE cycle length from static
     // data, so the panel can say how long a module takes before it has ever
     // been switched on. Best-effort and never blocking: it is reference data,
@@ -33789,7 +33783,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
   ): Promise<void> {
     // shipmodulebutton 1340 to 1341: a module switched on with no charge in it forgets the type it last held.
     const fittedModule = store.fitting.get().slots.find((slot) => slot.module?.itemID === itemID)?.module ?? null;
-    if (!fittedModule?.charge) usedChargeTypes.delete(itemID);
+    if (!fittedModule?.charge) usedChargeTypes.forget(itemID);
     // Its repeats (1337 to 1339): Ctrl's 1000 where the caller says so, else the button's count; 0 for one the pilot
     // set not to repeat, and -1 otherwise, which the transport makes 1000 for an effect that repeats and 0 else.
     if (opts.repeat === undefined && fittedModule !== null) {
@@ -45823,7 +45817,6 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       const module = slot?.module ?? null;
       const flagID = slot === null ? null : slotFlagOf(slot.family, slot.index);
       if (module === null || flagID === null) return null;
-      if (module.charge && module.charge.quantity !== 0) usedChargeTypes.set(moduleID, module.charge.typeID);
       // GetMatchingAmmo's cargo: the ship's own hold as the inventory lists it.
       const current = hullSession(), structureID = controlledRack();
       const cargo = (await rackCargo(structureID))
