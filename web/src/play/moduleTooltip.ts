@@ -199,6 +199,8 @@ const scanProbeLauncher: InfoRow = (f, word, out) => {
   if (text !== null) out.push({ icon: f.attributeIcon(1371), iconSize: 24, text });
 };
 
+const GROUP_BREACHER_POD_LAUNCHER = 4807;
+
 // AddDotWeaponInfo: the loaded pod's maximum damage per tick and its effect duration.
 const breacherPod: InfoRow = (f, word, out, seconds) => {
   if (!f.charge) return;
@@ -304,7 +306,7 @@ for (const g of [54, 464, 483, 737, 4138]) INFO_BY_GROUP.set(g, miningLaser);
 INFO_BY_GROUP.set(4174, compressor);
 INFO_BY_GROUP.set(515, siege);
 INFO_BY_GROUP.set(481, scanProbeLauncher);
-INFO_BY_GROUP.set(4807, breacherPod);
+INFO_BY_GROUP.set(GROUP_BREACHER_POD_LAUNCHER, breacherPod);
 INFO_BY_GROUP.set(1986, precursorTurret);
 INFO_BY_GROUP.set(379, withName(554)); // AddTargetPainterInfo: signatureRadiusBonus
 INFO_BY_GROUP.set(1154, withName(3113)); // AddTargetBreakerInfo
@@ -357,6 +359,9 @@ const GROUP_MISSILE_LAUNCHER_BOMB = 862;
  * Then AddDamageTypes: the damage-causing item's damages times the multiplier, one by its name, several under a header.
  */
 function dpsRows(f: ModuleTooltipFacts, word: TooltipWord, out: ModuleTooltipRow[]): void {
+  // A Breacher Pod has no direct missile damage. Its charge supplies a
+  // per-tick cap and duration in breacherPod, even at a zero direct volley.
+  if (f.groupID === GROUP_BREACHER_POD_LAUNCHER) return;
   const bomb = f.groupID === GROUP_MISSILE_LAUNCHER_BOMB;
   const launcher = f.launcher || !!f.usesMissiles;
   if (!launcher && !f.turret && !bomb) return;

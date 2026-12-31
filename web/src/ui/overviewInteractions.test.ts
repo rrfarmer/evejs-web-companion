@@ -5,6 +5,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 import { compile } from "svelte/compiler";
+import { NO_BUFFS } from "../bridge/buffBar.ts";
 
 register("./svelteSsrHook.ts", import.meta.url);
 const { render } = await import("svelte/server");
@@ -19,7 +20,8 @@ const heldSignal = <T>(value: T) => ({ get: () => value, subscribe: (listener: (
 const FLOW_SIGNALS: Record<string, unknown> = {
   autopilotOn: heldSignal(false),
   collapseWarning: heldSignal(null),
-  buffBar: heldSignal({ incoming: new Map(), clockOffsetMs: 0, facts: new Map(), iconFiles: new Map(), percentUnitName: "", jammers: new Map(), activeJams: [], jamTimers: new Map(), shipEffects: [] }),
+  warpDistance: heldSignal(0),
+  buffBar: heldSignal(NO_BUFFS),
 };
 const flow = new Proxy({}, { get: (_target, key) => (typeof key === "string" && key in FLOW_SIGNALS ? FLOW_SIGNALS[key] : async () => {}) });
 const neutral = entity(11, "Neutral ship");

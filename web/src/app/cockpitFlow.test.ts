@@ -342,6 +342,29 @@ test("the ship HUD combines GetAllInfo, local effect details and live changes wi
   assert.equal(loadedIcons, 1);
 });
 
+test("the effect bar receives Breacher Pod sets before the grid, ignores unrelated changes and resets on a new ship", async () => {
+  const { flow, source } = await onlineFlow();
+  await flow.loadFlightStatus();
+  const rows = () => flow.buffBar.get().dotByTarget;
+  const token = (value: string) => ({ type: "token", value });
+  const set = (targetID: number) => ({ type: "objectex1", header: [token("__builtin__.set"), [{ type: "list", items: [
+    { type: "objectex2", header: [[token("dotWeapons.common.dotAppInfo.DotApplicationInfo")], { type: "dict", entries: [
+      ["_attackerID", CHARACTER_ID], ["_weaponTypeID", 85085], ["_targetID", targetID],
+      ["_expiryTime", { type: "long", value: "134430679180398015" }],
+      ["_maxDamage", 300], ["_maxHPNormalizedRatio", 0.01], ["_activityState", 2],
+    ] }] },
+  ] }]] });
+  source.emit(notificationFrame("OnDotVictimUpdated", [RAT_ID, set(RAT_ID)], 1));
+  await settle();
+  assert.equal(rows().get(RAT_ID)?.[0]?.attackerID, CHARACTER_ID);
+  source.emit(notificationFrame("OnSessionChanged", [{ corpid: [10, 20] }], 2));
+  await settle();
+  assert.equal(rows().size, 1);
+  source.emit(notificationFrame("OnSessionChanged", [{ shipid: [SHIP_ID, SHIP_ID + 1] }], 3));
+  await settle();
+  assert.equal(rows().size, 0);
+});
+
 async function jamGrid() {
   const { flow, store, source } = await onlineFlow();
   await flow.loadFlightStatus();

@@ -56,6 +56,7 @@ const TEMPLATES: Record<string, string> = {
   "/Carbon/UI/Common/WrittenDateTimeQuantityShort/Second": "{value}s",
   "UI/Inflight/ModuleRacks/DamagePerSecond": "Damage Per Second {[numeric]dps, decimalPlaces=1}",
   "UI/Inflight/ModuleRacks/Tooltips/OneDamageTypeText": "{[numeric]activeValue, decimalPlaces=0} HP {activeName}",
+  "UI/Inflight/ModuleRacks/Tooltips/DotEffectDuration": "{attributeName}: {duration}",
   "UI/Inflight/ModuleRacks/Tooltips/DamageTypesHeader": "Damage caused",
   "UI/Inflight/ModuleRacks/Tooltips/DamageHitpoints": "{[numeric]activeValue, decimalPlaces=0} HP",
 };
@@ -115,6 +116,20 @@ test("a reserved stack counts down without combining its damage with an empty gu
   assert.ok(ready.some(row => row.text === "Damage Per Second 16.5"));
   assert.ok(ready.some(row => row.text === "Optimal range within 500 m"));
   assert.deepEqual(ready.find(row => row.values)?.values?.map(v => v.text), ["27 HP", "3 HP", "6 HP"]);
+});
+
+test("a loaded Breacher Pod shows its damage cap once and the effect duration", () => {
+  const launcher = facts({
+    typeID: 85085, typeName: "Medium Breacher Pod Launcher", groupID: 4807, launcher: true, usesMissiles: true,
+    attrs: { 51: 12000, 64: 1.5 }, attributeName: id => id === 5735 ? "Damage effect duration" : null,
+    charge: { typeID: 85089, groupID: null, quantity: 1, name: "SCARAB Breacher Pod M" },
+    chargeAttr: id => id === 5736 ? 500 : id === 5735 ? 60000 : null,
+  });
+  const read = (f: ModuleTooltipFacts) => moduleTooltipRows(f, word, fmtDist).map(row => row.text)
+    .filter(text => text?.startsWith("Damage"));
+  assert.deepEqual(read(launcher), ["Damage Per Second 750.0", "Damage effect duration: 60s"]);
+  assert.deepEqual(read({ ...launcher, charge: null }), []);
+  assert.deepEqual(read({ ...launcher, chargePending: true }), []);
 });
 
 test("a turret: optimal and falloff, its damage per second and types, its tracking (Civilian Gatling Railgun)", () => {

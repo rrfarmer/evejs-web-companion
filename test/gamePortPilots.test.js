@@ -762,6 +762,27 @@ test("a drone order asked of entity by its name is made as the client makes it: 
   assert.deepEqual(docked.pilots.callLedger().find((each) => each.pair === "entity.CmdSalvage").statuses, { "web-only": 1 });
 });
 
+test("the park carries Breacher Pod sets and clears in order for our ship and other targets", async () => {
+  const hand = handTicked();
+  const built = build(IN_SPACE, hand.options);
+  const { bridgeSessionID: handle } = await built.pilots.selectCharacter([PILOT, null, true], null, FIELDS);
+  await built.pilots.bindObject("beyonce", "MachoBindObject", [], null, WHOSE, handle);
+  const report = (...args) => hand.parks[0].space.park.onEvent("OnDotVictimUpdated", args);
+  const set = (...items) => ({ type: "objectex1", header: [{ type: "token", value: "__builtin__.set" }, [{ type: "list", items }]], list: [], dict: [] });
+  const row = { type: "objectex2", header: [[{ type: "token", value: "dotWeapons.common.dotAppInfo.DotApplicationInfo" }],
+    { type: "dict", entries: [["_attackerID", PILOT], ["_expiryTime", 134420000000000000n]] }], list: [], dict: [] };
+  report(null, set());
+  report(SHIP);
+  report(SHIP, set());
+  report(912, set(row));
+  report(912, set());
+  const { notifications } = await built.pilots.readSpaceSnapshot(handle);
+  assert.deepEqual(notifications.map(n => [n.method, n.args[0]]), [SHIP, 912, 912].map(id => ["OnDotVictimUpdated", id]));
+  const carried = notifications[1].args[1].header[1][0].items[0];
+  assert.deepEqual(carried.header[1].entries[1], ["_expiryTime", { type: "long", value: "134420000000000000" }]);
+  assert.deepEqual(notifications[2].args[1], set());
+});
+
 test("the space snapshot and the flight status are read from the pilot's own ballpark", async () => {
   const hand = handTicked();
   const built = build(IN_SPACE, hand.options);

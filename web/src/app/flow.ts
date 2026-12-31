@@ -1041,6 +1041,7 @@ import { itemChangeLocations, itemChangeTouchesDroneBay, itemChangeTouchesShipBa
 import * as api from "./api.ts";
 import { BUFF_SLOTS } from "../bridge/dbuffs.ts";
 import { BUFF_BAR_FX_GUIDS, decodeDbuffUpdate, decodeEwarNotice, decodeSpecialFx, ewarNoticed, jamNoticed, jammersReset, jammersWithout, NO_BUFFS, shipEffectNoticed, shipEffectsReset, type BuffBarState } from "../bridge/buffBar.ts";
+import { dotVictimUpdated } from "../bridge/dotWeapons.ts";
 import { buyUseCorp, setBuyUseCorp } from "./buyUseCorp.ts";
 import type { ClientStore } from "../store/clientStore.ts";
 import type { DroneLimits, FittingResources, IndustryCorporation, MarketEscrow, MarketOrderRow, MarketOwnOrderRow, MarketPriceHistoryRow } from "../store/types.ts";
@@ -9720,10 +9721,12 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       corpWalletSharesGeneration++;
       corpWalletSharesSignal.set(NO_WALLET_SHARES);
     }
-    // IncomingDbuffTracker.OnSessionChanged: another ship or place (shipid, locationid, structureid), and the buffs
-    // known are let go until the server says them again.
-    if (sessionNames?.some((name) => name === "shipid" || name === "locationid" || name === "structureid" || name === "stationid" || name === "solarsystemid") && buffBarSignal.get().incoming.size > 0) {
-      buffBarSignal.set({ ...buffBarSignal.get(), incoming: new Map() });
+    // The DBuff and damage-over-time trackers reset on a ship or location change.
+    if (sessionNames?.some(name => ["shipid", "locationid", "structureid", "stationid", "solarsystemid"].includes(name))) {
+      const bar = buffBarSignal.get();
+      if (bar.incoming.size || bar.dotByTarget.size) {
+        buffBarSignal.set({ ...bar, incoming: new Map(), dotByTarget: new Map() });
+      }
     }
     // tactical.ProcessSessionChange: another station, system or ship, and its jammers are reset (ResetJammers); and the
     // ship's effects with the balls they were on (another ship, or the ballpark cleared: DoBallClear).
@@ -10103,6 +10106,14 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     // subwaySvc.OnSpecialFX (417 to 438): a travel effect played on the pilot's own ship (the game port hands on no
     // other) begins its jump through the effect's target: PreJumpServiceCalls' OnJumpStarted(gateID, destinationID),
     // which the objectives hear as OnClientEvent_JumpStarted.
+    if (method === "OnDotVictimUpdated") {
+      const bar = buffBarSignal.get();
+      const dotByTarget = dotVictimUpdated(bar.dotByTarget, args);
+      if (dotByTarget !== bar.dotByTarget) {
+        buffBarSignal.set({ ...bar, dotByTarget, clockOffsetMs: serverNow() - Date.now() });
+      }
+      return;
+    }
     // michelle.OnDbuffUpdated (1574): IncomingDbuffTracker.OnDbuffUpdated, of the pilot's own ship alone; the game port
     // hands on the state's too (SetState, 1002).
     if (method === "OnDbuffUpdated") {

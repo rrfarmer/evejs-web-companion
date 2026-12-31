@@ -5471,6 +5471,14 @@ function createGamePortPilots({
           }
           return;
         }
+        // DestinyGrid sends the victim's full set and each attacker's own on-grid
+        // applications. A target other than the local ship is valid here.
+        if (name === "OnDotVictimUpdated") {
+          if (Array.isArray(args) && args.length === 2 && positive(args[0]) !== null && sessions.has(entry.handle)) {
+            record(entry, notificationToBridgeJson({ method: name, args }));
+          }
+          return;
+        }
         // michelle.OnDbuffUpdated (1574) and SetState's (1002): the warfare buffs on the pilot's own ship
         // (IncomingDbuffTracker.OnDbuffUpdated drops another ship's), handed on as the server sent them.
         if (name === "OnDbuffUpdated") {

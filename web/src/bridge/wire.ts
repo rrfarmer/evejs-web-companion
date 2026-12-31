@@ -304,6 +304,15 @@ function tokenText(value: unknown): string {
   return "";
 }
 
+/** Named instance state in an ObjectEx2 header, checked against its wire class. */
+export function readObjectState(value: unknown, className: string): ReadonlyMap<string, JsonValue> | null {
+  if (!value || typeof value !== "object") return null;
+  const { type, header } = value as { type?: unknown; header?: unknown };
+  if (type !== "objectex2" || !Array.isArray(header) || !Array.isArray(header[0]) ||
+      tokenText(header[0][0]) !== className || header[1]?.type !== "dict") return null;
+  return new Map(readDictPairs(header[1]).map(([key, item]) => [tokenText(key), item]));
+}
+
 /** A marshaled Python set carries its initializer as the first constructor argument. */
 export function readPythonSetItems(value: unknown): readonly JsonValue[] | null {
   if (!value || typeof value !== "object") return null;
@@ -319,12 +328,11 @@ export function readPythonSetItems(value: unknown): readonly JsonValue[] | null 
  * Preserve null trained levels for virtual skills and exact SP values. */
 export function readSkillFields(value: unknown): readonly JsonValue[] | null {
   if (!value || typeof value !== "object") return null;
-  const { type, header } = value as { type?: unknown; header?: unknown };
+  const { header } = value as { header?: unknown };
   if (!Array.isArray(header)) return null;
   if (Array.isArray(header[1])) return header[1];
-  if (type !== "objectex2" || !Array.isArray(header[0]) ||
-      tokenText(header[0][0]) !== "characterskills.common.character_skill_entry.CharacterSkillEntry") return null;
-  const fields = new Map(readDictPairs(header[1]).map(([key, item]) => [tokenText(key), item]));
+  const fields = readObjectState(value, "characterskills.common.character_skill_entry.CharacterSkillEntry");
+  if (!fields) return null;
   const names = ["_typeID", "_trainedSkillLevel", "_skillPoints", "_skillRank", "_virtualSkillLevel"];
   if (!names.every(name => fields.has(name))) return null;
   return names.map(name => fields.get(name)!);

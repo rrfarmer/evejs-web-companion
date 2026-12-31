@@ -6,6 +6,7 @@
 
 import { BUFF_SLOTS, BUFF_SLOT_CREATED_ORDER, type BuffSlot } from "./dbuffs.ts";
 import { unwrapLong, type JsonValue } from "./wire.ts";
+import type { DotByTarget, DotEffects } from "./dotWeapons.ts";
 
 /** One dbuff collection on the ship: its value, and when it ends on the server's clock (ms), or null where it has no end. */
 export interface IncomingDbuff {
@@ -33,6 +34,7 @@ export interface SystemEffectSource {
 /** What the HUD's buff bar shows the warfare buffs with. */
 export interface BuffBarState {
   readonly incoming: IncomingDbuffs;
+  readonly dotByTarget: DotByTarget;
   readonly systemEffects: readonly SystemEffectSource[];
   /** The server's clock less the browser's when the buffs were last heard of. */
   readonly clockOffsetMs: number;
@@ -95,6 +97,7 @@ export function jamRemaining(run: JamRun, nowMs: number, simNowMs?: number): num
 /** The bar's state before anything is on the ship. */
 export const NO_BUFFS: BuffBarState = Object.freeze({
   incoming: new Map(),
+  dotByTarget: new Map(),
   systemEffects: [],
   clockOffsetMs: 0,
   facts: new Map(),
@@ -157,7 +160,9 @@ export function slotShowsBuffs(slot: BuffSlot, incoming: IncomingDbuffs): boolea
  * BuffSlotParent._ShouldBeVisible, for the sources the page has: a module of another ship of the slot's jamming type
  * working on the pilot's (jammersByType), or one of the slot's collections on the ship.
  */
-export function slotShows(slot: BuffSlot, state: BuffBarState, nowMs: number = Date.now()): boolean {
+export function slotShows(slot: BuffSlot, state: BuffBarState, nowMs: number = Date.now(), dots?: DotEffects): boolean {
+  if (slot.slot === "dotWeaponTarget" && dots?.incoming.length) return true;
+  if (slot.slot === "dotWeaponAttacker" && dots?.outgoing.length) return true;
   const guid = FX_GUIDS_BY_SLOT.get(slot.slot);
   return (state.jammers.get(slot.slot)?.length ?? 0) > 0 ||
     (guid !== undefined && state.shipEffects.some((effect) => effect.guid === guid && (effect.endMs === null || effect.endMs > nowMs))) ||
@@ -252,11 +257,11 @@ export function newBuffBarLayout(): BuffBarLayout {
  * stand there already; -1 appends, childrenlist.insert): an offensive button to the number of its jammers less one, any
  * other to the end; one that should not show goes (FadeButtonOut) and keeps its place.
  */
-export function relaidBuffBar(layout: BuffBarLayout, state: BuffBarState, nowMs: number = Date.now()): BuffBarLayout {
+export function relaidBuffBar(layout: BuffBarLayout, state: BuffBarState, nowMs: number = Date.now(), dots?: DotEffects): BuffBarLayout {
   const children = [...layout.children];
   const showing = new Set(layout.showing);
   for (const slot of BUFF_SLOTS) {
-    if (!slotShows(slot, state, nowMs)) {
+    if (!slotShows(slot, state, nowMs, dots)) {
       showing.delete(slot.slot);
       continue;
     }
@@ -462,6 +467,7 @@ export function jammersWithout(state: BuffBarState, present: (ballID: number) =>
 }
 
 export interface BuffTimer {
+  readonly key?: "dot" | "dbuff";
   readonly fromMs: number;
   readonly endMs: number;
 }
@@ -484,7 +490,10 @@ export function slotTimerRings(
   function add(key: string, remaining: number, duration: number): void {
     if (remaining > 0 && duration > 0) rings.push({ key, left: Math.min(1, remaining / duration) });
   }
-  if (buff) add("dbuff", buff.endMs - (nowMs + clockOffsetMs), buff.endMs - buff.fromMs);
+  if (buff) {
+    const now = buff.key === "dot" && simNowMs !== undefined ? simNowMs : nowMs + clockOffsetMs;
+    add(buff.key ?? "dbuff", buff.endMs - now, buff.endMs - buff.fromMs);
+  }
   if (timers) for (const timer of timers) {
     add(timer.key, jamRemaining(timer, nowMs, simNowMs), timer.endMs - timer.startMs);
   }

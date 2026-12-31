@@ -4,7 +4,7 @@
   import type { SpaceView } from "../play/spaceView.ts";
   // The ship HUD's buff bar (buffBarContainer.py, buffButtons.py; bridge/buffBar.ts): a slot for each kind of buff the
   // server says is on the pilot's ship and each kind of electronic warfare other ships' modules are working on it, as
-  // the bar lays them out, each with its icon, its timer (the latest end of its buffs, or its jammer's cycle), and its
+  // the bar lays them out, each with its icon, its timer (buffs, Breacher Pods and successful jams), and its
   // hint: the slot's caption, the attackers, then each buff's value, name and time left, written again every quarter
   // second while it is up (LoadTooltipPanel's AutoTimer).
   import { onMount, untrack } from "svelte";
@@ -12,6 +12,8 @@
   import type { AppFlow } from "../app/flow.ts";
   import SystemWideEffects from "./SystemWideEffects.svelte";
   import BuffSlotTimers from "./BuffSlotTimers.svelte";
+  import { visibleDots } from "../bridge/dotWeapons.ts";
+  import { DOT_LABELS, dotHintRows, maximumHitPoints } from "./dotWeaponHints.ts";
   import { BUFF_SLOTS } from "../bridge/dbuffs.ts";
   import {
     buffHintRows,
@@ -53,9 +55,7 @@
   // svelte-ignore state_referenced_locally
   const buffBar = flow.buffBar;
   // svelte-ignore state_referenced_locally
-  const space = store.space;
-  // svelte-ignore state_referenced_locally
-  const targeting = store.targeting;
+  const { space, fitting, station, flight, targeting } = store;
 
   const HINT_LABELS = {
     numAttacks: "UI/Inflight/NumAttacks",
@@ -69,6 +69,7 @@
     flow.requestWords([
       ...new Set(BUFF_SLOTS.map((slot) => slot.hint)),
       ...Object.values(HINT_LABELS),
+      ...Object.values(DOT_LABELS),
       "UI/InfoWindow/ValueAndUnit",
       ...SHORT_INTERVAL_WORD_LABELS,
     ]);
@@ -76,12 +77,24 @@
   });
 
   let nowMs = $state(Date.now());
+  const serverNowMs = $derived(nowMs + $buffBar.clockOffsetMs);
+  const dotNow = $derived.by(() => {
+    const fallback = serverNowMs;
+    return effectSimNow?.() ?? fallback;
+  });
+  const dots = $derived.by(() => {
+    if (!$buffBar.dotByTarget.size) return undefined;
+    const ship = $flight.status?.shipID ?? $space.snapshot?.shipID ?? null;
+    const pilot = $station.online?.characterID ?? null;
+    const grid = $space.gridIDs;
+    return visibleDots($buffBar.dotByTarget, ship, pilot, id => grid?.has(id) ?? false, dotNow);
+  });
   /** The bar's children and which show, laid out again at each change of what is on the ship (relaidBuffBar). */
   let layout = $state(newBuffBarLayout());
   $effect(() => {
     const state = $buffBar;
     // (Read again as time goes: an effect's run ends with no notice, CheckForStopCandidates.)
-    layout = relaidBuffBar(untrack(() => layout), state, nowMs);
+    layout = relaidBuffBar(untrack(() => layout), state, nowMs, dots);
   });
   const order = $derived(shownBuffSlots(layout, $buffBar.systemEffects.length > 0));
 
@@ -94,14 +107,17 @@
     const state = $buffBar;
     const shown = order;
     const before = untrack(() => buffTimers);
-    const now = Date.now() + state.clockOffsetMs;
+    const serverNow = Date.now() + state.clockOffsetMs;
     const next: Record<string, BuffTimer> = {};
     for (const name of shown) {
       const slot = buffSlotOf(name);
-      const endMs = slot === null ? null : slotBuffEndMs(slot, state.incoming);
+      const isDot = name === "dotWeaponTarget";
+      const endMs = isDot ? dots?.latestExpiryMs ?? null : slot === null ? null : slotBuffEndMs(slot, state.incoming);
+      const now = isDot ? dotNow : serverNow;
       if (endMs === null) continue;
       const kept = before[name];
-      next[name] = kept !== undefined && kept.endMs === endMs ? kept : { endMs, fromMs: Math.min(now, endMs - 200) };
+      next[name] = kept !== undefined && kept.endMs === endMs ? kept :
+        { key: isDot ? "dot" : "dbuff", endMs, fromMs: Math.min(now, endMs - 200) };
     }
     buffTimers = next;
   });
@@ -112,7 +128,6 @@
     const handle = setInterval(() => { nowMs = Date.now(); }, 250);
     return () => clearInterval(handle);
   });
-  const serverNowMs = $derived(nowMs + $buffBar.clockOffsetMs);
 
   const nameOf = (kind: Parameters<typeof resolvedName>[1], id: number): string => resolvedName($names.resolved, kind, id, "");
   function said(label: string, args: Readonly<Record<string, string | number>> = {}): string {
@@ -150,14 +165,31 @@
     return entity === null || entity.typeID === null ? null : { typeID: entity.typeID, characterID: entity.characterID };
   };
 
-  /** The hint's rows: the attackers (GetNormalHintList), then the buffs (GetDbuffHintItemList). */
+  function targetName(id: number): string {
+    const item = $space.snapshot?.entities.find(e => e.itemID === id);
+    return (item?.characterID && nameOf("character", item.characterID)) || item?.name ||
+      (item?.typeID && nameOf("type", item.typeID)) || String(id);
+  }
+
+  /** Attackers, warfare buffs and Breacher Pod applications for this slot. */
   function hintRows(name: string): HintRow[] {
     const slot = buffSlotOf(name);
     if (slot === null) return [];
     const ewar = ewarHintRows(slot, $buffBar, sourceOf, ewarWriter, nowMs, effectSimNow?.());
     const buffs = buffHintRows(slot, $buffBar.incoming, $buffBar.facts, buffWriter, serverNowMs)
       .map((row) => ({ col1: row.value ?? "", col2: row.name, col3: row.timeLeft, fullRowText: null }));
-    return [...ewar, ...buffs];
+    if (!dots || (name !== "dotWeaponTarget" && name !== "dotWeaponAttacker")) return [...ewar, ...buffs];
+    const hp = $fitting.activeShipID === $flight.status?.shipID ? maximumHitPoints($fitting.shipAttributes) : null;
+    const damage = dotHintRows(name, dots, hp, dotNow, {
+      current: said(DOT_LABELS.current) || "Current",
+      pending: said(DOT_LABELS.pending) || "Pending",
+      dps: dps => said(DOT_LABELS.dps, { dps }) || `${dps} DPS`,
+      total: totalTime => said(DOT_LABELS.total, { totalTime }) || `Total time remaining ${totalTime}`,
+      interval: ms => buffWriter.interval(BigInt(Math.round(ms * 10_000))) || `${Math.ceil(ms / 1000)} s`,
+      character: id => nameOf("character", id) || String(id),
+      target: targetName,
+    });
+    return [...ewar, ...buffs, ...damage];
   }
 
   /**
@@ -238,6 +270,15 @@
       const item = sourceOf(jammer.sourceID);
       return item === null ? [] : [{ kind: "type" as const, id: item.typeID }, ...(item.characterID === null ? [] : [{ kind: "character" as const, id: item.characterID }])];
     }));
+    if (name === "dotWeaponTarget" && dots) {
+      for (const hit of dots.incoming) refs.push({ kind: "character", id: hit.attackerID });
+    } else if (name === "dotWeaponAttacker" && dots) {
+      for (const hit of dots.outgoing) {
+        const target = sourceOf(hit.targetID);
+        if (target?.characterID) refs.push({ kind: "character", id: target.characterID });
+        else if (target?.typeID) refs.push({ kind: "type", id: target.typeID });
+      }
+    }
     if (refs.length > 0) flow.requestNames(refs);
   }
 </script>
