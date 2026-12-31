@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import * as THREE from "three";
+import { Tethers } from "../bridge/tether.ts";
 import { TetherFx, tetherStrength, type TetherGraphic } from "./tetherFx.ts";
 
 const link = { shipID: 1, structureID: 2, targetRadius: 50, linkBarrier: 150 };
@@ -53,4 +54,34 @@ test("missing balls and late local mesh loads cannot leave a tether behind", asy
   await Promise.resolve();
   assert.ok(released);
   assert.equal(scene.group.children.length, 0);
+});
+
+test("an arriving observer sees one beam per ship across replay, target lock and release", async () => {
+  const grid = new Tethers();
+  const peer = { position: new THREE.Vector3(8, 10, -12), radius: 19 };
+  const scene = new TetherFx(async () => ({ object: new THREE.Group(), sample() {}, dispose() {} }));
+  const signal = (id: number, start: boolean) =>
+    grid.hear([id, null, null, 2, null, "effects.Tethering", false, start, true, -1, null, null, 0,
+      { targetRadius: link.targetRadius, linkBarrier: link.linkBarrier }]);
+  const draw = async () => {
+    const lookup = (id: number) => id === 3 ? peer : ball(id);
+    scene.update(grid.active, 1000, lookup);
+    await Promise.resolve();
+    scene.update(grid.active, 1100, lookup);
+    return scene.group.children.filter(o => o.visible).map(o => o.position.toArray());
+  };
+  signal(3, true);
+  assert.deepEqual(await draw(), [peer.position.toArray()]);
+  signal(3, true);
+  signal(1, true);
+  assert.deepEqual(await draw(), [peer.position.toArray(), ship.position.toArray()]);
+  const own = scene.group.children[1];
+  signal(3, false);
+  assert.deepEqual(await draw(), [ship.position.toArray()]);
+  signal(3, true);
+  assert.deepEqual(await draw(), [ship.position.toArray(), peer.position.toArray()]);
+  assert.equal(scene.group.children[0], own);
+  grid.prune(new Map([[1, {}], [2, {}]]));
+  assert.deepEqual(await draw(), [ship.position.toArray()]);
+  scene.dispose();
 });
