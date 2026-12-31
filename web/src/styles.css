@@ -2887,6 +2887,30 @@
     mask: radial-gradient(circle, transparent 15px, black 16px, black 18px, transparent 19px);
     pointer-events: none;
   }
+  /* The 40px icon and its timer share a centre inside a 48px slot. */
+  .legacy-effects [data-buff-slot] {
+    width: 40px;
+    justify-self: center;
+    border-radius: 50%;
+    --icon-tint: brightness(1);
+  }
+  .legacy-effects :is(.effect-shadow, .effect-base, .effect-gradient) {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+  }
+  .legacy-effects .effect-shadow { opacity: 0.25; }
+  .legacy-effects :is(.effect-base, .effect-gradient) {
+    background: var(--slot-color);
+    mix-blend-mode: plus-lighter;
+  }
+  .legacy-effects .effect-base { opacity: 0.2; }
+  .legacy-effects .effect-gradient { opacity: 0.25; }
+  .legacy-effects .buff-slot-icon canvas { display: block; }
+  .legacy-effects .buff-slot-timer {
+    inset: 0;
+    mask-image: var(--effect-counter, radial-gradient(circle, transparent 16px, black 17px, black 19.5px, transparent 20px));
+  }
   .buff-slot-name {
     position: absolute;
     width: 1px;

@@ -1,6 +1,9 @@
 <script lang="ts">
   import { getContext, onDestroy, tick } from "svelte";
-  import { effectSlotMotion } from "../play/legacyEffects.ts";
+  import { EFFECT_BASE, EFFECT_GRADIENT, EFFECT_SHADOW, effectCounterMask, effectIconColor, effectSlotMotion } from "../play/legacyEffects.ts";
+  import { gfx, onGfx } from "../play/gfxSettings.ts";
+  import { hudHueMask } from "../play/hudColors.ts";
+  import { loadImage, tinted } from "../play/hudSprite.ts";
   import { ContextMenu } from "../play/contextMenu.ts";
   import type { SpaceView } from "../play/spaceView.ts";
   // The ship HUD's buff bar (buffBarContainer.py, buffButtons.py; bridge/buffBar.ts): a slot for each kind of buff the
@@ -15,7 +18,7 @@
   import BuffSlotTimers from "./BuffSlotTimers.svelte";
   import { visibleDots } from "../bridge/dotWeapons.ts";
   import { DOT_LABELS, dotHintRows, maximumHitPoints } from "./dotWeaponHints.ts";
-  import { BUFF_SLOTS } from "../bridge/dbuffs.ts";
+  import { BUFF_SLOTS, type BuffSlot } from "../bridge/dbuffs.ts";
   import {
     buffClock,
     updateBuffTimer,
@@ -68,6 +71,23 @@
     failedAttempts: "UI/Inflight/EwarHints/FailedEwarAttempts",
   } as const;
 
+  let counterMask = $state<string | null>(null);
+  let hueMask = $state(0);
+
+  function paintEffectIcon(node: HTMLSpanElement, settings: { path: string; kind: BuffSlot["kind"]; mask: number }) {
+    let generation = 0;
+    function paint({ path, kind, mask }: typeof settings) {
+      const request = ++generation;
+      void loadImage(path).then(image => {
+        if (request === generation) node.replaceChildren(tinted(image, effectIconColor(kind, mask), 40, 40));
+      }).catch(() => {
+        if (request === generation) node.replaceChildren();
+      });
+    }
+    paint(settings);
+    return { update: paint, destroy() { generation++; } };
+  }
+
   // Initial effects and the system-wide group appear at their full width.
   let motionReady = false;
   function revealEffect(_node: HTMLElement, name: string) {
@@ -84,6 +104,11 @@
       ...SHORT_INTERVAL_WORD_LABELS,
     ]);
     flow.wantBuffBar();
+    if (legacy) {
+      hueMask = hudHueMask(gfx());
+      void effectCounterMask().then(mask => { counterMask = mask; });
+      return onGfx(settings => { hueMask = hudHueMask(settings); });
+    }
   });
 
   let nowMs = $state(Date.now());
@@ -298,10 +323,20 @@
       onmouseenter={(event) => showTip(event, name)} onmouseleave={() => (tip = null)}
       onfocus={(event) => showTip(event, name)} onblur={() => (tip = null)}
       oncontextmenu={(event) => openMenu(event, name)} onclick={() => onSlotClick(name)}>
-      <span class="buff-slot-underlay" style:--underlay-grad={`url(${clientTexture("res:/UI/Texture/classes/ShipUI/EwarBar/ewarBarUnderlayGrad.png")})`}
-        style:--underlay-clean={`url(${clientTexture("res:/UI/Texture/classes/ShipUI/EwarBar/ewarBarUnderlayClean.png")})`} aria-hidden="true"></span>
-      {#if iconFile !== null}
-        <img class="buff-slot-icon" src={clientTexture(iconFile)} alt="" width="40" height="40" />
+      {#if legacy}
+        <span class="effect-shadow" style:background-image={`url(${EFFECT_SHADOW})`} aria-hidden="true"></span>
+        <span class="effect-base" style:mask-image={`url(${EFFECT_BASE})`} aria-hidden="true"></span>
+        <span class="effect-gradient" style:mask-image={`url(${EFFECT_GRADIENT})`} aria-hidden="true"></span>
+        {#if iconFile !== null}
+          <span class="buff-slot-icon" aria-hidden="true"
+            use:paintEffectIcon={{ path: clientTexture(iconFile), kind: slot.kind, mask: hueMask }}></span>
+        {/if}
+      {:else}
+        <span class="buff-slot-underlay" style:--underlay-grad={`url(${EFFECT_GRADIENT})`}
+          style:--underlay-clean={`url(${EFFECT_BASE})`} aria-hidden="true"></span>
+        {#if iconFile !== null}
+          <img class="buff-slot-icon" src={clientTexture(iconFile)} alt="" width="40" height="40" />
+        {/if}
       {/if}
       <BuffSlotTimers jams={$buffBar.jamTimers.get(name)} buff={buffTimers[name]}
         clockOffsetMs={$buffBar.clockOffsetMs} {effectSimNow} />
@@ -311,7 +346,7 @@
 {/snippet}
 
 {#if legacy || order.length > 0}
-  <div class="buff-bar" class:legacy-effects={legacy} role="group" aria-label="Effects on your ship">
+  <div class="buff-bar" class:legacy-effects={legacy} style:--effect-counter={counterMask} role="group" aria-label="Effects on your ship">
     {#if legacy}
       {#each order as name (name)}
         <div class="effect-cell" class:system-effects={name === SYSTEM_EFFECTS_CHILD} transition:revealEffect={name}>

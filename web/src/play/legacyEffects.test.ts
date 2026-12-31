@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { effectSlotMotion, nearestEffectSource } from "./legacyEffects.ts";
+import { effectCounterMask, effectIconColor, effectSlotMotion, nearestEffectSource } from "./legacyEffects.ts";
 
 const body = (itemID: number, x: number, radius: number) => ({ itemID, position: { x, y: 0, z: 0 }, radius });
 const ship = body(1, 0, 143);
@@ -40,4 +40,27 @@ test("legacy effect slots expand and fade together for a quarter second after in
   assert.equal(motion.css(0), "width: 0px; opacity: 0");
   assert.equal(motion.css(0.5), "width: 24px; opacity: 0.5");
   assert.equal(motion.css(1), "width: 48px; opacity: 1");
+});
+
+test("offensive and defensive effect icons multiply different channels and use the HUD's colour mask", () => {
+  assert.deepEqual(effectIconColor("plain", 0), [1, 1, 1, 1]);
+  assert.deepEqual(effectIconColor("offensive", 0), [1, .7, .7, 1]);
+  assert.deepEqual(effectIconColor("defensive", 0), [.7, 1, 1, 1]);
+  assert.deepEqual(effectIconColor("plain", 18), [1, 1, 1, 1]);
+  assert.notDeepEqual(effectIconColor("offensive", 18), effectIconColor("offensive", 0));
+  assert.notDeepEqual(effectIconColor("defensive", 18), effectIconColor("offensive", 18));
+});
+
+test("the countdown switches to both local half-rings together", async () => {
+  const loaded: string[] = [];
+  const size = { naturalWidth: 40, naturalHeight: 40 };
+  const mask = await effectCounterMask(async path => { loaded.push(path); return size; });
+  const expected = ["right", "left"].map(side => "/client-res/ui/texture/classes/shipui/ewarbar/ewarcounter" + side + ".png");
+  assert.deepEqual(loaded, expected);
+  assert.equal(mask, expected.map(path => `url("${path}")`).join(", "));
+  assert.equal(await effectCounterMask(async path => {
+    if (path === expected[1]) throw Error("not installed");
+    return size;
+  }), null);
+  assert.equal(await effectCounterMask(async path => path === expected[0] ? { naturalWidth: 20, naturalHeight: 40 } : size), null);
 });
