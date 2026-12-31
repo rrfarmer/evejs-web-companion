@@ -114,7 +114,12 @@ export function abilityArgs(spec: FighterAbilitySlot, slot: number, ids: readonl
   }
 }
 
+export function abilityRestriction(spec: FighterAbilitySlot, security: number | null) {
+  if (security == null) return null;
+  if (security >= 0.45) return spec.disallowInHighSec ? "CannotActivateAbilityDisallowedInHighSec" : null;
+  return security >= 0.05 && spec.disallowInLowSec ? "CannotActivateAbilityDisallowedInLowSec" : null;
+}
+
 export function restrictedAbility(spec: FighterAbilitySlot, security: number | null): boolean {
-  if (security == null) return false;
-  return security >= 0.45 ? spec.disallowInHighSec === true : security >= 0.05 && spec.disallowInLowSec === true;
+  return abilityRestriction(spec, security) !== null;
 }

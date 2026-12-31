@@ -71,7 +71,12 @@
     const current = controls, p = current.state.get();
     const detached = hudSettingNow("detachFighterUI");
     if (!legacy || !p.inSpace || !p.shipID || !(detached || hudSettingNow("displayFighterUI"))) return false;
-    const plan = fighterRackPlan(p, detached, family, slot, moduleActive, sim?.() ?? 0);
+    const plan = fighterRackPlan(p, detached, family, slot, moduleActive, sim?.() ?? 0, security);
+    if (plan.blocked && !p.busy && !p.loading && !p.error) {
+      const { dialog, fighterTypeID, abilityNameID } = plan.blocked;
+      flow.sayDialog(dialog, { type: "dict", entries: [["fighterTypeID", fighterTypeID], ["abilityNameID", abilityNameID]] },
+        "This ability cannot be used in the current security band.");
+    }
     for (const group of plan.groups) void useGroup(group, slot, plan.stop);
     return !plan.module;
   }

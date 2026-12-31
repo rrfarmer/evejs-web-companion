@@ -1,5 +1,5 @@
 import type { FighterAbilitySlot } from "../bridge/dogma/fighters.ts";
-import { cooldownRemaining, slotKey } from "../bridge/fighterAbilities.ts";
+import { abilityRestriction, cooldownRemaining, slotKey } from "../bridge/fighterAbilities.ts";
 import type { FighterAbilityUse, FighterPanel, FighterTube, TubeTask } from "../bridge/fighterControls.ts";
 import { HUD_TINTS, hudTint } from "./hudColors.ts";
 
@@ -131,23 +131,41 @@ export interface FighterPlan {
   readonly module: boolean;
   readonly stop: boolean;
   readonly groups: readonly (readonly FighterAbilityUse[])[];
+  readonly blocked: {
+    readonly dialog: NonNullable<ReturnType<typeof abilityRestriction>>;
+    readonly fighterTypeID: number;
+    readonly abilityNameID: number | null;
+  } | null;
 }
 
 /** ShipUI.OnF routes the key between the two racks. A detached tray shares the key with the
  * carrier only when included in navigation, or if there are no deployed fighters selected. */
 export function fighterRackPlan(p: FighterPanel, detached: boolean, family: "high" | "mid" | "low", slot: number,
-  active: boolean | null, now: number): FighterPlan {
+  active: boolean | null, now: number, security: number | null = null): FighterPlan {
   const selected = p.tubes.filter(t => fighterInSpace(t.task) && t.squadron && p.selected.has(t.squadron.itemID));
   const ship = detached && (!selected.length || p.shipSelected);
+  let blocked: FighterPlan["blocked"] = null;
   const candidates = selected.flatMap(t => {
     const squad = t.squadron;
     if (t.task !== "INSPACE" || !squad) return [];
     const spec = p.slots.get(squad.typeID)?.[slot];
     const state = p.abilities.get(slotKey(squad.itemID, slot));
     if (!spec?.targetMode || !state) return [];
-    return [{ id: squad.itemID, spec, state, cooling: cooldownRemaining(state, now) > 0 }];
+    const cooling = cooldownRemaining(state, now) > 0;
+    // An unavailable start must not open the point picker or prevent other
+    // squadrons from stopping. A running ability can always be stopped.
+    const dialog = !state.cycle && abilityRestriction(spec, security);
+    if (dialog) {
+      if (family === "high" && !state.pending && !cooling && state.charges !== 0) {
+        blocked ??= { dialog, fighterTypeID: squad.typeID, abilityNameID: spec.displayNameID ?? null };
+      }
+      return [];
+    }
+    return [{ id: squad.itemID, spec, state, cooling }];
   });
-  const stop = candidates.every(c => !!c.state.cycle || c.cooling);
+  // ShipFighterState counts a pending start as active for this decision.
+  // Skip the pending squadron itself when building the order below.
+  const stop = candidates.every(c => !!c.state.cycle || !!c.state.pending || c.cooling);
   const module = ship && active !== null && (stop || !active);
   // SquadronsUI.OnF batches by the argument the service needs. Different
   // abilities can take the same argument, e.g. an afterburner and an MWD.
@@ -162,5 +180,5 @@ export function fighterRackPlan(p: FighterPanel, detached: boolean, family: "hig
   }
   const groups = Object.values(modes).filter(group => group.length);
   // Deactivation never takes a target, even for mixed target modes.
-  return { module, stop, groups: stop && groups.length ? [groups.flat()] : groups };
+  return { module, stop, blocked: module || groups.length ? null : blocked, groups: stop && groups.length ? [groups.flat()] : groups };
 }

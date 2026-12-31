@@ -188,6 +188,64 @@ test("an aimed key keeps point, self and locked targets separate and skips a mis
   assert.deepEqual(plan().groups.map(g => g.map(use => use.id)), [[11], [12]]);
 });
 
+const bombPanel = () => {
+  const p = fixture();
+  const slots = new Map(p.slots);
+  const rack = slots.get(1)![0]!;
+  slots.set(1, [{ ...rack, abilityID: 7, displayNameID: 513544, targetMode: "pointTargeted", disallowInHighSec: true, disallowInLowSec: true }]);
+  slots.set(2, [{ ...rack, abilityID: 34, targetMode: "itemTargeted" }]);
+  return { ...p, slots };
+};
+
+test("a restricted bomb cannot open a point picker or block the light squadron's rocket", () => {
+  const p = bombPanel();
+  const orders = (security: number, group = p.selected) =>
+    fighterRackPlan({ ...p, selected: group }, false, "high", 0, null, 100, security).groups.map(g => g.map(x => x.id));
+  assert.deepEqual(orders(0.9, new Set([11, 12])), []);
+  assert.deepEqual(orders(0.9), [[13]]);
+  assert.deepEqual(orders(0.3), [[13]]);
+  assert.deepEqual(orders(0), [[13], [11, 12]]);
+});
+
+test("a blocked key reports the fighter and the security band once, only if there is no other order", () => {
+  const p = bombPanel(), selected = new Set([11, 12]);
+  const forKey = (security: number, family: "high" | "mid" = "high") =>
+    fighterRackPlan({ ...p, selected }, false, family, 0, null, 100, security);
+  assert.deepEqual(forKey(.45).blocked, {
+    dialog: "CannotActivateAbilityDisallowedInHighSec", fighterTypeID: 1, abilityNameID: 513544,
+  });
+  assert.equal(forKey(.435).blocked?.dialog, "CannotActivateAbilityDisallowedInLowSec");
+  assert.equal(forKey(.045).blocked, null);
+  assert.equal(forKey(.9, "mid").blocked, null);
+  assert.equal(fighterRackPlan(p, false, "high", 0, null, 100, .9).blocked, null);
+  assert.equal(fighterRackPlan({ ...p, selected, shipSelected: true }, true, "high", 0, false, 100, .9).blocked, null);
+});
+
+test("restricted idle fighters do not strand an active ability, and stopping never needs permission to start", () => {
+  const p = bombPanel();
+  const abilities = new Map(p.abilities);
+  const active = { ...abilities.get(slotKey(13, 0))!, cycle: { start: 90, duration: 120 } };
+  abilities.set(slotKey(13, 0), active);
+  const plan = () => fighterRackPlan({ ...p, abilities }, false, "high", 0, null, 100, .9);
+  assert.equal(plan().stop, true);
+  assert.deepEqual(plan().groups.map(g => g.map(x => x.id)), [[13]]);
+  abilities.set(slotKey(11, 0), active);
+  assert.deepEqual(plan().groups.map(g => g.map(x => x.id)), [[13, 11]]);
+});
+
+test("a pending start counts as active for the group but receives no duplicate or premature stop", () => {
+  const p = fixture();
+  const abilities = new Map(p.abilities);
+  const row = abilities.get(slotKey(11, 0))!;
+  abilities.set(slotKey(11, 0), { ...row, cycle: { start: 10, duration: 150 } });
+  abilities.set(slotKey(12, 0), { ...row, pending: { kind: "start" } });
+  const plan = () => fighterRackPlan({ ...p, abilities }, false, "high", 0, null, 100);
+  assert.deepEqual(plan().groups.map(g => g.map(x => x.id)), [[13]]);
+  abilities.set(slotKey(13, 0), { ...row, cooldown: [40, 180] });
+  assert.equal(plan().stop, true);
+  assert.deepEqual(plan().groups.map(g => g.map(x => x.id)), [[11]]);
+});
+
 test("the attached fighter rack takes the key and groups selected deployed fighters by target mode", () => {
   const p = fixture();
   const plan = fighterRackPlan(p, false, "high", 0, false, 100);
