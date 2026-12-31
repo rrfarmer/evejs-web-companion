@@ -9,6 +9,12 @@ function hasClock(sim: number | undefined): sim is number {
   return sim !== undefined && Number.isFinite(sim) && sim > 0;
 }
 
+/** PulseGroupHighlight samples every 200 wall ms but advances with the simulation. */
+export function groupPulse(start: RackClock, now: RackClock): number {
+  const elapsed = hasClock(start.sim) && hasClock(now.sim) ? now.sim - start.sim : now.wall - start.wall;
+  return Math.min(1, 0.8 + 0.4 * Math.cos(Math.max(0, elapsed) / 500));
+}
+
 /** ShipModuleButton.DoActivateRampsThread. Let the first half of the first cycle absorb
  * a short delivery offset. A late attachment to a repeating module joins it in progress. */
 function cycleElapsed(cycle: ModuleCycle, now: RackClock): number {

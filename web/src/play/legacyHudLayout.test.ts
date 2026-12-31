@@ -1,7 +1,24 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { DEFAULT_SLOT_ORDER, HUD_SETTING_DEFAULTS } from "../store/hudSettings.ts";
-import { gaugeSpeedFraction, healthReadout, legacyHudInsets, legacySlots } from "./legacyHudLayout.ts";
+import { gaugeSpeedFraction, healthReadout, groupDragRole, legacyHudInsets, legacySlots, rackCommand, rackCounts } from "./legacyHudLayout.ts";
+
+test("group drags dim the source and mark other guns of its fitted type, regardless of their charge or online state", () => {
+  const gun = { itemID: 10, typeID: 561, groupID: 74, online: true, charge: { typeID: 222 } };
+  const other = { ...gun, itemID: 11, online: false, charge: null };
+  assert.equal(groupDragRole(gun, gun), "source");
+  assert.equal(groupDragRole(gun, other), "target");
+  assert.equal(groupDragRole(gun, { ...other, typeID: 562 }), null);
+  assert.equal(groupDragRole(gun, { ...other, groupID: null }), null);
+});
+
+test("a matching pair of non-weapons has no grouping cue, while launchers can group", () => {
+  const drive = { itemID: 10, typeID: 439, groupID: 46 };
+  assert.equal(groupDragRole(drive, drive), null);
+  assert.equal(groupDragRole(drive, { ...drive, itemID: 11 }), null);
+  const launcher = { itemID: 12, typeID: 10629, groupID: 507 };
+  assert.equal(groupDragRole(launcher, { ...launcher, itemID: 13 }), "target");
+});
 
 test("fresh flight settings start with the legacy HUD and its utility buttons", () => {
   assert.equal(HUD_SETTING_DEFAULTS.shipHudNew_preview, false);
@@ -44,4 +61,34 @@ test("reordered racks preserve physical flags and hide unavailable slots, passiv
   assert.deepEqual(shown(false, false), [[16, 27, 10]]);
   assert.deepEqual(shown(false, true), [[1, 28, undefined], [16, 27, 10]]);
   assert.deepEqual(shown(true, false), [[0, 11, 11], [16, 27, 10]]);
+});
+
+test("an occupied gun behind a group button, hidden passive and removed socket are not fitting vacancies", () => {
+  const gun = { family: "high" as const, index: 0, itemID: 10, typeID: 561, groupID: 74, online: true, charge: null, active: false, icon: "" };
+  const hidden = { ...gun, family: "mid" as const, itemID: 12, passive: true };
+  const counts = rackCounts([
+    { family: "high", index: 0, module: gun }, { family: "high", index: 1, module: null },
+    { family: "high", index: 2, module: { ...gun, itemID: 11 } },
+    { family: "mid", index: 0, module: hidden }, { family: "low", index: 0, module: null, present: false },
+    { family: "rig", index: 0, module: null },
+  ]);
+  assert.deepEqual(counts, { high: 3, mid: 1, low: 0, vacant: [28] });
+  const places = legacySlots([{ ...gun, groupSize: 2 }, hidden], counts, DEFAULT_SLOT_ORDER, false, true);
+  assert.equal(places.length, 24);
+  assert.equal(places.filter(p => !p.module).length, 23);
+  assert.deepEqual(places.filter(p => p.visible).map(p => p.flag), [27, 28]);
+});
+
+test("a shortcut can move beyond the hull's fitting positions without moving hardware", () => {
+  const order = [...DEFAULT_SLOT_ORDER];
+  [order[23], order[8]] = [19, 18];
+  const drive = { family: "mid" as const, itemID: 10, index: 0, typeID: 439, active: false, online: true, icon: "" };
+  const places = legacySlots([drive], { high: 0, mid: 1, low: 0 }, order, true, true);
+  assert.equal(places[8]?.visible, false);
+  assert.equal(places[23]?.module, drive);
+  assert.equal(places[23]?.flag, 19);
+  assert.equal(rackCommand(23), "CmdActivateLowPowerSlot8");
+  assert.equal(rackCommand(8), "CmdActivateMediumPowerSlot1");
+  assert.equal(rackCommand(0), "CmdActivateHighPowerSlot1");
+  assert.equal(rackCommand(-1), "");
 });

@@ -28,7 +28,7 @@
 import { fmtAmt } from "../bridge/pyNumbers.ts";
 import { WeaponGroupButton } from "./weaponGroupButton.ts";
 import { LegacyHudControls, LEGACY_CONTROL_STYLE } from "./legacyHudControls.ts";
-import { cycleRamp, type RackClock, reloadRamp, type ReactivationDial } from "./legacyTimers.ts";
+import { cycleRamp, groupPulse, type RackClock, reloadRamp, type ReactivationDial } from "./legacyTimers.ts";
 import type { ModuleCycle } from "../store/types.ts";
 import { moduleElapsed, moduleWindow, type ModuleWindow } from "../bridge/moduleTiming.ts";
 import { warningColor } from "./targetSafety.ts";
@@ -36,7 +36,8 @@ import { speedDial } from "./legacySpeed.ts";
 import { rackInventoryDrop, type RackInventoryDrop } from "../bridge/rackCharges.ts";
 import { INV_FROM_DRAG_TYPE, INV_ITEMS_DRAG_TYPE } from "../ui/droneGroups.ts";
 import { LEGACY_RACK_WIDTH } from "./legacyHudPosition.ts";
-import { legacySlots, withinModuleRange, type RackCounts } from "./legacyHudLayout.ts";
+import { groupDragRole, legacySlots, rackCommand, withinModuleRange, type RackCounts } from "./legacyHudLayout.ts";
+import { onShortcutsChanged, shortcutOf } from "./shortcutKeys.ts";
 import { HEAT_LABELS, heatOrder, heatTextureIndex, rackHeatControl, slotHeatState } from "./legacyHeat.ts";
 import { playUiEvent } from "./uiAudio.ts";
 import { DEFAULT_SLOT_ORDER, hudSettingNow } from "../store/hudSettings.ts";
@@ -364,6 +365,9 @@ const CSS = `
 .ship-hud-root .module-slot :not([data-name="overloadBtn"]) { pointer-events: none; }
 .ship-hud-root .module-slot.drag-only { display: none; }
 .ship-hud-root .dragging .module-slot.drag-only { display: block; }
+.ship-hud-root .dragging .module-slot.empty-slot { opacity: .7; }
+.ship-hud-root .module-slot.link-source > .module-icon { opacity: .2 !important; }
+.ship-hud-root .legacy-cycle.group-highlight { mask: none; opacity: var(--group-pulse, 1); z-index: 1; }
 .ship-hud-root .module-slot.inventory-over, .ship-hud-root .dragging .module-slot:hover { filter: brightness(1.7); }
 .ship-hud-root .slot-sweep.reloading { filter: drop-shadow(0 0 3px white); }
 .ship-hud-root .module-icon.lit, .ship-hud-root .legacy-hit:hover > .module-icon { filter: brightness(1.3); }
@@ -585,6 +589,8 @@ export class ShipHud extends LegacyHudControls {
   }
 
   dispose(): void {
+    this.endReorder();
+    this.unbindShortcuts();
     this.disposeControls();
     this.cancelAlerts();
     removeEventListener("pointermove", this.onPointer);
@@ -811,6 +817,11 @@ export class ShipHud extends LegacyHudControls {
   // ── slots ──
 
   private slotsBox: HTMLElement | null = null;
+  private readonly unbindShortcuts = onShortcutsChanged(() => {
+    this.slotsBox?.querySelectorAll<HTMLElement>("[data-rack-command]").forEach(hint => {
+      hint.textContent = shortcutOf(hint.dataset.rackCommand!) || "_";
+    });
+  });
   private modulesSig = "";
   private glows = new Map<number, HTMLElement>();
   private sweeps = new Map<number, HTMLElement>();
@@ -859,10 +870,11 @@ export class ShipHud extends LegacyHudControls {
 
   setModules(modules: readonly HudModule[], onModule: (m: HudModule, ctrlRepeat?: boolean) => void, overload?: HudOverload): void {
     const { high, mid, low } = this.slotCounts;
-    const layout = [high, mid, low, ...this.slotOrder, hudSettingNow("showPassiveModules"), hudSettingNow("showEmptySlots"), hudSettingNow("lockModules")];
-    const sig = layout.join(",") + "|" + modules.map((m) => `${m.family}${m.index}:${m.itemID}:${m.online}:${!!m.passive}:${m.groupSize ?? 1}`).join("|");
+    const layout = [high, mid, low, this.slotCounts.vacant?.join('.'), ...this.slotOrder, hudSettingNow("showPassiveModules"), hudSettingNow("showEmptySlots"), hudSettingNow("lockModules")];
+    const sig = layout.join(",") + "|" + modules.map((m) => `${m.family}${m.index}:${m.itemID}:${m.typeID}:${m.groupID}:${m.online}:${!!m.passive}:${m.groupSize ?? 1}`).join("|");
     if (sig !== this.modulesSig) {
       this.modulesSig = sig;
+      this.endReorder();
       this.clearModuleTip();
       if (this.slotsBox?.matches(":hover")) this.onModuleHover?.(null);
       this.hoveredSlot = null;
@@ -900,6 +912,11 @@ export class ShipHud extends LegacyHudControls {
   /** The full rack refreshes every third frame. The active sweeps need only a clock. */
   stepModuleTimers(): void {
     const clock = { wall: Date.now(), sim: this.effectSimNow?.() };
+    const drag = this.drag;
+    if (drag?.rings.length && clock.wall - drag.sampled >= 200) {
+      drag.box.style.setProperty("--group-pulse", String(groupPulse(drag.start, clock)));
+      drag.sampled = clock.wall;
+    }
     for (const { module: m } of this.overloadButtons.values()) {
       if (m.repair) {
         const damage = this.damageStates.get(m.itemID);
@@ -1045,21 +1062,59 @@ export class ShipHud extends LegacyHudControls {
     d.ramps.style.display = "";
   }
 
+  private drag: {
+    box: HTMLElement; source: HTMLElement; flag: number; rings: HTMLElement[]; start: RackClock; sampled: number;
+  } | null = null;
+
+  private startReorder(box: HTMLElement, source: HTMLElement, flag: number, module: HudModule): void {
+    this.endReorder();
+    const rings: HTMLElement[] = [];
+    const start = { wall: Date.now(), sim: this.effectSimNow?.() };
+    this.drag = { box, source, flag, rings, start, sampled: start.wall };
+    box.classList.add("dragging");
+    for (const { module: other } of this.overloadButtons.values()) {
+      const role = groupDragRole(module, other);
+      if (role === "source") source.classList.add("link-source");
+      if (role !== "target") continue;
+      const slot = this.slotElement(other.itemID);
+      if (!slot) continue;
+      const ring = document.createElement("i");
+      ring.className = "legacy-cycle group-highlight";
+      ring.setAttribute("aria-hidden", "true");
+      slot.appendChild(ring);
+      rings.push(ring);
+    }
+    window.addEventListener("blur", this.endReorder);
+  }
+
+  private readonly endReorder = (): void => {
+    if (!this.drag) return;
+    const { box, source, rings } = this.drag;
+    this.drag = null;
+    window.removeEventListener("blur", this.endReorder);
+    box.classList.remove("dragging");
+    box.style.removeProperty("--group-pulse");
+    source.classList.remove("link-source");
+    for (const ring of rings) ring.remove();
+  };
+
   private bindReorder(box: HTMLElement, slot: HTMLElement, flag: number, module: HudModule | null): void {
-    const inventory = (data: DataTransfer) => this.onDropInventory && data.types.includes(INV_ITEMS_DRAG_TYPE) && data.types.includes(INV_FROM_DRAG_TYPE);
+    const inventory = (data: DataTransfer) => !slot.classList.contains("drag-only") && this.onDropInventory && data.types.includes(INV_ITEMS_DRAG_TYPE) && data.types.includes(INV_FROM_DRAG_TYPE);
     const kind = "application/x-companion-hud-slot";
     slot.draggable = !!module && !hudSettingNow("lockModules");
     slot.addEventListener("dragstart", e => {
-      if (!module || !this.onDropSlot || hudSettingNow("lockModules") || !e.dataTransfer) {
+      if (box !== this.slotsBox || !module || !this.onDropSlot || hudSettingNow("lockModules") || !e.dataTransfer) {
         e.preventDefault();
         return;
       }
       hideLabelShortcutTooltip();
       e.dataTransfer.setData(kind, String(flag));
       e.dataTransfer.effectAllowed = "move";
-      box.classList.add("dragging");
+      this.startReorder(box, slot, flag, module);
     });
-    slot.addEventListener("dragend", () => box.classList.remove("dragging"));
+    slot.addEventListener("dragend", () => {
+      if (this.drag?.source === slot) this.endReorder();
+    });
     slot.addEventListener("dragover", e => {
       if (e.dataTransfer && inventory(e.dataTransfer)) {
         e.preventDefault();
@@ -1067,11 +1122,13 @@ export class ShipHud extends LegacyHudControls {
         slot.classList.add("inventory-over");
         return;
       }
-      if (e.dataTransfer?.types.includes(kind) && !hudSettingNow("lockModules")) e.preventDefault();
+      if (this.drag?.box === box && e.dataTransfer?.types.includes(kind) && !hudSettingNow("lockModules")) e.preventDefault();
     });
     slot.addEventListener("dragleave", () => slot.classList.remove("inventory-over"));
     slot.addEventListener("drop", e => {
-      box.classList.remove("dragging");
+      if (box !== this.slotsBox) return;
+      const drag = this.drag;
+      this.endReorder();
       slot.classList.remove("inventory-over");
       const data = e.dataTransfer;
       if (data && inventory(data)) {
@@ -1083,7 +1140,7 @@ export class ShipHud extends LegacyHudControls {
         return;
       }
       const from = Number(e.dataTransfer?.getData(kind));
-      if (flag === from || !DEFAULT_SLOT_ORDER.includes(from) || hudSettingNow("lockModules")) return;
+      if (drag?.box !== box || from !== drag.flag || flag === from || hudSettingNow("lockModules")) return;
       e.preventDefault();
       e.stopPropagation();
       this.onDropSlot?.(flag, from, e.shiftKey);
@@ -1100,7 +1157,6 @@ export class ShipHud extends LegacyHudControls {
     const ICONSIZE = 32;
     const xstep = Math.trunc(ICONSIZE * 1.6), ystep = Math.trunc(ICONSIZE * 1.4);
     const grid = [[1.0, 0.0], [1.5, 1.0], [1.0, 2.0]] as const;
-    const keys = ["F", "Alt-F", "Ctrl-F"];
     const hints = ["Empty high power slot", "Empty medium power slot", "Empty low power slot"];
     // Later children are drawn on top in the DOM; in the client the overload buttons come after the slots, so under them.
     for (const [i, key] of (["Hi", "Med", "Lo"] as const).entries()) {
@@ -1118,24 +1174,24 @@ export class ShipHud extends LegacyHudControls {
     for (let r = 0; r < 3; r++) {
       const [x, y] = grid[r]!;
       for (let i = 0; i < 8; i++) {
-        const { module, visible, available, flag, family } = fitted[r * 8 + i]!;
-        if (!visible && (!available || module)) continue;
+        const { module, visible, flag, family } = fitted[r * 8 + i]!;
         const slot = div(box, Math.trunc((x + i) * xstep - 40), Math.trunc(ystep * y), 64, 64, `inFlight${["High", "Medium", "Low"][r]}Slot${i + 1}`);
         slot.className = visible ? "legacy-hit module-slot" : "legacy-hit module-slot drag-only";
+        if (!module) slot.classList.add("empty-slot");
         slot.dataset.flag = String(flag);
-        slot.title = hints[["high", "mid", "low"].indexOf(family)]!;
+        if (visible && !module) slot.title = hints[["high", "mid", "low"].indexOf(family)]!;
         this.bindReorder(box, slot, flag, module);
         sprite(slot, TEX.slotMain, 0, 0, 64, 64, "mainshape");
         const ol = sprite(slot, TEX.slotOverload("Disabled"), 16, 6, 32, 16, "overloadBtn");
         const hint = document.createElement("div");
         hint.className = "label";
-        hint.textContent = `${keys[r]}${i + 1}`;
+        hint.dataset.rackCommand = rackCommand(r * 8 + i);
+        hint.textContent = shortcutOf(hint.dataset.rackCommand) || "_";
         hint.style.color = "rgba(255,255,255,0.25)";
         hint.style.textShadow = "none"; // shadowOffset (0, 0)
         place(hint, 0, 30, 64);
         slot.appendChild(hint);
         if (module) {
-          slot.removeAttribute("title");
           slot.setAttribute("aria-label", module.name ?? hint.textContent);
           hint.hidden = true;
           const dial = document.createElement("i");
@@ -1223,6 +1279,7 @@ export class ShipHud extends LegacyHudControls {
           this.damageStates.set(module.itemID, { img: damage, damage: 0, ramps, turns, repair: null });
           continue;
         }
+        if (!visible) continue;
         const icon = sprite(slot, TEX.emptySlotIcon[["high", "mid", "low"].indexOf(family)]!, mid(64, 24), 13, 24, 24, "emptySlotIcon");
         icon.style.opacity = "0.25";
       }

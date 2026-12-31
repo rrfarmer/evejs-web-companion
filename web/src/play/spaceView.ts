@@ -30,6 +30,7 @@ import { useFarBoosters } from "../three/boosterVolumetric.ts";
 import { celestialModel, systemCelestials, setPlanetEnvironment, type CelestialItem } from "../three/celestialModel.ts";
 import { planetDestinations, type OrbitRow } from "./planetMenu.ts";
 import { ShipHud, type HudModule } from "./shipHud.ts";
+import type { RackCounts } from "./legacyHudLayout.ts";
 import { singleLength } from "../space/shipSpeed.ts";
 import { speedChangeText } from "./legacySpeed.ts";
 import { needsHeading, SpeedOrders } from "./speedOrders.ts";
@@ -281,7 +282,7 @@ export interface SpaceViewOptions {
     dropInventory?(flag: number, moduleID: number | null, drop: import("../bridge/rackCharges.ts").RackInventoryDrop, shift: boolean): Promise<void>;
     dropSlot?(toFlag: number, fromFlag: number, peel: boolean): Promise<void>;
     /** The ship's slots per rack (present ones), for the new HUD's empty slots. */
-    slotCounts?(): { high: number; mid: number; low: number };
+    slotCounts?(): RackCounts;
     /** The group-all button (GroupAllButton.Refresh): null without groupable weapons; whether CanGroupAll, and the readiness. */
     groupAll?(): { canGroup: boolean; readiness: number } | null;
     /** GroupAll (link) or UngroupAll: LinkAllWeapons / UnlinkAllModules of the ship. */

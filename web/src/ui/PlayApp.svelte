@@ -301,7 +301,7 @@
   import { REACTIVATION_DELAY } from "../bridge/moduleReactivation.ts";
   import { NewShipHud } from "../play/newShipHud.ts";
   import { LEGACY_HUD_WORDS } from "../play/legacyHudControls.ts";
-  import { legacyHudInsets } from "../play/legacyHudLayout.ts";
+  import { legacyHudInsets, moduleFlag, rackCommand, rackCounts } from "../play/legacyHudLayout.ts";
   import { sidePanelDefaults } from "../play/actionPanelDefaults.ts";
   import { WARP_SPEED_MULTIPLIER_ATTRIBUTE } from "../play/warpTunnel.ts";
   import { activeTargetID, activeTargetName } from "../play/activeTarget.ts";
@@ -6675,10 +6675,8 @@
       const slaves = (banks[m.itemID] ?? []) as readonly number[];
       // GetModuleShortcut: the slot's CmdActivate<Rack>PowerSlot<n> (a module with a default effect only)
       // GetModuleShortcut: the key of the place the module's flag has in the ship's slot order
-      const flag = ({ high: 27, mid: 19, low: 11 } as const)[m.family] + m.index;
-      const place = slotOrderOf(fitted.activeShipID).indexOf(flag);
-      const rack = ["High", "Medium", "Low"][Math.floor(place / 8)];
-      const shortcut = facts && (facts.defaultEffectID ?? null) !== null && place >= 0 && rack ? shortcutOf(`CmdActivate${rack}PowerSlot${(place % 8) + 1}`) || null : null;
+      const place = slotOrderOf(fitted.activeShipID).indexOf(moduleFlag(m));
+      const shortcut = facts && (facts.defaultEffectID ?? null) !== null && place >= 0 ? shortcutOf(rackCommand(place)) || null : null;
       const repair = s.flow.moduleRepairOf(m.itemID);
       const maximum = readings.groupID === 1986 && m.active ? attrOf(item, PRECURSOR_SPOOL.maximum) ?? 0 : 0;
       let precursorSpool = null;
@@ -7642,14 +7640,7 @@
         // The legacy rack uses Shift to peel a weapon. The preview passes its own Ctrl modifier.
         dropInventory: (flag, moduleID, drop, shift) => s.flow.dropInventoryOnRack(flag, moduleID, drop, shift),
         dropSlot: (to, from, peel) => s.flow.rackChangeSlots(to, from, peel),
-        slotCounts: () => {
-          const counts = { high: 0, mid: 0, low: 0 };
-          for (const slot of s.store.fitting.get().slots ?? []) {
-            if (slot.present === false || (slot.family !== "high" && slot.family !== "mid" && slot.family !== "low")) continue;
-            counts[slot.family]++;
-          }
-          return counts;
-        },
+        slotCounts: () => rackCounts(s.store.fitting.get().slots ?? []),
         // modulesCollectionOwner.HasGroupableWeapons and clientDogmaLocation.CanGroupAll (GetGroupableTypes: the online
         // turrets and launchers of the high slots by type; IsInWeaponBank: a bank's master or one of its slaves)
         groupAll: () => {

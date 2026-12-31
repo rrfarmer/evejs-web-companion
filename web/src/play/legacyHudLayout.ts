@@ -1,6 +1,18 @@
 import { FIGHTER_TRAY_HEIGHT } from "./legacyFighters.ts";
 import { DEFAULT_SLOT_ORDER } from "../store/hudSettings.ts";
 import type { HudModule, ShipHudState } from "./shipHud.ts";
+import { GROUPABLE_GROUP_IDS } from "../bridge/fitModule.ts";
+import type { FittingSlot } from "../store/types.ts";
+
+type DragModule = Pick<HudModule, "itemID" | "typeID" | "groupID">;
+
+/** StartDragMode compares the fitted weapons, even when their buttons show ammunition.
+ * The drop handler checks whether both weapons are online. */
+export function groupDragRole(source: DragModule, slot: DragModule): "source" | "target" | null {
+  if (source.typeID !== slot.typeID || !GROUPABLE_GROUP_IDS.has(source.groupID ?? -1)
+      || !GROUPABLE_GROUP_IDS.has(slot.groupID ?? -1)) return null;
+  return source.itemID === slot.itemID ? "source" : "target";
+}
 
 /** slotsContainer.ChangeOpacityForRange includes the edge of the first falloff band. */
 export function withinModuleRange(metres: number, [optimal, falloff]: readonly [number, number]): boolean {
@@ -34,7 +46,23 @@ export function healthReadout(s: ShipHudState, percent: boolean): string[] {
   });
 }
 
-export type RackCounts = Readonly<Record<HudModule["family"], number>>;
+export type RackCounts = Readonly<Record<HudModule["family"], number>> & { readonly vacant?: readonly number[] };
+
+/** The fitting includes every physical gun. Only a group's leader gets a button. */
+export function rackCounts(slots: readonly FittingSlot[]): RackCounts {
+  const counts = { high: 0, mid: 0, low: 0, vacant: [] as number[] };
+  for (const { family, index, module, present } of slots) {
+    if (present === false || (family !== "high" && family !== "mid" && family !== "low")) continue;
+    counts[family]++;
+    if (module === null) counts.vacant.push(moduleFlag({ family, index }));
+  }
+  return counts;
+}
+
+export function rackCommand(place: number): string {
+  const rack = ["High", "Medium", "Low"][Math.floor(place / 8)];
+  return rack ? `CmdActivate${rack}PowerSlot${place % 8 + 1}` : "";
+}
 
 export function moduleFlag(m: Pick<HudModule, "family" | "index">): number {
   return { high: 27, mid: 19, low: 11 }[m.family] + m.index;
@@ -48,9 +76,12 @@ export function legacySlots(modules: readonly HudModule[], counts: RackCounts, o
     const flag = order[place] ?? fallback;
     const family = flag >= 27 ? "high" : flag >= 19 ? "mid" : "low";
     const index = flag - moduleFlag({ family, index: 0 });
-    const module = fitted.get(flag) ?? null;
-    const available = index >= 0 && index < counts[family];
-    const visible = module ? passive || !module.passive : empty && available;
-    return { flag, module, family, visible, available };
+    const occupant = fitted.get(flag);
+    const module = occupant && (passive || !occupant.passive) ? occupant : null;
+    const vacant = !occupant && (counts.vacant?.includes(flag) ?? (index >= 0 && index < counts[family]));
+    // All 24 places are shortcut destinations in StartDragMode, even for a
+    // hull with very few slots. Only real vacancies can take new hardware.
+    const visible = !!module || empty && vacant;
+    return { flag, module, family, visible };
   });
 }

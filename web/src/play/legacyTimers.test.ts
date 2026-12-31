@@ -1,6 +1,16 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { cycleRamp, reactivationDial, reloadRamp } from "./legacyTimers.ts";
+import { cycleRamp, groupPulse, reactivationDial, reloadRamp } from "./legacyTimers.ts";
+
+test("group rings share a pulse, pause with the simulation and use wall time without a park", () => {
+  const start = { wall: 1000, sim: 90000 };
+  assert.equal(groupPulse(start, start), 1);
+  const trough = { wall: 5000, sim: start.sim + 500 * Math.PI };
+  assert.equal(groupPulse(start, trough), 0.4);
+  assert.equal(groupPulse(start, { ...trough, wall: 12000 }), 0.4);
+  assert.equal(groupPulse(start, { ...trough, sim: start.sim + 1000 * Math.PI }), 1);
+  assert.equal(groupPulse(start, { wall: start.wall + 500 * Math.PI, sim: undefined }), 0.4);
+});
 
 const drive = {
   source: "server", startedAtMs: 5000, repeating: true, durationMs: 7500,
