@@ -77,7 +77,7 @@ import { screenCamera, setSpaceProjection } from "./cameraCenter.ts";
 import { playUiEvent, playWorldEvent, setListener, fxSoundsOf, explosionSoundsOf, pickExplosion, typeSoundsOf, playWorldLoop, playMovingWorldEvent, effectAudioScale, stopEmitter, stopUiSound, type WorldLoop } from "./uiAudio.ts";
 import { broadcastRadialDomButton, buttonBit, commandForKey, combatForModifiers, isCombatCommand, labelOf, scannerControlCommand, shortcutOf, type CombatCommand } from "./shortcutKeys.ts";
 import { navigationOrders } from "./navigationOrders.ts";
-import { pickPoint, pointAnchors, pointDestination, pointOrigin, type AimOrder, type PointSelection } from "./pointCommand.ts";
+import { bindPointInput, pickPoint, pointAnchors, pointDestination, pointOrigin, type AimOrder, type PointSelection } from "./pointCommand.ts";
 import { aimShot, sweepOffsets, type Sweep, type WeaponOrder } from "./weaponAim.ts";
 import { weaponVolume } from "./weaponVolume.ts";
 import { PendingMoves, tacticalOrders, type Position } from "./tacticalOrders.ts";
@@ -2291,10 +2291,29 @@ export class SpaceView {
     addEventListener("keyup", this.onKeyUp);
     addEventListener("blur", this.onBlur);
     addEventListener("pointerdown", this.onPointer, true);
+    let rightDown: [number, number] | null = null;
+    let pressedAt: { x: number; y: number } | null = null;
+    const pickPointAt = (event: MouseEvent) => {
+      pressedAt = null;
+      if (this.combat) this.combat.executed = true;
+      this.addMovePoint(event);
+    };
+    const waitingForTarget = () => this.moduleTargetOrders.waitingForClick;
+    const cancelAim = () => {
+      rightDown = null;
+      this.cancelTargetOrder();
+      this.abortMoveCommand();
+    };
+    // InSpaceBracket.OnClick forwards targeting and elevation picks to navigation.
+    // A first Q click on a bracket can still approach that object.
+    const pickOnBracket = () => !!this.moveCmd && (!!this.moveCmd.aim || this.moveCmd.state > 0);
     this.unhold.push(
-      holdToOpen(this.brackets, rowID, openFromBracket, true, radialNow),
+      bindPointInput(this.renderer.domElement, () => !!this.moveCmd, pickPointAt, cancelAim, waitingForTarget),
+      bindPointInput(this.brackets, pickOnBracket, pickPointAt, cancelAim, waitingForTarget),
+      holdToOpen(this.brackets, (x, y, e) => pickOnBracket() || waitingForTarget() ? null : rowID(x, y, e), openFromBracket, true, radialNow),
       // SensorSuiteBracket.TryExpandActionMenu, including rows inside a stack of brackets.
       holdToOpen(this.root, (_x, _y, ev) => {
+        if (pickOnBracket() || waitingForTarget()) return null;
         const id = (ev.target as HTMLElement).closest<HTMLElement>(".sensor-site, .bo-site")?.dataset.site;
         return id ? this.sensorEls.get(id) ?? null : null;
       }, (site, x, y, button, broadcast) => {
@@ -2307,7 +2326,7 @@ export class SpaceView {
         }
       }, true, radialNow),
       holdToOpen(this.overview.window.body, rowID, openFromRow(this.overview.window.body), true, radialNow),
-      holdToOpen(this.renderer.domElement, (x, y) => this.pickAt(x, y), openFromBracket, true, radialNow),
+      holdToOpen(this.renderer.domElement, (x, y) => this.moveCmd || waitingForTarget() ? null : this.pickAt(x, y), openFromBracket, true, radialNow),
       // TargetInBar.OnTargetMouseDown: a locked target's own radial (TryExpandActionMenu) - not off a weapon icon under it;
       // its right click is its own CelestialMenu
       holdToOpen(this.targetBar.root, (_x, _y, e) => {
@@ -2326,7 +2345,6 @@ export class SpaceView {
     this.renderer.domElement.addEventListener("dblclick", (e) => this.doubleClick(e));
     // a right-click in space (navigation.OnMouseUp, GetMenu): the thing under it (its pick) its CelestialMenu, else the
     // space menu; a right drag is no click
-    let rightDown: [number, number] | null = null;
     const drag = this.cameraDrag;
     this.renderer.domElement.addEventListener("pointerdown", e => {
       rightDown = e.button === 2 ? [e.clientX, e.clientY] : null;
@@ -2334,13 +2352,9 @@ export class SpaceView {
     });
     this.renderer.domElement.addEventListener("contextmenu", (e) => {
       e.preventDefault();
-      // navigation.GetMenu: a module waiting for a target click gives no menu, and the right release cancels the
-      // order (baseCameraController.OnMouseUp: target.CancelTargetOrder, every module waiting let go, the cursor
-      // hidden); with the move command on, it is aborted and there is no menu
-      const waitingForClick = this.moduleTargetOrders.waitingForClick;
+      // A right click during an effect lookup also cancels a late target
+      // request. Active point and module cursors already consumed the click.
       this.cancelTargetOrder();
-      if (this.moveCmd) { this.abortMoveCommand(); rightDown = null; return; }
-      if (waitingForClick) { rightDown = null; return; }
       const from = rightDown;
       rightDown = null;
       if (drag.usedBoth || drag.draggedRight) return;
@@ -2446,7 +2460,6 @@ export class SpaceView {
     });
     this.renderer.domElement.addEventListener("pointerleave", () => { if (this.moveCmd?.state === 0 && !this.moveCmd.aim) this.abortMoveCommand(); });
     // baseCameraController.IsMouseDragged: a press that travelled 5 px or more is a drag, not a click
-    let pressedAt: { x: number; y: number } | null = null;
     this.renderer.domElement.addEventListener("pointerdown", (e) => {
       if (e.button !== 0) { this.broadcastOnNothing(e); return; }
       pressedAt = { x: e.clientX, y: e.clientY };
@@ -2462,8 +2475,6 @@ export class SpaceView {
       if (!this.moveCmd && this.combat?.cmd !== "CmdOpenRadialMenu" && (this.combat || this.modifierCombat(false))) this.startMarquee(e.clientX, e.clientY);
     });
     this.renderer.domElement.addEventListener("click", (e) => {
-      // navigation.OnMouseUp: with the move command on, a left click is its next point
-      if (this.moveCmd) { pressedAt = null; this.addMovePoint(e); return; }
       const from = pressedAt;
       pressedAt = null;
       if (drag.usedBoth) return;
@@ -5808,10 +5819,6 @@ export class SpaceView {
       ev.stopPropagation();
       // Don't let key-up replay this click against a previously focused Overview row.
       if (this.combat) this.combat.executed = true;
-      if (this.moveCmd && (this.moveCmd.aim || this.moveCmd.state === 1)) {
-        this.addMovePoint(ev);
-        return;
-      }
       const site = this.currentSite(el);
       if (!site?.position) return;
       if (this.selected !== null) this.setSelectedState(null);

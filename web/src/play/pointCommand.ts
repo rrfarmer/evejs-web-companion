@@ -54,3 +54,38 @@ export function pointDestination(ship: Ball, origin: Vector3, offset: Vector3): 
   const d = origin.clone().add(offset), p = ship.position;
   return [p.x + d.x, p.y + d.y, p.z - d.z];
 }
+
+/** The browser delivers dblclick after the second click has already finished
+ * the order. Keep those clicks together even when picking the last point
+ * synchronously removes the guide. A new click sequence starts at detail 1. */
+export function bindPointInput(surface: HTMLElement, active: () => boolean,
+  pick: (event: MouseEvent) => void, cancel: () => void,
+  waitingForTarget: () => boolean = () => false): () => void {
+  const handler = new AbortController();
+  const options = { capture: true, signal: handler.signal };
+  let used = false;
+  const consume = (event: MouseEvent) => {
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  };
+  surface.addEventListener("click", event => {
+    if (event.detail < 2) used = false;
+    if (active()) {
+      used = true;
+      consume(event);
+      pick(event);
+    } else if (used) consume(event);
+  }, options);
+  surface.addEventListener("dblclick", event => {
+    if (used || active()) consume(event);
+    used = false;
+  }, options);
+  surface.addEventListener("contextmenu", event => {
+    // A module awaiting a target still needs ordinary left clicks. Its right
+    // click must be handled before a context menu can select the model.
+    if (!active() && !waitingForTarget()) return;
+    consume(event);
+    cancel();
+  }, options);
+  return () => handler.abort();
+}

@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { Ray, Vector3 } from "three";
-import { pickPoint, pointAnchors, pointDestination, pointOrigin } from "./pointCommand.ts";
+import { bindPointInput, pickPoint, pointAnchors, pointDestination, pointOrigin } from "./pointCommand.ts";
+import { ModuleTargetOrders } from "./moduleTargetOrders.ts";
 
 const carrier = { itemID: 5, position: { x: 7e12, y: -7e12, z: 3e12 } };
 const fighter = (itemID: number, x: number, y: number, z: number) => ({
@@ -62,4 +63,84 @@ test("both signed intersections, the 4,000 km limit and parallel rays use the mo
   assert.ok(vertical.distanceTo(new Vector3(-2.4e6, -3.2e6, 0)) < 1e-7);
   assert.equal(pickPoint(ray(0, 10, 0, new Vector3(1, 0, 0)), p, null), null);
   assert.equal(pickPoint(ray(0, 10, 0, new Vector3(0, 1, 0)), p, far), null);
+});
+
+function flightSurface(steps: number) {
+  const surface = new EventTarget() as HTMLElement, events: string[] = [];
+  const detach = bindPointInput(surface, () => steps > 0, () => {
+    events.push("pick");
+    steps--;
+  }, () => { steps = 0; events.push("cancel"); });
+  for (const type of ["click", "dblclick", "contextmenu"]) {
+    surface.addEventListener(type, () => events.push(type));
+  }
+  const send = (type: string, detail: number) => surface.dispatchEvent(Object.assign(new Event(type, { cancelable: true }), { detail }));
+  const twice = () => { send("click", 1); send("click", 2); send("dblclick", 2); };
+  return { send, twice, events, detach };
+}
+
+test("the double-click completing a point order cannot also fly the ship or activate a bracket", () => {
+  const s = flightSurface(2);
+  s.twice();
+  assert.deepEqual(s.events, ["pick", "pick"]);
+  s.twice();
+  assert.deepEqual(s.events, ["pick", "pick", "click", "click", "dblclick"]);
+  s.detach();
+});
+
+test("an elevation click followed by an extra click stays with the order, and a later single click selects normally", () => {
+  const s = flightSurface(2);
+  s.send("click", 1);
+  s.twice();
+  s.send("click", 1);
+  assert.deepEqual(s.events, ["pick", "pick", "click"]);
+  s.detach();
+});
+
+test("a three-point sweep keeps the guide after a double-click and still accepts the rotation", () => {
+  const s = flightSurface(3);
+  s.twice();
+  s.send("click", 3);
+  assert.deepEqual(s.events, ["pick", "pick", "pick"]);
+  s.detach();
+});
+
+test("right-click over a model only cancels the guide, and the next right-click opens the menu", () => {
+  const s = flightSurface(2);
+  s.send("click", 1);
+  assert.equal(s.send("contextmenu", 0), false);
+  assert.equal(s.send("contextmenu", 0), true);
+  assert.deepEqual(s.events, ["pick", "cancel", "contextmenu"]);
+  const removed = flightSurface(2);
+  removed.detach();
+  removed.twice();
+  assert.deepEqual(removed.events, ["click", "click", "dblclick"]);
+  s.detach();
+});
+
+test("a right-click cancels the target cursor before an object menu can start a lock", () => {
+  const model = new EventTarget() as HTMLElement;
+  const orders = new ModuleTargetOrders();
+  const detach = bindPointInput(model, () => false, () => assert.fail("unexpected point"),
+    () => orders.release(null), () => orders.waitingForClick);
+  let menus = 0;
+  model.addEventListener("contextmenu", () => { menus++; orders.choose(42); });
+  model.addEventListener("click", () => orders.choose(42));
+  const right = () => model.dispatchEvent(new Event("contextmenu", { cancelable: true }));
+
+  orders.prepare(1)("lock", true);
+  orders.prepare(2)("passive", true);
+  assert.equal(right(), false);
+  assert.equal(orders.size, 0);
+  assert.equal(menus, 0);
+  assert.equal(right(), true);
+  assert.equal(menus, 1);
+
+  orders.prepare(3)("lock", true);
+  model.dispatchEvent(Object.assign(new Event("click"), { detail: 1 }));
+  assert.equal(orders.waitingForClick, false);
+  assert.equal(orders.waiting(3), true);
+  orders.release(42);
+  assert.equal(orders.size, 0);
+  detach();
 });
