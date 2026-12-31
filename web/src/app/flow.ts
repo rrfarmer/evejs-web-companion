@@ -10062,7 +10062,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       // dry, or the pilot switched it off — one re-read squares the rack with
       // the server, in case a push was dropped. Once per firing stint, not
       // per shot.
-      const moduleID = Number(args[0]) || 0;
+      const moduleID = Number(unwrapLong(args[0]) ?? 0n);
       if (
         Number(args[3]) !== 1 &&
         store.fitting.get().slots.some((slot) => slot.module?.itemID === moduleID && slot.module.charge !== null)
@@ -10269,8 +10269,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     scheduleSpaceRefresh();
   }
 
-  // `OnGodmaShipEffect` args, positionally (godmaMultiEvent.js:44-78, and
-  // runtime.js:13012 which sends the same ten):
+  // The pilot receives the same ten OnGodmaShipEffect fields directly or inside OnMultiEvent.
   //   [0] moduleID  [1] effectID  [2] when      [3] isStart  [4] shouldStart
   //   [5] environment [6] startedAt [7] duration [8] repeat  [9] error
   //
@@ -10279,10 +10278,9 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
   // than a bare number. Anything we cannot read as a positive number of
   // milliseconds is reported as "no duration", never as zero.
   function applyCycleNotification(args: readonly unknown[]): void {
-    const moduleID = Number(args[0]) || 0;
-    if (!(moduleID > 0)) {
-      return;
-    }
+    const moduleID = Number(unwrapLong(args[0]));
+    const effectID = Number(unwrapLong(args[1]));
+    if (!Number.isSafeInteger(moduleID) || moduleID <= 0 || effectID === EFFECT_ONLINE) return;
     const raw = args[7];
     const numeric =
       raw && typeof raw === "object" && "value" in (raw as Record<string, unknown>)
@@ -10290,18 +10288,24 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
         : Number(raw);
     const durationMs = Number.isFinite(numeric) && numeric > 0 ? numeric : null;
     const running = Number(args[3]) === 1;
-    const repeat = args[8];
-    // [5] environment: (itemID, charID, shipID, targetID, otherID, area, effectID) - targetID its fourth
+    const repeat = args[8] === true ? 1 : Number(unwrapLong(args[8]));
+    // EveSharper packs overload toggles with no cycle and repeat -1.
+    if (durationMs === null && repeat < 0) return;
+    const start = running ? filetimeToUnixMs(unwrapLong(args[6])) : null;
+    const observed = start !== null ? options.effectSimNow?.() ?? 0 : 0;
+    // The fourth field in the effect environment is the target.
     const env = args[5] as unknown;
     const envItems = Array.isArray(env) ? env : (env as { items?: unknown[] } | null)?.items;
-    const envTarget = Number(envItems?.[3]);
+    const envTarget = Number(unwrapLong(envItems?.[3]));
     store.apply({
       type: "targeting/cycle",
       moduleID,
-      targetID: Number.isFinite(envTarget) && envTarget > 0 ? envTarget : null,
+      effectID: Number.isSafeInteger(effectID) && effectID > 0 ? effectID : undefined,
+      simulation: start === null ? undefined : { start, observed: Number.isFinite(observed) && observed > 0 ? observed : null },
+      targetID: Number.isSafeInteger(envTarget) && envTarget > 0 ? envTarget : null,
       durationMs,
       running,
-      repeating: repeat === true || Number(repeat) > 0,
+      repeating: repeat > 0,
       observedAtMs: Date.now(),
     });
   }
@@ -36944,12 +36948,16 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
 
   async function deactivateModule(itemID: number, opts: { effect?: string; typeID?: number } = {}): Promise<void> {
     const stop = store.targeting.get().moduleStops?.[itemID];
-    if (currentStop(stop, store.flight.get().status?.shipID, Date.now())) return;
+    if (currentStop(stop, store.flight.get().status?.shipID, Date.now(), options.effectSimNow?.())) return;
     await runTargetingAction(
       "Switch off",
       () => switchModuleOff(itemID, opts, callOptions),
       async (result) => {
-        if (result.windingDown) store.apply({ type: "targeting/module-stop", moduleID: itemID, stop: result.windingDown });
+        if (result.windingDown) {
+          const startedAtSimMs = options.effectSimNow?.();
+          const stop = startedAtSimMs === undefined ? result.windingDown : { ...result.windingDown, startedAtSimMs };
+          store.apply({ type: "targeting/module-stop", moduleID: itemID, stop });
+        }
         await loadSpaceSnapshot().catch(() => {});
         if (result.stopped === false) {
           // Refine the label the action step just recorded, so whatever shows

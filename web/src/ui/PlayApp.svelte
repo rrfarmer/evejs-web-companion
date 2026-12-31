@@ -296,7 +296,7 @@
   import { bridgeShipCheck, JUMP_USING_BRIDGE } from "../play/gateTravel.ts";
   import type { HudModule } from "../play/shipHud.ts";
   import { CRYSTAL_GROUPS, DOT_DURATION_ATTRIBUTE, MODULE_TOOLTIP_LABELS, moduleRangeParts, moduleTooltipRows, waitingForCharge } from "../play/moduleTooltip.ts";
-  import { reactivationDial } from "../play/legacyTimers.ts";
+  import { cycleRamp, reactivationDial, type RackClock } from "../play/legacyTimers.ts";
   import { REACTIVATION_DELAY } from "../bridge/moduleReactivation.ts";
   import { NewShipHud } from "../play/newShipHud.ts";
   import { LEGACY_HUD_WORDS } from "../play/legacyHudControls.ts";
@@ -313,7 +313,6 @@
   import { LOBBY_POINTERS, STAR_MAP_POINTERS, stationPointerName, UI_POINTER_COMMAND } from "../play/uiPointer.ts";
   import type { DogmaTypeFacts } from "../bridge/dogma/location.ts";
   import { typeIconUrl } from "./typeIcons.ts";
-  import { cycleProgressPercent } from "./moduleRack.ts";
 
   // Type names for the rack's tooltips (the extractor's typeNames.json, from the SDE).
   let typeNames: Record<string, [string | null, number | null]> = {};
@@ -6540,7 +6539,7 @@
       for (const [id, d] of found ?? []) attributeLook.set(id, { icon: d.iconFile ? `/client-res/${d.iconFile.replace(/^res:\//i, "").toLowerCase()}` : null, nameID: d.displayNameID });
       s.flow.requestWords([BAY_LOCATION_LABEL, "UI/Neocom/SkillInTraining", "UI/Neocom/TrackedSkillPlanProgress", "UI/SkillPlan/Completed", ...INTERVAL_WORD_LABELS, "UI/Neocom/Blink/NewMailReceived", "UI/CharacterSheet/CharacterSheetWindow/SkillTabs/SkillTrainingComplete", "UI/SkillQueue/Skills/SkillNameAndLevel", "UI/SkillQueue/Skills/NumberOfSkills", "UI/SkillQueue/NoSkillsInQueue", "UI/Neocom/Blink/NewCalendarEvent", "UI/Neocom/Blink/CalendarEventModified", "UI/Neocom/UnclaimedRewards", "UI/Neocom/UnseenItemsHint", ...MODULE_TOOLTIP_LABELS, ...NewShipHud.MENU_LABELS, ...LEGACY_HUD_WORDS, ...DISTANCE_MENU_WORDS, ...CYNO_WORDS, "UI/Inflight/DronesEngaging", "UI/Mining/CriticalHit", "UI/Commands/DronesReturningToDroneBay", "UI/Commands/DronesReturningAndOrbiting", "UI/Commands/ShowInfo", "UI/Inflight/StopMyShip", "UI/Inflight/StopMyCapsule", "UI/Inflight/Submenus/WarpToWithin", "UI/Inflight/WarpToWithin", "UI/Inflight/Submenus/SetDefaultWarpRange", "UI/Inflight/ApproachObject", "UI/Inflight/OrbitObject", "UI/Inflight/OrbitAtCurrentRange", "UI/Inflight/Submenus/KeepAtRange", "UI/Inflight/KeepAtCurrentRange", "UI/Inflight/AlignTo", "UI/Inflight/DockInStation", "UI/Inflight/Jump", "UI/Inflight/LookAtObject", "UI/Inflight/SetAsCameraInterest", "UI/Inflight/ResetCamera", "UI/PeopleAndPlaces/SpotInSolarSystem", "UI/PeopleAndPlaces/AgentMissions", "UI/Neocom/MissionNameSubmenu", "UI/Inflight/EditBookmark", "UI/Inflight/RemoveBookmark", "UI/Inflight/RemoveWaypoint", "UI/PeopleAndPlaces/NewBookmarkLocationLabel", "UI/PeopleAndPlaces/Locations", "UI/PeopleAndPlaces/PersonalLocations", "UI/PeopleAndPlaces/SharedLocations", "UI/Inflight/ApproachLocationActionGroup", "UI/Inflight/WarpToWithinDistance", "UI/Inflight/Scanner/AnomalySiteFilterLabel", ...["OreSite", "GasSite", "RelicSite", "DataSite", "Wormhole", "CombatSite"].map((t) => `UI/Inflight/Scanner/${t}`), "UI/Locations/LocationMoonLong", "UI/Locations/LocationMoonShort", "UI/Inflight/ShowSystemInMapBrowser", "UI/Common/LocationTypes/AsteroidBelts", "UI/Common/LocationTypes/Planets", "UI/Common/LocationTypes/Stargates", "UI/Common/LocationTypes/Stations", "UI/Common/LocationTypes/Structures", ...["Barren", "Storm", "Lava", "Scorched", "Shattered", "Temperate", "Ice", "Gas", "Oceanic", "Plasma"].map((t) => `UI/PI/PlanetType/${t}`), "UI/Menusvc/MenuHints/NoReasonGiven", "UI/Menusvc/MenuHints/ShipAlreadyPiloted", "UI/Menusvc/MenuHints/BadGroupForAction", "UI/Menusvc/MenuHints/CannotKeepInRange", "UI/Menusvc/MenuHints/SelectedItemActionWithDist", "UI/Menusvc/MenuHints/NotInTargetRange", "UI/Control/EveWindow/Minimize", "UI/Generic/Copy", "UI/Drones/EngageTarget", "UI/Drones/MineWithDrone", "UI/Drones/Salvage", "UI/Drones/ReturnDroneAndOrbit", "UI/Drones/ReturnDroneToBay", "UI/Drones/ScoopDroneToBay", "UI/Drones/AbandonDrone", "UI/Messages/ReconnectFoundDrones", "UI/Messages/ReconnectFoundNoDrones", "UI/Inflight/UnlockTarget", "UI/Inflight/LockTarget", "UI/Inflight/CancelLockTarget", "UI/Inflight/MarkWreckViewed", "UI/Inflight/MarkWreckNotViewed", "UI/Inflight/AbandonWreack", "UI/Inflight/AbandonAllWrecks", "UI/Inflight/AbandonCargo", "UI/Inflight/AbandonAllCargo", "UI/Inflight/AddFirstWaypoint", "UI/Inflight/SetDestination", "UI/Inflight/AddWaypoint", "UI/Inflight/BookmarkLocation", "UI/PI/Common/ViewInPlanetMode", "UI/Menusvc/MoonsMenuOption", "UI/Common/Pilot", "UI/Inflight/BoardShip", "UI/Inflight/POS/EnterStarbasePassword", "UI/Inflight/POS/ShipShieldHarmonic", "UI/Inflight/POS/EnterHarmonicPassword", "UI/Commands/GiveMoney", "UI/PeopleAndPlaces/BlockContact", "UI/EVEMail/SendPilotEVEMail", "UI/Fleet/FormFleetWith", "UI/Crimewatch/Duel/DuelMenuEntry", "UI/PeopleAndPlaces/AddContact", "UI/PeopleAndPlaces/EditContact", "UI/Commands/CapturePortrait", "UI/Station/BountyOffice/PlaceBounty", "UI/Chat/StartConversation", "UI/Chat/InviteToChat", "UI/Compression/FailureToCompressAny", "UI/Compression/FailureToCompressSome", "UI/Inflight/Submenus/MoonX", "UI/Menusvc/PlanetHasNoMoons", "UI/PI/Common/CustomsOffice", "UI/OrbitalSkyhook/OrbitalSkyhook", "UI/Overview/AddGroupToOverview", "UI/Overview/RemoveGroupFromOverview", CARGO_HOLD.label, ...SHIP_HOLDS.map((h) => h.label), ...[...attributeLook.values()].flatMap((a) => (a.nameID ? [`#${a.nameID}`] : []))]);
     }).catch(() => {});
-    const stopAskedAt = new Map<number, number>();
+    const stopAskedAt = new Map<number, RackClock>();
     const tipWord = (label: string, args: Readonly<Record<string, unknown>>): string | null => {
       const template = s.store.words.get().templates[label];
       return typeof template === "string" ? formatTemplate(template, args as never, { nameOf: (kind: string, id: number) => (kind === "type" ? typeNames[String(id)]?.[0] ?? null : null) } as never) : null;
@@ -7532,42 +7531,38 @@
           const { moduleCycles: cycles, moduleStops } = s.store.targeting.get();
           const shipID = s.store.flight.get().status?.shipID;
           const now = Date.now();
-          const simNow = live?.effectSimNow() ?? live?.simNow() ?? 0;
+          const clock = { wall: now, sim: live?.effectSimNow() };
+          const simNow = clock.sim ?? live?.simNow() ?? 0;
           const out: HudModule[] = [];
           for (const slot of slots) {
             const m = slot.module;
             if (!m || tray.isMember(m.itemID) || (slot.family !== "high" && slot.family !== "mid" && slot.family !== "low")) continue;
             // The cycle's start and length are the server's effect notice's (OnGodmaShipEffect, riding an OnMultiEvent).
             const cycle = cycles[m.itemID] ?? null;
-            const pct = cycleProgressPercent(cycle, now);
             // whether the type has an overload effect (its effects' categories, asked of the BFF once a type)
             if (!overloadable.has(m.typeID)) {
               overloadable.set(m.typeID, null);
               void s.flow.overloadEffectOf(m.typeID).then((id) => overloadable.set(m.typeID, id !== null), () => overloadable.delete(m.typeID));
             }
-            // GetUnavailableWindow (UNAVAILABLE_WINDING_DOWN): switched off while running, it finishes the cycle the
-            // stop was asked in; the cycles start where the running one was seen to, one length after another.
+            // A stop request finishes its current cycle, even if the next server snapshot is delayed.
             const running = active.has(m.itemID);
-            const stop = currentStop(moduleStops?.[m.itemID], shipID, now);
-            if (!running || stop) stopAskedAt.delete(m.itemID);
+            const stop = currentStop(moduleStops?.[m.itemID], shipID, now, clock.sim);
+            if (!running) stopAskedAt.delete(m.itemID);
             const asked = stopAskedAt.get(m.itemID);
-            let windingDown: HudModule["windingDown"] = running ? stop : null;
-            if (running && asked !== undefined && cycle && cycle.startedAtMs !== null && cycle.durationMs > 0) {
-              const cycleStart = cycle.startedAtMs + Math.max(0, Math.floor((asked - cycle.startedAtMs) / cycle.durationMs)) * cycle.durationMs;
-              if (now < cycleStart + cycle.durationMs) windingDown = { startedAtMs: cycleStart, durationMs: cycle.durationMs };
-            }
+            const ramp = cycleRamp(cycle, clock, asked);
+            const windingDown = running ? ramp?.windingDown ?? stop : null;
             // The slot shows a loaded charge's icon and count (moduleSlot._OnChargeChanged); a crystal's count is not shown.
             const charge = m.charge && m.charge.quantity > 0 ? m.charge : null;
             const typeFact = factsOf(m.typeID);
             const chargeGroup = charge ? factsOf(charge.typeID)?.groupID ?? null : null;
-            out.push({ family: slot.family, index: slot.index, itemID: m.itemID, typeID: m.typeID, groupID: m.groupID ?? typeFact?.groupID ?? null, name: typeNames[String(m.typeID)]?.[0] ?? undefined, active: running, icon: typeIconUrl(charge ? charge.typeID : m.typeID) ?? "", cycle: pct === null ? null : pct / 100,
+            out.push({ family: slot.family, index: slot.index, itemID: m.itemID, typeID: m.typeID, groupID: m.groupID ?? typeFact?.groupID ?? null, name: typeNames[String(m.typeID)]?.[0] ?? undefined, active: running, icon: typeIconUrl(charge ? charge.typeID : m.typeID) ?? "", cycle: ramp?.fraction ?? null,
               overloadable: overloadable.get(m.typeID) ?? null, overloaded: overloaded.has(m.itemID), ...tray.condition(m, slots, damage, overloaded),
               overloadPending: s.flow.moduleOverloadPending(m.itemID),
               groupSize: tray.size(m.itemID),
               repair: s.flow.moduleRepairOf(m.itemID),
               reactivation: running ? null : reactivationDial(s.flow.moduleReactivationOf(m.itemID, typeFact, simNow), simNow),
               charge: charge ? { typeID: charge.typeID, quantity: charge.quantity, crystal: chargeGroup !== null && CRYSTAL_GROUPS.has(chargeGroup) } : null,
-              windingDown,
+              windingDown, cycleTimer: running && cycle && !stop ? { source: cycle, asked } : undefined,
               targetID: running ? cycle?.targetID ?? null : null,
               reload: (() => { const r = s.store.fitting.get().reloads[m.itemID]; return r && now < r.startedAtMs + r.durationMs ? { startedAtMs: r.startedAtMs, durationMs: r.durationMs } : null; })(),
               // HasActivatibleEffect: a type with no default effect is passive
@@ -7606,8 +7601,16 @@
             return;
           }
           if (running && m.windingDown) return; // moduleController: a module winding down takes no click
-          if (running) { stopAskedAt.set(m.itemID, Date.now()); await s.flow.deactivateModule(m.itemID, { typeID: m.typeID }); }
-          else if (!(await attackBlocked(m, targetID))) await s.flow.activateModule(m.itemID, {
+          if (running) {
+            const asked = { wall: Date.now(), sim: live?.effectSimNow() };
+            stopAskedAt.set(m.itemID, asked);
+            try {
+              await s.flow.deactivateModule(m.itemID, { typeID: m.typeID });
+            } finally {
+              // A refused stop leaves the effect running. A deferred one has its own timer.
+              if (stopAskedAt.get(m.itemID) === asked) stopAskedAt.delete(m.itemID);
+            }
+          } else if (!(await attackBlocked(m, targetID))) await s.flow.activateModule(m.itemID, {
             typeID: m.typeID, targetID, effect: override === "targetPassively" ? override : undefined,
             repeat: override === "repeat" ? -1 : undefined,
           });

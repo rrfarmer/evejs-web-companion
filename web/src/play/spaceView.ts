@@ -7719,6 +7719,8 @@ export class SpaceView {
         module: (m, on) => void this.act(m.name ?? "Module", () => overload.module(m.itemID, on)),
         rack: (id, on) => void this.act(on ? "Overload rack" : "Stop overloading rack", () => overload.rack(id, on)),
       } : undefined);
+    } else if (rack && this.shipHud instanceof ShipHud) {
+      this.shipHud.stepCycleRamps(this.live.effectSimNow());
     }
     if (this.frameCount % 15 === 0) {
       this.renderSelected();

@@ -1,3 +1,44 @@
+import type { ModuleCycle } from "../store/types.ts";
+
+export interface RackClock {
+  wall: number;
+  sim: number | undefined;
+}
+
+function hasClock(sim: number | undefined): sim is number {
+  return sim !== undefined && Number.isFinite(sim) && sim > 0;
+}
+
+/** ShipModuleButton.DoActivateRampsThread. Let the first half of the first cycle absorb
+ * a short delivery offset. A late attachment to a repeating module joins it in progress. */
+function cycleElapsed(cycle: ModuleCycle, now: RackClock): number {
+  const stamp = cycle.simulation;
+  if (!stamp || !hasClock(now.sim)) return now.wall - cycle.startedAtMs!;
+  const offset = stamp.observed === null ? 0 : stamp.observed - stamp.start;
+  const decay = stamp.observed === null ? 0 : Math.max(0, 1 - 2 * Math.max(0, now.sim - stamp.observed) / cycle.durationMs);
+  return Math.max(0, now.sim - stamp.start - (Math.abs(offset) <= 1000 ? offset * decay : 0));
+}
+
+export function cycleRamp(cycle: ModuleCycle | null | undefined, now: RackClock, asked?: RackClock) {
+  if (!cycle || cycle.startedAtMs === null || !Number.isFinite(cycle.durationMs) || cycle.durationMs <= 0) return null;
+  const elapsed = cycleElapsed(cycle, now);
+  if (!Number.isFinite(elapsed) || elapsed < 0) return null;
+  const durationMs = cycle.durationMs;
+  const within = cycle.repeating ? elapsed % durationMs : Math.min(elapsed, durationMs);
+  // The rack shares a wall-clock window with its click handler. Project only the
+  // current frame, so the sweep and the last paid cycle both follow time dilation.
+  let windingDown = null;
+  if (asked && asked.wall >= cycle.startedAtMs) {
+    const request = cycleElapsed(cycle, asked);
+    const base = cycle.repeating ? Math.floor(request / durationMs) * durationMs : 0;
+    // In limbo the legacy rack hides the ramp at the boundary, even if the
+    // stopped-effect notification is a frame late. Never show another shot.
+    if (elapsed >= base + durationMs) return { fraction: null, windingDown: null };
+    if (elapsed >= base) windingDown = { startedAtMs: now.wall - (elapsed - base), durationMs };
+  }
+  return { fraction: within / durationMs, windingDown };
+}
+
 export interface ReactivationDial {
   remainingMs: number;
   /** Advance clockwise from six o'clock as the remaining arc gets shorter. */

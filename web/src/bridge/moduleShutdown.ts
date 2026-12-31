@@ -5,6 +5,7 @@ import { readDictEntry, unwrapLong, type JsonValue } from "./wire.ts";
 export interface ModuleStop {
   readonly shipID: number;
   readonly startedAtMs: number;
+  readonly startedAtSimMs?: number;
   readonly durationMs: number;
 }
 
@@ -22,8 +23,16 @@ export function deferredStop(error: unknown, shipID: number, typeID: number | un
   return { shipID, startedAtMs: receivedAt, durationMs };
 }
 
-export function currentStop(stop: ModuleStop | undefined, shipID: number | null | undefined, now: number): ModuleStop | null {
-  return stop && stop.shipID === shipID && now >= stop.startedAtMs && now < stop.startedAtMs + stop.durationMs ? stop : null;
+/** The legacy button waits for timeLeft in simulation time. Give its wall-clock
+ * consumers a window aligned to the current frame, retaining the original stamp. */
+export function currentStop(stop: ModuleStop | undefined, shipID: number | null | undefined, now: number, sim?: number): ModuleStop | null {
+  if (!stop || stop.shipID !== shipID) return null;
+  const start = stop.startedAtSimMs;
+  if (sim !== undefined && start !== undefined && Number.isFinite(sim) && Number.isFinite(start) && sim > 0 && start > 0) {
+    const elapsed = Math.max(0, sim - start);
+    return elapsed < stop.durationMs ? { ...stop, startedAtMs: now - elapsed } : null;
+  }
+  return now >= stop.startedAtMs && now < stop.startedAtMs + stop.durationMs ? stop : null;
 }
 
 type Evidence = Record<string, JsonValue>;

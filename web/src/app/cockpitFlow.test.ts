@@ -22,6 +22,7 @@ import { createClientStore } from "../store/clientStore.ts";
 import { decodeSpaceSnapshot } from "../bridge/space.ts";
 import type { EventSourceLike } from "./api.ts";
 import { deriveShipStats } from "../bridge/shipStats.ts";
+import { unixMsToFiletime } from "../bridge/activity.ts";
 
 const SHIP_ID = 9001;
 const LASER_ID = 7700001;
@@ -204,7 +205,7 @@ function makeWorld() {
   return { state, fetch: fetchImpl };
 }
 
-async function onlineFlow(reply?: (path: string, init?: RequestInit) => unknown) {
+async function onlineFlow(reply?: (path: string, init?: RequestInit) => unknown, effectSimNow?: () => number) {
   const store = createClientStore();
   const world = makeWorld();
   const { factory, sources } = makeFakeEventSource();
@@ -212,7 +213,7 @@ async function onlineFlow(reply?: (path: string, init?: RequestInit) => unknown)
     const response = reply?.(String(input), init);
     return response === undefined ? world.fetch(input, init) : Response.json(response);
   };
-  const flow = createAppFlow(store, { fetch, eventSource: factory });
+  const flow = createAppFlow(store, { fetch, eventSource: factory, effectSimNow });
   await flow.selectCharacter(CHARACTER_ID);
   const source = sources[0];
   assert.ok(source, "coming online must open the live event channel");
@@ -452,6 +453,44 @@ test("C: a SERVER cycle event carries the effective duration, and it WINS over t
   assert.equal(cycle.source, "server");
   assert.equal(cycle.startedAtMs !== null, true, "and now we know when the cycle began");
   assert.equal(cycle.repeating, true, "a laser left running repeats");
+});
+
+test("a timed push in a batch carries the server start and survives online and heat toggles", async () => {
+  const now = 1_798_677_144_250;
+  const { store, source } = await onlineFlow(undefined, () => now);
+  const long = (n: bigint | number) => ({ type: "long", value: String(n) });
+  const at = long(unixMsToFiletime(now - 200));
+  const start = long(unixMsToFiletime(now - 500));
+  const env = { type: "list", items: [LASER_ID, CHARACTER_ID, 42, long(ROCK_ID)] };
+  const begin = ["OnGodmaShipEffect", long(LASER_ID), 67, at, 1, 1, env, start, { type: "real", value: 7500.5 }, 1000, null];
+  source.emit(notificationFrame("OnMultiEvent", [[[begin, at]]], 1));
+  const active = store.get().targeting.moduleCycles[LASER_ID]!;
+  assert.deepEqual(active.simulation, { start: now - 500, observed: now });
+  assert.equal(active.effectID, 67);
+  assert.equal(active.durationMs, 7500.5);
+  assert.equal(active.repeating, true);
+  assert.equal(active.targetID, ROCK_ID);
+  let sequence = 1;
+  for (const [effect, toggle, repeat] of [[16, 1, 1], [3001, 1, -1], [3001, 0, -1], [12, 0, 1]]) {
+    source.emit(notificationFrame("OnGodmaShipEffect", [LASER_ID, effect, at, toggle, toggle, env, at, -1, repeat, null], ++sequence));
+    assert.deepEqual(store.get().targeting.moduleCycles[LASER_ID], active);
+  }
+  source.emit(notificationFrame("OnGodmaShipEffect", [LASER_ID, 67, at, 0, 0, env, start, -1, false, null], ++sequence));
+  const stopped = store.get().targeting.moduleCycles[LASER_ID]!;
+  assert.equal(stopped.startedAtMs, null);
+  assert.equal(stopped.simulation, undefined);
+  assert.equal(stopped.durationMs, 7500.5);
+});
+
+test("a missing cycle timestamp keeps a wall-clock fallback and a base cycle does not turn heat into an activation", async () => {
+  const { store, source } = await onlineFlow();
+  store.apply({ type: "targeting/base-cycles", cycles: { [LASER_ID]: 15000 } });
+  source.emit(notificationFrame("OnGodmaShipEffect", [LASER_ID, 3001, 1, 1, 1, null, 1, -1, -1, null], 1));
+  assert.equal(store.get().targeting.moduleCycles[LASER_ID]?.startedAtMs, null);
+  source.emit(notificationFrame("OnGodmaShipEffect", [LASER_ID, 67, 1, 1, 1, null, 1, 12750, false, null], 2));
+  const cycle = store.get().targeting.moduleCycles[LASER_ID]!;
+  assert.equal(cycle.simulation, undefined);
+  assert.ok(cycle.startedAtMs);
 });
 
 test("C: the base figure never DOWNGRADES a server one", async () => {

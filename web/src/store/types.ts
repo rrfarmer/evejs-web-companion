@@ -2713,14 +2713,12 @@ export interface ModuleCycle {
   readonly targetID?: number | null;
   /** "server" = the effective duration; "base" = attribute 73 off the type. */
   readonly source: "server" | "base";
-  /**
-   * Browser clock reading for when the running cycle was observed to start, or
-   * null when the module is not known to be running. Deliberately the LOCAL
-   * clock: the server's stamp is a Windows FILETIME on the server's clock, and
-   * pretending we can line the two up would be fabricated precision. What we
-   * honestly know is "the cycle had just started when this reached us".
-   */
+  /** Wall time when the effect reached this browser. Also used by views without a simulation clock. */
   readonly startedAtMs: number | null;
+  /** The timed effect, separate from simultaneous heat and online changes on the same item. */
+  readonly effectID?: number;
+  /** OnGodmaShipEffect.startTime and the park clock at receipt, both in simulation milliseconds. */
+  readonly simulation?: { readonly start: number; readonly observed: number | null };
   /** True when the server said the effect repeats (a laser left running). */
   readonly repeating: boolean;
 }

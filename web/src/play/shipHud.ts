@@ -28,7 +28,8 @@
 import { fmtAmt } from "../bridge/pyNumbers.ts";
 import { WeaponGroupButton } from "./weaponGroupButton.ts";
 import { LegacyHudControls, LEGACY_CONTROL_STYLE } from "./legacyHudControls.ts";
-import { reloadRamp, type ReactivationDial } from "./legacyTimers.ts";
+import { cycleRamp, type RackClock, reloadRamp, type ReactivationDial } from "./legacyTimers.ts";
+import type { ModuleCycle } from "../store/types.ts";
 import { warningColor } from "./targetSafety.ts";
 import { speedDial } from "./legacySpeed.ts";
 import { rackInventoryDrop, type RackInventoryDrop } from "../bridge/rackCharges.ts";
@@ -85,6 +86,8 @@ export interface HudModule {
   icon: string;
   /** How far through its cycle a running module is, 0..1; null when not cycling or not known. */
   cycle?: number | null;
+  /** Only a running effect needs to advance between fitting reads. */
+  cycleTimer?: { source: ModuleCycle; asked?: RackClock };
   /** Countdown after the module's last confirmed stop, sampled on the simulation clock. */
   reactivation?: ReactivationDial | null;
   /** The type has an effect of the overload category (null: not known yet). */
@@ -878,24 +881,39 @@ export class ShipHud extends LegacyHudControls {
         if (slot.dial.hidden === !!dial) slot.dial.hidden = !dial;
         if (dial) slot.dial.style.setProperty("--time-left", dial.angle);
       }
-      const now = Date.now();
-      const window = m.windingDown;
-      const remaining = window && window.durationMs > 0 ? (now - window.startedAtMs) / window.durationMs : -1;
-      const winding = remaining >= 0 && remaining < 1;
-      const g = this.glows.get(m.itemID);
-      if (g) {
-        g.style.display = m.active || m.repair || winding ? "" : "none";
-        g.classList.toggle("winding-down", winding);
-      }
-      // The cycle, as the client's ramps sweep round a running module (ShipModuleButtonRamps): a share of the ring.
-      const sw = this.sweeps.get(m.itemID);
-      if (sw) {
-        const reload = reloadRamp(m.reload, now, m.reactivation);
-        sw.classList.toggle("reloading", reload !== null);
-        const p = reload ?? (winding ? remaining : m.active && typeof m.cycle === "number" ? Math.max(0, Math.min(1, m.cycle)) : null);
-        sw.style.display = p === null ? "none" : "";
-        if (p !== null) sw.style.setProperty("--p", `${(p * 360).toFixed(1)}deg`);
-      }
+      this.drawSweep(m, Date.now());
+    }
+  }
+
+  /** The full rack refreshes every third frame. The active sweeps need only a clock. */
+  stepCycleRamps(sim: number | undefined): void {
+    const clock = { wall: Date.now(), sim };
+    for (const { module: m } of this.overloadButtons.values()) {
+      if (!m.cycleTimer) continue;
+      const ramp = cycleRamp(m.cycleTimer.source, clock, m.cycleTimer.asked);
+      m.cycle = ramp?.fraction ?? null;
+      m.windingDown = ramp?.windingDown ?? null;
+      this.drawSweep(m, clock.wall);
+    }
+  }
+
+  private drawSweep(m: HudModule, now: number): void {
+    const window = m.windingDown;
+    const remaining = window && window.durationMs > 0 ? (now - window.startedAtMs) / window.durationMs : -1;
+    const winding = remaining >= 0 && remaining < 1;
+    const g = this.glows.get(m.itemID);
+    if (g) {
+      g.style.display = m.active || m.repair || winding ? "" : "none";
+      g.classList.toggle("winding-down", winding);
+    }
+    // The cycle, as the client's ramps sweep round a running module (ShipModuleButtonRamps): a share of the ring.
+    const sw = this.sweeps.get(m.itemID);
+    if (sw) {
+      const reload = reloadRamp(m.reload, now, m.reactivation);
+      sw.classList.toggle("reloading", reload !== null);
+      const p = reload ?? (winding ? remaining : m.active && typeof m.cycle === "number" ? Math.max(0, Math.min(1, m.cycle)) : null);
+      sw.style.display = p === null ? "none" : "";
+      if (p !== null) sw.style.setProperty("--p", `${(p * 360).toFixed(1)}deg`);
     }
   }
 

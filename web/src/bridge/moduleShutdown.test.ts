@@ -9,6 +9,17 @@ import { activateModule, deactivateModule } from "./dogmaWrites.ts";
 import { BridgeCallError } from "./callMethod.ts";
 import type { JsonValue } from "./wire.ts";
 
+test("EffectStillActive keeps a stopped button unavailable for the remaining simulation interval", () => {
+  const stop = { shipID: 9, startedAtMs: 100, startedAtSimMs: 4000, durationMs: 3000 };
+  assert.equal(currentStop(stop, 9, 13000, 4000)?.startedAtMs, 13000);
+  assert.equal(currentStop(stop, 9, 14500, 4100)?.startedAtMs, 14400);
+  assert.equal(currentStop(stop, 9, 20000, 6999)?.startedAtMs, 17001);
+  assert.equal(currentStop(stop, 9, 400, 7000), null);
+  assert.equal(currentStop(stop, 10, 400, 5000), null);
+  assert.equal(currentStop(stop, 9, 400, 0)?.startedAtMs, 100);
+  assert.equal(currentStop(stop, 9, 3100, NaN), null);
+});
+
 const initial = { itemID: 7, shipID: 9, stopped: false, remainingMs: 75680 };
 
 test("an active module hold expires at its deadline and clears on a stop or ship change", () => {

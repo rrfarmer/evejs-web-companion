@@ -1,6 +1,57 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { reactivationDial, reloadRamp } from "./legacyTimers.ts";
+import { cycleRamp, reactivationDial, reloadRamp } from "./legacyTimers.ts";
+
+const drive = {
+  source: "server", startedAtMs: 5000, repeating: true, durationMs: 7500,
+  simulation: { start: 100000, observed: 100500 },
+} as const;
+
+test("a late first sweep starts at zero and absorbs up to a second of latency in half a cycle", () => {
+  const p = (sim: number, observed = 100500) => cycleRamp({ ...drive, simulation: { start: 100000, observed } }, { wall: 5100, sim })?.fraction;
+  assert.equal(p(100500), 0);
+  assert.equal(p(102375), 2125 / 7500);
+  assert.equal(p(104250), 4250 / 7500);
+  assert.equal(p(101000, 101000), 0);
+  assert.equal(p(101001, 101001), 1001 / 7500);
+  assert.equal(p(99900, 99900), 0);
+  assert.equal(p(99900, 100500), 0);
+});
+
+test("a rack tracks a paused, dilated or skipped simulation without rounding or starting a second one-shot", () => {
+  const p = (wall: number, sim: number, repeating = true) => cycleRamp({ ...drive, repeating }, { wall, sim })?.fraction;
+  assert.equal(p(15000, 105001), 5001 / 7500);
+  assert.equal(p(150000, 105001), p(15000, 105001));
+  assert.equal(p(151000, 105101), 5101 / 7500);
+  assert.equal(p(152000, 130001), 1 / 7500);
+  assert.equal(p(152000, 130001, false), 1);
+});
+
+test("winding down follows the requested cycle across slow and paused frames", () => {
+  const stop = { wall: 80000, sim: 109000 };
+  const end = (wall: number, sim: number) => cycleRamp(drive, { wall, sim }, stop)?.windingDown;
+  assert.deepEqual(end(80000, 109000), { startedAtMs: 78500, durationMs: 7500 });
+  assert.deepEqual(end(91000, 109000), { startedAtMs: 89500, durationMs: 7500 });
+  assert.deepEqual(end(99000, 114999), { startedAtMs: 91501, durationMs: 7500 });
+  assert.equal(end(99010, 115000), null);
+  assert.equal(end(99020, 115005), null);
+  assert.equal(cycleRamp(drive, { wall: 99020, sim: 115005 }, stop)?.fraction, null);
+  assert.equal(cycleRamp(drive, { wall: 99020, sim: 115005 })?.fraction, 5 / 7500);
+  assert.equal(cycleRamp(drive, stop, { ...stop, wall: 4200 })?.windingDown, null);
+});
+
+test("untimed and stopped effects stay dark, and the receipt clock backs a missing simulation sample", () => {
+  const wall = 5249;
+  for (const sim of [0, -1, undefined, Infinity, NaN]) assert.equal(cycleRamp(drive, { wall, sim })?.fraction, 249 / 7500);
+  const clock = { wall, sim: 100005 };
+  assert.equal(cycleRamp({ ...drive, simulation: undefined }, clock)?.fraction, 249 / 7500);
+  assert.equal(cycleRamp({ ...drive, simulation: { start: 100000, observed: null } }, clock)?.fraction, 5 / 7500);
+  assert.equal(cycleRamp(null, clock), null);
+  assert.equal(cycleRamp({ ...drive, startedAtMs: null }, clock), null);
+  assert.equal(cycleRamp({ ...drive, simulation: undefined, startedAtMs: 5300 }, clock), null);
+  for (const durationMs of [0, -1, NaN, Infinity]) assert.equal(cycleRamp({ ...drive, durationMs }, clock), null);
+});
+
 
 test("a reactivation dial begins full, follows simulation steps and disappears at the boundary", () => {
   const period = [10_000, 160_000] as const;

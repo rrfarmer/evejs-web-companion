@@ -19,6 +19,7 @@ import type { FittingSkillWarning } from "../bridge/fittingSkills.ts";
 import type {
   ActivityCalendarEventRow,
   DamageEvent,
+  ModuleCycle,
   BotRefusal,
   ActivityCalendarResponseRow,
   ActivityNotificationRow,
@@ -871,6 +872,8 @@ export type FeedEvent =
   | {
       readonly type: "targeting/cycle";
       readonly moduleID: number;
+      readonly effectID?: number;
+      readonly simulation?: ModuleCycle["simulation"];
       /** The effect's target (its environment's targetID), null for none. */
       readonly targetID?: number | null;
       readonly durationMs: number | null;

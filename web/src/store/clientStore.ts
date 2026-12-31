@@ -2554,6 +2554,7 @@ export function createClientStore(): ClientStore {
             continue;
           }
           next[moduleID] = {
+            ...next[moduleID],
             durationMs: ms,
             source: "base",
             startedAtMs: next[moduleID]?.startedAtMs ?? null,
@@ -2565,12 +2566,14 @@ export function createClientStore(): ClientStore {
       }
       case "targeting/cycle": {
         let prev = targeting.get();
+        const existing = prev.moduleCycles[event.moduleID];
+        // An untimed toggle on a different effect cannot start or stop this item's paid cycle.
+        if (event.durationMs == null && existing?.effectID != null && event.effectID != null && event.effectID !== existing.effectID) break;
         if (!event.running && prev.moduleStops?.[event.moduleID]) {
           const moduleStops = { ...prev.moduleStops };
           delete moduleStops[event.moduleID];
           prev = { ...prev, moduleStops };
         }
-        const existing = prev.moduleCycles[event.moduleID] ?? null;
         // A stop event tells us nothing new about the LENGTH, so keep whatever
         // we had; it only ends the running cycle.
         const durationMs =
@@ -2594,6 +2597,8 @@ export function createClientStore(): ClientStore {
                   ? "server"
                   : (existing?.source ?? "base"),
               startedAtMs: event.running ? event.observedAtMs : null,
+              effectID: event.running ? event.effectID : undefined,
+              simulation: event.running ? event.simulation : undefined,
               repeating: event.running ? event.repeating : false,
               targetID: event.running ? event.targetID ?? null : null,
             },
