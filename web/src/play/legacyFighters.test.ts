@@ -109,10 +109,40 @@ test("a fighter menu follows its assignment through damage and expires on releas
   assert.ok(!sameTube(p, 8, empty));
 });
 
-test("the attached fighter rack takes the key and groups selected deployed fighters by ability", () => {
+test("a mixed propulsion key sends the Firbolg drives and Siren afterburner together", () => {
+  const p = fixture();
+  const drive = { ...p.slots.get(2)![0]!, abilityID: 4 };
+  const slots = new Map([[1, [drive]], [2, [{ ...drive, abilityID: 9 }]]]);
+  const plan = fighterRackPlan({ ...p, slots }, false, "high", 0, null, 100);
+  assert.equal(plan.stop, false);
+  assert.deepEqual(plan.groups.map(g => g.map(use => use.id)), [[11, 12, 13]]);
+});
+
+test("stopping a mixed slot uses one targetless command, leaving cooling fighters alone", () => {
+  const p = fixture();
+  const abilities = new Map([...p.abilities].map(([key, state]) => [key, key === slotKey(12, 0)
+    ? { ...state, cooldown: [80, 180] as const }
+    : { ...state, cycle: { start: 50, duration: 110 } }]));
+  const plan = fighterRackPlan({ ...p, abilities }, false, "high", 0, null, 100);
+  assert.equal(plan.stop, true);
+  assert.deepEqual(plan.groups.map(g => g.map(use => use.id)), [[13, 11]]);
+});
+
+test("an aimed key keeps point, self and locked targets separate and skips a missing slot", () => {
+  const p = fixture();
+  const slots = new Map(p.slots);
+  slots.set(3, [{ ...slots.get(1)![0]!, abilityID: 5, targetMode: "pointTargeted" }]);
+  const tubes = p.tubes.map((t, i) => i === 1 ? { ...t, squadron: { ...t.squadron!, typeID: 3 } } : t);
+  const plan = () => fighterRackPlan({ ...p, slots, tubes }, false, "high", 0, null, 0);
+  assert.deepEqual(plan().groups.map(g => g.map(use => use.id)), [[13], [11], [12]]);
+  slots.set(2, [null]);
+  assert.deepEqual(plan().groups.map(g => g.map(use => use.id)), [[11], [12]]);
+});
+
+test("the attached fighter rack takes the key and groups selected deployed fighters by target mode", () => {
   const p = fixture();
   const plan = fighterRackPlan(p, false, "high", 0, false, 100);
-  assert.deepEqual(plan.groups.map(g => g.ids), [[11, 12], [13]]);
+  assert.deepEqual(plan.groups.map(g => g.map(use => use.id)), [[13], [11, 12]]);
   assert.equal(plan.stop, false);
   assert.equal(plan.module, false);
   assert.equal(fighterRackPlan(p, false, "mid", 0, false, 100).groups.length, 0);
@@ -132,12 +162,12 @@ test("a detached tray gives the ship the key only when selected or no deployed f
   const abilities = new Map<string, AbilityState>([[slotKey(11, 0), active],
     [slotKey(12, 0), { ...idle, cooldown: [10, 180] }], [slotKey(13, 0), { ...active, pending: { kind: "stop" } }]]);
   const selected = { ...p, shipSelected: true, abilities };
-  assert.deepEqual(plan(selected, true).groups.map(g => g.ids), [[11]]);
+  assert.deepEqual(plan(selected, true).groups.map(g => g.map(use => use.id)), [[11]]);
   assert.equal(plan(selected, false).groups.length, 0);
   assert.equal(plan(selected, true).module, true);
   assert.equal(plan(selected, true).stop, true);
   abilities.set(slotKey(12, 0), { ...idle, charges: 0 });
   assert.deepEqual(plan(selected, true).groups, []);
   abilities.set(slotKey(12, 0), idle);
-  assert.deepEqual(plan(selected, true).groups.map(g => g.ids), [[12]]);
+  assert.deepEqual(plan(selected, true).groups.map(g => g.map(use => use.id)), [[12]]);
 });

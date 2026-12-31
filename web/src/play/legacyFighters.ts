@@ -1,6 +1,6 @@
 import type { FighterAbilitySlot } from "../bridge/dogma/fighters.ts";
 import { cooldownRemaining, slotKey } from "../bridge/fighterAbilities.ts";
-import type { FighterPanel, FighterTube, TubeTask } from "../bridge/fighterControls.ts";
+import type { FighterAbilityUse, FighterPanel, FighterTube, TubeTask } from "../bridge/fighterControls.ts";
 import { HUD_TINTS, hudTint } from "./hudColors.ts";
 
 export const FIGHTER_TRAY_HEIGHT = 266;
@@ -99,15 +99,10 @@ export function fighterDashes(count: number, maximum: number | undefined, deploy
   });
 }
 
-export interface FighterGroup {
-  readonly spec: FighterAbilitySlot;
-  readonly ids: number[];
-}
-
 export interface FighterPlan {
   readonly module: boolean;
   readonly stop: boolean;
-  readonly groups: readonly FighterGroup[];
+  readonly groups: readonly (readonly FighterAbilityUse[])[];
 }
 
 /** ShipUI.OnF routes the key between the two racks. A detached tray shares the key with the
@@ -126,14 +121,18 @@ export function fighterRackPlan(p: FighterPanel, detached: boolean, family: "hig
   });
   const stop = candidates.every(c => !!c.state.cycle || c.cooling);
   const module = ship && active !== null && (stop || !active);
-  const groups = new Map<number, FighterGroup>();
+  // SquadronsUI.OnF batches by the argument the service needs. Different
+  // abilities can take the same argument, e.g. an afterburner and an MWD.
+  const modes: Record<NonNullable<FighterAbilitySlot["targetMode"]>, FighterAbilityUse[]> = {
+    untargeted: [], itemTargeted: [], pointTargeted: [],
+  };
   if (family === "high" && !(ship && stop && active === false)) {
     for (const { id, spec, state, cooling } of candidates) {
-      if (state.pending || !!state.cycle !== stop || (!stop && (cooling || state.charges === 0))) continue;
-      let group = groups.get(spec.abilityID);
-      if (!group) groups.set(spec.abilityID, group = { spec, ids: [] });
-      group.ids.push(id);
+      if (!spec.targetMode || state.pending || !!state.cycle !== stop || (!stop && (cooling || state.charges === 0))) continue;
+      modes[spec.targetMode].push({ id, spec });
     }
   }
-  return { module, stop, groups: [...groups.values()] };
+  const groups = Object.values(modes).filter(group => group.length);
+  // Deactivation never takes a target, even for mixed target modes.
+  return { module, stop, groups: stop && groups.length ? [groups.flat()] : groups };
 }

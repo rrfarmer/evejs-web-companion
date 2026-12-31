@@ -185,6 +185,67 @@ function fixture(result: JsonValue = dict([a, null], [b, null])) {
   return { panel, writes, errors };
 }
 
+const disruptor = { ...gun, abilityID: 10 };
+const afterburner = { ...drive, abilityID: 9 };
+async function mixedWing(support: FighterAbilitySlot = afterburner) {
+  const writes: unknown[][] = [];
+  const panel = new FighterControls({
+    ask: async () => [list(), list([159, a, typeID, 6], [160, b, 40346, 3]), dict()],
+    act: async (service, method, args) => { writes.push([service, method, args]); return dict([a, null], [b, null]); },
+    slots: async () => new Map([[typeID, [gun, drive]], [40346, [disruptor, support]]]),
+    bay: async () => [], dialog: () => {}, refusal: () => "Refused",
+  });
+  await panel.attach(ship, 3, true);
+  return { panel, writes, group: [{ id: a, spec: drive }, { id: b, spec: support }] };
+}
+
+test("a mixed attack uses one lock and the original slot for both weapon types", async () => {
+  const { panel, writes } = await mixedWing();
+  const group = [{ id: a, spec: gun }, { id: b, spec: disruptor }];
+  try {
+    await panel.abilityGroup(group, 0, false, now, .91);
+    assert.deepEqual(writes, []);
+    await panel.abilityGroup(group, 0, false, now, .91, 9991);
+    assert.deepEqual(writes, [["fighterMgr", "CmdActivateAbilitySlots", [list(a, b), 0, 9991]]]);
+    for (const id of [a, b]) assert.equal(panel.state.get().abilities.get(slotKey(id, 0))?.pending?.targetID, 9991);
+  } finally {
+    await panel.attach(null, 0, false);
+  }
+});
+
+test("different propulsion abilities use one request in each direction with independent notifications", async () => {
+  const { panel, group, writes } = await mixedWing();
+  try {
+    const state = (id: number) => panel.state.get().abilities.get(slotKey(id, 1));
+    await panel.abilityGroup(group, 1, false, now, .91);
+    assert.deepEqual(writes, [["fighterMgr", "CmdActivateAbilitySlots", [list(a, b), 1]]]);
+    panel.notice("OnFighterAbilitySlotActivated", [b, 1, null, time(now), 10000, cooldown]);
+    assert.equal(state(b)?.pending, null);
+    assert.equal(state(a)?.pending?.kind, "start");
+    await panel.abilityGroup(group, 1, true, now, .91);
+    assert.equal(writes.length, 1);
+    panel.notice("OnFighterAbilitySlotActivated", [a, 1, null, time(now), 10000, cooldown]);
+    await panel.abilityGroup(group, 1, true, now, .91);
+    assert.deepEqual(writes[1], ["fighterMgr", "CmdDeactivateAbilitySlots", [list(a, b), 1]]);
+    for (const id of [a, b]) panel.notice("OnFighterAbilitySlotDeactivated", [id, 1, null]);
+    await panel.abilityGroup(group, 1, false, now + 10001, .91);
+    assert.equal(writes.length, 2);
+  } finally {
+    await panel.attach(null, 0, false);
+  }
+});
+
+test("one restricted, mismatched or differently targeted member prevents an invalid mixed order", async () => {
+  for (const support of [{ ...drive, abilityID: 9, disallowInHighSec: true }, gun, bombs]) {
+    const { panel, group, writes } = await mixedWing(support);
+    await panel.abilityGroup(group, 1, false, now, .91);
+    await panel.abilityGroup([group[0]!, { id: b, spec: drive }], 1, false, now, .01);
+    assert.deepEqual(writes, []);
+    for (const id of [a, b]) assert.equal(panel.state.get().abilities.get(slotKey(id, 1))?.pending, null);
+    await panel.attach(null, 0, false);
+  }
+});
+
 test("activation waits for the server, ignores double clicks and stops with only the selected slot", async () => {
   const { panel, writes } = fixture();
   await panel.attach(ship, 3, true);

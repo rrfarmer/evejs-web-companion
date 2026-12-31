@@ -13,6 +13,7 @@
   import { fighterSafety, type FighterSafetyInput } from "../play/targetSafety.ts";
   import type { SpaceView } from "../play/spaceView.ts";
   import type { FighterAbilitySlot } from "../bridge/dogma/fighters.ts";
+  import type { FighterAbilityUse } from "../bridge/fighterControls.ts";
   import { cooldownRemaining, cycleRemaining, rearmAt, restrictedAbility, slotKey } from "../bridge/fighterAbilities.ts";
   import { ATTRIBUTE_FIGHTER_SQUADRON_MAX_SIZE as MAX_SIZE } from "../bridge/dogma/fighters.ts";
   import TypeIcon from "./TypeIcon.svelte";
@@ -71,19 +72,7 @@
     const detached = hudSettingNow("detachFighterUI");
     if (!legacy || !p.inSpace || !p.shipID || !(detached || hudSettingNow("displayFighterUI"))) return false;
     const plan = fighterRackPlan(p, detached, family, slot, moduleActive, sim?.() ?? 0);
-    const points = plan.groups.filter(group => !plan.stop && group.spec.targetMode === "pointTargeted");
-    if (points.length && !p.loading && !p.busy && !p.error) {
-      const origin = system;
-      spaceView()?.aimFighterAbility(points.flatMap(group => group.ids), async point => {
-        const location = store.flight.get().status;
-        if (!location || !hasSpaceView(location) || location.shipID !== p.shipID || location.solarSystemID !== origin) return;
-        await Promise.all(points.map(({ ids, spec }) => current.ability(ids, slot, spec, false, sim?.() ?? 0, security, point)));
-      });
-    }
-    for (const group of plan.groups) {
-      if (points.includes(group)) continue;
-      void useSlot(group.ids[0]!, slot, group.spec, true, group.ids);
-    }
+    for (const group of plan.groups) void useGroup(group, slot, plan.stop);
     return !plan.module;
   }
 
@@ -105,28 +94,35 @@
     return issue === "criminal" || issue === "suspect" ? issue : null;
   }
 
-  async function useSlot(itemID: number, slot: number, spec: FighterAbilitySlot, group: boolean, explicit?: readonly number[]) {
-    const current = controls, p = current.state.get();
+  async function useSlot(itemID: number, slot: number, spec: FighterAbilitySlot, group: boolean) {
+    const p = controls.state.get();
     const stop = !!p.abilities.get(slotKey(itemID, slot))?.cycle;
-    const ids = explicit ?? (group && p.selected.has(itemID) ? p.tubes.flatMap(t => {
+    const ids = group && p.selected.has(itemID) ? p.tubes.flatMap(t => {
       const squad = t.squadron;
       if (t.task !== "INSPACE" || !squad || !p.selected.has(squad.itemID) ||
           p.slots.get(squad.typeID)?.[slot]?.abilityID !== spec.abilityID) return [];
       const state = p.abilities.get(slotKey(squad.itemID, slot));
       return !state?.pending && !!state?.cycle === stop &&
         (stop || state?.charges !== 0 && !cooldownRemaining(state, sim?.() ?? 0)) ? [squad.itemID] : [];
-    }) : [itemID]);
-    if (!ids.length) return;
-    if (stop || spec.targetMode === "untargeted") {
-      void current.ability(ids, slot, spec, stop, sim?.() ?? 0, security);
-    } else if (spec.targetMode === "itemTargeted") {
+    }) : [itemID];
+    await useGroup(ids.map(id => ({ id, spec })), slot, stop);
+  }
+
+  async function useGroup(group: readonly FighterAbilityUse[], slot: number, stop: boolean) {
+    const current = controls, p = current.state.get(), first = group[0];
+    if (!first || p.loading || p.busy || p.error) return;
+    if (stop || first.spec.targetMode === "untargeted") {
+      await current.abilityGroup(group, slot, stop, sim?.() ?? 0, security);
+    } else if (first.spec.targetMode === "itemTargeted") {
       const target = activeTargetID.get();
-      const fighter = p.tubes.find(t => t.squadron?.itemID === itemID)?.squadron;
-      const values = { type: "dict", entries: [
-        ["fighterTypeID", fighter?.typeID ?? null], ["abilityNameID", spec.displayNameID ?? null],
-      ] };
+      const values = ({ id, spec }: FighterAbilityUse) => {
+        const fighter = p.tubes.find(t => t.squadron?.itemID === id)?.squadron;
+        return { type: "dict", entries: [
+          ["fighterTypeID", fighter?.typeID ?? null], ["abilityNameID", spec.displayNameID ?? null],
+        ] };
+      };
       if (!target || !store.targeting.get().lockedTargetIDs.includes(target)) {
-        flow.sayDialog("CannotActivateAbilityRequiresTarget", values, "Select a locked target first.");
+        flow.sayDialog("CannotActivateAbilityRequiresTarget", values(first), "Select a locked target first.");
         return;
       }
       if (flow.npcAttackFlags.get() === null) {
@@ -135,13 +131,16 @@
         if (system !== origin || current !== controls || current.state.get().shipID !== p.shipID ||
           activeTargetID.get() !== target || !store.targeting.get().lockedTargetIDs.includes(target)) return;
       }
-      let block = targetCheck(spec, target);
+      // Target and relationships are shared. A non-offensive first member
+      // must never mask the first offensive member's safety check.
+      const attack = group.find(use => use.spec.offensiveTarget) ?? first;
+      let block = targetCheck(attack.spec, target);
       if (block && typeof block === "object") {
         const corporationID = block.checkCorporation, origin = system;
         const read = await flow.corporationAggressionAt(corporationID).catch(() => null);
         if (system !== origin || current !== controls || current.state.get().shipID !== p.shipID ||
             activeTargetID.get() !== target || !store.targeting.get().lockedTargetIDs.includes(target)) return;
-        block = targetCheck(spec, target, { corporationID, allowed: read?.settings ? friendlyFireAt(read.settings, read.readAt).legal : null });
+        block = targetCheck(attack.spec, target, { corporationID, allowed: read?.settings ? friendlyFireAt(read.settings, read.readAt).legal : null });
       }
       if (block === "starter") {
         flow.sayDialog("CustomNotify", null, "You cannot attack another pilot in this starter system.");
@@ -149,17 +148,17 @@
       }
       if (block === "criminal" || block === "suspect") {
         spaceView()?.safetyCheckFailed();
-        flow.sayDialog("CannotActivateAbilityViolatesSafety", values, "Your safety setting prevents you from using this ability on that target.");
+        flow.sayDialog("CannotActivateAbilityViolatesSafety", values(attack), "Your safety setting prevents you from using this ability on that target.");
         return;
       }
       if (block) return;
-      void current.ability(ids, slot, spec, false, sim?.() ?? 0, security, target);
-    } else if (spec.targetMode === "pointTargeted") {
+      await current.abilityGroup(group, slot, false, sim?.() ?? 0, security, target);
+    } else if (first.spec.targetMode === "pointTargeted") {
       const origin = system;
-      spaceView()?.aimFighterAbility(ids, async point => {
+      spaceView()?.aimFighterAbility(group.map(use => use.id), async point => {
         const location = store.flight.get().status;
         if (!location || !hasSpaceView(location) || location.shipID !== p.shipID || location.solarSystemID !== origin) return;
-        await current.ability(ids, slot, spec, false, sim?.() ?? 0, security, point);
+        await current.abilityGroup(group, slot, false, sim?.() ?? 0, security, point);
       });
     }
   }

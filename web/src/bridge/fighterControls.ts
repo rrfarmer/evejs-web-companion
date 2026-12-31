@@ -9,6 +9,8 @@ import { decodeShipFighters, squadronsByTube, type ShipSquadron } from "./shipFi
 import { readDictEntry, readDictPairs, unwrapLong, type JsonValue } from "./wire.ts";
 import { createSignal, readonlySignal } from "../store/signals.ts";
 
+/** Keep the definition for each squadron across a lock check or an aimed order. */
+export interface FighterAbilityUse { readonly id: number; readonly spec: FighterAbilitySlot }
 export interface FighterStock { readonly itemID: number; readonly typeID: number; readonly quantity: number }
 const TUBE_TASKS = ["EMPTY", "LOADING", "READY", "UNLOADING", "LAUNCHING", "INSPACE", "RECALLING", "LANDING", "REFUELLING"] as const;
 export type TubeTask = typeof TUBE_TASKS[number];
@@ -551,17 +553,28 @@ export class FighterControls {
    * A positional command can be aimed long after the panel closed or the carrier changed. */
   async ability(ids: readonly number[], slot: number, spec: FighterAbilitySlot, stop: boolean,
     now: number, security: number | null, target?: number | AimPoint) {
-    const s = this.state.get();
-    if (!s.inSpace || !s.shipID || s.error || s.loading || s.busy || !spec.targetMode) return;
-    const rows = this.pick(false).filter(t => t.task === "INSPACE" && ids.includes(t.squadron.itemID));
-    if (rows.length !== ids.length || !rows.every(t => s.slots.get(t.squadron.typeID)?.[slot]?.abilityID === spec.abilityID)) return;
+    return this.abilityGroup(ids.map(id => ({ id, spec })), slot, stop, now, security, target);
+  }
+
+  async abilityGroup(group: readonly FighterAbilityUse[], slot: number, stop: boolean,
+    now: number, security: number | null, target?: number | AimPoint) {
+    const s = this.state.get(), spec = group[0]?.spec;
+    if (!s.inSpace || !s.shipID || s.error || s.loading || s.busy || !spec?.targetMode) return;
+    const deployed = this.pick(false);
+    for (const use of group) {
+      const row = deployed.find(t => t.task === "INSPACE" && t.squadron.itemID === use.id);
+      const actual = row && s.slots.get(row.squadron.typeID)?.[slot];
+      if (!actual?.targetMode || actual.abilityID !== use.spec.abilityID) return;
+      if (!stop && actual.targetMode !== spec.targetMode) return;
+      if (!stop && restrictedAbility(actual, security)) {
+        this.update({ warning: "This ability cannot be used in the current security band." });
+        return;
+      }
+    }
+    const ids = group.map(use => use.id);
     const targets = new Map(s.abilities);
     const pending = stop ? { kind: "stop" as const } :
       { kind: "start" as const, ...(typeof target === "number" ? { targetID: target } : {}) };
-    if (!stop && restrictedAbility(spec, security)) {
-      this.update({ warning: "This ability cannot be used in the current security band." });
-      return;
-    }
     for (const id of ids) {
       const key = slotKey(id, slot), state = targets.get(key);
       if (!state || state.pending || !!state.cycle !== stop) return;
