@@ -31,7 +31,9 @@ export class PendingOverloads {
       if (!this.current(order, id)) continue;
       this.latest.set(id, order);
       this.waiting.delete(id);
-      if (ship?.itemID && ship.activeModuleIDs?.includes(id) && ship.overloadedModuleIDs?.includes(id) !== on) {
+      // A burnout can reach the HUD ahead of both the heat receipt and the stop effect.
+      if (ship?.itemID && (ship.moduleDamage?.[id] ?? 0) < 1 &&
+          ship.activeModuleIDs?.includes(id) && ship.overloadedModuleIDs?.includes(id) !== on) {
         this.waiting.set(id, { shipID: ship.itemID, on });
       }
     }

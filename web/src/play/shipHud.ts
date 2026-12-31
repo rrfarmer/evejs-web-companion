@@ -291,7 +291,11 @@ const CSS = `
 .ship-hud-root [data-name="bgCircle"] {
   background: radial-gradient(circle closest-side, #06090de0 0 71%, #06090da8 85%, transparent 91%);
 }
-.ship-hud-root .rack-overload { background: radial-gradient(circle, #05080cf0 0 5px, transparent 7px); }
+.ship-hud-root .rack-overload { clip-path: circle(8px); background: radial-gradient(circle, #05080cf0 0 5px, transparent 7px); }
+.ship-hud-root .rack-overload:hover:active,
+.ship-hud-root [data-name="overloadBtn"]:hover:active { translate: 0 1px; }
+.ship-hud-root :not(.dragging) > .module-slot.pressable:hover:active:not(:has([data-name="overloadBtn"]:active)) { translate: 0 2px; }
+.ship-hud-root .module-slot.shift-heat > [data-name="overloadBtn"] { filter: brightness(1.5); }
 .ship-hud-root.structure-control .rack-overload { display: none; }
 .ship-hud-root .module-slot {
   clip-path: circle(44%); cursor: pointer; background: radial-gradient(circle, #070b10ce 0 19px, transparent 23px);
@@ -423,6 +427,10 @@ export class ShipHud extends LegacyHudControls {
 
   private readonly dot: HTMLCanvasElement[] = [];
   private readonly onPointer = (e: PointerEvent): void => this.light(e.clientX, e.clientY);
+  private readonly onRackShift = (e: KeyboardEvent): void => {
+    if (e.key === "Shift") this.hoveredSlot?.classList.toggle("shift-heat", e.shiftKey);
+  };
+  private readonly clearRackShift = (): void => { this.hoveredSlot?.classList.remove("shift-heat"); };
 
   private readonly effectSimNow: ShipHudOptions["effectSimNow"];
 
@@ -520,6 +528,9 @@ export class ShipHud extends LegacyHudControls {
       this.light(null, null);
     }).catch(() => {});
     addEventListener("pointermove", this.onPointer, { passive: true });
+    addEventListener("keydown", this.onRackShift, true);
+    addEventListener("keyup", this.onRackShift, true);
+    addEventListener("blur", this.clearRackShift);
 
     // overlayContainer (on top): StopButton (minus) and MaxSpeedButton (plus), 12x12
     this.speedButton("StopButton", OVERLAY.left + 75, OVERLAY.top + 155, TEX.minus, () => this.onStop());
@@ -540,6 +551,9 @@ export class ShipHud extends LegacyHudControls {
     this.disposeControls();
     this.cancelAlerts();
     removeEventListener("pointermove", this.onPointer);
+    removeEventListener("keydown", this.onRackShift, true);
+    removeEventListener("keyup", this.onRackShift, true);
+    removeEventListener("blur", this.clearRackShift);
     this.root.remove();
   }
 
@@ -810,6 +824,7 @@ export class ShipHud extends LegacyHudControls {
     if (this.controllingStructure) return true;
     const b = this.rackButtons.get(rack);
     if (!b || b.activationID === null || !this.overload) return false;
+    void playUiEvent("ui_button_soft4_play");
     const order = heatOrder(b.active ? "On" : "Off", hudSettingNow("lockOverload"), this.overloadAllowed());
     if (order === "disabled") return false;
     if (order === "locked") this.onOverloadLocked();
@@ -963,7 +978,10 @@ export class ShipHud extends LegacyHudControls {
       const b = this.rackButtons.get(key);
       if (!b) continue;
       const { activationID, active } = rackHeatControl(modules.filter(m => m.family === family));
-      b.activationID = activationID;
+      if (b.activationID !== activationID) {
+        b.activationID = activationID;
+        b.img.style.pointerEvents = activationID === null ? "none" : "auto";
+      }
       const hint = active ? this.word(HEAT_LABELS.stopRack) ?? "Stop Overloading Rack" : this.word(HEAT_LABELS.startRack) ?? "Overload Rack";
       if (b.img.title !== hint) b.img.title = hint;
       if (active === b.active) continue;
@@ -1138,6 +1156,8 @@ export class ShipHud extends LegacyHudControls {
       const b = sprite(box, TEX.overloadBtn(key), x, y, 20, 20, `overloadBtn${key}`);
       b.className = "legacy-hit rack-overload";
       b.title = "Overload rack";
+      b.style.pointerEvents = "none";
+      b.addEventListener("mouseenter", () => { void playUiEvent("ui_button_soft1_play"); });
       const rack = { img: b, activationID: null as number | null, active: false };
       this.rackButtons.set(key, rack);
       b.addEventListener("click", (e) => {
@@ -1207,19 +1227,29 @@ export class ShipHud extends LegacyHudControls {
           // its overload button (ToggleOverload), above the slot's own click
           const entry = { img: ol, module, state: "" };
           this.moduleTip(slot, () => entry.module);
+          // ShipModuleButton.OnClick is the pointer path. F-keys enter Click directly.
+          slot.classList.toggle("pressable", !module.passive);
+          slot.addEventListener("mouseover", e => {
+            // The module and its heat strip each receive one hover on entry.
+            if (!this.drag && !e.buttons) void playUiEvent("ui_button_soft1_play");
+          });
           slot.addEventListener("click", e => {
             e.stopPropagation();
+            if (this.drag || box !== this.slotsBox) return;
+            void playUiEvent("ui_button_soft4_play");
             const m = entry.module;
             if (e.shiftKey) { this.toggleModuleOverload(m.itemID); return; }
             if (!this.refuseIfUnavailable(m.itemID)) onModule?.(m, e.ctrlKey);
           });
-          slot.addEventListener("mouseenter", () => {
+          slot.addEventListener("mouseenter", e => {
             this.hoveredSlot = slot;
+            slot.classList.toggle("shift-heat", e.shiftKey);
             this.updateSafetyGlow(slot, entry.module);
             this.onModuleHover?.(entry.module);
           });
           slot.addEventListener("mouseleave", () => {
             this.hoveredSlot = null;
+            slot.classList.remove("shift-heat");
             delete slot.dataset.safety;
             slot.style.removeProperty("--risk");
             this.onModuleHover?.(null);

@@ -208,6 +208,47 @@ test("ending a cycle clears the receipt even when heat never took effect", async
   assert.equal(flow.moduleOverloadPending(WEB.itemID), null);
 });
 
+test("a simultaneous burnout clears pending heat on both guns even if the rack receipt arrives after damage", () => {
+  for (const first of ["receipt", "damage"]) {
+    for (const on of [true, false]) {
+      const ids = [11, 12];
+      const ship = { itemID: 88, activeModuleIDs: ids, overloadedModuleIDs: on ? [] : ids, moduleDamage: {} };
+      const ruined = { ...ship, moduleDamage: { 11: 1, 12: 1 } };
+      const orders = new PendingOverloads();
+      const order = orders.begin();
+      if (first === "receipt") {
+        orders.accept(order, ids, on, ship);
+        assert.deepEqual(ids.map(id => orders.pending(id)), [on, on]);
+        orders.observe(ruined);
+      } else {
+        orders.observe(ruined);
+        orders.accept(order, ids, on, ruined);
+      }
+      assert.deepEqual(ids.map(id => orders.pending(id)), [null, null]);
+      orders.observe(ship);
+      assert.deepEqual(ids.map(id => orders.pending(id)), [null, null]);
+    }
+  }
+});
+
+test("only a confirmed manual offline command cues the legacy rack, once and before the dogma call", async () => {
+  for (const answer of ["no", "yes", "already offline"] as const) {
+    const { flow, store, calls } = await harness();
+    const events: number[] = [];
+    const off = flow.setRackModuleOnline(WEB.itemID, false, () => events.push(calls.length));
+    const dialog = flow.dialogsSaid.get()[0];
+    assert.equal(dialog?.dialog, "PutOffline");
+    assert.deepEqual(events, []);
+    if (answer === "already offline") {
+      store.apply({ type: "fitting/module-online", shipID: store.fitting.get().activeShipID!, itemID: WEB.itemID, online: false });
+    }
+    flow.answerDialog(dialog!.n, answer !== "no");
+    await off;
+    assert.deepEqual(events, answer === "yes" ? [0] : []);
+    assert.deepEqual(calls.map(c => [c.method, c.args]), answer === "yes" ? [["Deactivate", [WEB.itemID, "online"]]] : []);
+  }
+});
+
 test("late rack responses do not overwrite a newer module order or follow the pilot into another hull", () => {
   const orders = new PendingOverloads();
   const ship = { itemID: 88, activeModuleIDs: [1, 2], overloadedModuleIDs: [] as number[], moduleDamage: {} };

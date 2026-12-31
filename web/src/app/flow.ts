@@ -2778,7 +2778,7 @@ export interface AppFlow {
    */
   rackModuleMenu(moduleID: number): Promise<readonly RackMenuEntry[] | null>;
   /** The button's ChangeOnline (823 to 846): an offline asked first (PutOffline), then the online effect switched. */
-  setRackModuleOnline(moduleID: number, online: boolean): Promise<void>;
+  setRackModuleOnline(moduleID: number, online: boolean, onTakingOffline?: () => void): Promise<void>;
   /** The button's OverloadRack and StopOverloadRack (695, 699): godma's of the module's rack. */
   setRackOverload(moduleID: number, overloaded: boolean): Promise<void>;
   /** The button's UnlinkModule (684): the bank the module is master of broken up (DestroyWeaponBank). */
@@ -45533,12 +45533,19 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       return entries;
     },
 
-    async setRackModuleOnline(moduleID, online) {
+    async setRackModuleOnline(moduleID, online, onTakingOffline) {
       if (structureService(store.fitting.get().slots, moduleID)) return setModuleOnline(moduleID, online);
       // _ChangeOnline (823 to 846): an offline asked first, a Yes kept (suppress=uiconst.ID_YES); then the module's
       // online effect, Activate() (godma.Activate(itemID, "online", None, 0)) or Deactivate(). (A module in a bank asks
       // another question, but the menu gives a bank's master no such entry, and a slave no button.)
-      if (!online && !(await askDialog("PutOffline", { type: "dict", entries: [] }, "Take this module offline?"))) return;
+      if (!online) {
+        const shipID = store.fitting.get().activeShipID;
+        if (!(await askDialog("PutOffline", { type: "dict", entries: [] }, "Take this module offline?"))) return;
+        // The player may have changed ships, linked guns or lost this module while the question was open.
+        if (shipID !== store.fitting.get().activeShipID || moduleOnlineState(moduleID) !== true ||
+            rackMembers(moduleID).length || rackSlave(moduleID)) return;
+        onTakingOffline?.();
+      }
       await runTargetingAction(
         online ? "Put online" : "Put offline",
         () => (online ? bridgeDo("dogmaIM", "Activate", [moduleID, "online", null, 0]) : bridgeDo("dogmaIM", "Deactivate", [moduleID, "online"])),

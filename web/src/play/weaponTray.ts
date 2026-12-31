@@ -3,6 +3,16 @@ import type { FittingSlot } from "../store/types.ts";
 
 type Banks = Readonly<Record<number, readonly number[]>>;
 
+/** The legacy Click path checks the whole bank before any target or activation order.
+ * A stop is still valid while the last cycle winds down. The dialog keys use the
+ * original spelling from the local message table. */
+export function offlineActivation(module: { online: boolean; groupSize?: number }, running: boolean) {
+  if (running || module.online) return null;
+  return (module.groupSize ?? 1) > 1
+    ? { dialog: "ClickOffllineGroup", fallback: "One or more weapons in this group are offline. Use the fitting window to bring each weapon online." }
+    : { dialog: "ClickOffllineModule", fallback: "This module is offline. Right-click it and choose Put Online." };
+}
+
 /** A bank uses one module controller (and one keyboard shortcut), on its master flag. */
 export function weaponTray(banks: Banks) {
   const masters = new Map<number, number>();

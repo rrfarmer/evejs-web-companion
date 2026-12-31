@@ -356,6 +356,25 @@ test("a batch entirely short of paste leaves no running repairs or late stops", 
   assert.equal(calls.length, 1);
 });
 
+test("two burned-out linked guns stay grouped for repair and a refused batch starts no paste timers", async context => {
+  context.mock.timers.enable({ apis: ["setTimeout"] });
+  const { flow, calls, store } = await harness({ bank: [1, 1], damage: 0, batch: [[], [], [MASTER, MEMBER]] });
+  const menu = await flow.rackModuleMenu(MASTER);
+  assert.equal(menu?.some(entry => entry.kind === "online"), false);
+  const all = menu?.find(entry => entry.kind === "repairAll");
+  assert.ok(all?.kind === "repairAll");
+  assert.deepEqual(all.moduleIDs, [MASTER, MEMBER]);
+  await flow.repairRackModules(all.moduleIDs);
+  assert.deepEqual(calls, [{ ...call("InitiateModuleRepairMany", MASTER), args: [[MASTER, MEMBER]] }]);
+  assert.match(flow.dialogsSaid.get()[0]!.fallback, /2 modules could not begin/);
+  assert.equal(flow.moduleRepairOf(MASTER), null);
+  assert.equal(flow.moduleRepairOf(MEMBER), null);
+  context.mock.timers.tick(300000);
+  await settle();
+  assert.equal(calls.length, 1);
+  assert.deepEqual(store.space.get().snapshot?.ship?.moduleDamage, { [MASTER]: 1, [MEMBER]: 1 });
+});
+
 test("legacy Repair All uses the ship's set of module and paste pairs, giving the clicked button priority", async () => {
   const { flow } = await harness({ bank: [0.25, 0.75], multiplier: 4 });
   const menu = await flow.rackModuleMenu(WEB.itemID);

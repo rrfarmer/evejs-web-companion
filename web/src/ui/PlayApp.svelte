@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { NewEdenStoreRequest } from "../bridge/newEdenStore.ts";
   import { BROADCAST_ICONS, BROADCAST_NAME_LABELS, FleetBroadcastStates } from "../bridge/fleetBroadcasts.ts";
-  import { weaponTray } from "../play/weaponTray.ts";
+  import { offlineActivation, weaponTray } from "../play/weaponTray.ts";
   import { overviewEffects } from "../play/overviewEffects.ts";
   /** fleetSvc's broadcast state, fed from the history the store keeps (one per session). */
   const broadcastStates = new WeakMap<object, FleetBroadcastStates>();
@@ -1868,7 +1868,8 @@
         else if (o.kind === "autoReload") void s.flow.setAutoReload(moduleID, !o.on).catch(() => {});
         else if (o.kind === "showInfo") showInfo({ kind: "module", itemID: moduleID, typeID });
         else if (o.kind === "overload") void s.flow.setModuleOverload(moduleID, !o.on).catch(() => {});
-        else if (o.kind === "online") void s.flow.setRackModuleOnline(moduleID, !o.on).catch(() => {});
+        else if (o.kind === "online") void s.flow.setRackModuleOnline(moduleID, !o.on,
+          newHud ? undefined : () => { void playUiEvent("ui_module_offline_play"); }).catch(() => {});
         else if (o.kind === "overloadRack" || o.kind === "stopOverloadRack") void s.flow.setRackOverload(moduleID, o.kind === "overloadRack").catch(() => {});
         else if (o.kind === "clearGroup") void s.flow.clearRackGroup(moduleID).catch(() => {});
         else if (o.kind === "repair") void s.flow.repairRackModule(moduleID).catch(() => {});
@@ -7644,12 +7645,9 @@
             s.flow.sayDialog("CustomNotify", { type: "dict", entries: [["notify", text]] }, text);
             return;
           }
-          if ((m.groupSize ?? 1) > 1 && !m.online && !running) {
-            s.flow.sayDialog("ClickOffllineGroup", null, "You cannot activate this group because one or more of its modules are offline. Please use the fitting window to turn all individual modules online first.", "notify");
-            return;
-          }
-          if (!m.online && !running) {
-            s.flow.sayDialog("ClickOffllineModule", null, "You can't activate this module because it is offline. You can try and turn it online by right clicking on it and choosing \"Put Online\" in the contextual menu.", "notify");
+          const unavailable = offlineActivation(m, running);
+          if (unavailable) {
+            s.flow.sayDialog(unavailable.dialog, null, unavailable.fallback, "notify");
             return;
           }
           if (running && m.windingDown) return; // moduleController: a module winding down takes no click

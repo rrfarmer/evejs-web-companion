@@ -3,7 +3,7 @@ import test from "node:test";
 import { ammoMenu } from "../bridge/ammoMenu.ts";
 import type { DogmaStatic } from "../bridge/dogma/location.ts";
 import type { FittingSlot } from "../store/types.ts";
-import { weaponTray } from "./weaponTray.ts";
+import { offlineActivation, weaponTray } from "./weaponTray.ts";
 import { rackHeatControl, slotHeatState } from "./legacyHeat.ts";
 
 const gun = (itemID: number, typeID = 561, online = true, groupID = 74): FittingSlot => ({
@@ -65,8 +65,35 @@ test("rack heat stays controllable after either linked gun burns out, but the tr
       assert.equal(tray.canGroup(slots, damage), null);
     }
   }
-  const offline = tray.condition(slots[0]!.module!, slots, { 1: 1, 2: 1 }, new Set([2]));
-  assert.deepEqual(rackHeatControl([{ itemID: 1, index: 0, overloadable: true, ...offline }]), { activationID: null, active: false });
+});
+
+test("both weapons burn out together, repair in station and return online one at a time", () => {
+  const tray = weaponTray({ 1: [2] });
+  const read = (slots: FittingSlot[], damage: Record<number, number>) => ({
+    itemID: 1, index: 0, overloadable: true, groupSize: tray.size(1),
+    ...tray.condition(slots[0]!.module!, slots, damage, new Set([1, 2])),
+  });
+  const ruined = { 1: 1, 2: 1 };
+  const offline = [gun(1, 561, false), gun(2, 561, false)];
+  // The damage update and the fitting update can arrive in either order.
+  for (const state of [read([gun(1), gun(2)], ruined), read(offline, {}), read(offline, ruined)]) {
+    assert.equal(slotHeatState(state), "Disabled");
+    assert.deepEqual(rackHeatControl([state]), { activationID: null, active: false });
+    assert.equal(offlineActivation(state, false)?.dialog, "ClickOffllineGroup");
+    assert.equal(offlineActivation(state, true), null);
+  }
+  assert.equal(read(offline, ruined).damage, 1);
+  assert.equal(tray.canGroup(offline, ruined), null);
+  const repaired = read(offline, {});
+  assert.equal(repaired.damage, 0);
+  assert.equal(repaired.online, false);
+  const one = read([gun(1), offline[1]!], {});
+  assert.equal(offlineActivation(one, false)?.dialog, "ClickOffllineGroup");
+  assert.equal(offlineActivation({ online: false }, false)?.dialog, "ClickOffllineModule");
+  const ready = read([gun(1), gun(2)], {});
+  assert.equal(ready.groupSize, 2);
+  assert.equal(offlineActivation(ready, false), null);
+  assert.equal(tray.canGroup([gun(1), gun(2)]), false);
 });
 
 test("a split heat state leaves the rack off until all working members are hot", () => {
