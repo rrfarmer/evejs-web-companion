@@ -45,7 +45,8 @@ import { hudSetting, hudSettingNow, setHudSetting } from "../store/hudSettings.t
 import { activeTargetID, activeTargetName } from "./activeTarget.ts";
 import { WarpTunnel } from "./warpTunnel.ts";
 import { WormholeTransit, WORMHOLE_START_MS, WORMHOLE_MIDDLE_MS, WORMHOLE_CAMERA_RETURN_MS, WORMHOLE_STOP_MS } from "./wormholeTransit.ts";
-import { TurretFx, fxGuid } from "./turretFx.ts";
+import { TurretFx, fxGuid, mountedGraphic } from "./turretFx.ts";
+import { MountedBeams } from "./mountedBeam.ts";
 import { impactOverlayOf, IMPACT_ANIMATIONS, type ImpactOverlay } from "../three/impactOverlay.ts";
 import { MissileFx } from "./missileFx.ts";
 import { ShipFx } from "./shipFx.ts";
@@ -1362,6 +1363,7 @@ export class SpaceView {
   private readonly wormholeTransit = new WormholeTransit(this.scene);
   /** Weapons fire, from the park's special effects. */
   private readonly turretFx = new TurretFx();
+  private readonly mountedBeams = new MountedBeams(guid => mountedGraphic(guid, this.camera, this.graphics.lost ? null : this.renderer));
   /** Missiles in flight (missileFx.ts): their warheads flown to the target's damage locators. */
   readonly missileFx = new MissileFx();
   /** The ShipEffects playing (shipFx.ts): a web's vortex on its target and the like. */
@@ -2015,7 +2017,7 @@ export class SpaceView {
     // SpaceShadowAtlas uses the renderer's depth draws for the sun's cascades.
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
-    this.scene.add(this.warpTunnel.object, this.turretFx.group, this.missileFx.group, this.shipFx.group);
+    this.scene.add(this.warpTunnel.object, this.turretFx.group, this.missileFx.group, this.shipFx.group, this.mountedBeams.group);
     this.scene.add(this.miningSurvey.group);
     live.fxListeners.add(this.hearFx);
     this.camera.position.set(-600, 250, 900);
@@ -2496,6 +2498,7 @@ export class SpaceView {
     this.wormholeTransit.dispose();
     this.live.fxListeners.delete(this.hearFx);
     this.turretFx.dispose();
+    this.mountedBeams.dispose();
     this.miningSurvey.dispose();
     this.asteroidModels.dispose();
     this.collectionExplosions.clear();
@@ -7653,7 +7656,7 @@ export class SpaceView {
     this.turretFx.update((id) => this.placeOf(id, origin), now, (id) => this.snapshot?.entities.find((e) => e.itemID === id)?.radius ?? this.gone.get(id)?.radius ?? null, this.camera, this.graphics.lost ? null : this.renderer);
     // the ShipEffects at their balls: the model's bounding sphere radius (GetBoundingSphereRadius: its SOF hull's),
     // else the ball's
-    this.shipFx.update((id) => {
+    const effectBallOf = (id: number) => {
       const position = this.placeOf(id, origin);
       if (!position) return null;
       const mark = this.marks.get(id);
@@ -7678,11 +7681,14 @@ export class SpaceView {
       const centre = box && model ? box.min.clone().add(box.max).multiplyScalar(0.5).applyMatrix4(model.matrixWorld) : null;
       // (three's scene is shifted by the view's origin as placeOf is: the centre is in the same space)
       return {
-        position, radius, quaternion: mark?.quaternion ?? null,
+        position, radius, quaternion: mark?.quaternion ?? null, modelMatrix: model?.matrixWorld,
         box: box && centre ? { min: box.min, max: box.max, centre } : null,
         ellipsoid: model && "shapeEllipsoid" in model.userData ? (model.userData.shapeEllipsoid as { center: number[]; radius: number[] } | null) : undefined,
       };
-    }, now);
+    };
+    this.shipFx.update(effectBallOf, now);
+    this.mountedBeams.update(this.live.mountedEffects.active, this.live.effectSimNow() ?? this.live.simNow(),
+      id => this.marks.has(id) ? effectBallOf(id) : null);
     this.stepMissiles(origin, moved, dt);
     this.stepTurrets(origin, dt);
     this.stepImpacts(dt);
@@ -7741,6 +7747,7 @@ export class SpaceView {
     this.missileFx.group.visible = settings.missilesEnabled;
     // fxSequencer: with Effects off the ship effects (not the turrets') are disabled
     this.shipFx.group.visible = settings.effectsEnabled;
+    this.mountedBeams.group.visible = settings.effectsEnabled;
     this.miningSurvey.group.visible = settings.effectsEnabled;
     const surveyTime = this.miningSurveyUsesSimClock ? this.live.effectSimNow() : now;
     if (surveyTime !== undefined) this.miningSurvey.update(surveyTime, ego, id => {

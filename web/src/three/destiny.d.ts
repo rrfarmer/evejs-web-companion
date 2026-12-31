@@ -25,6 +25,8 @@ declare module "virtual:destiny" {
     onTick(simTime: number): number;
     adjustTimes(delta: number): void;
     timeAdjusted: number;
+    onBallClear: (() => void) | null;
+    onEvent: ((name: string, args: readonly unknown[], stamp: number | null) => void) | null;
     fraction(simTime: number): number;
     /** The pilot's ship in this same park now (a boarding, or the capsule): the ego at once or as its ball comes. */
     egoIs(shipID: number): void;

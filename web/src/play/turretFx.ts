@@ -12,10 +12,14 @@ import { LineGeometry } from "three/addons/lines/LineGeometry.js";
 import { LineMaterial } from "three/addons/lines/LineMaterial.js";
 import { Stretch2Effect, stretch2Kit, type SofStretch2, type Stretch2Kit } from "../three/stretch2.ts";
 import { gpuSystemOf } from "../three/gpuParticles.ts";
-import { hullChildren, startEffect } from "../three/hullChildren.ts";
-import { livePartsOf, placeEveStretch, placeStretch, setVariable, type SofStretch3 } from "../three/behaviorAgents.ts";
+import { hullChildren, sampleEffectSet, startEffect } from "../three/hullChildren.ts";
+import { livePartsOf, placeStretch, setVariable, type SofStretch3 } from "../three/behaviorAgents.ts";
+import { placeEveStretch } from "../three/stretchPlacement.ts";
 import { offerLights } from "../three/dynamicLights.ts";
 import { requestAsset } from "../three/assetRequests.ts";
+import { fxGuid, graphicInfoValue } from "../bridge/graphicInfo.ts";
+import type { BeamGraphic } from "./mountedBeam.ts";
+export { fxGuid };
 
 interface Firing {
   shooter: number; target: number; moduleID: number; moduleTypeID: number; kind: "projectile" | "hybrid" | "laser" | "mining" | "launcher" | "ewar"; startedAt: number; until: number; lastPulse: number;
@@ -124,23 +128,13 @@ function spoolOf(raw: unknown): { perCycle: number; max: number } {
   const get = (k: string): number => Number(graphicInfoValue(raw, k) ?? 0) || 0;
   return { perCycle: get("mulitplierBonusPerCycle") || get("multiplierBonusPerCycle"), max: get("multiplierBonusMax") };
 }
-/** One key of OnSpecialFX's graphicInfo (a util.KeyVal: {type: "object", name, args: {type: "dict", entries}}), raw. */
-function graphicInfoValue(raw: unknown, key: string): unknown {
-  const o0 = raw as Record<string, unknown> | null;
-  const dict = o0 && typeof o0 === "object" && o0.type === "object" && o0.args ? o0.args : raw;
-  if (!dict || typeof dict !== "object") return undefined;
-  if (dict instanceof Map) return dict.get(key);
-  const o = dict as Record<string, unknown>;
-  if (Array.isArray(o.entries)) return (o.entries as unknown[][]).find((p) => fxGuid(p?.[0]) === key)?.[1];
-  return o[key];
-}
 /** ChainWeaponEffect's graphicInfo['targets']: the further targets the chain jumps to, in order. */
 function chainTargetsOf(raw: unknown): number[] {
   const v = graphicInfoValue(raw, "targets") as { items?: unknown[] } | unknown[] | undefined;
   const items = Array.isArray(v) ? v : Array.isArray(v?.items) ? v.items : [];
   return items.map((x) => Number(typeof x === "bigint" ? Number(x) : x)).filter((x) => Number.isFinite(x) && x > 0);
 }
-/** An effect guid's own graphic (/client-assets/fx/<guid>.json: the Vorton chain's EveStretch3), built once. */
+/** An effect guid's stretch (/client-assets/fx/<guid>.json), built once. */
 const fxGraphics = new Map<string, { data: TurretStretch3; template: THREE.Object3D } | null>();
 const fxAsked = new Set<string>();
 function fxGraphicOf(guid: string): { data: TurretStretch3; template: THREE.Object3D } | null {
@@ -157,6 +151,25 @@ function fxGraphicOf(guid: string): { data: TurretStretch3; template: THREE.Obje
   }
   return fxGraphics.get(guid) ?? null;
 }
+
+/** The confirmed directional weapon phases use EveStretch, like a turret with no target ball. */
+export function mountedGraphic(guid: string, camera: THREE.Camera, renderer: THREE.WebGLRenderer | null): BeamGraphic | null {
+  const g = fxGraphicOf(guid);
+  if (!g) return null;
+  const object = g.template.clone();
+  object.name = guid;
+  startEffect(object, name => name === "play_end");
+  const parts = livePartsOf(object);
+  const root = g.data.root;
+  const start = "curveSets" in root ? root.curveSets?.find(set => set.name === "play_start") : undefined;
+  return { object, place(from, to, age) {
+    if (g.data.type === "EveStretch") placeEveStretch(object, g.data, from, to, "-Z");
+    else placeStretch(object, g.data, from, to);
+    if (start?.id !== undefined) sampleEffectSet(object, start.id, age * start.scale);
+    if (renderer) for (const part of parts) offerLights(renderer, camera, part);
+  } };
+}
+
 /** EveTurretFiringFX::UpdateVisibility's LOD_ANGLE_FACTOR. */
 const LOD_ANGLE_FACTOR = 0.002;
 /** EveTurretTarget.h EVE_TURRET_RANDOM_DELAY_MAX: GetShotTimeVariance. */
@@ -210,14 +223,6 @@ const KIND: Record<string, Firing["kind"]> = {
 const COLOUR: Record<Firing["kind"], number> = { projectile: 0xffc36a, hybrid: 0x8ff0ff, laser: 0xff5a3c, mining: 0xff5a3c, launcher: 0xffc36a, ewar: 0x8ff0ff };
 /** How often a gun's pulse goes out, and how long it takes to get there (a likeness, not the cycle). */
 const PULSE_EVERY_MS = 220, FLIGHT_MS = 260;
-
-/** The guid of an OnSpecialFX, whichever way the wire decoded it. */
-export function fxGuid(raw: unknown): string {
-  if (typeof raw === "string") return raw;
-  if (raw instanceof Uint8Array) return new TextDecoder().decode(raw);
-  const data = (raw as { data?: number[] } | null)?.data;
-  return Array.isArray(data) ? String.fromCharCode(...data) : String(raw);
-}
 
 export class TurretFx {
   readonly group = new THREE.Group();

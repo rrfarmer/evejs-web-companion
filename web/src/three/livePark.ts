@@ -5,6 +5,7 @@
 
 import { createSignal } from "../store/signals.ts";
 import { MoonDrillGrid } from "./moonDrillGrid.ts";
+import { MountedEffects } from "../bridge/mountedEffects.ts";
 import { Park, Ballpark, marshalDecode, readFeedItem, applyToPark, type Ball, type FeedItem } from "virtual:destiny";
 
 interface ClockSample { simTime: number; simDilation?: number }
@@ -12,6 +13,7 @@ export interface FeedHello extends ClockSample { solarSystemID: number | null; s
 
 export class LivePark {
   readonly moonDrills = new MoonDrillGrid();
+  readonly mountedEffects = new MountedEffects();
   park = this.wire(new Park({ ballpark: new Ballpark() }));
   /** The hull whose SetState, including replayed effects, has been applied. */
   readonly readyHull = createSignal<number | null>(null);
@@ -42,6 +44,7 @@ export class LivePark {
       // old park and makes a new one, which the new system's SetState fills.
       if (this.hello.reset) {
         this.moonDrills.reset();
+        this.mountedEffects.reset();
         this.park = this.wire(new Park({ ballpark: new Ballpark() }));
         this.items = 0;
         this.resets++;
@@ -53,7 +56,10 @@ export class LivePark {
       // A new grid clock can rebase a running park. The feed reports the
       // cumulative adjustment, including any rebases we already received.
       const delta = (this.hello.timeAdjusted ?? this.park.timeAdjusted) - this.park.timeAdjusted;
-      if (delta) this.park.adjustTimes(delta);
+      if (delta) {
+        this.park.adjustTimes(delta);
+        this.mountedEffects.adjustTimes(delta);
+      }
       if (this.hello.reset || delta) {
         this.offset = null;
         this.lastSim = -Infinity;
@@ -77,8 +83,14 @@ export class LivePark {
 
   /** A park whose special effects go to the listeners (Park.onEvent, as the BFF's own park hands them on). */
   private wire(park: Park): Park {
-    (park as unknown as { onEvent: (name: string, args: readonly unknown[]) => void }).onEvent = (name, args) => {
-      if (name === "OnSpecialFX") this.moonDrills.onEffect(args);
+    // A fresh SetState can replace an observation without changing solar systems.
+    // Clear the previous phases before Park replays the ones still on grid.
+    park.onBallClear = () => this.mountedEffects.reset();
+    park.onEvent = (name, args) => {
+      if (name === "OnSpecialFX") {
+        this.moonDrills.onEffect(args);
+        this.mountedEffects.hear(args, this.effectSimNow() ?? this.simNow());
+      }
       for (const fn of this.fxListeners) { try { fn(name, args); } catch { /* a listener's failure is its own */ } }
     };
     return park;
@@ -89,6 +101,7 @@ export class LivePark {
     this.source = null;
     this.effectClock = null;
     this.moonDrills.reset();
+    this.mountedEffects.reset();
     this.readyHull.set(null);
   }
 
@@ -117,9 +130,11 @@ export class LivePark {
     if (method === "OnWormholeJumpCancel") {
       for (const fn of this.fxListeners) { try { fn(method, []); } catch { /* a listener's failure is its own */ } }
     }
+    const before = this.park.timeAdjusted;
     applyToPark(this.park, method, args, (name, fn) => {
       try { fn(); } catch (e) { this.failures.push(`${name}: ${(e as Error).message}`); }
     });
+    if (before !== this.park.timeAdjusted) this.mountedEffects.adjustTimes(this.park.timeAdjusted - before);
     this.items++;
     this.syncReadyHull();
   }
@@ -152,6 +167,7 @@ export class LivePark {
     if (this.offset === null) return 0;
     const steps = this.park.onTick(this.simNow());
     if (steps > 0) this.syncReadyHull();
+    if (this.park.validState) this.mountedEffects.step(this.effectSimNow() ?? this.simNow(), this.park.ballpark.balls);
     return steps;
   }
 

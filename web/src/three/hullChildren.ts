@@ -2178,6 +2178,14 @@ export function effectCurveValue(object: THREE.Object3D, setName: string, curveN
   return out;
 }
 
+/** Sample a cloned effect on the simulation clock, including a phase already under way. */
+export function sampleEffectSet(object: THREE.Object3D, setID: number, time: number): void {
+  object.traverse(o => {
+    const key = o.userData.animatorKey as string | undefined;
+    if (key) animators.get(key)?.applyTime(setID, time, o);
+  });
+}
+
 /** A curve set of a name played from its start in a built object, at a speed where one is given (a ShipEffect's Start). */
 export function playEffectSet(object: THREE.Object3D, name: string | null, scale?: number): void {
   object.traverse((o) => { const key = o.userData.animatorKey as string | undefined; if (key) animators.get(key)?.playNamed(name, scale, o); });
