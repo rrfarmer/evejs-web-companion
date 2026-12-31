@@ -7562,6 +7562,7 @@
       },
       viewPlanet: showPlanetInMode,
       rack: {
+        ready: () => hudSource().fit !== null,
         fighterKey: (family, slot, active) => fighterTray?.rackKey(family, slot, active) ?? false,
         jams: () => s.flow.buffBar.get().activeJams,
         modules: () => {

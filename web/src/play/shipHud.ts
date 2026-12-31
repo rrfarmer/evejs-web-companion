@@ -37,6 +37,7 @@ import { gfx } from "./gfxSettings.ts";
 import { hudColor, hudHueMask, hudTint, tintDamageCells, type HudRgb } from "./hudColors.ts";
 import { speedDial } from "./legacySpeed.ts";
 import { capacitorLayout, CapacitorLayers } from "./legacyCapacitor.ts";
+import { fadeOldRack, RackReveal } from "./legacyRackMotion.ts";
 import { rackInventoryDrop, type RackInventoryDrop } from "../bridge/rackCharges.ts";
 import { HUD_SLOT_DRAG_TYPE, startRackDrag } from "./rackDrag.ts";
 import { INV_FROM_DRAG_TYPE, INV_ITEMS_DRAG_TYPE } from "../ui/droneGroups.ts";
@@ -188,6 +189,7 @@ export interface ShipHudState {
   hullMax?: number | null;
   desiredRatio?: number | null;
   shipID?: number | null;
+  rackReady?: boolean;
   shieldRatio: number | null;
   armorRatio: number | null;
   hullRatio: number | null;
@@ -550,6 +552,7 @@ export class ShipHud extends LegacyHudControls {
 
   dispose(): void {
     this.endReorder();
+    this.retiringRack?.remove();
     this.unbindShortcuts();
     this.disposeControls();
     this.cancelAlerts();
@@ -597,6 +600,7 @@ export class ShipHud extends LegacyHudControls {
     }
     this.updateControls(s);
     const now = performance.now();
+    this.updateRackMotion(s, now);
     if (this.speedControl.hidden !== !!s.controllingStructure) this.speedControl.hidden = !!s.controllingStructure;
     if (!s.controllingStructure) this.setSpeed(s.speed, s.maxSpeed, s.warping === true);
 
@@ -789,6 +793,34 @@ export class ShipHud extends LegacyHudControls {
   // ── slots ──
 
   private slotsBox: HTMLElement | null = null;
+  private readonly rackReveal = new RackReveal();
+  private readonly reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
+  private retiringRack: HTMLElement | null = null;
+  private removeRackAt = 0;
+
+  private updateRackMotion(state: ShipHudState, now: number): void {
+    const reduced = this.reducedMotion.matches;
+    if (this.retiringRack && (reduced || now >= this.removeRackAt)) {
+      this.retiringRack.remove();
+      this.retiringRack = null;
+    }
+    const before = this.rackReveal.opacity;
+    if (this.rackReveal.step(state.shipID ?? null, state.rackReady !== false, now, reduced) && this.slotsBox) {
+      this.endReorder();
+      this.retiringRack?.remove();
+      this.retiringRack = fadeOldRack(this.slotsBox);
+      this.removeRackAt = now + 1000;
+    }
+    if (this.slotsBox && this.rackReveal.opacity !== before) this.showRack(this.slotsBox);
+  }
+
+  private showRack(box: HTMLElement): void {
+    const opacity = this.rackReveal.opacity;
+    box.style.opacity = opacity === 1 ? "" : String(opacity);
+    box.style.visibility = opacity === 0 ? "hidden" : "";
+    box.inert = opacity === 0;
+  }
+
   private readonly unbindShortcuts = onShortcutsChanged(() => {
     this.slotsBox?.querySelectorAll<HTMLElement>("[data-rack-command]").forEach(hint => {
       hint.textContent = shortcutOf(hint.dataset.rackCommand!) || "_";
@@ -1126,6 +1158,7 @@ export class ShipHud extends LegacyHudControls {
     const box = div(this.root, SLOTS_CONTAINER_LEFT - 8, mid(SHIP_UI_HEIGHT, SLOTS_CONTAINER_HEIGHT) + SLOTS_CONTAINER_TOP,
       LEGACY_RACK_WIDTH, SLOTS_CONTAINER_HEIGHT, "slotsContainer");
     this.slotsBox = box;
+    this.showRack(box);
     box.dataset.uiPointer = HUD_POINTERS.slots;
     this.groupAll.el.dataset.uiPointer = HUD_POINTERS.group;
     box.append(this.groupAll.el);
