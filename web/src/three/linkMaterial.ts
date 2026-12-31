@@ -58,10 +58,10 @@ export function linkMaterial(area: SofChildMeshArea, texture: TextureLoader): TH
         vec3 a = texture2D(layer1, tex * uv1Transform.xy + uv1Transform.zw).rgb;
         vec3 b = texture2D(layer2, tex * uv2Transform.xy + uv2Transform.zw).rgb;
         vec3 m = texture2D(mask, tex).rgb;
-        float facing = abs(dot(normalize(eye), normalize(viewNormal)));
+        float facing = dot(normalize(eye), normalize(viewNormal));
         float rim = pow(1.0 - clamp(facing - fresnel.z, 0.0, 1.0), max(0.001, fresnel.x));
         float brightness = fresnel.y < 0.0 ? (1.0 - rim) * -fresnel.y : rim * fresnel.y;
-        vec3 color = base.rgb * m * a * b * brightness;
+        vec3 color = base.rgb * m * a * b * brightness * base.a;
         gl_FragColor = vec4(color * cloudFogTransmission(1.0 / gl_FragCoord.w), 0.0);
       }`,
     side: THREE.DoubleSide, transparent: true, depthWrite: false,
