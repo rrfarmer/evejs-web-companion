@@ -27,6 +27,7 @@ const assert = require("node:assert/strict");
 const { once } = require("events");
 
 const { createApp } = require("../src/server");
+const { createCreationAttemptJournal } = require("../src/creationAttemptJournal");
 const { sessionCookieName } = require("../src/config");
 
 const COOKIE_TOKEN = "raw-signed-login-cookie";
@@ -229,6 +230,8 @@ async function startTestServer(options = {}) {
     eveStore: options.native ? undefined : options.store || fakeStore(),
     heldCredentials: options.native ? new Map([[SESSION_ID, ACCOUNT]]) : undefined,
     bridgeSessionStore: options.native ? new Map() : undefined,
+    // A mock native roster must never read or persist a local pilot's pending creation.
+    creationAttemptJournal: createCreationAttemptJournal(),
     eveGatewayClient: options.gateway,
     gamePortPilots: options.gamePortPilots,
     pilotTransportFor: options.pilotTransportFor,
@@ -564,7 +567,7 @@ test("EveSharper uses local origins, validates a starting school, and sends one 
   }
   assert.deepEqual(game.calls.accountCall, []);
   const { response, payload } = await create({});
-  assert.equal(response.status, 200);
+  assert.equal(response.status, 200, payload.error);
   assert.equal(payload.characterID, NEW_CHARACTER_ID);
   assert.deepEqual(game.calls.accountCall.map(c => c.method),
     ["GetCharacterSelectionData", "ValidateNameEx", "CreateCharacterWithDoll", "GetCharacterSelectionData"]);
