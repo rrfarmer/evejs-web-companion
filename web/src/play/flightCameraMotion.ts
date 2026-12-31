@@ -1,5 +1,6 @@
 import { MathUtils, type PerspectiveCamera, type Vector3 } from "three";
 import { setCameraDistance } from "./spaceCameraPose.ts";
+import { overshot } from "./hudAnimation.ts";
 
 /** OrbitControls normalizes a full turn to the canvas height. Restore the
  * per-pixel orbit rate, with half as much pitch as yaw (BaseCamera.Orbit). */
@@ -22,8 +23,7 @@ export function approachCamera(value: number, target: number, seconds: number, r
 /** ShipPOVCameraController animates through a 10% overshoot at 40% of 350 ms.
  * Both spans are Hermite curves with zero endpoint slopes. */
 export function povZoomProgress(elapsed: number) {
-  return elapsed < .14 ? 1.1 * MathUtils.smoothstep(elapsed, 0, .14)
-    : 1.1 - .1 * MathUtils.smoothstep(elapsed, .14, .35);
+  return overshot(elapsed / .35);
 }
 
 type Focus = { target: Vector3; minDistance: number; maxDistance: number };

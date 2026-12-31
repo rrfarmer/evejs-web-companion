@@ -35,6 +35,7 @@ import { moduleElapsed, moduleWindow, type ModuleWindow } from "../bridge/module
 import { gfx } from "./gfxSettings.ts";
 import { hudColor, hudHueMask, hudTint, tintDamageCells, type HudRgb } from "./hudColors.ts";
 import { speedDial } from "./legacySpeed.ts";
+import { capacitorLayout, CapacitorLayers } from "./legacyCapacitor.ts";
 import { rackInventoryDrop, type RackInventoryDrop } from "../bridge/rackCharges.ts";
 import { HUD_SLOT_DRAG_TYPE, startRackDrag } from "./rackDrag.ts";
 import { INV_FROM_DRAG_TYPE, INV_ITEMS_DRAG_TYPE } from "../ui/droneGroups.ts";
@@ -414,8 +415,10 @@ export class ShipHud extends LegacyHudControls {
   private readonly capBlinkHost: HTMLDivElement;
   private capCellTex: HTMLImageElement | null = null;
   private capGlowTex: HTMLImageElement | null = null;
-  private capColumns = -1;
-  private capProportion: number | null = null;
+  private readonly capLayers = new CapacitorLayers<ReturnType<typeof capacitorLayout> & {
+    full: HTMLCanvasElement; shadow: HTMLCanvasElement; empty: HTMLCanvasElement;
+  }>();
+  private capShip: number | null = null;
   private colorMask = hudHueMask(gfx());
   private capDirty = true;
   private capRatio: number | null = null;
@@ -616,12 +619,16 @@ export class ShipHud extends LegacyHudControls {
     if (hpMoved || this.gauges.some((g) => g.morph && g.drawn !== g.morph.shown)) this.drawGauges();
 
     // CapacitorContainer.UpdateThread: every 500 ms
-    if (now - this.lastCapRead >= 500 || s.capacitorMax !== this.capMax) {
+    if (this.capShip !== (s.shipID ?? null)) {
+      this.capShip = s.shipID ?? null;
+      this.capDirty = true;
+    }
+    if (this.capDirty || now - this.lastCapRead >= 500 || s.capacitorMax !== this.capMax) {
       this.lastCapRead = now;
       this.capRatio = s.capacitorRatio;
-      if (s.capacitorMax !== this.capMax) { this.capMax = s.capacitorMax; this.capDirty = true; }
-      this.drawCapacitor();
-    }
+      this.capMax = s.capacitorMax;
+      this.drawCapacitor(now);
+    } else if (this.capLayers.animating) this.drawCapacitor(now);
 
     if (now - this.lastHeatRead >= 500) {
       this.lastHeatRead = now;
@@ -685,75 +692,74 @@ export class ShipHud extends LegacyHudControls {
 
   // ── capacitor ──
 
-  private drawCapacitor(): void {
-    const cell = this.capCellTex, glowTex = this.capGlowTex;
-    if (this.capCtx.isContextLost?.() || !cell || !glowTex) return;
-    // InitCapacitor: the column count from the capacity. With no capacity known yet, the client's most.
-    const maxCap = this.capMax;
-    const numcol = maxCap === null ? 18 : Math.min(18, Math.trunc(maxCap / 50));
-    // Update: proportion = max(0, min(1, round(load / maxcap, 2)))
-    const proportion = this.capRatio === null ? 0 : clamp01(Math.round(this.capRatio * 100) / 100);
-    if (!this.capDirty && numcol === this.capColumns && proportion === this.capProportion) return;
-    this.capDirty = false;
-    this.capColumns = numcol;
-    this.capProportion = proportion;
+  /** Rebuild only the colored sprites when the reading changes. The sweep and
+   * any outgoing columns use those same sprites on the normal HUD clock. */
+  private drawCapacitor(now = performance.now()): void {
+    const ctx = this.capCtx, cell = this.capCellTex, glowTex = this.capGlowTex;
+    if (ctx.isContextLost?.() || !cell || !glowTex) return;
+    const layout = capacitorLayout(this.capMax, this.capRatio);
+    const current = this.capLayers.current;
+    if (this.capDirty || layout.columns !== current?.columns || layout.proportion !== current?.proportion) {
+      this.capDirty = false;
+      const { proportion, blink, width, degrees } = layout;
+      const charged = hudColor(COLOR_ORANGE, this.colorMask);
+      const glow = (k: number) => COLOR_DARK_ORANGE[k]! * (1 - proportion) + charged[k]! * proportion;
+      // Approximate the local glow by adding it to the cell's own gray.
+      const bright = (k: number) => Math.min(1, .125 + glow(k));
+      this.capLayers.set(this.capShip, {
+        ...layout,
+        full: tinted(cell, [bright(0), bright(1), bright(2), 1]),
+        shadow: tinted(cell, [0, 0, 0, .5]),
+        empty: tinted(cell, [.5, .5, .5, .5]),
+      }, now, matchMedia("(prefers-reduced-motion: reduce)").matches);
 
-    const rotstep = 360 / Math.max(1, numcol);
-    const colWidth = Math.max(12, Math.min(16, numcol ? Math.trunc(192 / numcol) : 0));
-    // The cells, in powerCells order: the client inserts each new cell at the front, so the list runs from the
-    // last column's innermost cell to the first column's outermost.
-    type Cell = { col: number; ci: number };
-    const cells: Cell[] = [];
-    for (let i = 0; i < numcol; i++) for (let ci = 0; ci < 4; ci++) cells.unshift({ col: i, ci });
-    const total = cells.length;
-    const visible = Math.max(0, Math.min(total, Math.trunc(proportion * total)));
+      // Keep the additive blink on the innermost fully charged cell at the boundary.
+      this.capBlinkHost.replaceChildren();
+      if (blink !== null) {
+        const row = blink % 4;
+        const col = div(this.capBlinkHost, mid(60, width), mid(60, 56), width, 56, "powerColumn");
+        col.style.transformOrigin = "50% 50%";
+        col.style.transform = `rotate(${Math.floor(blink / 4) * degrees}deg)`;
+        const w = 10 - row * 2 + 3;
+        const sprite = additive(glowTex, glowTex.naturalWidth, glowTex.naturalHeight,
+          (r, g, b) => [r * charged[0] * 2, g * charged[1] * 2, b * charged[2] * 2]);
+        sprite.className = "add cap-blink";
+        place(sprite, mid(width, w), row * 5, w, 7);
+        col.appendChild(sprite);
+      }
+    } else if (!this.capLayers.animating) return;
 
-    // glowColor = bad * (1 - proportion) + good * proportion
-    const charged = hudColor(COLOR_ORANGE, this.colorMask);
-    const glow = (k: number): number => COLOR_DARK_ORANGE[k]! * (1 - proportion) + charged[k]! * proportion;
-    // A full cell: SetRGBA(0.125, 0.125, 0.125, 1) with that glow over it; an empty one SetRGBA(0.5, 0.5, 0.5, 0.5).
-    // The native glow is not available here: it is taken as added light of glowColor over the cell's own shape.
-    const full = tinted(cell, [Math.min(1, 0.125 + glow(0)), Math.min(1, 0.125 + glow(1)), Math.min(1, 0.125 + glow(2)), 1]);
-    const shadow = tinted(cell, [0, 0, 0, 0.5]);
-    const empty = tinted(cell, [0.5, 0.5, 0.5, 0.5]);
-
-    const ctx = this.capCtx;
     const dpr = ctx.canvas.width / 60;
-    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.resetTransform();
     ctx.globalCompositeOperation = "source-over";
     ctx.clearRect(0, 0, ctx.canvas.width, ctx.canvas.height);
-    const colLeft = mid(60, colWidth), colTop = mid(60, 56);
-    const cx = colLeft + colWidth / 2, cy = colTop + 28;
-    const at = (c: Cell, dy: number): void => {
-      ctx.setTransform(dpr, 0, 0, dpr, 0, dy * dpr);
-      ctx.translate(cx, cy);
-      ctx.rotate((c.col * rotstep * Math.PI) / 180); // Transform rotation i * -rotstep: clockwise
-      const w = 10 - c.ci * 2;
-      ctx.translate(mid(colWidth, w) - colWidth / 2, c.ci * 5 - 28);
-    };
-    cells.forEach((c, idx) => {
-      if (idx >= visible) return;
-      at(c, 1); // shadowOffset (0, 1) on full cells
-      ctx.drawImage(shadow, 0, 0, 10 - c.ci * 2, 7);
+    this.capLayers.paint(now, (ring, opacity) => {
+      const { width, columns, degrees, visible, blink } = ring;
+      const cx = mid(60, width) + width / 2;
+      const firstFull = 4 * columns - visible;
+      // Client sprites run from the last column to the first, inside to out.
+      for (const shadow of [true, false]) {
+        for (let col = columns - 1; col >= 0; col--) {
+          const alpha = opacity(col);
+          if (!alpha || (shadow && 4 * col + 3 < firstFull)) continue;
+          ctx.globalAlpha = alpha;
+          ctx.setTransform(dpr, 0, 0, dpr, 0, shadow ? dpr : 0);
+          ctx.translate(cx, 30);
+          ctx.rotate(col * degrees * Math.PI / 180);
+          for (let row = 3; row >= 0; row--) {
+            const full = col * 4 + row >= firstFull;
+            if (shadow && !full) continue;
+            const w = 10 - row * 2;
+            ctx.drawImage(shadow ? ring.shadow : full ? ring.full : ring.empty,
+              mid(width, w) - width / 2, row * 5 - 28, w, 7);
+          }
+        }
+      }
+      if (ring === this.capLayers.current)
+        this.capBlinkHost.style.opacity = blink === null ? "" : String(opacity(Math.floor(blink / 4)));
     });
-    cells.forEach((c, idx) => {
-      at(c, 0);
-      ctx.drawImage(idx >= visible ? empty : full, 0, 0, 10 - c.ci * 2, 7);
-    });
-
-    // powerblink: capacitorCellGlow.png, COLOR_ORANGE, additive, on the last full cell while the capacitor is part full
-    this.capBlinkHost.replaceChildren();
-    if (visible !== 0 && visible < total) {
-      const active = cells[visible - 1]!;
-      const col = div(this.capBlinkHost, colLeft, colTop, colWidth, 56, "powerColumn");
-      col.style.transformOrigin = "50% 50%";
-      col.style.transform = `rotate(${active.col * rotstep}deg)`;
-      const w = 10 - active.ci * 2 + 3;
-      const blink = additive(glowTex, glowTex.naturalWidth, glowTex.naturalHeight, (r, g, b) => [r * charged[0] * 2, g * charged[1] * 2, b * charged[2] * 2]);
-      blink.className = "add cap-blink";
-      place(blink, mid(colWidth, w), active.ci * 5, w, 7);
-      col.appendChild(blink);
-    }
+    ctx.globalAlpha = 1;
+    ctx.resetTransform();
   }
 
   // ── HUD shape light ──
