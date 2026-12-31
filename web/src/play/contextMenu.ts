@@ -137,6 +137,7 @@ const tex = (path: string) => clientTexture(path);
 export class ContextMenu {
   private readonly panels: HTMLDivElement[] = [];
   private anchor: HTMLButtonElement | null = null;
+  private cleanup: (() => void) | null = null;
   private readonly onDown = (e: MouseEvent) => {
     const target = e.target as Node;
     if (!this.anchor?.contains(target) && !this.panels.some(panel => panel.contains(target))) this.close();
@@ -187,6 +188,24 @@ export class ContextMenu {
     this.anchor = anchor ?? null;
     const panel = this.panel(entries, 0);
     this.place(panel, x, y);
+    this.bindPanel(panel, anchor);
+    return updated => {
+      if (this.panels[0] === panel) this.open(x, y, updated, anchor);
+    };
+  }
+
+  /** A custom anchored panel shares the same outside-click, keyboard,
+   * focus and dismissal rules as the other menus in this view. */
+  openPanel(anchor: HTMLButtonElement, panel: HTMLDivElement, cleanup: () => void): void {
+    this.close();
+    this.anchor = anchor;
+    this.cleanup = cleanup;
+    document.body.append(panel);
+    this.panels.push(panel);
+    this.bindPanel(panel, anchor);
+  }
+
+  private bindPanel(panel: HTMLDivElement, anchor?: HTMLButtonElement): void {
     if (anchor) {
       anchor.setAttribute("aria-expanded", "true");
       panel.setAttribute("role", "menu");
@@ -196,9 +215,6 @@ export class ContextMenu {
     }
     document.addEventListener("mousedown", this.onDown, true);
     document.addEventListener("keydown", this.onKey, true);
-    return updated => {
-      if (this.panels[0] === panel) this.open(x, y, updated, anchor);
-    };
   }
 
   close(restoreFocus = false): void {
@@ -208,6 +224,8 @@ export class ContextMenu {
     this.anchor = null;
     anchor?.setAttribute("aria-expanded", "false");
     for (const p of this.panels.splice(0)) p.remove();
+    this.cleanup?.();
+    this.cleanup = null;
     if (restoreFocus) anchor?.focus();
     document.removeEventListener("mousedown", this.onDown, true);
     document.removeEventListener("keydown", this.onKey, true);

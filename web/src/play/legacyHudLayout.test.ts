@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { DEFAULT_SLOT_ORDER, HUD_SETTING_DEFAULTS } from "../store/hudSettings.ts";
-import { gaugeSpeedFraction, healthReadout, groupDragRole, legacyHudInsets, legacySlots, rackCommand, rackCounts } from "./legacyHudLayout.ts";
+import { gaugeSpeedFraction, healthReadout, hudOptionsPosition, groupDragRole, legacyHudInsets, legacySlots, rackCommand, rackCounts } from "./legacyHudLayout.ts";
 
 test("group drags dim the source and mark other guns of its fitted type, regardless of their charge or online state", () => {
   const gun = { itemID: 10, typeID: 561, groupID: 74, online: true, charge: { typeID: 222 } };
@@ -91,4 +91,21 @@ test("a shortcut can move beyond the hull's fitting positions without moving har
   assert.equal(rackCommand(8), "CmdActivateMediumPowerSlot1");
   assert.equal(rackCommand(0), "CmdActivateHighPowerSlot1");
   assert.equal(rackCommand(-1), "");
+});
+
+test("the HUD options sit above a bottom button and clear it at the top edge", () => {
+  const panel = { width: 300, height: 364 };
+  const button = { left: 780, top: 846, width: 16, height: 16 };
+  const at = (left: number, top: number) => hudOptionsPosition({ ...button, left, top }, panel, 1440, 900);
+  assert.deepEqual(at(780, 846), { left: 788, top: 474 });
+  assert.deepEqual(at(780, 164), { left: 804, top: 0 });
+  assert.deepEqual(at(1240, 164), { left: 940, top: 0 });
+  assert.deepEqual(at(1410, 846), { left: 1110, top: 474 });
+});
+
+test("narrow screens use the space below the HUD or clamp a scrolling options panel", () => {
+  const button = { left: 115, top: 112, width: 16, height: 16 };
+  const panel = { width: 300, height: 364 };
+  assert.deepEqual(hudOptionsPosition(button, panel, 360, 650), { left: 0, top: 136 });
+  assert.deepEqual(hudOptionsPosition(button, panel, 300, 364), { left: 0, top: 0 });
 });

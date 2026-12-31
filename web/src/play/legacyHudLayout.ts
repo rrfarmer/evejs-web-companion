@@ -85,3 +85,26 @@ export function legacySlots(modules: readonly HudModule[], counts: RackCounts, o
     return { flag, module, family, visible };
   });
 }
+
+/** ExpandedUtilMenu.UpdateMenuPosition with the ship menu's BOTTOMLEFT
+ * alignment. Leave its button available to close it at either HUD edge. */
+export function hudOptionsPosition(
+  anchor: Pick<DOMRect, "left" | "top" | "width" | "height">,
+  panel: Pick<DOMRect, "width" | "height">, width: number, height: number,
+) {
+  let left = anchor.left + 8;
+  let top = anchor.top - panel.height - 8;
+  if (top < 0) {
+    top = 0;
+    const right = left + anchor.width;
+    if (right + panel.width <= width) left = right;
+    else if (anchor.left >= panel.width) left = anchor.left - panel.width;
+    // On a narrow viewport there may be room only below the button.
+    else if (anchor.top + anchor.height + 8 + panel.height <= height) top = anchor.top + anchor.height + 8;
+  }
+  if (left + panel.width > width) left = anchor.left - panel.width;
+  return {
+    left: Math.max(0, Math.min(Math.round(left), width - panel.width)),
+    top: Math.max(0, Math.min(Math.round(top), height - panel.height)),
+  };
+}

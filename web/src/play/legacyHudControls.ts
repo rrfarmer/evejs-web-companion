@@ -29,6 +29,7 @@ import { LegacySafetyButton, LEGACY_SAFETY_STYLE } from "./legacySafetyButton.ts
 import { SAFETY_HINT_WORDS } from "./legacySafety.ts";
 import type { SafetyLockReason } from "../space/crimewatch.ts";
 import { HudScannerMenu, scannerActions, SCANNER_STYLE } from "./hudScannerMenu.ts";
+import { HUD_OPTIONS_STYLE, type HudOption, toggleHudOptions } from "./legacyHudOptions.ts";
 
 const ship = "/client-res/ui/texture/classes/shipui/";
 const icons = "/client-res/ui/texture/icons/";
@@ -52,7 +53,7 @@ export const LEGACY_HUD_WORDS = [
   TRACK_HOLD, TRACKED_HOLD, "Tooltips/Hud/CargoHoldStructure_description",
 ];
 
-export const LEGACY_CONTROL_STYLE = COMPASS_STYLE + SENSOR_FILTER_STYLE + SCANNER_STYLE + LEGACY_SAFETY_STYLE + `
+export const LEGACY_CONTROL_STYLE = HUD_OPTIONS_STYLE + COMPASS_STYLE + SENSOR_FILTER_STYLE + SCANNER_STYLE + LEGACY_SAFETY_STYLE + `
 .ship-hud-root [hidden] { display: none !important; }
 /* Fighter abilities and fitted modules use the same 64px cycle art and 50px reactivation dial.
  * DashedCircle starts at pi / 2, with half a gap at each end of the 18-dash trace. */
@@ -434,8 +435,10 @@ export class LegacyHudControls {
     });
     this.off.push(this.placement.bind(this.root, cap, ctrl => this.fighters?.selectShip(ctrl)));
 
-    const gear: HTMLButtonElement = this.button(this.root, 659, 164, "HUD options", icons + "73_16_50.png", () => this.options(gear));
+    const gear: HTMLButtonElement = this.button(this.root, 659, 164, "HUD options", icons + "73_16_50.png", () => this.options(gear), "ui_expand_play");
     gear.classList.add("options");
+    gear.setAttribute("aria-haspopup", "menu");
+    gear.setAttribute("aria-expanded", "false");
     gear.dataset.uiPointer = HUD_POINTERS.settings;
     this.tip(gear, () => this.word("UI/Inflight/Options") ?? "HUD options");
     this.readout.className = "health-readout";
@@ -475,12 +478,11 @@ export class LegacyHudControls {
   }
 
   private options(anchor: HTMLButtonElement): void {
-    const check = (key: HudSettingName, label: string, text: string, disabled?: string): ContextEntry => ({
-      label: this.word(label.startsWith("/") ? label : H + label) ?? text, checked: hudSettingNow(key), checkbox: true, disabled,
+    const check = (key: HudSettingName, label: string, text: string, disabled?: string): HudOption => ({
+      label: this.word(label.startsWith("/") ? label : H + label) ?? text, checked: hudSettingNow(key), checkbox: true, disabled, reload: key !== "shipuialigntop",
       run: () => setHudSetting(key, !hudSettingNow(key)),
     });
-    const rect = anchor.getBoundingClientRect();
-    this.menu.open(rect.left, rect.top, [
+    toggleHudOptions(this.menu, anchor, () => [
       check("showPassiveModules", "DisplayPassiveModules", "Display Passive Modules"),
       check("showEmptySlots", "DisplayEmptySlots", "Display Empty Slots"),
       check("showReadout", "DisplayReadout", "Display Readout"),
@@ -503,7 +505,7 @@ export class LegacyHudControls {
       this.moveMessages(),
       null,
       { label: "Enable new HUD preview", run: () => this.onCommand("ToggleNewHud") },
-    ], anchor);
+    ]);
   }
 
   cameraChanged(mode: CameraMode, tracking: boolean, alternates: boolean): void {
