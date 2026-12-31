@@ -414,7 +414,7 @@ async function warheadObject(typeID: number, i: number, d: WarheadData): Promise
 export class MissileFx {
   readonly group = new THREE.Group();
   private readonly missiles = new Map<number, Missile>();
-  /** Balls whose missile is over (its warheads exploded) while the ball is still in the park: not made again. */
+  /** Finished or deliberately skipped missiles still present in the park. */
   private readonly finished = new Set<number>();
   /** How many warheads have exploded (for checks). */
   exploded = 0;
@@ -453,6 +453,17 @@ export class MissileFx {
     this.finished.clear();
     this.explosions.length = this.shifts.length = 0;
     this.group.clear();
+  }
+
+  /** missile.py samples the preference at creation. A projectile skipped
+   * here must not suddenly launch when graphics are switched back on. */
+  suppress(entities: readonly { kind: string; itemID: number }[]): void {
+    if (this.group.visible) {
+      this.reset();
+      this.group.visible = false;
+    }
+    this.finished.clear();
+    for (const entity of entities) if (entity.kind === "missile") this.finished.add(entity.itemID);
   }
 
   update(f: MissileFrame): void {

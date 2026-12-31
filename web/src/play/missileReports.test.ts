@@ -111,3 +111,15 @@ test("a stalled warhead and a flood of pending reports have bounded lifetimes", 
   q.step(10300);
   assert.equal(await final, true);
 });
+
+test("switching off effects during flight releases HUD reports and forgets unused impacts", async () => {
+  const q = new MissileReports();
+  const wait = q.wait(20, taken, "missile", 1000);
+  q.impact(20, { ...shot, typeID: 211 }, 1010);
+  q.reset("display");
+  assert.equal(await wait, true);
+  const after = q.wait(20, { ...taken, weaponTypeID: 211 }, "missile", 1020);
+  assert.ok(after);
+  q.reset();
+  assert.equal(await after, false);
+});

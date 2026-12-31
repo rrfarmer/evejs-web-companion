@@ -50,6 +50,7 @@ import { MountedBeams } from "./mountedBeam.ts";
 import { impactOverlayOf, IMPACT_ANIMATIONS, type ImpactOverlay } from "../three/impactOverlay.ts";
 import { MissileFx } from "./missileFx.ts";
 import { MissileReports } from "./missileReports.ts";
+import { DamageDealers } from "./damageDealers.ts";
 import { ShipFx } from "./shipFx.ts";
 import { TetherFx } from "./tetherFx.ts";
 import { tetherGraphic } from "./tetherLinks.ts";
@@ -779,37 +780,33 @@ export class SpaceView {
   /** The tactical compass's firing range (optimal, falloff) of the module hovered, null for none. */
   private firingRange: readonly [number, number] | null = null;
   private firingRangeClear: ReturnType<typeof setTimeout> | undefined;
-  /** bracketMgr.damageByBracketID: each attacker's damage to the ship by the second (RECORDED_DAMAGE_PERIOD_SECONDS 120 kept). */
-  private readonly damageByAttacker = new Map<number, Map<number, number>>();
+  private readonly damageDealers = new DamageDealers();
   private biggestDamageDealers: number[] = [];
 
-  /**
-   * bracketMgr.ShowBiggestDamageDealers_thread, once a second: the five that did the most to the ship in the last two
-   * minutes (FindBiggestDamageDealers) get damageDealer.png in red on their brackets, 100 / 90 / 80 / 75 / 70 px at
-   * 0.25 / 0.2 / 0.15 / 0.12 / 0.08, changing over 0.2 s; one no longer among them loses it.
-   */
-  private updateDamageDealers(): void {
-    const since = Math.floor(Date.now() / 1000) - 120;
-    const sums: [number, number][] = [];
-    for (const [attacker, byTime] of this.damageByAttacker) {
-      for (const t of [...byTime.keys()]) if (t <= since) byTime.delete(t);
-      if (!byTime.size) { this.damageByAttacker.delete(attacker); continue; }
-      const total = [...byTime.values()].reduce((a, b) => a + b, 0);
-      if (total > 0 && this.bracketEls.has(attacker)) sums.push([total, attacker]);
-    }
-    const shown = overviewMisc().damageIndications;
-    const top = shown ? sums.sort((a, b) => b[0] - a[0] || b[1] - a[1]).slice(0, 5).map(([, id]) => id) : [];
-    const alphas = [0.25, 0.2, 0.15, 0.12, 0.08], sizes = [100, 90, 80, 75, 70];
-    top.forEach((id, i) => {
+  private readonly hasDamageBracket = (id: number) => this.bracketEls.get(id)?.dataset.wanted === "1";
+
+  private updateDamageDealers(now: number, simMs: number, enabled: boolean): void {
+    const ranks = this.damageDealers.update(now, simMs, enabled, this.hasDamageBracket);
+    if (!ranks) return;
+    const top = ranks.map(rank => rank.id);
+    for (const { id, size, opacity } of ranks) {
       const hit = this.bracketEls.get(id)?.querySelector<HTMLElement>(".t-hit");
-      if (!hit) return;
-      Object.assign(hit.style, { display: "block", opacity: String(alphas[i]), width: `${sizes[i]}px`, height: `${sizes[i]}px`, left: `${-sizes[i]! / 2}px`, top: `${-sizes[i]! / 2}px` });
-      hit.dataset.base = String(alphas[i]);
-    });
+      if (!hit) continue;
+      const entering = !hit.dataset.base;
+      Object.assign(hit.style, {
+        display: "block", opacity: String(opacity), width: `${size}px`, height: `${size}px`,
+        left: `${-size / 2}px`, top: `${-size / 2}px`,
+      });
+      hit.dataset.base = String(opacity);
+      if (entering) hit.animate([{ opacity: 0 }, { opacity }], { duration: 200 });
+    }
     for (const id of this.biggestDamageDealers) {
       if (top.includes(id)) continue;
       const hit = this.bracketEls.get(id)?.querySelector<HTMLElement>(".t-hit");
-      if (hit) hit.style.display = "none";
+      if (hit) {
+        hit.style.display = "none";
+        delete hit.dataset.base;
+      }
     }
     this.biggestDamageDealers = top;
   }
@@ -4322,18 +4319,11 @@ export class SpaceView {
   }
 
   private showDamage(entry: DamageEvent): void {
-    // the shot's hit or miss to the turret that fired it, as the client routes the message (turretFx.damageMessage)
-    // bracketMgr.OnDamageMessage: what each attacker did to the ship, by the second, and its mark blinked
-    if (entry.direction === "taken" && entry.otherPartyID !== null && entry.amount > 0) {
-      const second = Math.floor(Date.now() / 1000);
-      const byTime = this.damageByAttacker.get(entry.otherPartyID) ?? new Map<number, number>();
-      byTime.set(second, (byTime.get(second) ?? 0) + Math.trunc(entry.amount));
-      this.damageByAttacker.set(entry.otherPartyID, byTime);
-      if (this.biggestDamageDealers.includes(entry.otherPartyID)) {
-        const hit = this.bracketEls.get(entry.otherPartyID)?.querySelector<HTMLElement>(".t-hit");
-        const base = Number(hit?.dataset.base ?? 0);
-        hit?.animate([{ opacity: base + 0.05 }, { opacity: base }], { duration: 750 });
-      }
+    const attacker = this.damageDealers.record(entry, this.live.effectSimNow() ?? this.live.simNow());
+    if (attacker && this.biggestDamageDealers.includes(attacker)) {
+      const hit = this.bracketEls.get(attacker)?.querySelector<HTMLElement>(".t-hit");
+      const base = Number(hit?.dataset.base ?? 0);
+      hit?.animate([{ opacity: base + 0.05 }, { opacity: base }], { duration: 750 });
     }
     // TargetInBar.OnDamageMessage: our hit on a locked target blinks its entry (DoBlink)
     if (entry.direction === "dealt" && entry.otherPartyID !== null && entry.amount > 0) this.targetBar.blinkTarget(entry.otherPartyID);
@@ -7233,6 +7223,7 @@ export class SpaceView {
     const miningShipChanged = this.lastMiningShip !== null && ego != null && this.lastMiningShip !== ego.itemID;
     if (ego) this.lastMiningShip = ego.itemID;
     const gridReset = this.live.resets !== this.seenResets;
+    if (gridReset && this.seenSystem !== systemID) this.damageDealers.clear();
     if (gridReset) this.missileFx.reset();
     if (gridReset || hullChanged) this.missileReports.reset();
     else this.missileReports.step(now);
@@ -7310,7 +7301,6 @@ export class SpaceView {
     const relations = this.options.overviewRelationships?.(snap?.entities ?? []);
     this.lastRelations = relations;
     const misc = overviewMisc();
-    if (this.frameCount % 60 === 30) this.updateDamageDealers();
     const inRangeNow = this.inRangeDue;
     this.inRangeDue = false;
     for (const e of snap?.entities ?? []) {
@@ -7486,6 +7476,7 @@ export class SpaceView {
       el.remove();
       this.bracketEls.delete(id);
     }
+    this.updateDamageDealers(now, bracketSimNow ?? this.live.simNow(), misc.damageIndications);
     this.drawSensorOverlay(origin, w, h);
     if (this.overlapUpdates && (!ego || !this.overlapUpdates.refresh(now, snap?.entities ?? []))) this.closeOverlapTooltip();
     this.drawTactical(w, h);
@@ -7805,7 +7796,13 @@ export class SpaceView {
       const mark = this.marks.get(id);
       return mark ? { position: mark.position, radius: effectRadiusOf(id, mark.userData.model) } : null;
     });
-    this.stepMissiles(origin, moved, dt);
+    if (settings.missilesEnabled) {
+      this.missileFx.group.visible = true;
+      this.stepMissiles(origin, moved, dt);
+    } else {
+      if (this.missileFx.group.visible) this.missileReports.reset("display");
+      this.missileFx.suppress(snap?.entities ?? []);
+    }
     this.stepTurrets(origin, dt);
     this.stepImpacts(dt);
     // The rack: the ship's fitted modules, which are running and how far through their cycles, as the app's session
@@ -7868,7 +7865,6 @@ export class SpaceView {
     if (this.controls.enabled) this.flightCamera.updateOrbitLook(this.camera);
     // the system menu's settings (gfxSettings.ts): the turrets' and missiles' effects
     this.turretFx.group.visible = settings.turretsEnabled;
-    this.missileFx.group.visible = settings.missilesEnabled;
     // fxSequencer: with Effects off the ship effects (not the turrets') are disabled
     this.shipFx.group.visible = settings.effectsEnabled;
     this.mountedBeams.group.visible = settings.effectsEnabled;

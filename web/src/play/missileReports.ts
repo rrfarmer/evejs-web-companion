@@ -76,8 +76,9 @@ export class MissileReports {
     }
   }
 
-  reset(): void {
-    for (const entry of this.pending) entry.resolve?.(false);
+  /** Turning off missile effects releases captions. Leaving the ship cancels them. */
+  reset(action: "cancel" | "display" = "cancel"): void {
+    for (const entry of this.pending) entry.resolve?.(action === "display");
     this.pending.length = 0;
   }
 }
