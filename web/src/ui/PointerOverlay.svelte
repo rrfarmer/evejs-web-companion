@@ -15,10 +15,11 @@
 
   function updateFills() {
     const names = new Set(Array.from(document.querySelectorAll<HTMLElement>("[data-ui-pointer]"), element => element.dataset.uiPointer!));
+    // Put smaller controls above surrounding frames, e.g. the capacitor inside the dial.
     fills = [...names].flatMap(name => {
       const element = visiblePointerTarget(name);
       return element ? [{ name, rect: element.getBoundingClientRect() }] : [];
-    });
+    }).sort((a, b) => b.rect.width * b.rect.height - a.rect.width * a.rect.height);
   }
 
   onMount(() => {

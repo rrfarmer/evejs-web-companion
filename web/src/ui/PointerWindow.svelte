@@ -10,6 +10,7 @@
   import { AGENCY_POINTERS, MAP_FILTER_POINTERS, SELECTED_ITEM_POINTERS, SKILL_PLAN_POINTERS, dragUiPointerLinks, droppedUiPointerLinks, INTERFACE_POINTERS, NEOCOM_POINTERS, resolveUiPointer, STATION_POINTER_LINK_LABEL, UI_POINTER_BY_NAME as targetByName, UI_POINTER_TARGETS as targets } from "../play/uiPointerCatalog.ts";
   import type { ClientStore } from "../store/clientStore.ts";
   import { portal } from "./portal.ts";
+  import PointerCaption from "./PointerCaption.svelte";
   import { clientTexture } from "./skillGroupIcons.ts";
 
   let { store, flow }: { store: ClientStore; flow: AppFlow } = $props();
@@ -362,7 +363,7 @@
     {#each frames as { target, rect } (target.name)}
       <div class="pointer-frame" class:selected={selected === target.name} class:pointed={pointed === target.name}
         data-pointing={target.name} style:left={`${rect.left}px`} style:top={`${rect.top}px`} style:width={`${rect.width}px`} style:height={`${rect.height}px`}>
-        {#if pointed === target.name}<span>{target.label}</span>{/if}
+        {#if pointed === target.name}<PointerCaption {rect} label={target.label} />{/if}
       </div>
     {/each}
   </div>
@@ -390,5 +391,4 @@
   .pointer-frame { position: fixed; box-sizing: border-box; border: 1px solid rgba(73, 173, 255, 0.72); }
   .pointer-frame.selected { border-color: #73c991; }
   .pointer-frame.pointed { border-width: 2px; box-shadow: 0 0 12px #73c991; }
-  .pointer-frame span { position: absolute; left: 100%; top: 0; padding: 0.2rem 0.45rem; color: white; background: #182832; white-space: nowrap; }
 </style>

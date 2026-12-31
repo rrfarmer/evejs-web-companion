@@ -2,6 +2,7 @@ import { formatTemplate, plainText } from "../bridge/clientWords.ts";
 import { helpPointerLinksFromDrop, helpPointerUrl, parseHelpPointerUrl } from "../bridge/helpPointerLink.ts";
 import { LINK_DRAG_TYPE } from "../bridge/skillPlanLink.ts";
 import { clientTexture } from "../ui/skillGroupIcons.ts";
+import { HUD_TARGETS, SCANNER_TARGETS } from "./legacyHudPointers.ts";
 import { EVE_MENU, NEOCOM_DEFAULT } from "./neocom.ts";
 import { AGENCY_GROUPS, agencyPath } from "../ui/agencyContentGroups.ts";
 import { MAP_CATEGORY_FILTERS, MAP_CATEGORY_NAMES, MAP_FILTER_NAMES, mapCategoryPointerName, mapFilterPointerName } from "./starMapPalette.ts";
@@ -148,6 +149,8 @@ const marketQuotePointers = ([
 ]);
 export const INTERFACE_POINTERS: readonly UiPointerTarget[] = [
   ...WALLET_POINTERS,
+  ...HUD_TARGETS,
+  ...SCANNER_TARGETS,
   { name: "unique_UI_systemEffects", label: "System Effects" },
   { name: LOBBY_POINTERS.undock, label: "Undock Button", icon: buttonIcon },
   { name: LOBBY_POINTERS.corvette, label: "Board my Corvette", icon: buttonIcon },

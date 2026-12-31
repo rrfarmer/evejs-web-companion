@@ -1,4 +1,5 @@
 import { hudSettingNow } from "../store/hudSettings.ts";
+import { HUD_POINTERS } from "./legacyHudPointers.ts";
 
 import { siteDisplay, type SiteKind } from "./sensorSites.ts";
 type Point = { x: number; y: number; z: number };
@@ -78,6 +79,7 @@ export class LegacyCompass {
   constructor(parent: HTMLElement) {
     this.parent = parent;
     this.root.className = "legacy-compass";
+    this.root.dataset.uiPointer = HUD_POINTERS.sensorOverlay;
     this.dial.className = "dial";
     const frame = ring(this.root, "compass_underlay");
     frame.classList.add("frame");

@@ -28,6 +28,7 @@
 import { fmtAmt } from "../bridge/pyNumbers.ts";
 import { WeaponGroupButton } from "./weaponGroupButton.ts";
 import { LegacyHudControls, LEGACY_CONTROL_STYLE } from "./legacyHudControls.ts";
+import { HUD_POINTERS } from "./legacyHudPointers.ts";
 import { hex, loadImage, spritePixels, texturePixels, tinted, type RGBA } from "./hudSprite.ts";
 import { cycleRamp, groupPulse, type RackClock, reloadRamp, type ReactivationDial } from "./legacyTimers.ts";
 import type { LoadedCharge, ModuleCycle } from "../store/types.ts";
@@ -317,6 +318,7 @@ const CSS = `
         radial-gradient(circle, transparent 16px, black 21px);
   mask-composite: intersect;
 }
+.ship-hud-root [data-group-all] { min-height: 0; }
 .ship-hud-root .module-slot :not([data-name="overloadBtn"]) { pointer-events: none; }
 .ship-hud-root .module-slot.drag-only { display: none; }
 .ship-hud-root .dragging .module-slot.drag-only { display: block; }
@@ -1124,6 +1126,8 @@ export class ShipHud extends LegacyHudControls {
     const box = div(this.root, SLOTS_CONTAINER_LEFT - 8, mid(SHIP_UI_HEIGHT, SLOTS_CONTAINER_HEIGHT) + SLOTS_CONTAINER_TOP,
       LEGACY_RACK_WIDTH, SLOTS_CONTAINER_HEIGHT, "slotsContainer");
     this.slotsBox = box;
+    box.dataset.uiPointer = HUD_POINTERS.slots;
+    this.groupAll.el.dataset.uiPointer = HUD_POINTERS.group;
     box.append(this.groupAll.el);
     const fitted = legacySlots(modules, counts, this.slotOrder, hudSettingNow("showPassiveModules"), !onModule || hudSettingNow("showEmptySlots"));
     // InitSlots: xstep = int(ICONSIZE * 1.6), ystep = int(ICONSIZE * 1.4), grid [[1, 0], [1.5, 1], [1, 2]]

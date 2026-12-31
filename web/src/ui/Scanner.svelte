@@ -6,6 +6,7 @@
   // client's call itself.
   import { centerOnShip, probeControls, resizeFormation } from "../scanner/probeControls.ts";
   import { playUiEvent } from "../play/uiAudio.ts";
+  import { SCANNER_POINTERS } from "../play/legacyHudPointers.ts";
   import { probeScannerCompact } from "./scannerWindowSettings.ts";
   import { getContext, onMount } from "svelte";
   import TypeIcon from "./TypeIcon.svelte";
@@ -295,7 +296,7 @@
 {#if retail}
   {@const probeTypeID = ops?.probes[0]?.typeID ?? ops?.launcher?.chargeTypeID ?? null}
   {@const numProbes = ops?.probes.length ?? 0}
-  <div class="ps-window" class:compact={$psCompact && !embedded}>
+  <div class="ps-window" data-ui-pointer={SCANNER_POINTERS.probe} class:compact={$psCompact && !embedded}>
     <div class="ps-results">
       {#if actionError}<div role="alert" class="ps-error">{actionError}</div>{/if}
       {#if $scanner.probeResults === null}
@@ -334,7 +335,7 @@
             onchange={(event) => resize(event.currentTarget.valueAsNumber)}
             onpointercancel={() => { preview = null; }} />
         </label>
-        <button type="button" class="ps-analyze" disabled={busy || controls.unavailable !== null} title={controls.unavailable ?? ""}
+        <button type="button" class="ps-analyze" data-ui-pointer={SCANNER_POINTERS.primary} disabled={busy || controls.unavailable !== null} title={controls.unavailable ?? ""}
           onclick={primary}>{controls.launch ? word("UI/Inflight/Scanner/Launch", "Launch") : word("UI/Inflight/Scanner/Analyze", "Analyze")}</button>
       </div>
     </div>

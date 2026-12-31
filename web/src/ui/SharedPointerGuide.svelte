@@ -5,6 +5,7 @@
   import { resolveUiPointer, STATION_POINTER_LINK_LABEL, UI_POINTER_BY_NAME } from "../play/uiPointerCatalog.ts";
   import type { ClientStore } from "../store/clientStore.ts";
   import { portal } from "./portal.ts";
+  import PointerCaption from "./PointerCaption.svelte";
 
   let { store, flow }: { store: ClientStore; flow: AppFlow } = $props();
   const invalid = "UI/Help/PointerWndInvalidPointer";
@@ -57,12 +58,10 @@
   {@const { rect, label } = anchor}
   <div class="shared-pointer" data-shared-pointer={name} use:portal
     style:left={`${rect.left}px`} style:top={`${rect.top}px`} style:width={`${rect.width}px`} style:height={`${rect.height}px`}>
-    <span class:left={rect.right > window.innerWidth - 200}>{label}</span>
+    <PointerCaption {rect} {label} />
   </div>
 {/if}
 
 <style>
   .shared-pointer { position: fixed; z-index: 950; pointer-events: none; box-sizing: border-box; border: 2px solid #73c991; box-shadow: 0 0 12px #73c991; }
-  span { position: absolute; left: 100%; top: 0; padding: 0.2rem 0.45rem; color: white; background: #182832; white-space: nowrap; }
-  .left { right: 100%; left: auto; }
 </style>

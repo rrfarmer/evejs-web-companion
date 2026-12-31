@@ -6,6 +6,7 @@
 
 import { dscanRows, type DScanRow } from "../bridge/directionalScan.ts";
 import { DirectionalScanCycle, scanFilterIndex } from "./dscanState.ts";
+import { SCANNER_POINTERS } from "./legacyHudPointers.ts";
 import type { ScannerPanels } from "./scannerPanel.ts";
 export { dscanRows, type DScanRow };
 import { fittedColumnWidth, scrollListHomeEnd } from "../ui/scrollColumnFit.ts";
@@ -240,6 +241,7 @@ export class DScanWindow {
       this.window.root.querySelector(".pw-buttons")!.prepend(dock);
     }
     this.window.body.classList.add("dscan");
+    this.window.body.dataset.uiPointer = SCANNER_POINTERS.directional;
     queueMicrotask(() => { try { if (localStorage.getItem("companion.ui.dscanCompact") === "1") this.setCompact(true); } catch { /* not compact */ } });
     const icon = (path: string, title: string) => `<button type="button" class="dscan-ic pw-nodrag" title="${title}" disabled><img alt="" src="/client-res/${path}"></button>`;
     this.window.body.innerHTML = `
