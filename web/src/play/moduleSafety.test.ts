@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { relevantModuleEffect } from "../bridge/dogmaWrites.ts";
 import type { DogmaEffectFacts, DogmaStatic, DogmaTypeFacts } from "../bridge/dogma/location.ts";
-import { moduleSafety, safetyWarning, safetyWarningRow, type TargetSafetyInput } from "./targetSafety.ts";
+import { fighterSafety, moduleSafety, safetyWarning, safetyWarningRow, type TargetSafetyInput } from "./targetSafety.ts";
 
 const pilotID = 140000001, ownerID = 140000002;
 const target = { ownerID, characterID: ownerID, groupID: 26, corporationID: 98000222 };
@@ -82,4 +82,21 @@ test("the same warning has a short text label, local words and a tinted icon in 
     assert.ok(row.text.includes("local " + row.iconTint));
     assert.ok(row.text.toLowerCase().includes(level + " action"));
   }
+});
+
+test("NPC space components enforce the same suspect and criminal thresholds on guns and fighters", () => {
+  const npcFlags = new Map([[110, "suspect"], [120, "criminal"]] as const);
+  const npc = { ownerID: 1000009, typeID: 110 };
+  const base = { ...input, npcFlags, target: npc };
+  for (const check of [(row: TargetSafetyInput) => moduleSafety(gun, row),
+    (row: TargetSafetyInput) => fighterSafety({ ...row, offensive: true })]) {
+    assert.equal(check(base), "suspect");
+    assert.equal(check({ ...base, safety: 1 }), null);
+    assert.equal(check({ ...base, security: 0 }), null);
+    assert.equal(check({ ...base, target: { ...npc, typeID: 120 }, safety: 1 }), "criminal");
+    assert.equal(check({ ...base, target: { ...npc, typeID: 120 }, safety: 0 }), null);
+    assert.equal(check({ ...base, target: { ...npc, typeID: 130 } }), null);
+    assert.equal(check({ ...base, target: { ...npc, groupID: 10 } }), "criminal");
+  }
+  assert.equal(fighterSafety({ ...base, offensive: false }), null);
 });

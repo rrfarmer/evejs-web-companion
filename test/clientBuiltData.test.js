@@ -9,7 +9,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const path = require("node:path");
-const { createClientBuiltData, readJumpBridgeAttributes, TABLES } = require("../src/clientData/clientBuiltData");
+const { createClientBuiltData, readJumpBridgeAttributes, readNpcAttackFlags, TABLES } = require("../src/clientData/clientBuiltData");
 
 const ROOT = path.join("X:", "client");
 const INDEX = [
@@ -47,6 +47,20 @@ function client({ printed = JSON.stringify(MISSIONS), index = INDEX, fails = nul
   });
   return { data, runs, read, errors, release: () => release && release() };
 }
+test("NPC penalties use the installed enforcement component and keep criminal priority", async () => {
+  const index = "res:/staticData/spaceComponentsByType.fsdbinary,aa/components,ffff,100,25\n";
+  const { data, runs } = client({ index, printed: JSON.stringify({
+    100: { enforceCriminalFlag: 0, enforceSuspectFlag: 1 },
+    110: { enforceCriminalFlag: 1, enforceSuspectFlag: 1 },
+    120: { enforceCriminalFlag: 0, enforceSuspectFlag: 0 },
+    130: null, 140: {}, broken: { enforceCriminalFlag: 1 },
+  }) });
+  assert.deepEqual(await readNpcAttackFlags(data), { 100: "suspect", 110: "criminal" });
+  assert.equal(runs[0].loader, "spaceComponentsByTypeLoader");
+  assert.equal(runs[0].attribute, "enforceCriminalFlag");
+  assert.equal(await readNpcAttackFlags({ table: async () => null }), null);
+});
+
 
 test("jump gates use only the requested installed space component for both restrictions and cost", async () => {
   const index = "res:/staticData/spaceComponentsByType.fsdbinary,aa/components,ffff,100,25\n";

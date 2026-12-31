@@ -4002,6 +4002,9 @@ export interface AppFlow {
   readonly corporationFactions: ReadableSignal<Readonly<Record<string, number>> | null>;
   /** The table of NPC corporations' factions read, once. */
   loadCorporationFactions(): void;
+  /** The space component table has a small set of types with their own NPC penalties. */
+  readonly npcAttackFlags: ReadableSignal<api.NpcAttackFlags | null>;
+  loadNpcAttackFlags(): Promise<void>;
   /** The owners' logos the client draws from its own tables (eveIcon.LogoIcon); null until read. */
   readonly ownerLogos: ReadableSignal<api.OwnerLogos | null>;
   /**
@@ -29586,6 +29589,14 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     ask(allianceIDs, tickersAsked.alliances, api.allianceTickers, "alliances");
   }
 
+  const npcFlags = createSignal<api.NpcAttackFlags | null>(null);
+  let loadingFlags: Promise<void> | null = null;
+  function loadNpcAttackFlags(): Promise<void> {
+    return loadingFlags ??= api.loadNpcAttackFlags(callOptions)
+      .then(flags => { npcFlags.set(flags); })
+      .catch(() => { npcFlags.set(new Map()); loadingFlags = null; });
+  }
+
   // The overview's Faction column (overviewWindow.py 967 to 975): an NPC owner's faction from the client's own table
   // of NPC corporations, read once.
   const corporationFactionsSignal = createSignal<Readonly<Record<string, number>> | null>(null);
@@ -46797,6 +46808,8 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     requestOwnerTickers,
     corporationFactions: readonlySignal(corporationFactionsSignal),
     loadCorporationFactions,
+    npcAttackFlags: readonlySignal(npcFlags),
+    loadNpcAttackFlags,
     ownerLogos: readonlySignal(ownerLogosSignal),
     contractMessages: readonlySignal(contractMessagesSignal),
     contractAccepted: readonlySignal(contractAcceptedSignal),

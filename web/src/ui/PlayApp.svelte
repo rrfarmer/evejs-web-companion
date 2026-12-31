@@ -277,6 +277,7 @@
   import { hangarGraphics, upwellHangarGraphics } from "../play/hangarRegistry.ts";
   import { friendlyFireAt, isNpcCorporation } from "../bridge/ownerInfo.ts";
   import { moduleSafety, safetyWarning, type TargetSafetyInput } from "../play/targetSafety.ts";
+  import { considerNpc, NpcAttackConfirmations } from "../play/npcAttack.ts";
   import { HangarView, hangarStructureStateOf } from "../play/hangarView.ts";
   import UpwellExterior from "./UpwellExterior.svelte";
   import { dirtLevelFromTime } from "../three/hullModel.ts";
@@ -6606,6 +6607,7 @@
         ? store.space.get().snapshot?.entities.find(item => item.itemID === targetID) : undefined;
       return moduleSafety(effect, {
         systemID, target, pilotID: store.station.get().online?.characterID,
+        npcFlags: s.flow.npcAttackFlags.get(),
         safety: hudSafety?.level,
         security: systemID ? store.names.get().systemSecurity[systemID] ?? s.flow.systemSecurity(systemID) : null,
         relations: target ? view?.targetRelationships() : undefined, friendlyFire,
@@ -6618,32 +6620,53 @@
       return safetyWarning(moduleRisk(m, lock));
     }
 
-    /** consider.DoAttackConfirmations. Never stop a pilot from turning an effect off.
-     * Check corporation settings only when an actual order needs them. */
+    /** consider.DoAttackConfirmations is only for activation. A changed fit, removed lock
+     * or session switch while the pilot answers must not start a stale order. */
     async function attackBlocked(m: HudModule, targetID: number | null): Promise<boolean> {
-      if (!s.flow.rackModuleEffect(m.typeID, m.charge?.typeID ?? null)?.isOffensive) return false;
+      const effect = s.flow.rackModuleEffect(m.typeID, m.charge?.typeID ?? null);
+      if (!effect?.isOffensive) return false;
+      const origin = s.store.flight.get().status;
+      const pilot = s.store.station.get().online?.characterID;
+      function stillValid(): boolean {
+        const current = s.store.flight.get().status;
+        const module = s.store.fitting.get().slots.find(slot => slot.module?.itemID === m.itemID)?.module;
+        return view === v && !!current && !!origin && current.shipID === origin.shipID && current.solarSystemID === origin.solarSystemID &&
+          pilot === s.store.station.get().online?.characterID && !!module?.online && module.typeID === m.typeID &&
+          module.charge?.typeID === m.charge?.typeID && targetID !== null && s.store.targeting.get().lockedTargetIDs.includes(targetID) &&
+          !s.store.space.get().snapshot?.ship?.activeModuleIDs?.includes(m.itemID);
+      }
+      function restricted(risk: ReturnType<typeof moduleRisk>): boolean {
+        if (risk === "starter") {
+          s.flow.sayDialog("CustomNotify", null, "You cannot attack another pilot in this starter system.");
+          return true;
+        }
+        if (!safetyWarning(risk)) return false;
+        view?.safetyCheckFailed();
+        return true;
+      }
+      if (effect.category === 2 && targetID && s.flow.npcAttackFlags.get() === null) {
+        await s.flow.loadNpcAttackFlags();
+        if (!stillValid()) return true;
+      }
       let risk = moduleRisk(m, targetID);
       if (risk && typeof risk === "object") {
         const corporationID = risk.checkCorporation;
-        const origin = s.store.flight.get().status;
-        const pilot = s.store.station.get().online?.characterID;
         const read = await s.flow.corporationAggressionAt(corporationID).catch(() => null);
-        const current = s.store.flight.get().status;
-        const module = s.store.fitting.get().slots.find(slot => slot.module?.itemID === m.itemID)?.module;
-        if (view !== v || !current || current.shipID !== origin?.shipID || current.solarSystemID !== origin.solarSystemID ||
-            pilot !== s.store.station.get().online?.characterID || corporationID !== s.store.station.get().online?.corporationID ||
-            !module?.online || module.typeID !== m.typeID || module.charge?.typeID !== m.charge?.typeID ||
-            !targetID || !s.store.targeting.get().lockedTargetIDs.includes(targetID) ||
-            s.store.space.get().snapshot?.ship?.activeModuleIDs?.includes(m.itemID)) return true;
+        if (!stillValid() || corporationID !== s.store.station.get().online?.corporationID) return true;
         risk = moduleRisk(m, targetID, { corporationID, allowed: read?.settings ? friendlyFireAt(read.settings, read.readAt).legal : null });
       }
-      if (risk === "starter") {
-        s.flow.sayDialog("CustomNotify", null, "You cannot attack another pilot in this starter system.");
-        return true;
-      }
-      if (!safetyWarning(risk)) return false;
-      view?.safetyCheckFailed();
-      return true;
+      if (restricted(risk)) return true;
+      if (effect.category !== 2 || !targetID) return false;
+      const grid = s.store.space.get().snapshot;
+      const target = grid?.entities.find(e => e.itemID === targetID);
+      if (!grid || !target || !considerNpc(target, npcStanding)) return false;
+      const permitted = await npcAttacks.allow(m.itemID, target, grid, s.flow.typeAttributes, id => {
+        if (!stillValid()) return Promise.resolve(false);
+        const name = v.slimItemName(id) || "your target";
+        return s.flow.askDialog("AttackGoodNPCAbort1", { type: "dict", entries: [["target", name]] },
+          "Are you sure you want to attack " + name + "?", "yesno", { defaultAnswer: "no", suppressAnswer: "yes" });
+      });
+      return !permitted || !stillValid() || restricted(moduleRisk(m, targetID));
     }
 
     function moduleTooltip(m: HudModule) {
@@ -6705,6 +6728,20 @@
     // starmap GetDestinationPath's first system (the next on the way, the pilot's own left out) and GetWaypoints' first,
     // for GetIconColor's autopilot-destination colour; read again as the waypoints or the system change
     let npcStandingsAsked = false;
+    // get_standing_between_npc_and_player: the owner's faction (get_npc_faction: a faction itself, else its NPC
+    // corporation's), unknown 0; GetStandingWithSkillBonus of the pilot's standing with it
+    function npcStanding(ownerID: number | null): number {
+      const factions = s.flow.corporationFactions.get();
+      if (factions === null) s.flow.loadCorporationFactions();
+      const faction = ownerID === null ? null : ownerID >= 500_000 && ownerID < 1_000_000 ? ownerID : factions?.[String(ownerID)] ?? null;
+      if (faction === null || faction === 500021) return 0;
+      const st = s.store.standings.get(), sk = s.store.skills.get();
+      if (st.char === null && !npcStandingsAsked) { npcStandingsAsked = true; void s.flow.loadStandings().catch(() => {}); void (sk.skills === null ? s.flow.loadSkills().catch(() => {}) : null); }
+      const levels = new Map((sk.skills ?? []).map((x) => [x.typeID, x.level]));
+      return standingWithSkillBonus(faction, faction, new Map((st.char ?? []).map((r) => [r.fromID, r.standing])), (t) => levels.get(t) ?? 0);
+    }
+    const npcAttacks = new NpcAttackConfirmations();
+    void s.flow.loadNpcAttackFlags();
     let overloadSkillsAsked = false;
     let routeNextNow: { nextSystemID: number | null; firstWaypoint: number | null } = { nextSystemID: null, firstWaypoint: null };
     const readRouteNext = () => void s.flow.routeWindowWaypoints().then((read) => {
@@ -6946,18 +6983,7 @@
       fleetID: () => s.store.fleet.get().fleet?.fleetID ?? null,
       abandonLoot: (itemID, all) => void s.flow.abandonLoot(itemID, all).catch(() => {}),
       routeNext: () => routeNextNow,
-      // get_standing_between_npc_and_player: the owner's faction (get_npc_faction: a faction itself, else its NPC
-      // corporation's), unknown 0; GetStandingWithSkillBonus of the pilot's standing with it
-      npcStanding: (ownerID) => {
-        const factions = s.flow.corporationFactions.get();
-        if (factions === null) s.flow.loadCorporationFactions();
-        const faction = ownerID === null ? null : ownerID >= 500_000 && ownerID < 1_000_000 ? ownerID : factions?.[String(ownerID)] ?? null;
-        if (faction === null) return 0;
-        const st = s.store.standings.get(), sk = s.store.skills.get();
-        if (st.char === null && !npcStandingsAsked) { npcStandingsAsked = true; void s.flow.loadStandings().catch(() => {}); void (sk.skills === null ? s.flow.loadSkills().catch(() => {}) : null); }
-        const levels = new Map((sk.skills ?? []).map((x) => [x.typeID, x.level]));
-        return standingWithSkillBonus(faction, faction, new Map((st.char ?? []).map((r) => [r.fromID, r.standing])), (t) => levels.get(t) ?? 0);
-      },
+      npcStanding,
       // BroadcastState: each broadcast on a thing holds for FLEETBROADCASTTIMEOUT (15 s) from when it was heard
       currentBroadcasts: () => fedBroadcasts(s).items(Date.now()),
       effectsByShip: overviewEffects(() => s.flow.buffBar.get()),
@@ -7696,6 +7722,7 @@
     };
     let lastDamageID = s.store.targeting.get().damageLog.at(-1)?.id ?? 0;
     let previousTargets: ReturnType<typeof s.store.targeting.get> | undefined;
+    const stopNpcAttacks = s.store.space.subscribe(space => npcAttacks.observe(space.snapshot));
     const stopTargeting = s.store.targeting.subscribe((t) => {
       if (previousTargets?.lockedTargetIDs !== t.lockedTargetIDs || previousTargets.acquiringTargetIDs !== t.acquiringTargetIDs
         || previousTargets.lockedByIDs !== t.lockedByIDs) v.setTargets(t);
@@ -7703,7 +7730,7 @@
       for (const d of t.damageLog) if (d.id > lastDamageID) { v.showDamage(d); logCombatLine(d); }
       lastDamageID = t.damageLog.at(-1)?.id ?? lastDamageID;
     });
-    return () => { clearInterval(comingTimer); spaceComing = false; disposed = true; stopManeuvers(); stopTargeting(); stopRouteNext(); stopRouteNextSystem(); stopNeocomPortrait(); v.dispose(); if (view === v) view = null; };
+    return () => { clearInterval(comingTimer); spaceComing = false; disposed = true; stopManeuvers(); stopTargeting(); stopNpcAttacks(); npcAttacks.observe(null); stopRouteNext(); stopRouteNextSystem(); stopNeocomPortrait(); v.dispose(); if (view === v) view = null; };
     });
   });
 

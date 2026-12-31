@@ -90,6 +90,7 @@
   function targetCheck(spec: FighterAbilitySlot, id: number, friendlyFire?: FighterSafetyInput["friendlyFire"]) {
     return fighterSafety({
       systemID: system, security, safety: store.flight.get().crimewatch?.states?.safetyLevel,
+      npcFlags: flow.npcAttackFlags.get(),
       pilotID: store.station.get().online?.characterID, offensive: spec.offensiveTarget === true,
       target: store.space.get().snapshot?.entities.find(row => row.itemID === id),
       relations: spaceView()?.targetRelationships(), friendlyFire,
@@ -127,6 +128,12 @@
       if (!target || !store.targeting.get().lockedTargetIDs.includes(target)) {
         flow.sayDialog("CannotActivateAbilityRequiresTarget", values, "Select a locked target first.");
         return;
+      }
+      if (flow.npcAttackFlags.get() === null) {
+        const origin = system;
+        await flow.loadNpcAttackFlags();
+        if (system !== origin || current !== controls || current.state.get().shipID !== p.shipID ||
+          activeTargetID.get() !== target || !store.targeting.get().lockedTargetIDs.includes(target)) return;
       }
       let block = targetCheck(spec, target);
       if (block && typeof block === "object") {

@@ -9,7 +9,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { combatUtilityTypes } from "./api.ts";
+import { combatUtilityTypes, loadNpcAttackFlags } from "./api.ts";
 
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
@@ -68,4 +68,12 @@ test("more types than one request takes are asked for in several, each under the
 test("a request that failed fails the asking, with the BFF's own code", async () => {
   const { fetch } = recordingFetch(() => json({ ok: false, error: "AUTH_REQUIRED", message: "Sign in." }, 401));
   await assert.rejects(combatUtilityTypes([527], { fetch, token: "t" }), (error: { code?: string }) => error.code === "AUTH_REQUIRED");
+});
+
+test("NPC penalties come from local static data, without a game-port request", async () => {
+  const { fetch, paths } = recordingFetch(() => json({ ok: true, flags: {
+    5: "criminal", 8: "suspect", 0: "criminal", bad: "suspect", 3: "unknown",
+  } }));
+  assert.deepEqual([...await loadNpcAttackFlags({ fetch, token: "t" })], [[5, "criminal"], [8, "suspect"]]);
+  assert.deepEqual(paths, ["GET /api/types/npc-attack-flags"]);
 });

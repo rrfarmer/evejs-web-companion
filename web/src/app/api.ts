@@ -1047,6 +1047,20 @@ export async function loadFitting(options: ApiOptions = {}): Promise<RawFittingR
   };
 }
 
+export type NpcAttackFlags = ReadonlyMap<number, "suspect" | "criminal">;
+
+export async function loadNpcAttackFlags(options: ApiOptions = {}): Promise<NpcAttackFlags> {
+  const { flags } = await getJson("/api/types/npc-attack-flags", options);
+  const result = new Map<number, "suspect" | "criminal">();
+  if (flags && typeof flags === "object" && !Array.isArray(flags)) {
+    for (const [key, penalty] of Object.entries(flags)) {
+      const id = Number(key);
+      if (id > 0 && Number.isSafeInteger(id) && (penalty === "criminal" || penalty === "suspect")) result.set(id, penalty);
+    }
+  }
+  return result;
+}
+
 /** As many types as one request for types' facts asks of: under the route's own limit of 500. */
 const COMBAT_UTILITY_TYPES_PER_REQUEST = 400;
 

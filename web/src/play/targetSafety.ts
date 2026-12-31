@@ -14,7 +14,9 @@ export interface TargetSafetyInput {
   security: number | null;
   safety?: number | null;
   pilotID?: number | null;
+  npcFlags?: ReadonlyMap<number, SafetyWarning> | null;
   target?: {
+    typeID?: number | null;
     ownerID?: number | null;
     characterID?: number | null;
     corporationID?: number | null;
@@ -96,6 +98,8 @@ function attackSafety(input: TargetSafetyInput, offensive: boolean): TargetSafet
   if (owner === 1 || isNpcOwner(owner)) {
     if (owner === concord) return "criminal";
     if (group === 10 || group === 15) return high ? "criminal" : safety === 2 ? "suspect" : null;
+    const flag = input.npcFlags?.get(target.typeID ?? -1);
+    if (flag === "criminal" || (flag === "suspect" && safety === 2)) return flag;
     return null;
   }
   if (!relations || !pilotID || group === siphon ||

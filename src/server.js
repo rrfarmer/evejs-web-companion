@@ -43,7 +43,7 @@ const { portraitPreviewModifiers, portraitPreviewMorphs, previewSculptRows, port
   bodySculptControls, appearanceWithBodySculpts } = require("./clientData/portraitPreview");
 const { createMultibuyImport } = require("./clientData/importMultibuy");
 const { createSkillplanImport } = require("./clientData/importSkillplan");
-const { createClientBuiltData, readJumpBridgeAttributes } = require("./clientData/clientBuiltData");
+const { createClientBuiltData, readJumpBridgeAttributes, readNpcAttackFlags } = require("./clientData/clientBuiltData");
 const { createPreparedClientData, findPreparedClientData } = require("./clientData/preparedClientData");
 const {
   DUNGEON_OBJECTIVE_GRAPHS, DUNGEON_ARRIVAL_OBJECTIVE_GRAPH, POCHVEN_WORMHOLE_OBJECTIVE_GRAPH, WINTER_NEXUS_OBJECTIVE_GRAPH,
@@ -17239,6 +17239,16 @@ app.get("/api/types/cycle-times", requireAuth, async (req, res, next) => {
       capped: requested.length > CYCLE_TIME_TYPE_LIMIT,
       limit: CYCLE_TIME_TYPE_LIMIT,
     });
+  } catch (error) {
+    next(error);
+  }
+});
+
+// Static crimewatch penalties for NPC-owned objects. Nothing is sent to the game port.
+app.get("/api/types/npc-attack-flags", requireAuth, async (_req, res, next) => {
+  try {
+    const flags = await readNpcAttackFlags(clientBuiltData);
+    res.json({ ok: true, available: flags !== null, flags: flags ?? {} });
   } catch (error) {
     next(error);
   }

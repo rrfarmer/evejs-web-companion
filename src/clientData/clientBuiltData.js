@@ -198,6 +198,7 @@ const TABLES = Object.freeze({
   typeDogma: Object.freeze({ loader: "typeDogmaLoader", resource: "res:/staticdata/typedogma.fsdbinary", rowsOnly: true }),
   dscanMineable: Object.freeze({ loader: "spaceComponentsByTypeLoader", resource: "res:/staticdata/spacecomponentsbytype.fsdbinary", attribute: "mineable", rowsOnly: true }),
   jumpBridges: Object.freeze({ loader: "spaceComponentsByTypeLoader", resource: "res:/staticdata/spacecomponentsbytype.fsdbinary", attribute: "structureJumpBridge", rowsOnly: true }),
+  npcAttackFlags: Object.freeze({ loader: "spaceComponentsByTypeLoader", resource: "res:/staticdata/spacecomponentsbytype.fsdbinary", attribute: "enforceCriminalFlag" }),
   typeChargeGroups: Object.freeze({ loader: "typeDogmaLoader", resource: "res:/staticdata/typedogma.fsdbinary", attribute: "chargeGroups" }),
   // Full raw effect vectors in native OUTER loader order for static indexes;
   // preserve empty vectors and their relation order, not only warmed types.
@@ -818,4 +819,18 @@ async function readJumpBridgeAttributes(data, typeID) {
   return { restrictionTypeList: row.restrictionTypeList, zoneModifiers };
 }
 
-module.exports = { createClientBuiltData, readJumpBridgeAttributes, runLoader, TABLES };
+/** The client reads the enforcement component from its local space component table. */
+async function readNpcAttackFlags(data) {
+  const rows = await data.table("npcAttackFlags");
+  if (!rows) return null;
+  const flags = {};
+  for (const [key, row] of Object.entries(rows)) {
+    const id = Number(key);
+    if (!Number.isSafeInteger(id) || id <= 0 || !row) continue;
+    if (row.enforceCriminalFlag) flags[id] = "criminal";
+    else if (row.enforceSuspectFlag) flags[id] = "suspect";
+  }
+  return flags;
+}
+
+module.exports = { createClientBuiltData, readJumpBridgeAttributes, readNpcAttackFlags, runLoader, TABLES };
