@@ -70,8 +70,10 @@ import { playUiEvent, playWorldEvent, setListener, fxSoundsOf, explosionSoundsOf
 import { broadcastRadialDomButton, buttonBit, commandForKey, combatForModifiers, isCombatCommand, labelOf, scannerSliderCommand, shortcutOf, type CombatCommand } from "./shortcutKeys.ts";
 import { navigationOrders } from "./navigationOrders.ts";
 import { pickPoint, pointAnchors, pointDestination, pointOrigin, type AimOrder, type PointSelection } from "./pointCommand.ts";
+import { aimShot, sweepOffsets, type Sweep, type WeaponOrder } from "./weaponAim.ts";
+import { weaponVolume } from "./weaponVolume.ts";
 import { PendingMoves, tacticalOrders, type Position } from "./tacticalOrders.ts";
-import { drawTacticalPaths, relativeToShip, updateTacticalMesh } from "./tacticalPaths.ts";
+import { drawPointGuide, drawTacticalPaths, relativeToShip, updateTacticalMesh } from "./tacticalPaths.ts";
 import { radialDelay, radialDomButton } from "./radialSettings.ts";
 
 /** Command.GetIcon for the combat commands that have one (eveicon control_icons, read live), the 32 px art. */
@@ -4843,8 +4845,9 @@ export class SpaceView {
    * through the point (STRONG), the dotted line along the plane and the dotted arc down to it, the faint (0.1) upright
    * line, the distance in km at the middle (ALPHA_SOLID, 20 px).
    */
-  private moveCmd: { state: 0 | 1; recipients: readonly number[]; anchors: readonly number[]; planar: THREE.Vector3; dest: THREE.Vector3;
-    group: THREE.LineSegments<THREE.BufferGeometry, THREE.LineBasicMaterial>; label: HTMLElement; aim?: AimOrder } | null = null;
+  private moveCmd: { state: 0 | 1 | 2; recipients: readonly number[]; anchors: readonly number[]; planar: THREE.Vector3; dest: THREE.Vector3;
+    group: THREE.LineSegments<THREE.BufferGeometry, THREE.LineBasicMaterial>; label: HTMLElement; aim?: AimOrder | WeaponOrder;
+    volume: ReturnType<typeof weaponVolume>; sweep: Sweep | null; hull: number } | null = null;
   private movePointer: { x: number; y: number } | null = null;
   private readonly pendingMoves = new PendingMoves();
 
@@ -4855,25 +4858,38 @@ export class SpaceView {
     this.startMoveCommand({ ids, send });
   }
 
-  private startMoveCommand(aim?: AimOrder): void {
+  /** Modules aim from the active ship or controlled structure, independent of fighter selection. */
+  aimWeapon(order: WeaponOrder): void {
+    this.abortMoveCommand();
+    this.movePointer = null;
+    this.startMoveCommand(order);
+  }
+
+  private startMoveCommand(aim?: AimOrder | WeaponOrder): void {
     if (this.moveCmd || !this.snapshot?.ship || (!aim && !this.navigationOrders().maneuver)) return;
     const chosen = this.actions.fighterNavigation?.() ?? { ship: true, ids: [] };
     const recipients = chosen.ship && !this.actions.controllingStructure?.()
       ? [this.snapshot.ship.itemID, ...chosen.ids] : chosen.ids;
     if (!aim && !recipients.length) return;
-    const anchors = pointAnchors(this.snapshot.ship.itemID, this.lookAt, this.snapshot.entities, chosen, aim?.ids);
+    const weapon = aim && "weapon" in aim ? aim.weapon : null;
+    const anchors = weapon ? [this.snapshot.ship.itemID] :
+      pointAnchors(this.snapshot.ship.itemID, this.lookAt, this.snapshot.entities, chosen, aim && "ids" in aim ? aim.ids : undefined);
     const group = new THREE.LineSegments(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false, depthTest: false }));
     group.frustumCulled = false;
     group.renderOrder = 6;
     this.scene.add(group);
     const label = document.createElement("span");
-    label.className = "move-command-label";
+    label.className = weapon ? "move-command-label weapon-aim" : "move-command-label";
+    const volume = weapon ? weaponVolume(weapon) : null;
+    if (volume) group.add(volume.body);
     this.brackets.append(label);
-    this.moveCmd = { state: 0, recipients, anchors, planar: new THREE.Vector3(), dest: new THREE.Vector3(), group, label, aim };
+    this.moveCmd = { state: 0, volume, sweep: null, hull: weapon ? this.snapshot.ship.radius : 0,
+      recipients, anchors, planar: new THREE.Vector3(), dest: new THREE.Vector3(), group, label, aim };
   }
 
   private abortMoveCommand(): void {
     if (!this.moveCmd) return;
+    this.moveCmd.volume?.dispose();
     this.scene.remove(this.moveCmd.group);
     this.moveCmd.group.geometry.dispose();
     this.moveCmd.group.material.dispose();
@@ -4881,7 +4897,7 @@ export class SpaceView {
     this.moveCmd = null;
   }
 
-  /** The second pick completes either movement or an aimed ability. */
+  /** The sweep takes a third pick to choose its direction. */
   private addMovePoint(event: MouseEvent): void {
     const m = this.moveCmd;
     if (!m) return;
@@ -4889,12 +4905,20 @@ export class SpaceView {
     if (!this.updateMovePoint()) return;
     void playUiEvent("msg_ComboEntryEnter_play");
     if (m.state === 0) { m.state = 1; return; }
+    if (m.state === 1 && m.aim && "weapon" in m.aim && m.aim.weapon.clicks === 3) {
+      m.state = 2;
+      return;
+    }
     const ship = this.snapshot?.ship;
     this.abortMoveCommand();
     if (!ship) return;
+    const aim = m.aim;
+    if (aim && "weapon" in aim) {
+      if (aim.valid()) void this.act("Aim weapon", () => aim.send(aimShot(m.dest, m.sweep)));
+      return;
+    }
     // _ConvertPositionToGlobalSpace: the point plus the ship's place
     const at = pointDestination(ship, m.group.position, m.dest);
-    const aim = m.aim;
     if (aim) { void this.act("Fighter ability", () => aim.send(at)); return; }
     // tacticalNavigation.IndicateMoveCommand: the pending move shown for 3 s (PendingMoveIndication._DelayedDestroy)
     if (hudSettingNow("viewTactical")) this.pendingMoves.indicate(m.recipients, at, this.live.simNow());
@@ -4906,64 +4930,52 @@ export class SpaceView {
     const m = this.moveCmd, snap = this.snapshot;
     if (!m) return false;
     const origin = snap?.ship && pointOrigin(snap.ship, snap.entities, m.anchors);
-    if (!origin) { this.abortMoveCommand(); return false; }
+    const order = m.aim && "weapon" in m.aim ? m.aim : null;
+    if (!origin || (order && !order.valid())) { this.abortMoveCommand(); return false; }
     m.group.position.copy(origin);
     const rect = this.renderer.domElement.getBoundingClientRect();
     if (!this.movePointer || !rect.width || !rect.height) return false;
     const ray = new THREE.Raycaster();
     ray.setFromCamera(new THREE.Vector2(((this.movePointer.x - rect.left) / rect.width) * 2 - 1,
       1 - ((this.movePointer.y - rect.top) / rect.height) * 2), this.screenCam);
-    const pick = pickPoint(ray.ray, origin, m.state === 0 ? null : m.planar);
-    if (pick) {
-      if (m.state === 0) m.planar.copy(pick);
-      m.dest.copy(pick);
+    if (m.state === 2) {
+      const sweep = sweepOffsets(ray.ray, m.dest, m.hull);
+      if (!sweep) return false;
+      m.sweep = sweep;
+    } else {
+      const pick = pickPoint(ray.ray, origin, m.state === 0 ? null : m.planar,
+        order ? order.weapon.range + m.hull : undefined, order?.weapon.fixed);
+      if (!pick && order) return false;
+      if (pick) {
+        if (m.state === 0) m.planar.copy(pick);
+        m.dest.copy(pick);
+      }
     }
+    if (order) m.volume?.update(m.dest, m.hull, m.sweep);
     return true;
   }
 
   private drawMoveCommand(w: number, h: number): void {
     const m = this.moveCmd;
     if (!m || !this.updateMovePoint()) return;
-    const pts: number[] = [], cols: number[] = [];
-    const C = [0, 0.678, 0.933];
-    const seg = (a: THREE.Vector3, b: THREE.Vector3, alpha: number) => { pts.push(a.x, a.y, a.z, b.x, b.y, b.z); cols.push(C[0]!, C[1]!, C[2]!, alpha, C[0]!, C[1]!, C[2]!, alpha); };
-    const dotted = (a: THREE.Vector3, b: THREE.Vector3) => {
-      const n = Math.max(2, Math.min(200, Math.round(a.distanceTo(b) / Math.max(1, b.length() * 0.02))));
-      for (let i = 0; i < n; i += 2) seg(a.clone().lerp(b, i / n), a.clone().lerp(b, Math.min(1, (i + 1) / n)), 1);
-    };
-    const o = new THREE.Vector3();
+    const weapon = m.aim && "weapon" in m.aim ? m.aim.weapon : null;
+    drawPointGuide(m.group.geometry, m.planar, m.dest, !!weapon, m.hull, m.sweep);
     const r = m.dest.length();
-    // the path, STYLE_STRONG
-    seg(o, m.dest, 0.5);
-    // the range circle (LINE_CONNECTOR_RANGE_SPHERE) through the point, in the plane
-    for (let i = 0; i < 96; i++) {
-      const a0 = (i / 96) * Math.PI * 2, a1 = ((i + 1) / 96) * Math.PI * 2;
-      seg(new THREE.Vector3(Math.cos(a0) * r, 0, Math.sin(a0) * r), new THREE.Vector3(Math.cos(a1) * r, 0, Math.sin(a1) * r), 0.5);
-    }
-    // XZPlaneRotationFunction: the point turned down into the plane, its distance kept
-    const flat = new THREE.Vector3(m.dest.x, 0, m.dest.z);
-    if (flat.lengthSq() === 0) flat.set(1, 0, 0);
-    flat.setLength(r);
-    dotted(o, flat);
-    // the upright line (STYLE_FAINT) from the point in the plane to the destination
-    seg(m.planar, m.dest, 0.1);
-    // the dotted arc (LINE_CONNECTOR_ANCHOR_SPHERE) from the destination down to the plane
-    const from = m.dest.clone().normalize(), to = flat.clone().normalize();
-    const steps = Math.max(2, Math.ceil(from.angleTo(to) / 0.05));
-    for (let i = 0; i < steps; i += 2) {
-      const p0 = from.clone().lerp(to, i / steps).normalize().multiplyScalar(r);
-      const p1 = from.clone().lerp(to, Math.min(1, (i + 1) / steps)).normalize().multiplyScalar(r);
-      seg(p0, p1, 1);
-    }
-    m.group.geometry.setAttribute("position", new THREE.Float32BufferAttribute(pts, 3));
-    m.group.geometry.setAttribute("color", new THREE.Float32BufferAttribute(cols, 4));
-    m.group.geometry.computeBoundingSphere();
     // _UpdateDistanceText: int(distance / 1000 + 0.5) at the middle of the path
-    m.label.textContent = (m.aim ? "Aim · " : "") + String(Math.max(0, Math.floor(r / 1000 + 0.5))) + (m.aim ? " km" : "");
+    const km = Math.max(0, Math.round((r - m.hull) / 1000));
+    const stage = m.state === 0 ? (weapon?.fixed ? "Set direction" : "Set range") :
+      m.state === 1 ? "Set elevation" : "Rotate sweep";
+    const title = weapon ? `${stage} · ${km} km` : m.aim ? `Aim · ${km} km` : String(km);
+    if (m.label.textContent !== title) m.label.textContent = title;
     const v = m.dest.clone().multiplyScalar(0.5).add(m.group.position).project(this.screenCam);
     const shown = v.z < 1;
     m.label.style.display = shown ? "" : "none";
-    if (shown) m.label.style.transform = `translate(${((v.x + 1) / 2) * w}px, ${((1 - v.y) / 2) * h}px)`;
+    if (shown) {
+      const x = (v.x + 1) * w / 2, y = (1 - v.y) * h / 2;
+      m.label.style.transform = weapon
+        ? `translate(${Math.max(110, Math.min(w - 110, x))}px, ${Math.max(44, Math.min(h - 8, y))}px)`
+        : `translate(${x}px, ${y}px)`;
+    }
   }
 
   /** The loaded command's function on the object clicked (movementFunctions / the menu's, as the page has them). */

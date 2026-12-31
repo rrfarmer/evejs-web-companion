@@ -269,7 +269,8 @@
   import { spaceOffersOf, subfolderNameOf, unzipMemo, type SpaceBall } from "../bridge/locationsList.ts";
   import type { ActiveBookmarks, Bookmark } from "../bridge/bookmarks.ts";
   import { safetyBadge, safetyLocks, safetyLockReason } from "../space/crimewatch.ts";
-  import { controllingStructure as hasControlSeat } from "../bridge/flight.ts";
+  import { controllingStructure as hasControlSeat, hasSpaceView } from "../bridge/flight.ts";
+  import { pointWeapon, sameAim, sendWeaponAim, type AimContext } from "../bridge/pointWeapons.ts";
   import { OVERVIEW_WORDS, typeNames as typeData } from "../play/overview.ts";
   import { loadFirstPartySkinCatalog } from "../bridge/firstPartySkins.ts";
   import type { OverviewRelationships } from "../play/overviewFilters.ts";
@@ -6669,6 +6670,39 @@
       return !permitted || !stillValid() || restricted(moduleRisk(m, targetID));
     }
 
+    /** Point effects ignore the active lock. Recheck the hull and slot while the pilot is choosing the destination. */
+    async function beginWeaponAim(m: HudModule) {
+      const { facts, attr } = moduleReadings(m);
+      const data = facts ?? await s.flow.typeDogmaFacts(m.typeID);
+      const weapon = pointWeapon(data, attr);
+      if (!weapon) return false;
+      function context(): AimContext {
+        const status = s.store.flight.get().status, fit = s.store.fitting.get();
+        const module = fit.slots.find(sl => sl.module?.itemID === m.itemID)?.module;
+        const ship = s.store.space.get().snapshot?.ship;
+        const sim = live?.effectSimNow();
+        return {
+          pilot: s.store.station.get().online?.characterID ?? null,
+          source: status?.shipID ?? null, system: status?.solarSystemID ?? null, module: m.itemID, type: m.typeID,
+          ready: view === v && session === s && hasSpaceView(status) && !!ship && ship.itemID === status?.shipID &&
+            !!module?.online && module.typeID === m.typeID && !ship.activeModuleIDs?.includes(m.itemID) &&
+            !s.flow.moduleRepairOf(m.itemID) && !s.flow.moduleReactivationOf(m.itemID, data, sim ?? live?.simNow() ?? 0) &&
+            !moduleWindow(fit.reloads[m.itemID], Date.now(), sim),
+        };
+      }
+      const origin = context(), valid = () => sameAim(origin, context());
+      if (!origin.ready || await attackBlocked(m, null) || !valid()) return true;
+      v.aimWeapon({
+        weapon, valid,
+        async send(shot) {
+          if (!valid() || await attackBlocked(m, null) || !valid()) return;
+          const accepted = await sendWeaponAim(act, m.itemID, weapon, shot);
+          if (!accepted && valid()) throw new Error("The weapon could not activate at that point.");
+        },
+      });
+      return true;
+    }
+
     function moduleTooltip(m: HudModule) {
       const { allInfo, fitted, item, facts, ...readings } = moduleReadings(m);
       const banks = s.store.space.get().snapshot?.ship?.weaponBanks ?? {};
@@ -7611,7 +7645,7 @@
               // A refused stop leaves the effect running. A deferred one has its own timer.
               if (stopAskedAt.get(m.itemID) === asked) stopAskedAt.delete(m.itemID);
             }
-          } else if (!(await attackBlocked(m, targetID))) await s.flow.activateModule(m.itemID, {
+          } else if (!(await beginWeaponAim(m)) && !(await attackBlocked(m, targetID))) await s.flow.activateModule(m.itemID, {
             typeID: m.typeID, targetID, effect: override === "targetPassively" ? override : undefined,
             repeat: override === "repeat" ? -1 : undefined,
           });

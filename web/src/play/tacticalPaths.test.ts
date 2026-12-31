@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { BufferGeometry, Vector3 } from "three";
-import { drawTacticalPaths, updateTacticalMesh } from "./tacticalPaths.ts";
+import { drawPointGuide, drawTacticalPaths, updateTacticalMesh } from "./tacticalPaths.ts";
 import type { Track } from "./tacticalOrders.ts";
 
 const ship = { x: 1e12, y: 0, z: -1e12 };
@@ -9,6 +9,28 @@ const actor = { x: 1e12 + 30, y: 8, z: -1e12 + 14 };
 const goal = { x: 1e12 + 800, y: 0, z: -1e12 };
 const vertex = (g: BufferGeometry, i: number) => new Vector3().fromBufferAttribute(g.getAttribute("position"), i);
 const fighter: Track = { actor: 2, kind: "move", from: actor, to: goal };
+
+test("point guides keep a single live buffer through plane, elevation, sweep and cancellation", () => {
+  const g = new BufferGeometry(), flat = new Vector3(0, 0, 500), high = new Vector3(0, 500, 0);
+  drawPointGuide(g, flat, flat, false, 0, null);
+  const pos = g.getAttribute("position"), color = g.getAttribute("color"), plain = g.drawRange.count;
+  assert.equal(color.getX(0), 0);
+  assert.equal(color.getW(0), 0.5);
+  const start = new Vector3(100, 500, 0), end = new Vector3(-100, 500, 0);
+  drawPointGuide(g, flat, high, true, 20, { start, end });
+  assert.equal(g.getAttribute("position"), pos);
+  assert.equal(g.getAttribute("color"), color);
+  assert.ok(g.drawRange.count > plain && g.drawRange.count <= pos.count);
+  assert.equal(color.getX(0), 1);
+  assert.deepEqual(vertex(g, 1), high);
+  assert.deepEqual(vertex(g, 2), new Vector3(0, 20, 0));
+  assert.deepEqual(vertex(g, 3), start);
+  assert.deepEqual(vertex(g, 5), end);
+  drawPointGuide(g, flat, flat, false, 0, null);
+  assert.equal(g.drawRange.count, plain);
+  assert.equal(g.getAttribute("position"), pos);
+  g.dispose();
+});
 
 test("only the ship's movement is clipped and faded, while a fighter can reach a distant target", () => {
   const g = new BufferGeometry();

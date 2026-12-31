@@ -30,15 +30,16 @@ export function pointOrigin(ship: Ball, entities: readonly Ball[], anchors: read
 }
 
 /** Both picks stay relative to the moving anchor. The second changes elevation while retaining the chosen range. */
-export function pickPoint(ray: Ray, origin: Vector3, planar: Vector3 | null): Vector3 | null {
+export function pickPoint(ray: Ray, origin: Vector3, planar: Vector3 | null,
+  limit = MAX_PICK_DISTANCE, fixed = false): Vector3 | null {
   const start = ray.origin.clone().sub(origin), dir = ray.direction;
   if (!planar) {
     if (dir.y === 0) return null;
     const t = -start.y / dir.y;
     const pick = start.addScaledVector(dir, t);
     pick.y = 0;
-    if (t < 0) return pick.negate().setLength(MAX_PICK_DISTANCE);
-    return pick.clampLength(0, MAX_PICK_DISTANCE);
+    if (t < 0) return pick.negate().setLength(limit);
+    return fixed ? pick.setLength(limit) : pick.clampLength(0, limit);
   }
   const range = planar.length();
   const normal = new Vector3().crossVectors(planar, up).normalize();

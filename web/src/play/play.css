@@ -1412,6 +1412,10 @@ body.companion-ui-hidden .fly-space .space > *:not(canvas):not(.jump-flash) { vi
 .tactical-labels span { position: absolute; left: 0; top: 0; font: 10px/1 var(--eve-font, "Segoe UI", sans-serif); color: rgba(255, 255, 255, 0.5); margin: -5px 0 0 -6px; }
 /* the move command's distance (SinglePointPath's label: COLOR_MOVE solid, 20 px) */
 .move-command-label { position: absolute; left: 0; top: 0; pointer-events: none; font: 20px/1 var(--eve-font, "Segoe UI", sans-serif); color: rgb(0, 173, 238); margin: -10px 0 0 -8px; }
+.move-command-label.weapon-aim {
+  color: #ffb193; font-size: 16px; font-weight: 600; white-space: nowrap; text-shadow: 0 1px 3px #000;
+  background: rgba(23, 9, 4, 0.85); border-left: 2px solid #ff5b26; padding: 4px 8px; margin: -32px 0 0 0; translate: -50% 0;
+}
 /* the action display's navigation point (NavigationPointBracket: selectioncircle.png 24 px, COLOR_MOVE at 0.5) */
 .tactical-labels .tactical-nav-point { position: absolute; left: 0; top: 0; width: 24px; height: 24px; margin: -12px 0 0 -12px; background: rgba(0, 173, 238, 0.5); }
 /* the overview in compact mode: entries GetEntryHeight(compact) 19 */
