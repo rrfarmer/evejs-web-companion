@@ -88,7 +88,8 @@ function placeBeside(panel: HTMLElement, a: DOMRect, flag: PointFlag): void {
  * GeneralFrameWithPointerSkin) at the panel's edge toward its anchor, at the pointer's place along it (12 in from an end,
  * or the middle) - 16 px outside the edge (measured on the live client); none for a corner flag.
  */
-function drawPointer(panel: HTMLElement, [fx, fy]: PointFlag): void {
+export function drawPointer(panel: HTMLElement, flag: PointFlag | keyof typeof POINT): void {
+  const [fx, fy] = typeof flag === "string" ? POINT[flag] : flag;
   let img = panel.querySelector<HTMLImageElement>(":scope > img.pp-pointer");
   const corner = (fx === 0 || fx === 4) && (fy === 0 || fy === 4);
   if (corner) { img?.remove(); return; }

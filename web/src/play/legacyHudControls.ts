@@ -1,7 +1,7 @@
 import { get } from "svelte/store";
 import { combatMovingMode } from "../ui/combatSettings.ts";
 import { hudSetting, hudSettingNow, setHudSetting, type HudSettingName } from "../store/hudSettings.ts";
-import { drawModuleTooltip, placeModuleTooltip } from "./moduleTooltipPanel.ts";
+import { drawModuleTooltip, followLegacyEffects } from "./moduleTooltipPanel.ts";
 import { GAUGE_LABELS, gaugeReadings } from "./gaugeReadings.ts";
 import { fullSpeedHint, LEGACY_SPEED_WORDS, speedReading, SPEED_HINT } from "./legacySpeed.ts";
 import { GaugeTooltip } from "./gaugeTooltip.ts";
@@ -640,11 +640,14 @@ export class LegacyHudControls {
   }
 
   private modulePanel: HTMLDivElement | null = null;
+  private modulePosition: ReturnType<typeof followLegacyEffects> | null = null;
   private moduleTimer: ReturnType<typeof setTimeout> | null = null;
 
   clearModuleTip(fade = false): void {
     if (this.moduleTimer !== null) clearTimeout(this.moduleTimer);
     this.moduleTimer = null;
+    this.modulePosition?.disconnect();
+    this.modulePosition = null;
     const panel = this.modulePanel;
     if (!panel) return;
     this.modulePanel = null;
@@ -677,7 +680,8 @@ export class LegacyHudControls {
         drawModuleTooltip(panel, contents);
         previous = key;
       }
-      placeModuleTooltip(panel, el, top());
+      this.modulePosition ??= followLegacyEffects(panel, el);
+      this.modulePosition.update(top());
       if (fresh) fadePanelIn(panel);
       this.moduleTimer = setTimeout(refresh, 1000);
     };

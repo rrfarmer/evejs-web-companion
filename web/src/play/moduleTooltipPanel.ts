@@ -1,7 +1,8 @@
 import { labelColorCss, labelLines } from "../bridge/labelMarkup.ts";
-import { placePointerPanel } from "./labelShortcutTooltip.ts";
+import { drawPointer, placePointerPanel } from "./labelShortcutTooltip.ts";
 import type { ModuleTooltipRow } from "./moduleTooltip.ts";
 import { clientTexture } from "./window.ts";
+import { clearEffectTimers } from "./legacyTooltipPosition.ts";
 
 /** Shared backing for HUD details that follow a module or a gauge. */
 export function tooltipFrame(panel: HTMLDivElement): HTMLDivElement {
@@ -123,18 +124,41 @@ export function drawModuleTooltip(panel: HTMLDivElement, rows: readonly ModuleTo
   panel.replaceChildren(frame, grid);
 }
 
+/** The legacy bar stays mounted even with no effects. Follow its 250 ms
+ * reveal and collapse without refreshing the module's readings each frame. */
+export function followLegacyEffects(panel: HTMLDivElement, slot: HTMLElement) {
+  const bar = document.querySelector<HTMLElement>(".fly-buffs .legacy-effects");
+  let alignTop = false;
+  const place = () => {
+    if (slot.isConnected && panel.isConnected) placeModuleTooltip(panel, slot, alignTop, bar?.getBoundingClientRect());
+  };
+  const observer = bar && typeof ResizeObserver !== "undefined" ? new ResizeObserver(place) : null;
+  if (bar) observer?.observe(bar);
+  return {
+    update(top: boolean) { alignTop = top; place(); },
+    disconnect() { observer?.disconnect(); },
+  };
+}
+
 /** Reposition even with unchanged rows, for instance after moving the rack. */
-export function placeModuleTooltip(panel: HTMLDivElement, slot: HTMLElement, alignTop = false): void {
+export function placeModuleTooltip(panel: HTMLDivElement, slot: HTMLElement, alignTop = false, effects?: DOMRect): void {
   const at = slot.getBoundingClientRect();
   placePointerPanel(panel, at, alignTop ? "TOP_2" : "BOTTOM_2");
   // A translated row can be wider than any of the normal pointer placements.
   const rect = panel.getBoundingClientRect();
-  if (rect.left >= 0 && rect.right <= innerWidth) return;
   const left = Math.min(Math.max(rect.left, 0), Math.max(0, innerWidth - rect.width));
-  panel.style.left = Math.round(left) + "px";
+  const move = effects && clearEffectTimers({ left, top: rect.top, width: rect.width, height: rect.height },
+    at, effects, { width: innerWidth, height: innerHeight });
+  if (!move && left === rect.left) return;
+  panel.style.left = Math.round(move?.left ?? left) + "px";
+  if (move) panel.style.top = Math.round(move.top) + "px";
+  if (move?.side) drawPointer(panel, move.side);
   const pointer = panel.querySelector<HTMLElement>(":scope > .pp-pointer");
-  if (pointer && (pointer.style.top === "-16px" || pointer.style.bottom === "-16px")) {
+  if (!pointer) return;
+  if (move?.pointerLeft !== undefined) pointer.style.left = move.pointerLeft + "px";
+  else if (left !== rect.left && (pointer.style.top === "-16px" || pointer.style.bottom === "-16px")) {
     const x = at.left + at.width / 2 - left - pointer.offsetWidth / 2;
     pointer.style.left = Math.round(Math.max(0, Math.min(x, rect.width - pointer.offsetWidth))) + "px";
   }
+  if (move?.pointerTop !== undefined) pointer.style.top = move.pointerTop + "px";
 }

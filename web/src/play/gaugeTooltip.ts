@@ -1,6 +1,6 @@
 import { clientTexture } from "./window.ts";
 import { fadePanelIn, foldPanelAway, hideLabelShortcutTooltip, notePanelClosed, panelDelay } from "./labelShortcutTooltip.ts";
-import { placeModuleTooltip, tooltipFrame } from "./moduleTooltipPanel.ts";
+import { followLegacyEffects, tooltipFrame } from "./moduleTooltipPanel.ts";
 import type { GaugeKind, gaugeReadings } from "./gaugeReadings.ts";
 import type { speedReading } from "./legacySpeed.ts";
 
@@ -79,6 +79,7 @@ export class GaugeTooltip {
   private setSpeed: ((reading: Speed) => void) | null = null;
   private previous = "";
   private bounds: HTMLElement | null = null;
+  private position: ReturnType<typeof followLegacyEffects> | null = null;
   private lastPosition = "";
   private last = -Infinity;
 
@@ -128,7 +129,8 @@ export class GaugeTooltip {
     const position = [rect.left, rect.top, innerWidth, innerHeight, alignTop, size].join("|");
     if (this.lastPosition !== position) {
       this.lastPosition = position;
-      placeModuleTooltip(panel, this.bounds, alignTop);
+      this.position ??= followLegacyEffects(panel, this.bounds);
+      this.position.update(alignTop);
     }
     if (fresh) fadePanelIn(panel);
   }
@@ -141,6 +143,8 @@ export class GaugeTooltip {
     this.setSpeed = null;
     this.previous = "";
     this.bounds = null;
+    this.position?.disconnect();
+    this.position = null;
     this.lastPosition = "";
     const panel = this.panel;
     if (!panel) return;
