@@ -84,7 +84,7 @@ button { font: inherit; color: inherit; }
 /* ── space ──────────────────────────────────────────────────────────────── */
 .space { position: absolute; inset: 0; background-color: #06080a; }
 .space canvas { display: block; }
-.space > canvas.awaiting-space-frame { opacity: 0; }
+:is(.space, .hangar-view) > canvas.awaiting-space-frame { opacity: 0; }
 .targeting-cursor {
   position: fixed; inset: 0; z-index: 5; pointer-events: none; color: rgba(255, 255, 255, .65);
   --x: 50vw; --y: 50vh;

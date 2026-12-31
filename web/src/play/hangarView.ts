@@ -6,6 +6,7 @@
 
 import * as THREE from "three";
 import { renderFlightFrame } from "./frameStats.ts";
+import { watchSpaceCanvas } from "./spaceGraphics.ts";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import { requestAsset } from "../three/assetRequests.ts";
@@ -152,6 +153,9 @@ const STATION_CUBE_INTENSITY = 0.3;
 export class HangarView {
   readonly root = document.createElement("div");
   private readonly renderer = new THREE.WebGLRenderer({ antialias: true });
+  private readonly graphics = watchSpaceCanvas(
+    this.renderer.domElement, () => this.discardLighting(), () => this.renderer.getContext().isContextLost(),
+  );
   private readonly scene = new THREE.Scene();
   private readonly camera = new THREE.PerspectiveCamera(THREE.MathUtils.radToDeg(FOV), 1, 1, 1e6);
   private readonly controls: OrbitControls;
@@ -160,7 +164,6 @@ export class HangarView {
   private shownHangar: string | null = null;
   private shownSkin: string | null = null;
   private showRequest = 0;
-  private readonly studioEnvironment: THREE.Texture | null;
   private readonly sun = new THREE.DirectionalLight(0xffffff, 0);
   private hangar: THREE.Object3D | null = null;
   /**
@@ -207,6 +210,7 @@ export class HangarView {
   private bloom: Bloom | null = null;
   /** The hangar scene's dynamic exposure (Tr2PPDynamicExposureEffect): every hangar scene has one. */
   private exposure: DynamicExposure | null = null;
+  private exposureParams: Partial<DynamicExposureParams> | null = null;
   /** The camera's zoom limits for the ship shown, and the ship's own measures for its bobbing. */
   private zoom = { near: 10, far: 2050 };
   private capitalCamera = false;
@@ -295,9 +299,7 @@ export class HangarView {
     this.fade.style.cssText = "position:absolute;inset:0;background:#000;opacity:0;pointer-events:none";
     this.root.appendChild(this.fade);
     // a dark bay: a faint studio reflection, a warm key, a cool rim, and a dim fill from below
-    const pmrem = new THREE.PMREMGenerator(this.renderer);
-    this.scene.environment = this.studioEnvironment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-    this.scene.environmentIntensity = 0.25;
+    this.prepareLighting();
     this.scene.background = new THREE.Color(0x07090b);
     const key = new THREE.DirectionalLight(0xfff1dc, 2.6);
     key.position.set(-1, 1.2, 0.8);
@@ -623,7 +625,9 @@ export class HangarView {
     // a board does no probe work (ShowView turns reflections off - DisableReflectionProbe, reflectionQuality OFF - and
     // the hangar scene's reflectionProbe is None in 3698585, so PlaceReflectionProbe does nothing), where this cube's six
     // faces and PMREM blocked the page's main thread 2.2 s at each board
-    if (hangar && !this.ownLights && (loadHangar || !this.probeEnv)) this.probe(this.capitalCamera ? model.position : look);
+    if (hangar && !this.ownLights && (loadHangar || !this.probeAt)) {
+      this.probeAt = (this.capitalCamera ? model.position : look).clone();
+    }
     void this.placeDockedShips();
   }
 
@@ -788,39 +792,81 @@ export class HangarView {
    */
   private switchedIn: DockingMotion | null = null;
 
-  /**
-   * The reflection probe (hangarView's reflectionProbe): the client lights a docked ship mostly by a cube rendered of
-   * the hangar about it. Here the hangar is rendered once into a cube from the ship's place, the ship hidden, and
-   * that cube, filtered for rough surfaces (PMREM), is what the hulls reflect and are lit by.
-   */
-  private probeTarget: THREE.WebGLCubeRenderTarget | null = null;
-  private probeEnv: THREE.Texture | null = null;
-  /** Whether the hangar is lit by its own lights and cube alone (setScene). */
+  // Keep source data and the probe position across a context change. The
+  // filtered targets have no CPU pixels that Three can re-upload on its own.
+  private reflectionCube: THREE.CubeTexture | null = null;
+  private probeAt: THREE.Vector3 | null = null;
+  private sceneEnv: THREE.WebGLRenderTarget | null = null;
+  private probeEnv: THREE.WebGLRenderTarget | null = null;
   private ownLights = false;
-  /** The hangar scene's reflection cube, filtered (setScene). */
-  private sceneEnv: THREE.Texture | null = null;
-  private probe(at: THREE.Vector3): void {
-    this.probeTarget?.dispose();
+
+  private clearReflections(): void {
+    this.scene.environment = null;
+    this.sceneEnv?.dispose();
+    this.sceneEnv = null;
     this.probeEnv?.dispose();
+    this.probeEnv = null;
+  }
+
+  private discardLighting(): void {
+    this.clearReflections();
+    this.bloom?.dispose();
+    this.bloom = null;
+    this.exposure?.dispose();
+    this.exposure = null;
+  }
+
+  private prepareLighting(): void {
+    if (this.graphics.lost) return;
+    if (!this.exposure && this.exposureParams) this.exposure = new DynamicExposure(this.exposureParams);
+    if (!this.sceneEnv) {
+      // Filter outside a material draw. Doing this mid-draw can exhaust the
+      // texture units when a hull already uses all sixteen.
+      const filter = new THREE.PMREMGenerator(this.renderer);
+      const room = this.reflectionCube ? null : new RoomEnvironment();
+      try {
+        this.sceneEnv = room ? filter.fromScene(room, 0.04) : filter.fromCubemap(this.reflectionCube!);
+      } finally {
+        room?.dispose();
+        filter.dispose();
+      }
+      if (this.graphics.lost) return;
+      this.scene.environment = this.sceneEnv.texture;
+      this.scene.environmentRotation.set(0, this.reflectionCube ? Math.PI : 0, 0);
+      this.scene.environmentIntensity = !this.reflectionCube ? 0.25 : this.ownLights ? STATION_CUBE_INTENSITY : 1;
+    }
+    if (this.probeAt && !this.probeEnv) this.probe(this.probeAt);
+  }
+
+  /** Capture the lit hangar at the ship's position without the player's ship in the reflection. */
+  private probe(at: THREE.Vector3): void {
     const target = new THREE.WebGLCubeRenderTarget(256, { type: THREE.HalfFloatType });
     const eye = new THREE.CubeCamera(1, 1e5, target);
     eye.position.copy(at);
-    this.turntable.visible = false;
-    // the hangar's reflection-only children (displayFilter ONLY_REFLECTIONS) drawn into the cube alone
-    const reflectionOnly: THREE.Object3D[] = [];
-    this.scene.traverse((o) => { if (o.userData.onlyReflections) reflectionOnly.push(o); });
-    for (const o of reflectionOnly) o.visible = true;
-    this.scene.updateMatrixWorld(true);
-    eye.update(this.renderer, this.scene);
-    for (const o of reflectionOnly) o.visible = false;
-    this.turntable.visible = true;
-    const pmrem = new THREE.PMREMGenerator(this.renderer);
-    this.probeEnv = pmrem.fromCubemap(target.texture).texture;
-    pmrem.dispose();
-    this.probeTarget = target;
-    this.scene.environment = this.probeEnv;
-    this.scene.environmentRotation.set(0, 0, 0);
-    this.scene.environmentIntensity = 1;
+    const visible = this.turntable.visible;
+    const hidden: THREE.Object3D[] = [];
+    this.scene.traverse(o => { if (o.userData.onlyReflections && !o.visible) hidden.push(o); });
+    try {
+      this.turntable.visible = false;
+      for (const o of hidden) o.visible = true;
+      this.scene.updateMatrixWorld(true);
+      eye.update(this.renderer, this.scene);
+      if (this.graphics.lost) return;
+      const filter = new THREE.PMREMGenerator(this.renderer);
+      try {
+        this.probeEnv = filter.fromCubemap(target.texture);
+      } finally {
+        filter.dispose();
+      }
+      if (this.graphics.lost) return;
+      this.scene.environment = this.probeEnv.texture;
+      this.scene.environmentRotation.set(0, 0, 0);
+      this.scene.environmentIntensity = 1;
+    } finally {
+      target.dispose();
+      for (const o of hidden) o.visible = false;
+      this.turntable.visible = visible;
+    }
   }
 
   /** The camera put at a yaw, pitch and distance about its target (and a fov, where given). */
@@ -1118,27 +1164,29 @@ export class HangarView {
    * times brighter than the client's (seen side by side in an Amarr, a Minmatar and two Caldari stations).
    */
   private async setScene(scene: HangarScene | null, modular = false): Promise<void> {
-    this.ownLights = false;
+    const hangar = this.hangar;
+    const cube = scene?.reflection ? await loadDds(scene.reflection).catch(() => null) : null;
+    if (this.stopped || this.hangar !== hangar) return;
+    this.clearReflections();
+    this.reflectionCube = cube as unknown as THREE.CubeTexture | null;
+    this.probeAt = null;
+    this.ownLights = !!cube && !modular && gfx().shaderQuality === 3;
     this.sun.intensity = 0;
     this.exposure?.dispose();
-    this.exposure = scene?.postprocess?.dynamicExposure ? new DynamicExposure(scene.postprocess.dynamicExposure) : null;
-    if (!scene) { this.scene.environment = this.studioEnvironment; this.scene.environmentIntensity = 0.25; return; }
-    if (scene.reflection) {
-      try {
-        // filtered for rough surfaces here, once (PMREM): left to three, a standard material's first draw converts it
-        // in the middle of that draw, its passes taking texture units on top of the draw's own (THREE.WebGLTextures:
-        // "Trying to use 17 texture units while this GPU supports only 16", from its PMREMGGXIntegration pass)
-        const cube = await loadDds(scene.reflection);
-        const pmrem = new THREE.PMREMGenerator(this.renderer);
-        this.sceneEnv?.dispose();
-        this.sceneEnv = pmrem.fromCubemap(cube as unknown as THREE.CubeTexture).texture;
-        pmrem.dispose();
-        this.scene.environment = this.sceneEnv;
-        this.scene.environmentRotation.set(0, Math.PI, 0);
-        this.ownLights = !modular && gfx().shaderQuality === 3;
-        this.scene.environmentIntensity = this.ownLights ? STATION_CUBE_INTENSITY : 1;
-      } catch { /* a cube this GPU cannot take: the studio one stays */ }
+    this.exposure = null;
+    this.exposureParams = scene?.postprocess?.dynamicExposure ?? null;
+    try {
+      this.prepareLighting();
+    } catch (error) {
+      if (!this.graphics.lost) {
+        if (!cube) throw error;
+        // Retain studio lighting if this GPU cannot filter the scene cube.
+        this.reflectionCube = null;
+        this.ownLights = false;
+        this.prepareLighting();
+      }
     }
+    if (!scene) return;
     if (this.ownLights) { for (const l of this.studio) l.intensity = 0; return; }
     // The client lights a docked ship mostly through its live reflection probe of the hangar (hangarView's
     // reflectionProbe; the scenes even turn the sun black where dynamic lights are on, and none of the hangar's own
@@ -1261,6 +1309,9 @@ export class HangarView {
     if (this.vfx) this.vfxFrames++;
     const fade = beforeVfx ? 1 : this.vfx ? effectOutput(this.vfx, "fade.intensity") : 0;
     this.fade.style.opacity = String(Math.min(1, Math.max(0, fade ?? 0)));
+    if (this.graphics.lost) return;
+    this.prepareLighting();
+    if (this.graphics.lost) return;
     // a hangar scene names a dynamic exposure and no tone map: the tone map is the effect's own default, method 1
     this.bloom ??= bloomFor(this.renderer, this.scene, this.camera, { exposure: () => this.exposure, toneMap: 1, quality: () => spaceRendering(), depthOfField: () => this.depthOfField() });
     // the scene's world matrices walked once a frame: the post-process renders the hangar scene in four passes (the soft
@@ -1271,7 +1322,7 @@ export class HangarView {
     const autoUpdate = this.scene.matrixWorldAutoUpdate;
     this.scene.matrixWorldAutoUpdate = false;
     const bloom = this.bloom;
-    try { renderFlightFrame("Hangar", this.renderer, () => bloom.render()); }
+    try { renderFlightFrame("Hangar", this.renderer, () => bloom.render(), this.graphics.painted); }
     finally { this.scene.matrixWorldAutoUpdate = autoUpdate; }
   }
 
@@ -1384,7 +1435,8 @@ export class HangarView {
     this.shipEmblems.setModel(null);
     if (this.ship?.customSkin) disposeShipSkinrMaterials(this.ship.model);
     this.renderer.setAnimationLoop(null);
-    this.sceneEnv?.dispose();
+    this.graphics.dispose();
+    this.discardLighting();
     removeEventListener("resize", this.onResize);
     this.controls.removeEventListener("start", this.onInput);
     this.renderer.domElement.removeEventListener("wheel", this.onInput);
@@ -1393,10 +1445,6 @@ export class HangarView {
     this.renderer.domElement.removeEventListener("pointerup", this.onCapitalUp);
     this.renderer.domElement.removeEventListener("pointercancel", this.onCapitalUp);
     this.controls.dispose();
-    this.probeTarget?.dispose();
-    this.probeEnv?.dispose();
-    this.bloom?.dispose();
-    this.exposure?.dispose();
     this.renderer.dispose();
     this.root.remove();
   }

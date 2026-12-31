@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { watchSpaceCanvas } from "./spaceGraphics.ts";
+import { captureScene, renderFlightFrame } from "./frameStats.ts";
 
 function fixture() {
   const classes = new Set<string>();
@@ -86,4 +87,32 @@ test("a second interruption during recovery keeps the cover and a retired view i
   assert.equal(lose(), true);
   assert.equal(drops(), 2);
   assert.equal(waiting(), false);
+});
+
+test("a hangar screenshot waits through a lost frame for the replacement lighting", async () => {
+  const { canvas, display, waiting, interrupt, lose, restore } = fixture();
+  let captures = 0;
+  const frame = new Blob(["restored"]);
+  const domElement = Object.assign(canvas, {
+    toBlob(save: BlobCallback) { captures++; save(frame); },
+  }) as unknown as HTMLCanvasElement;
+  const renderer = { domElement, info: {} as Parameters<typeof renderFlightFrame>[1]["info"] };
+  const cancel = new AbortController();
+  try {
+    const image = captureScene("Hangar", cancel.signal);
+    renderFlightFrame("Hangar", renderer, () => interrupt(true), display.painted);
+    assert.equal(captures, 0);
+    assert.ok(waiting());
+    lose();
+    interrupt(false);
+    restore();
+    assert.ok(waiting());
+    renderFlightFrame("Hangar", renderer, () => { assert.ok(waiting()); }, display.painted);
+    assert.equal(waiting(), false);
+    assert.equal(captures, 1);
+    assert.equal(await image, frame);
+  } finally {
+    cancel.abort();
+    display.dispose();
+  }
 });
