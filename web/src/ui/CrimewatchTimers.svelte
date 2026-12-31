@@ -9,23 +9,24 @@
   // 300 s, PvP / suspect / criminal 900 s, retribution 300 s). A timer whose cause goes on (no expiry) is full and
   // PlayActiveAnimation pulses the pointer and gauge 1 / 0.75 each second; in its last BLINK_BEFORE_DONE_TIME 5 s the
   // icon blinks (FlipFlop, 1 s, 5 loops) with its endingAudioEvent; a new or renewed timer plays its resetAudioEvent.
-  import { crimewatchTimers, filetimeToMs } from "../space/crimewatch.ts";
-  import { jumpInterval, jumpTimerViews, nextActivation } from "../play/jumpTimers.ts";
-  import { engagementTimer, timerCounter, ENGAGEMENT_DURATION_MS } from "../play/engagementTimers.ts";
+  import { flightTimers, type DisplayTimer } from "../play/flightTimers.ts";
+  import { protectionNoticed, type ProtectionTimers } from "../play/protectionTimers.ts";
+  import { jumpInterval, nextActivation } from "../play/jumpTimers.ts";
+  import { timerCounter, ENGAGEMENT_DURATION_MS } from "../play/engagementTimers.ts";
   import EngagementDetails from "./EngagementDetails.svelte";
-  import { boosterTimer } from "../bridge/boosters.ts";
   import BoosterDetails from "./BoosterDetails.svelte";
   import { formatTemplate, plainText } from "../bridge/clientWords.ts";
   import type { AppFlow } from "../app/flow.ts";
   import type { ClientStore } from "../store/clientStore.ts";
   import { clientTexture } from "../play/window.ts";
   import { playUiEvent } from "../play/uiAudio.ts";
-  import { unwrapLong } from "../bridge/wire.ts";
+  import LabelText from "./LabelText.svelte";
   import { placeTimerHint } from "./buffHint.ts";
   import { onMount, untrack } from "svelte";
 
-  let { store, flow, showPilot, pilotMenu, top = 12, left = 104, compact = false, onVisible }: {
+  let { store, flow, effectSimNow, showPilot, pilotMenu, top = 12, left = 104, compact = false, onVisible }: {
     top?: number; left?: number; compact?: boolean; onVisible?: (visible: boolean) => void;
+    effectSimNow?: () => number | undefined;
     store: ClientStore;
     flow: AppFlow;
     showPilot: (id: number) => void;
@@ -37,7 +38,8 @@
   const LABEL = "UI/Crimewatch/Timers/";
   const timerLabels = ["EngagementTooltipHintHeader", "JumpActivationTooltip", "JumpFatigueTooltip", "JumpFatigueNextActivation", "JumpFatigueNextActivationRange"];
   onMount(() => {
-    flow.requestWords(timerLabels.map(k => LABEL + k));
+    const tips = Object.values(LOOKS).flatMap(look => look.tipKey ? [look.tipKey] : []);
+    flow.requestWords([...timerLabels, ...tips].map(k => LABEL + k));
     void flow.loadJumpTimers().catch(() => {});
     void flow.loadActiveBoosters().catch(() => {});
     return () => {
@@ -47,78 +49,53 @@
     };
   });
 
-  interface DisplayTimer { kind: string; remainingMs: number | null; maxMs?: number; word?: string; count?: number }
 
   function label(key: string, fallback: string, args: Record<string, string | number> = {}) {
     const text = $words.templates[LABEL + key];
     return text ? plainText(formatTemplate(text, args, { nameOf: () => "" })).trim() : fallback;
   }
 
-  interface TimerLook { icon: string; rgb: string; maxMs: number; start: string; end: string; tip?: string }
+  interface TimerLook { icon: string; rgb: string; maxMs: number; start: string; end: string; tipKey?: string; tip?: string }
   const RED = "221, 0, 0", YELLOW = "251, 179, 56";
   const LOOKS: Record<string, TimerLook> = {
-    weapons: { icon: "Crimewatch_Locked", rgb: RED, maxMs: 60000, start: "crimewatch_weapons_timer_play", end: "crimewatch_weapons_timer_end_play", tip: "<b>Weapons Timer</b>\n<b>Cause:</b> Aggression against another capsuleer or activation of some module groups\n<b>Consequence:</b> Unable to dock or use stargates or fitting services" },
-    npc: { icon: "Crimewatch_Combat", rgb: YELLOW, maxMs: 300000, start: "crimewatch_log_off_timer_new_play", end: "crimewatch_log_off_timer_end_play", tip: "<b>Non-Capsuleer Log-Off Timer</b>\n<b>Cause:</b> Combat with a non-capsuleer\n<b>Consequence:</b> Ship will remain in space on log-off until timer expires" },
-    pvp: { icon: "Crimewatch_Combat", rgb: RED, maxMs: 900000, start: "crimewatch_log_off_timer_new_play", end: "crimewatch_log_off_timer_end_play", tip: "<b>Capsuleer Log-Off Timer</b>\n<b>Cause:</b> Combat with another capsuleer\n<b>Consequence:</b> Ship will remain in space on log-off until timer expires" },
-    suspect: { icon: "Crimewatch_SuspectCriminal", rgb: YELLOW, maxMs: 900000, start: "crimewatch_criminal_timer_play", end: "crimewatch_criminal_timer_end_play", tip: "<b>Suspect Timer</b>\n<b>Cause:</b> Committed a \"suspect\"-level offense\n<b>Consequence:</b> Capsuleers may freely engage" },
-    criminal: { icon: "Crimewatch_SuspectCriminal", rgb: RED, maxMs: 900000, start: "crimewatch_criminal_timer_play", end: "crimewatch_criminal_timer_end_play", tip: "<b>Criminal Timer</b>\n<b>Cause:</b> Committed a \"criminal\"-level offense\n<b>Consequence:</b> Capsuleers may freely engage. CONCORD will engage in high-sec space" },
+    weapons: { icon: "Crimewatch_Locked", rgb: RED, maxMs: 60000, start: "crimewatch_weapons_timer_play", end: "crimewatch_weapons_timer_end_play", tipKey: "WeaponsTimerTooltip", tip: "<b>Weapons Timer</b>\n<b>Cause:</b> Aggression against another capsuleer or activation of some module groups\n<b>Consequence:</b> Unable to dock or use stargates or fitting services" },
+    npc: { icon: "Crimewatch_Combat", rgb: YELLOW, maxMs: 300000, start: "crimewatch_log_off_timer_new_play", end: "crimewatch_log_off_timer_end_play", tipKey: "PveTimerTooltip", tip: "<b>Non-Capsuleer Log-Off Timer</b>\n<b>Cause:</b> Combat with a non-capsuleer\n<b>Consequence:</b> Ship will remain in space on log-off until timer expires" },
+    pvp: { icon: "Crimewatch_Combat", rgb: RED, maxMs: 900000, start: "crimewatch_log_off_timer_new_play", end: "crimewatch_log_off_timer_end_play", tipKey: "PvpTimerTooltiip", tip: "<b>Capsuleer Log-Off Timer</b>\n<b>Cause:</b> Combat with another capsuleer\n<b>Consequence:</b> Ship will remain in space on log-off until timer expires" },
+    suspect: { icon: "Crimewatch_SuspectCriminal", rgb: YELLOW, maxMs: 900000, start: "crimewatch_criminal_timer_play", end: "crimewatch_criminal_timer_end_play", tipKey: "SuspectTimerTooltip", tip: "<b>Suspect Timer</b>\n<b>Cause:</b> Committed a \"suspect\"-level offense\n<b>Consequence:</b> Capsuleers may freely engage" },
+    criminal: { icon: "Crimewatch_SuspectCriminal", rgb: RED, maxMs: 900000, start: "crimewatch_criminal_timer_play", end: "crimewatch_criminal_timer_end_play", tipKey: "CriminalTimerTooltip", tip: "<b>Criminal Timer</b>\n<b>Cause:</b> Committed a \"criminal\"-level offense\n<b>Consequence:</b> Capsuleers may freely engage. CONCORD will engage in high-sec space" },
     // TimerType.JumpCloak / Invulnerable (CRIMEWATCH_TIMER_DATA, g281): cyan (0, 1, 1), no sounds, their maxTimeout the
     // duration the notice gives (SetExpiryTime maxDuration)
-    jumpcloak: { icon: "jump_cloak", rgb: "0, 255, 255", maxMs: 30000, start: "", end: "", tip: "<b>Jump Cloak Timer</b>\n<b>Cause:</b> Residual effects from your most recent gate jump.\n<b>Consequence:</b> Ship is cloaked and invulnerable. Effect dissipates immediately if ship moves." },
-    invulnerable: { icon: "invulnerable", rgb: "0, 255, 255", maxMs: 30000, start: "", end: "", tip: "<b>Location Change Timer</b> \n<b>Cause:</b> A recent change in location.\n<b>Consequence:</b> Ship is invulnerable. Invulnerability period will end early if a target is locked, an offensive module is activated, or ship is moved." },
+    jumpcloak: { icon: "jump_cloak", rgb: "0, 255, 255", maxMs: 30000, start: "", end: "", tipKey: "JumpCloakTooltip", tip: "<b>Jump Cloak Timer</b>\n<b>Cause:</b> Residual effects from your most recent gate jump.\n<b>Consequence:</b> Ship is cloaked and invulnerable. Effect dissipates immediately if ship moves." },
+    invulnerable: { icon: "invulnerable", rgb: "0, 255, 255", maxMs: 30000, start: "", end: "", tipKey: "InvulTooltip", tip: "<b>Location Change Timer</b> \n<b>Cause:</b> A recent change in location.\n<b>Consequence:</b> Ship is invulnerable. Invulnerability period will end early if a target is locked, an offensive module is activated, or ship is moved." },
     engagement: { icon: "Crimewatch_LimitedEngagement", rgb: "0, 161, 145", maxMs: ENGAGEMENT_DURATION_MS, start: "crimewatch_engagement_timer_play", end: "crimewatch_engagement_timer_end_play" },
     booster: { icon: "booster", rgb: "255, 255, 255", maxMs: 1, start: "boostertimer_timerstart_play", end: "boostertimer_timerend_play" },
     jumpActivation: { icon: "Crimewatch_JumpActivation", rgb: "241, 90, 36", maxMs: 1, start: "", end: "jump_activation_timer_end_play" },
     jumpFatigue: { icon: "Crimewatch_JumpFatigue", rgb: "0, 255, 255", maxMs: 1, start: "", end: "jump_fatigue_timer_end_play" },
-    disapproval: { icon: "Crimewatch_Disapproval", rgb: YELLOW, maxMs: 300000, start: "crimewatch_weapons_timer_play", end: "crimewatch_weapons_timer_end_play", tip: "<b>Retribution Timer</b>\n<b>Cause:</b> Committed a retribution-level offense.\n<b>Consequence:</b> Capsuleers may freely engage in Zarzakh. Pirate groups will engage in Zarzakh." },
+    disapproval: { icon: "Crimewatch_Disapproval", rgb: YELLOW, maxMs: 300000, start: "crimewatch_weapons_timer_play", end: "crimewatch_weapons_timer_end_play", tipKey: "DisapprovalTimerTooltip", tip: "<b>Retribution Timer</b>\n<b>Cause:</b> Committed a retribution-level offense.\n<b>Consequence:</b> Capsuleers may freely engage in Zarzakh. Pirate groups will engage in Zarzakh." },
   };
   const keyOf = (t: DisplayTimer): string => (t.kind === "criminal" && t.word === "Suspect" ? "suspect" : t.kind);
 
   let now = $state(Date.now());
   $effect(() => { const t = setInterval(() => { now = Date.now(); }, 50); return () => clearInterval(t); });
-  const reading = $derived($flight.crimewatch);
-  // The park supplies cloak and invulnerability deadlines independently of the jump drive.
-  let extra = $state<Record<string, { endMs: number; maxMs: number }>>({});
-  // subscribed untracked: the callback runs at once and reads / writes extra, which must not make the effect depend on it
-  // (it looped - effect_update_depth - and wedged the strip in h2439 - h2443)
+  let protection = $state.raw<ProtectionTimers>({});
+  // Reading existing timers during the immediate subscription must not resubscribe this effect.
   $effect(() => {
     const live = store.live;
     // every notice, the held ones too (their ends are absolute: a past one shows nothing, a later cancel still wins), so an
     // undock notice that came as the strip mounts is not lost
     const seen = new WeakSet<object>();
+    protection = {};
     return untrack(() => live.subscribe((l) => {
       for (const n of l.notifications) {
         if (seen.has(n)) continue;
         seen.add(n);
-        const a = Array.isArray(n.args) ? n.args : [];
-        const big = (v: unknown) => { const x = unwrapLong(v); return x === null ? (typeof v === "number" ? BigInt(Math.trunc(v)) : null) : BigInt(x); };
-        const set = (k: string) => {
-          const end = big(a[1]), dur = big(a[2]);
-          const endMs = end === null ? null : filetimeToMs(String(end));
-          if (endMs === null) return;
-          extra = { ...extra, [k]: { endMs, maxMs: dur === null ? 30000 : Number(dur / 10000n) } };
-        };
-        const drop = (k: string) => { if (extra[k]) { const { [k]: _, ...rest } = extra; extra = rest; } };
-        if (n.method === "OnJumpCloakUpdated") set("jumpcloak");
-        else if (n.method === "OnInvulunOnUndockingUpdated" || n.method === "OnRestoringInvulnUpdated") set("invulnerable");
-        else if (n.method === "OnJumpCloakCancelled") drop("jumpcloak");
-        else if (n.method === "OnInvulnCancelled") drop("invulnerable");
+        protection = protectionNoticed(protection, n);
       }
     }));
   });
-  const wallNow = $derived(now + (reading?.clockOffsetMs ?? 0));
-  const engagement = $derived(engagementTimer(reading?.states.engagements ?? [], wallNow));
-  const booster = $derived(boosterTimer($boosters, wallNow));
-  const views = $derived<DisplayTimer[]>([
-    ...(reading ? crimewatchTimers(reading.states, wallNow) : []),
-    ...(engagement ? [engagement] : []),
-    ...(booster ? [booster] : []),
-    ...jumpTimerViews($jumpTimers, wallNow),
-    ...Object.entries(extra).flatMap(([kind, t]) => {
-      const remainingMs = t.endMs - wallNow;
-      return remainingMs > 0 ? [{ kind, remainingMs, maxMs: t.maxMs }] : [];
-    }),
-  ]);
+  const { engagement, booster, views } = $derived(flightTimers({
+    reading: $flight.crimewatch, boosters: $boosters, jumps: $jumpTimers, protection, shipID: $flight.status?.shipID,
+  }, now, effectSimNow?.()));
 
   // the slots in the order each timer first came
   let order = $state<string[]>([]);
@@ -146,7 +123,7 @@
       const k = keyOf(v);
       if (!next.includes(k)) next.push(k);
       // SetExpiryTime -> Reset -> Rewind_Thread: the reset sound for a new timer or a later end
-      const end = v.remainingMs === null ? null : Math.round((now + v.remainingMs) / 1000);
+      const end = v.endMs === null ? null : Math.round(v.endMs / 1000);
       const was = lastEnd.get(k);
       if (!lastEnd.has(k) || (end !== null && was !== null && was !== undefined && end > was + 1) || (end === null && was !== null)) {
         if (LOOKS[k]!.start) void playUiEvent(LOOKS[k]!.start);
@@ -282,7 +259,7 @@
     {:else}
       <div class="cw-hint-time" class:blinking={hintView !== null && hintView.remainingMs === null} style={`color: rgb(${look.rgb})`}>
         {hintView === null ? "00:00" : hintView.remainingMs === null ? mmss(look.maxMs) : mmss(hintView.remainingMs)}</div>
-      <div class="cw-hint-text">{@html (look.tip ?? "").replace(/\n/g, "<br>")}</div>
+      <div class="cw-hint-text"><LabelText markup={(look.tipKey && $words.templates[LABEL + look.tipKey]) || look.tip || ""} /></div>
     {/if}
   </div>
 {/if}

@@ -8054,7 +8054,7 @@
        abovemain layer docked and in space alike (the live client g264 showed it in space; the layer is not the space view's) -->
   <!-- the crimewatch timers on the side panels (CrimewatchTimers.svelte, crimewatchTimers.py), in space -->
   {#if session && spaceViewActive}
-    <CrimewatchTimers store={session.store} flow={session.flow}
+    <CrimewatchTimers store={session.store} flow={session.flow} effectSimNow={() => live?.effectSimNow()}
       top={sideLayout.timerTop} left={sideLayout.timerLeft} compact={sideLayout.compactTimers} onVisible={on => { timersShown = on; }}
       showPilot={(characterID) => showInfo({ kind: "character", characterID })}
       pilotMenu={(event, id) => {

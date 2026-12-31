@@ -3284,17 +3284,8 @@ export interface LiveNotification {
   readonly service: string | null;
   readonly method: string | null;
   readonly receivedAtMs: number;
-  /**
-   * R24 — the notification's own payload, as the gateway JSON-encoded it.
-   *
-   * R10 kept only the metadata, because liveness was all the page needed then:
-   * "something happened, go and re-read". The in-space cockpit needs more than
-   * that from two of these — `OnGodmaShipEffect` carries the only effective
-   * cycle duration the browser will ever see, and `OnItemsChanged` carries what
-   * changed. The gateway has always pushed the whole notification
-   * (`encodeJsonSafeCallValue`, evejsWebGatewayRuntime.js:2672); this is the
-   * page finally keeping it. Empty when the frame carried no args.
-   */
+  /** Decoded game-port arguments in event order. The HUD needs each event's
+   * original ship, deadline and duration even when the view attaches late. */
   readonly args: readonly unknown[];
 }
 
