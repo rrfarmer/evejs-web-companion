@@ -3,6 +3,7 @@
 import * as api from "./api.ts";
 import { createSignal, readonlySignal } from "../store/signals.ts";
 import { decodeChatChannel } from "../bridge/chat.ts";
+import { hasElevatedPlayerRole } from "../bridge/gmWrites.ts";
 import { addressBookOf, contactLabelsOf, type AddressBook, type NamedAddressBook } from "../bridge/contacts.ts";
 import { isNpcOwner } from "../bridge/mail.ts";
 import { autoRejectInvitations } from "./autoRejectInvitations.ts";
@@ -40,8 +41,6 @@ const SESSION_CHANNEL_TITLES = new Map<string, readonly [string, string]>([
   ["squad", ["UI/Fleet/Squad", "Squad"]],
 ]);
 export const SESSION_CHANNEL_WORDS = [...SESSION_CHANNEL_TITLES.values()].map(([label]) => label);
-// 3698585 carbon/common/script/sys/serviceConst.py ROLEMASK_ELEVATEDPLAYER.
-const ELEVATED_PLAYER_ROLES = 0x959c3fff7effffdfn;
 const CHAT_OWNERSHIP_GRANT_ROLE = 18014398509481984n;
 
 export function createChatConversations(hooks: Hooks) {
@@ -416,7 +415,7 @@ export function createChatConversations(hooks: Hooks) {
       });
       await this.refresh();
     },
-    isElevatedPlayer() { return (capture().role & ELEVATED_PLAYER_ROLES) !== 0n; },
+    isElevatedPlayer() { return hasElevatedPlayerRole(capture().role); },
     canOpenElevatedChannelSettings() { return (capture().role & (CHAT_OWNERSHIP_GRANT_ROLE | 2097152n)) !== 0n; },
     canRecoverChannelOwnership() { return (capture().role & CHAT_OWNERSHIP_GRANT_ROLE) !== 0n; },
     async destroyDirectoryChannel(room: string) {

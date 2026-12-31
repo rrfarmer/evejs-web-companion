@@ -118,6 +118,7 @@ import { ownJumpIndication, travelCaption, type TravelIndication } from "./trave
 import { canScoopVessel, SCOOP_VESSEL_LABEL, STORE_VESSEL_LABEL, type StorageMenu, type StorageOffer } from "../app/shipStorage.ts";
 import type { FlightNow, ShipManeuver } from "../bridge/movementWrites.ts";
 import { TargetBar, type TargetBarEntry } from "./targetBar.ts";
+import { hideCombatViewWindows } from "./combatView.ts";
 import { ECM_TIME_LEFT, targetWeapons, type TargetWeapon } from "./targetWeapons.ts";
 import type { ActiveJamCycle } from "../bridge/buffBar.ts";
 import { TARGET_LOCKED_LABEL, targetLockDurationMs, type TargetLockRadii } from "./targetLock.ts";
@@ -1281,6 +1282,29 @@ export class SpaceView {
     : new ShipHud({ effectSimNow: () => this.live.effectSimNow() });
   private readonly stanceButtons?: StanceButtons;
   private readonly targetBar = new TargetBar();
+  private restoreCombatWindows: (() => void) | null = null;
+
+  get observing(): boolean { return this.restoreCombatWindows !== null; }
+
+  setCombatView(enabled: boolean): void {
+    if (enabled === this.observing) return;
+    this.legacyHud?.closePopups();
+    this.radial.close();
+    this.contextMenu.close();
+    if (enabled) {
+      const panels = Array.from(this.layer.querySelectorAll<HTMLElement>(".win, .pw"))
+        .filter(panel => panel.getClientRects().length > 0);
+      const info = this.layer.parentElement?.querySelector<HTMLElement>(".ip-container");
+      if (info) panels.push(info);
+      panels.push(this.sensorLayer);
+      this.restoreCombatWindows = hideCombatViewWindows(panels);
+    } else {
+      this.restoreCombatWindows?.();
+      this.restoreCombatWindows = null;
+    }
+    this.root.classList.toggle("observing", enabled);
+    this.targetBar.setObserving(enabled);
+  }
   /** Lock requests awaiting a response, keyed by target ID and local start time. */
   private readonly lockingIDs = new Map<number, number>();
   /** The client's state.activeTarget. Selecting a locked object makes it active. */
@@ -2547,6 +2571,7 @@ export class SpaceView {
   private offHudTop: (() => void) | null = null;
 
   dispose(): void {
+    this.setCombatView(false);
     this.speedOrders.cancel();
     this.moduleTargetOrders.clear();
     this.moduleLink.hover(null);
@@ -6042,7 +6067,7 @@ export class SpaceView {
 
   /** OnHideUI tears down the overlay without changing either camera's setting. */
   private tacticalOverlayVisible(): boolean {
-    return this.shipHud.tacticalOverlay.visible(document.body.classList.contains("companion-ui-hidden"));
+    return this.shipHud.tacticalOverlay.visible(this.observing || document.body.classList.contains("companion-ui-hidden"));
   }
 
   /**

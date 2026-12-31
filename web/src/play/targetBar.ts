@@ -58,6 +58,8 @@ const typeIcon = (typeID: number): string => `/client-res/type-picture/${typeID}
 
 // targetMgr.py
 const MAX_TARGET_WIDTH = 110;
+const OBSERVED_TARGET_WIDTH = 160;
+const AVG_TARGET_HEIGHT = 200;
 const MIN_TARGET_HEIGHT = 170;
 const TARGET_PADDING = 10;
 const TARGET_HEIGHT = 150; // OnTargetAdded: height=150 (the target sizes itself to its content: ContainerAutoSize)
@@ -209,8 +211,8 @@ const CSS = `
 .target-bar .tb-label { position: absolute; left: 0; width: ${MAX_TARGET_WIDTH}px; height: ${LABEL_LINE}px; line-height: ${LABEL_LINE}px;
   font-size: 12px; font-family: ${FONT}; color: rgba(255,255,255,0.75); text-align: center; white-space: nowrap; overflow: hidden;
   text-shadow: 1px 1px 0 rgba(0,0,0,0.6); }
-.target-bar .tb-label.fade { text-align: left; -webkit-mask-image: linear-gradient(to right, #000 ${MAX_TARGET_WIDTH - 10}px, transparent ${MAX_TARGET_WIDTH}px);
-  mask-image: linear-gradient(to right, #000 ${MAX_TARGET_WIDTH - 10}px, transparent ${MAX_TARGET_WIDTH}px); }
+.target-bar .tb-label.fade { text-align: left; -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 10px), transparent 100%);
+  mask-image: linear-gradient(to right, #000 calc(100% - 10px), transparent 100%); }
 @keyframes tb-spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
 @keyframes tb-pulse { 0%, 100% { opacity: 0.2; } 50% { opacity: 0.5; } }
 .target-bar .tb-spin { animation: tb-spin 3.5s linear infinite, tb-pulse 3s cubic-bezier(0.3333, 0, 0.6667, 1) infinite; }
@@ -345,6 +347,7 @@ class TargetInBar {
   private lastDistance: number | null = null;
   private nextRead = 0;
   height = TARGET_HEIGHT;
+  private width = MAX_TARGET_WIDTH;
 
   constructor(itemID: number, owner: TargetBar) {
     this.itemID = itemID;
@@ -567,7 +570,7 @@ class TargetInBar {
     const rows = Math.max(1, Math.ceil(weapons.length / 4));
     const width = weapons.length > 4 ? 4 * size : size * weapons.length;
     this.assigned.style.width = `${width}px`;
-    this.assigned.style.left = `${mid(MAX_TARGET_WIDTH, width)}px`;
+    this.assigned.style.left = `calc(50% - ${width / 2}px)`;
     const height = Math.max(32, size * rows);
     const changed = height !== this.assignedHeight;
     this.assignedHeight = height;
@@ -722,14 +725,22 @@ class TargetInBar {
   }
 
   /** SetNameLabels: the name on one line, broken at the last space that fits, the rest on a second; then the ship type. */
+  setWidth(width: number): void {
+    if (this.width === width) return;
+    this.width = width;
+    for (const part of [this.root, this.bar, this.labelBox, ...this.labels]) part.style.width = `${width}px`;
+    this.iconContainer.style.left = `${mid(width, ICON_SIZE)}px`;
+    this.setLabels();
+  }
+
   private setLabels(): boolean {
     const [label, label2, shipLabel] = this.labels as [HTMLDivElement, HTMLDivElement, HTMLDivElement, HTMLDivElement];
     const full = this.name ?? "";
     let first = full, rest = "";
-    if (textWidth(full) > MAX_TARGET_WIDTH) {
+    if (textWidth(full) > this.width) {
       // GetIndexUnderPos(width): the characters that fit
       let fit = 0;
-      while (fit < full.length && textWidth(full.slice(0, fit + 1)) <= MAX_TARGET_WIDTH) fit++;
+      while (fit < full.length && textWidth(full.slice(0, fit + 1)) <= this.width) fit++;
       // strippedLabel.rfind(' ', 0, index): a space before the index
       const lastBreak = fit > 0 ? full.lastIndexOf(" ", fit - 1) : -1;
       if (lastBreak !== -1) { first = full.slice(0, lastBreak); rest = full.slice(lastBreak).trim(); }
@@ -737,10 +748,10 @@ class TargetInBar {
     }
     label.textContent = first;
     label2.textContent = rest;
-    label2.classList.toggle("fade", textWidth(rest) > MAX_TARGET_WIDTH - 10);
+    label2.classList.toggle("fade", textWidth(rest) > this.width - 10);
     label2.style.display = rest ? "" : "none";
     shipLabel.textContent = this.typeName ?? "";
-    shipLabel.classList.toggle("fade", textWidth(this.typeName ?? "") > MAX_TARGET_WIDTH - 10);
+    shipLabel.classList.toggle("fade", textWidth(this.typeName ?? "") > this.width - 10);
     shipLabel.style.display = this.typeName ? "" : "none";
     let top = 0;
     for (const l of this.labels) {
@@ -909,6 +920,30 @@ export class LockingIndicator {
 
 export interface TargetBarAnchor { left: number; top: number; width: number; reservedTop?: number }
 
+// targetMgr.PrepareRowsOrColumns and ArrangeTargets. Retain existing rows when
+// targets leave and reflow overflow on a resize, including the wider observer cards.
+export function arrangeTargetRows(ids: readonly number[], previous: readonly (readonly number[])[], width: number, height: number, observing: boolean) {
+  const cardWidth = observing ? OBSERVED_TARGET_WIDTH : MAX_TARGET_WIDTH;
+  const columns = Math.max(1, Math.ceil(width / cardWidth) - 1); // DoesTargetFit uses strict <
+  const maxRows = Math.max(1, Math.floor(height / AVG_TARGET_HEIGHT));
+  const remaining = new Set(ids);
+  const rows = previous.slice(0, maxRows).map(row => {
+    const kept: number[] = [];
+    for (const id of row) if (kept.length < columns && remaining.delete(id)) kept.push(id);
+    return kept;
+  });
+  for (const id of remaining) {
+    let row = rows.find(r => r.length < columns);
+    if (!row) {
+      if (rows.length >= maxRows) break;
+      rows.push(row = []);
+    }
+    row.push(id);
+  }
+  while (rows.length && !rows[rows.length - 1]!.length) rows.pop();
+  return { rows, cardWidth };
+}
+
 /** GetOriginPosition uses the Selected Item window. Keep top-down rows below a docked gunner's controls. */
 export function targetBarOrigin(anchor: TargetBarAnchor | null, width: number, height: number) {
   let x = width - 300, y = 16;
@@ -963,6 +998,15 @@ export class TargetBar {
   private readonly locking = new Map<number, LockingIndicator>();
   private anchor: TargetBarAnchor | null = null;
   private layoutKey = "";
+  private observing = false;
+
+  setObserving(observing: boolean): void {
+    if (this.observing === observing) return;
+    this.observing = observing;
+    this.rows = [];
+    this.closeMenu();
+    this.layout(true);
+  }
   private menu: HTMLDivElement | null = null;
   private readonly onPointerDown = (e: PointerEvent): void => { if (this.menu && !this.menu.contains(e.target as Node)) this.closeMenu(); };
 
@@ -1118,28 +1162,18 @@ export class TargetBar {
     if (!force && key === this.layoutKey) return;
     this.layoutKey = key;
 
-    // rows of targets; a target keeps its row, a new one goes to the first row it fits in (FindRow, DoesTargetFit)
-    const parSize = W - baseLeft;
-    const fits = (n: number) => n * MAX_TARGET_WIDTH + MAX_TARGET_WIDTH < parSize;
-    const maxRows = Math.max(1, Math.floor(space / 200)); // AVG_TARGET_HEIGHT
-    this.rows = this.rows.map((r) => r.filter((id) => this.targets.has(id)));
-    const placed = new Set(this.rows.flat());
-    for (const id of this.targets.keys()) {
-      if (placed.has(id)) continue;
-      let row = this.rows.findIndex((r) => fits(r.length));
-      if (row === -1 && this.rows.length < maxRows) { this.rows.push([]); row = this.rows.length - 1; }
-      if (row === -1) continue; // the client logs "did not add the following targets"
-      this.rows[row]!.push(id);
-    }
-    while (this.rows.length && this.rows[this.rows.length - 1]!.length === 0) this.rows.pop();
+    const { rows, cardWidth } = arrangeTargetRows([...this.targets.keys()], this.rows, W - baseLeft, space, this.observing);
+    this.rows = rows;
+    for (const target of this.targets.values()) target.setWidth(cardWidth);
 
-    // AdjustRowSize: a row as tall as its tallest target (at least 170) plus 10
+    // Observer rows keep their initial height (AdjustRowSize returns early).
+    // The children still autosize vertically to fit the labels and assignments.
     let y = baseTop;
     for (const row of this.rows) {
-      const rowHeight = Math.max(MIN_TARGET_HEIGHT, ...row.map((id) => this.targets.get(id)!.height)) + TARGET_PADDING;
+      const rowHeight = this.observing ? AVG_TARGET_HEIGHT : Math.max(MIN_TARGET_HEIGHT, ...row.map((id) => this.targets.get(id)!.height)) + TARGET_PADDING;
       row.forEach((id, i) => {
         const t = this.targets.get(id)!;
-        const x = toLeft ? W - baseLeft - (i + 1) * MAX_TARGET_WIDTH : baseLeft + i * MAX_TARGET_WIDTH;
+        const x = toLeft ? W - baseLeft - (i + 1) * cardWidth : baseLeft + i * cardWidth;
         t.root.style.left = `${x}px`;
         t.root.style.top = toTop ? `${H - y - t.height}px` : `${y}px`;
         t.root.style.display = "";

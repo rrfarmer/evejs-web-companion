@@ -166,6 +166,7 @@ export const CLIENT_SHORTCUTS: readonly ClientShortcut[] = [
   {"cmd": "CmdSetSearchBarFocus", "label": "UI/Commands/CmdSetSearchBarFocus", "keys": "Shift-S", "category": "general"},
   {"cmd": "CmdCompressAllOreInCurrentship", "label": "UI/Inflight/CompressAllOreInCurrentShip", "keys": "", "category": "general"},
   {"cmd": "CmdOpenSelectedCargoContainer", "label": "UI/Inflight/OpenSelectedCargoContainer", "keys": "", "category": "general"},
+  {"cmd": "CmdToggleCombatView", "label": "UI/Commands/CmdToggleCombatView", "keys": "Ctrl-Alt-T", "category": "general"},
   {"cmd": "CmdToggleTargetItem", "label": "UI/Commands/CmdToggleTargetItem", "keys": "", "category": "combat"},
   {"cmd": "CmdLockTargetItem", "label": "UI/Commands/CmdLockTargetItem", "keys": "Ctrl", "category": "combat"},
   {"cmd": "CmdSelectTargetItem", "label": "UI/Commands/CmdSelectTargetItem", "keys": "Shift", "category": "combat"},

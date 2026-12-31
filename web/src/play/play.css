@@ -1381,6 +1381,11 @@ body:not(.no-target-crosshair) .bracket.locked .t-line, body:not(.no-target-cros
 body.companion-ui-hidden .fly-space ~ *:not(.fly-fade):not(.fly-map) { visibility: hidden; }
 body.companion-ui-hidden .fly-space .space > *:not(canvas):not(.jump-flash) { visibility: hidden; }
 
+/* Combat View leaves the ship controls, target bar, brackets and active target
+   spinner in place. The passive lock indicator is a separate bracket child. */
+[data-combat-view-hidden], [data-combat-view-hidden] * { visibility: hidden !important; }
+.space.observing .bracket.locked :is(.t-circle, .t-line) { display: none; }
+
 /* sensorSuite's overlay: SensorSuiteBracket (16 px; inner 20 px white 0.5; outer 22 px in the site's colour; label at 32 px) */
 .sensor-overlay { position: absolute; inset: 0; pointer-events: none; }
 .sensor-site { position: absolute; left: -8px; top: -8px; width: 16px; height: 16px; pointer-events: auto; cursor: pointer; }

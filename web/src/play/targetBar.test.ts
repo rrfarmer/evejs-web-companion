@@ -1,6 +1,24 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { miningGaugeSegments, targetBarOrigin } from "./targetBar.ts";
+import { arrangeTargetRows, miningGaugeSegments, targetBarOrigin } from "./targetBar.ts";
+
+test("Combat View widens existing locks and restores their original order without dropping a target", () => {
+  const ids = [1, 2, 3, 4, 5, 6, 7, 8];
+  assert.deepEqual(arrangeTargetRows(ids, [], 843, 884, false), { cardWidth: 110, rows: [[1, 2, 3, 4, 5, 6, 7], [8]] });
+  const view = arrangeTargetRows(ids, [], 843, 884, true);
+  assert.deepEqual(view, { cardWidth: 160, rows: [[1, 2, 3, 4, 5], [6, 7, 8]] });
+  const narrowed = arrangeTargetRows([2, 3, 4, 5, 6, 7, 8, 9], view.rows, 640, 650, true);
+  assert.deepEqual(narrowed.rows, [[2, 3, 4], [6, 7, 8], [5, 9]]);
+  assert.deepEqual(arrangeTargetRows(ids, [], 640, 400, false).rows, [[1, 2, 3, 4, 5], [6, 7, 8]]);
+});
+
+test("target rows hold their places, including an empty row above another lock", () => {
+  const previous = [[1, 2, 3], [4]];
+  assert.deepEqual(arrangeTargetRows([4], previous, 500, 500, true).rows, [[], [4]]);
+  assert.deepEqual(arrangeTargetRows([4, 5], previous, 500, 500, true).rows, [[5], [4]]);
+  assert.deepEqual(arrangeTargetRows([4, 5], previous, 240, 220, true).rows, [[4]]);
+  assert.deepEqual(arrangeTargetRows([], previous, 240, 220, true).rows, []);
+});
 
 test("the gunner's first lock clears the structure controls, including after wrapping", () => {
   const item = { left: 858, top: 16, width: 566 };

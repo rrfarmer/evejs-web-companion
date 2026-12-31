@@ -3,7 +3,18 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { runSlashCommand } from "./gmWrites.ts";
+import { hasElevatedPlayerRole, ROLE_GML, ROLE_WORLDMOD, runSlashCommand } from "./gmWrites.ts";
+
+test("combat view and elevated chat accept any elevated bit and exclude ordinary session flags", () => {
+  const player = 1n << 61n;
+  const excluded = [5, 24, 31, 46, 47, 48, 49, 53, 54, 57, 59, 61, 62].reduce((bits, bit) => bits | (1n << BigInt(bit)), 0n);
+  for (const role of [undefined, null, "", "operator", "-1", 0n, ROLE_GML, player, String(excluded)]) {
+    assert.equal(hasElevatedPlayerRole(role), false, String(role));
+  }
+  for (const role of [ROLE_WORLDMOD, String(excluded | ROLE_WORLDMOD), String(player | (1n << 63n))]) {
+    assert.equal(hasElevatedPlayerRole(role), true, String(role));
+  }
+});
 
 function harness(reply: unknown = "Gave 1 x Tritanium.", refusal: Error | null = null) {
   const asked: unknown[][] = [];

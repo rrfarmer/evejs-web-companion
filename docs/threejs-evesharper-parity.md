@@ -19,9 +19,9 @@ From the web repository in Windows PowerShell 7, with the matching service assem
 | --- | --- | --- |
 | Neocom IDs across feature variants | 48 native, 48 web, no missing routes | Some are hidden by flags, account roles or location. A route does not prove the transaction behind it works. |
 | Shared session windows | 11 hosts, all mounted in flight | Includes the duel invitation and Abyssal trace prompt. There is no verified Abyssal entry service in this server build. |
-| Native Open, Show and Toggle definitions | 154, with 24 lacking a matching literal | Alternate entry points, external links and internal tools all count here. |
-| Browser shortcut declarations | 299, with 8 lacking a reference or rack handler | The eight include seven locked control commands and the external offers window. A handler name alone cannot establish keyboard behavior. |
-| Direct native game mappings | 225, with 13 lacking a declaration | Four SpaceMouse controls plus conditional, regional and developer controls. This scan excludes dynamically created mappings. |
+| Native Open, Show and Toggle definitions | 154, with 23 lacking a matching literal | Alternate entry points, external links and internal tools all count here. |
+| Browser shortcut declarations | 300, with 8 lacking a reference or rack handler | The eight include seven locked control commands and the external offers window. A handler name alone cannot establish keyboard behavior. |
+| Direct native game mappings | 225, with 12 lacking a declaration | Four SpaceMouse controls plus conditional, regional and developer controls. This scan excludes dynamically created mappings. |
 | Game port | 1,135 names inventoried, 18 local or web-only helpers excluded, 1,117 RPC candidates | The separate [pilot policy](../src/gamePort/callPolicy.js) combines 707 base and 443 additional entries into 1,119 distinct names. Of these, 322 have no recorded argument form. |
 | Server evidence | 904 exact names, 0 alternate bindings, 179 manual-dispatch leads, 34 unresolved | Names and code strings say nothing about arguments, reply format, authorization or notifications. |
 | Local textures | 959 distinct literal paths under `web/src` and 30 generated ship-trait icons, all present in the supplied resource index and cache | The station hangar now resolves Explorer from the career icon folder. Other generated paths, decoding and rendering need separate checks. No resource data goes into the repository. |
@@ -92,8 +92,9 @@ Seven locked commands belong to the focused control. Return, Tab, Shift+Tab, Ctr
 
 * **Eight shortcuts lack a direct reference.** Seven are browser editing or focus commands. Check Enter, selection, clipboard and focus in custom controls. The remaining command opens contextual offers, which require an offer source outside this private world. F1 through F4 now select portrait slots inside the creation studio and respect remapped shortcuts.
 * **Display and diagnostics** now include the fullscreen toggle, window resize on reset, Engine Tools and a local PNG of the game canvas. The browser or OS can reserve keys. The screenshot excludes HTML overlays and the desktop. Reset leaves the physical monitor unchanged. Ctrl+Tab has a Ctrl+Backquote alternative in the client.
+* **[Combat View](../web/src/play/combatView.ts)** is available to elevated pilots in space. The command uses the session role mask and supports remapping. Ordinary player sessions have no binding.
 * **Window entry points** now handle season, force fade and the corporation paint tool. The active season route needs a season and available rewards. None were supplied locally. The probe scanner, faction warfare, achievements and Agency groups also have alternate routes.
-* **Other named gaps** include contextual Aura interactions and faction warfare jumps to specific tabs. Combat View is an elevated observer command. Activities is region-gated. Clone Upgrade opens the Omega store and stays offline. Jump clones have separate in-game controls. Tools such as the dungeon editor, UI debugger and image cache demo are separate from everyday play.
+* **Other named gaps** include contextual Aura interactions and faction warfare jumps to specific tabs. Activities is region-gated. Clone Upgrade opens the Omega store and stays offline. Jump clones have separate in-game controls. Tools such as the dungeon editor, UI debugger and image cache demo are separate from everyday play.
 * **Browser boundaries** include physical SpaceMouse controls and system display changes. External account, voting, support, storefront and video destinations must stay disabled under the offline rule.
 
 ## Protocol review
@@ -137,8 +138,9 @@ The 34 unresolved names in the static inventory split into these groups.
 
 ## Regression checks
 
-The [local flight suite](../scripts/flight-tests.js) passed 4,268 tests. It covers the legacy HUD and rack, range and damage feedback, flight controls, rendering, scanners, inventory, fitting, structures, station services, the game port and account flows. Run `ThreeJS.cmd test` from this checkout. The test count includes isolated cases. The flights below record what was also checked with local pilots.
+The [local flight suite](../scripts/flight-tests.js) passed 4,274 tests. It covers the legacy HUD and rack, range and damage feedback, flight controls, rendering, scanners, inventory, fitting, structures, station services, the game port and account flows. Run `ThreeJS.cmd test` from this checkout. The test count includes isolated cases. The flights below record what was also checked with local pilots.
 
+* In Amarr an Operator used Ctrl+Alt+T with Local Wing’s Caracal locked at 4.9 km. Combat View hid Selected Item, Overview, Inventory, chat, info panels and the sensor overlay. The active bracket, dial, rack, Neocom and target wheel remained available. The target card widened from 110 to 160 px. Remapping the command to Ctrl+Alt+F12, using Ctrl+F9 twice and returning to normal restored all six rectangles. The same target stayed active until an explicit unlock. A second pass allowed a newly opened Inventory to remain usable. The shortcut was restored to Ctrl+Alt+T.
 * In one duel both clients displayed 12, 13, 24 and 28 damage with matching quality and gun names, including the first shot. The shooter displayed the kinetic and thermal icons. The magazine went from 155 to 200, fired two more rounds, then returned from 198 to 200. Cargo fell from 150 to 105 to 103. Both pilots redocked. Neither browser recorded a failed HTTP request, outside request or uncaught JavaScript error.
 
 * All 164 bridge session tests also passed separately in the compatibility profile. The flight run checks that missing hold metadata, item volumes and failed lists never trigger `GetCapacity` on EveSharper. Missing readings remain unknown. A ship attribute read follows the selected game port only.

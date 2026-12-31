@@ -8,6 +8,14 @@ import type { Ask } from "./ask.ts";
 export const ROLE_GML = 18014398509481984n;
 export const ROLE_WORLDMOD = 4096n;
 
+// serviceConst.ROLEMASK_ELEVATEDPLAYER is a mask of *alternative* roles.
+// Keep the 64-bit session value intact, including the high operator bits.
+const ELEVATED_PLAYER_ROLES = 0x959c3fff7effffdfn;
+export function hasElevatedPlayerRole(role: string | bigint | null | undefined): boolean {
+  const bits = typeof role === "bigint" ? role : role && /^\d+$/.test(role) ? BigInt(role) : 0n;
+  return bits > 0n && (bits & ELEVATED_PLAYER_ROLES) !== 0n;
+}
+
 /** session.role & role == role: whether the session has that role (its roles a 64-bit mask, as its digits). */
 export function sessionHasRole(sessionRole: string | null | undefined, role: bigint): boolean {
   return typeof sessionRole === "string" && /^\d+$/.test(sessionRole) && (BigInt(sessionRole) & role) === role;

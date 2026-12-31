@@ -206,7 +206,8 @@
   import PlayLobbyTabs from "./PlayLobbyTabs.svelte";
   import CorpLogo from "./CorpLogo.svelte";
   import SystemMenu from "./SystemMenu.svelte";
-  import { commandForKey, COMBAT_WORDS, mouseButtonsAsKeys, onShortcutsChanged, scannerControlCommand, setJobBoardMode } from "../play/shortcutKeys.ts";
+  import { commandForKey, COMBAT_WORDS, mouseButtonsAsKeys, onShortcutsChanged, scannerControlCommand, setElevatedPlayer, setJobBoardMode } from "../play/shortcutKeys.ts";
+  import { hasElevatedPlayerRole } from "../bridge/gmWrites.ts";
   import { TARGET_LOCKED_LABEL } from "../play/targetLock.ts";
   import { ECM_TIME_LEFT, targetFighterWeapons } from "../play/targetWeapons.ts";
   import type { InfoWindowHost, PreviewInfoWindow } from "./infoWindowHost.ts";
@@ -1720,6 +1721,9 @@
   const flight = $derived(session?.store.flight);
   const flightGrid = $derived(session?.store.space);
   const station = $derived(session?.store.station);
+  const elevatedPlayer = $derived(hasElevatedPlayerRole($station?.online?.role));
+  $effect(() => setElevatedPlayer(elevatedPlayer));
+  onDestroy(() => setElevatedPlayer(false));
   const repairShop = $derived(session?.flow.assetRepairShop);
   const visibleRepairShop = $derived.by(() => {
     const shop = $repairShop;
@@ -5477,6 +5481,12 @@
     if (!s || planetInMode) return false;
     if (cmd === "CmdCycleFleetBroadcastScope") { s.flow.cycleBroadcastScope(); return true; }
     if (!spaceViewActive) return false;
+    if (cmd === "CmdToggleCombatView") {
+      if (view && s.store.flight.get().status?.inSpace && hasElevatedPlayerRole(s.store.station.get().online?.role)) {
+        view.setCombatView(!view.observing);
+      }
+      return true;
+    }
     const say = (title: string) => (cause: unknown) => notify({ kind: "danger", title, detail: cause instanceof Error ? cause.message : String(cause) });
     // eveCommands.CmdToggleAutopilot only operates in space. The HUD,
     // the destination menu and Ctrl+S must switch the same run.
@@ -5867,7 +5877,7 @@
       if (e.defaultPrevented || systemMenu || document.querySelector('.client-dialog, [aria-modal="true"]')) return;
       if (e.repeat) { e.preventDefault(); return; }
     }
-    if (cmd === "CmdToggleAutopilot") {
+    if (cmd === "CmdToggleAutopilot" || cmd === "CmdToggleCombatView") {
       if (e.defaultPrevented) return;
       e.preventDefault();
       if (!e.repeat && !systemMenu && !document.querySelector('.client-dialog, [aria-modal="true"]')) spaceCommand(cmd);
@@ -5909,6 +5919,9 @@
   let combatHost = $state<HTMLDivElement | null>(null);
   // Repaint the current window groups when the space rail replaces the station rail.
   let view = $state.raw<SpaceView | null>(null);
+  $effect(() => {
+    if (!elevatedPlayer || !$flight?.status?.inSpace) view?.setCombatView(false);
+  });
   const hudAboveFullscreen = hudSetting("shipHudAboveFullscreen");
   let hudLayer = $state<HTMLDivElement | null>(null);
   const fullscreenView = $derived(starMap !== null || planetInMode !== null);

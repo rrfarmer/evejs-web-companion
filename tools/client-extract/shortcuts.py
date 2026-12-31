@@ -111,7 +111,12 @@ def run(fn_src):
     def mapping(call, i):
         assert isinstance(call, ast.Call) and isinstance(call.func, ast.Name) and call.func.id == "c", ast.dump(call)
         keys = keys_of(call.args[1], i) if len(call.args) > 1 else None
-        return Mapping(cmd_of(call.args[0], i), keys)
+        cmd = cmd_of(call.args[0], i)
+        # The journal's partial job-board mapping is (ALT, None), an unbound command.
+        # shortcutKeys applies Alt-J instead when the board is disabled.
+        if cmd == "OpenJournal" and keys == ["VK_MENU"]:
+            keys = None
+        return Mapping(cmd, keys)
 
     def list_of(node, i):
         return [mapping(e, i) for e in node.elts]
@@ -159,12 +164,18 @@ def run(fn_src):
                     for v in range(lo, hi):
                         walk(st.body, m, v)
             elif isinstance(st, ast.If):
-                # sys.platform.startswith('darwin'): the Windows branch. The rest as a player's client on this server registers
-                # them (read live through gridcheck, g423: 306 commands): no GM / developer role (session.role tests), not the
-                # Chinese server (AmOnChineseServer), missions in the job board (OpenJournal not registered there), no SpaceMouse
+                # Extract the one role-dependent flight command. shortcutKeys checks the live session
+                # before registering it. Other staff tools stay out of the player command table.
                 test = ast.unparse(st.test)
+                if "ROLEMASK_ELEVATEDPLAYER" in test:
+                    for item in st.body:
+                        if isinstance(item, ast.Expr) and isinstance(item.value, ast.Call) and ast.unparse(item.value.func) == "ret.append":
+                            mm = mapping(item.value.args[0], i)
+                            if mm.cmd == "CmdToggleCombatView":
+                                out.append(mm)
+                # Windows defaults with both runtime job board commands available.
                 skip = "darwin" in test or "session.role" in test or ("AmOnChineseServer" in test and not test.startswith("not ")) \
-                    or "are_missions_in_job_board_available" in test or "evespacemouse.IsEnabled" in test
+                    or "evespacemouse.IsEnabled" in test
                 walk(st.orelse if skip else st.body, m, i)
             elif isinstance(st, (ast.FunctionDef, ast.Return)):
                 pass

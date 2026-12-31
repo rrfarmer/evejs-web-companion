@@ -13,7 +13,16 @@ export function setJobBoardMode(mode: JobBoardMode): void {
   for (const listener of listeners) listener();
 }
 
+let elevatedPlayer = false;
+export function setElevatedPlayer(enabled: boolean): void {
+  if (elevatedPlayer === enabled) return;
+  elevatedPlayer = enabled;
+  table = null;
+  for (const listener of listeners) listener();
+}
+
 export function shortcutCommandAvailable(cmd: string): boolean {
+  if (cmd === "CmdToggleCombatView") return elevatedPlayer;
   if (cmd === "OpenJobBoardWindow") return jobBoardMode !== "disabled";
   if (cmd === "OpenJournal") return jobBoardMode !== "full";
   return true;
@@ -118,7 +127,7 @@ const SCANNER_KEYS = new Set([
 ]);
 export function scannerControlCommand(cmd: string | null, target: { matches(selector: string): boolean } | null): boolean {
   if (!cmd || !target?.matches) return false;
-  if (cmd === "CmdHideUI" || cmd === "CmdToggleMap" || cmd === "CmdToggleTacticalOverlay") {
+  if (cmd === "CmdHideUI" || cmd === "CmdToggleCombatView" || cmd === "CmdToggleMap" || cmd === "CmdToggleTacticalOverlay") {
     return target.matches(".legacy-sensor-options input[type=checkbox]");
   }
   return SCANNER_KEYS.has(cmd) && target.matches(".dscan-bottom input[type=range], .ps-slider input[type=range]");
