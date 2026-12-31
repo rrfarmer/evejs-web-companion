@@ -35,10 +35,11 @@ function infoWidth(desktop: Desktop) {
  * Only reserve the space occupied by the part of the HUD that reaches this column. */
 export function sidePanelDefaults(desktop: Desktop, hud: SideHud | null) {
   const { width, height, left = 0, right = 0 } = desktop;
-  const x = left + 16;
+  let x = left + 16;
   const defaultHeight = height >= 1200 ? 350 : height >= 960 ? 320 : 260;
   let w = Math.min(chatWidth(width), Math.max(CHAT_MIN_WIDTH, width - x - 16 - right));
-  const column = hud ? infoWidth(desktop) : 312;
+  let column = hud ? infoWidth(desktop) : 312;
+  let chatReserve = 0;
   let bottom = Math.max(0, height - 16);
   let timerTop = 12, infoTop = 50, top = 0, infoBottom = height;
   if (hud) {
@@ -46,6 +47,15 @@ export function sidePanelDefaults(desktop: Desktop, hud: SideHud | null) {
     const utilityEdge = Math.floor(center - (hud.readout ? 260 : 180));
     const room = utilityEdge - x;
     if (room >= CHAT_MIN_WIDTH) w = Math.min(w, room);
+    // Use the left margin before putting chat or the system panel on an
+    // incoming effect. This keeps a pair of icons clear at 900 × 350.
+    if (hud.effects > 0 && height < LEGACY_HUD_WITH_BUFFS_HEIGHT + 120 + 2 * PANEL_GAP + 28) {
+      const edge = Math.floor(center - hud.effects / 2) - PANEL_GAP;
+      if (edge - left >= w) {
+        x = Math.min(x, edge - w);
+        column = Math.min(column, edge - left);
+      }
+    }
     const reserve = (edge: number) => {
       if (hud.fighters && edge + PANEL_GAP > center + 84) return FIGHTER_TRAY_HEIGHT + PANEL_GAP;
       if (hud.effects > 0 && edge + PANEL_GAP > center - hud.effects / 2) return LEGACY_HUD_WITH_BUFFS_HEIGHT + PANEL_GAP;
@@ -57,7 +67,8 @@ export function sidePanelDefaults(desktop: Desktop, hud: SideHud | null) {
       infoTop = aboveInfo + (hud.timers ? 38 : 0);
     }
     if (!hud.top) {
-      bottom = Math.max(120, height - (reserve(x + w) || 16));
+      chatReserve = reserve(x + w);
+      bottom = Math.max(120, height - (chatReserve || 16));
       infoBottom -= aboveInfo;
     }
     // The icon strip, search, location and route take 164 px before compaction.
@@ -67,8 +78,24 @@ export function sidePanelDefaults(desktop: Desktop, hud: SideHud | null) {
   const chat = { x, y: Math.max(top, bottom - h), w, h };
   // On short desktops use the empty timer row before clipping the route header.
   if (hud && !hud.timers && infoTop === 50) infoTop = Math.min(50, Math.max(12, chat.y - PANEL_GAP - 164));
-  const info = { left, top: infoTop, width: column, bottom: infoBottom };
-  return { chat, info, timerTop };
+  // Share a row with the scrollable info panels when chat would cover the
+  // timers or the last header. Keep the space for two dials stable as one ends.
+  const short = hud && chat.y < infoTop + 28 + PANEL_GAP;
+  const compactTimers = !!(short && hud.timers);
+  if (short) {
+    const row = 28 + PANEL_GAP;
+    // Use the outer margins and the empty lip of the rack before moving
+    // any controls. Never reduce chat below its minimum height.
+    const extra = chatReserve > 208 ? PANEL_GAP : PANEL_GAP + 10;
+    const last = hud.top ? height : Math.min(height - 190, bottom + extra);
+    chat.y = Math.max(chat.y, Math.min(last - h, timerTop + row));
+    timerTop = infoTop = Math.max(0, Math.min(timerTop, chat.y - row));
+    if (!hud.top) infoBottom = Math.max(infoBottom, chat.y);
+  }
+  const inset = compactTimers ? 8 + 2 * 46 : 0;
+  const timerLeft = left + (compactTimers ? 8 : 56);
+  const info = { left: left + inset, top: infoTop, width: column - inset, bottom: infoBottom };
+  return { chat, info, timerTop, timerLeft, compactTimers };
 }
 
 /** Keep the rack clear even when a stack of both windows at minimum height

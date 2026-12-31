@@ -21,10 +21,11 @@
   import { clientTexture } from "../play/window.ts";
   import { playUiEvent } from "../play/uiAudio.ts";
   import { unwrapLong } from "../bridge/wire.ts";
+  import { placeTimerHint } from "./buffHint.ts";
   import { onMount, untrack } from "svelte";
 
-  let { store, flow, showPilot, pilotMenu, top = 12, left = 104, onVisible }: {
-    top?: number; left?: number; onVisible?: (visible: boolean) => void;
+  let { store, flow, showPilot, pilotMenu, top = 12, left = 104, compact = false, onVisible }: {
+    top?: number; left?: number; compact?: boolean; onVisible?: (visible: boolean) => void;
     store: ClientStore;
     flow: AppFlow;
     showPilot: (id: number) => void;
@@ -185,7 +186,7 @@
   // tooltip in EveLabelSmall at 62, 234 wide; as high as the text and 2 x defaultPadding 4. It goes (FadeOut) once,
   // a second after it came, the pointer is neither on it nor on its timer (the live client, gridcheck g282: 300 x 72,
   // the time '00:57' at (8, 24), the text (62, 4) 234 x 64).
-  let hint = $state<{ k: string; x: number; y: number; fading: boolean } | null>(null);
+  let hint = $state<{ k: string; dial: HTMLElement; fading: boolean } | null>(null);
   let hintTimer: ReturnType<typeof setTimeout> | null = null;
   let hintWatch: ReturnType<typeof setInterval> | null = null;
   let dismissHint: ReturnType<typeof setTimeout> | null = null;
@@ -197,8 +198,7 @@
     hintTimer = setTimeout(() => {
       if (!el.isConnected || overDial !== k || (hint?.k === k && !hint.fading)) return;
       if (dismissHint) clearTimeout(dismissHint);
-      const r = el.getBoundingClientRect();
-      hint = { k, x: Math.max(0, Math.min(r.left + 16, window.innerWidth - 300)), y: r.top + 16, fading: false };
+      hint = { k, dial: el, fading: false };
       const shownAt = Date.now();
       if (hintWatch) clearInterval(hintWatch);
       hintWatch = setInterval(() => {
@@ -240,7 +240,7 @@
   const C = 2 * Math.PI * R;
 </script>
 
-<div class="cw-timers" style:top={top + "px"} style:left={left + "px"}>
+<div class="cw-timers" class:compact={compact && shown.length > 2} style:top={top + "px"} style:left={left + "px"}>
   {#each shown as { k, v, gone } (k)}
     {@const look = LOOKS[k]!}
     {@const ratio = gone ? 0 : shownRatio(k, v)}
@@ -264,7 +264,7 @@
 </div>
 {#if hint}
   {@const look = LOOKS[hint.k]!}
-  <div class="cw-hint" class:fading={hint.fading} class:details={hint.k === "engagement"} role="tooltip" style={`--cw: rgb(${look.rgb}); left: ${hint.x}px; top: ${hint.y}px`}
+  <div class="cw-hint" class:fading={hint.fading} class:details={hint.k === "engagement"} role="tooltip" use:placeTimerHint={hint.dial} style={`--cw: rgb(${look.rgb})`}
     onmouseenter={() => { overHint = true; }} onmouseleave={() => { overHint = false; }}>
     {#if hint.k === "engagement" && engagement}
       <EngagementDetails rows={engagement.rows} {store} {flow} {showPilot} {pilotMenu} time={mmss}
@@ -289,7 +289,9 @@
 
 <style>
   .cw-timers { position: fixed; left: 104px; top: 12px; height: 32px; display: flex; z-index: 6; pointer-events: none; }
-  .cw-hint { position: fixed; width: 300px; z-index: 26; display: flex; align-items: center; background: rgba(0, 0, 0, 0.85);
+  .cw-timers.compact { max-width: 92px; height: 52px; margin-top: -10px; padding-block: 10px; box-sizing: border-box;
+    overflow-x: auto; overflow-y: hidden; scrollbar-width: thin; pointer-events: auto; }
+  .cw-hint { position: fixed; width: 300px; max-width: 100vw; max-height: 100vh; overflow: auto; z-index: 26; display: flex; align-items: safe center; background: rgba(0, 0, 0, 0.85);
     box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.25); animation: cw-hint-in 0.5s; transition: opacity 0.25s; }
   .cw-counter { position: absolute; left: 34px; top: -2px; font: bold 15px/18px 'EVE Sans Neue', 'Segoe UI', sans-serif; color: var(--cw); pointer-events: none; }
   .cw-hint.details { width: 240px; }

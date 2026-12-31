@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { getShipTraits } from "../app/api.ts";
 import type { ShipTraitBonus, ShipTraitsHeld } from "../bridge/hullBrowser.ts";
-import { buffHintPosition } from "../ui/buffHint.ts";
+import { buffHintPosition, timerHintPosition } from "../ui/buffHint.ts";
 import { NUMBERED_EFFECT, PLAIN_EFFECT, systemEffectHint } from "./systemEffectHint.ts";
 
 const held: ShipTraitsHeld = { traits: new Map(), unitNameIDs: new Map([[105, 600]]) };
@@ -45,6 +45,15 @@ test("the ship traits read retains the system icon, false polarity and ordinary 
   assert.equal(data.unitNameIDs[105], 600);
   assert.deepEqual(systemEffectHint({ skills: [], role: [], misc: [plain] }, held, words),
     [{ prefix: "", value: "20", suffix: " ship velocity", tone: "neutral" }]);
+});
+
+test("timer details stay joined to the dial when the engagement list opens above a short desktop", () => {
+  const dial = { left: 56, top: 194 };
+  assert.deepEqual(timerHintPosition(dial, 240, 154, 900, 350), { left: 72, top: 56 });
+  assert.deepEqual(timerHintPosition(dial, 240, 140, 900, 350), { left: 72, top: 210 });
+  assert.deepEqual(timerHintPosition({ left: 104, top: 12 }, 300, 72, 1024, 720), { left: 120, top: 28 });
+  assert.deepEqual(timerHintPosition({ left: 300, top: 140 }, 240, 280, 380, 350), { left: 140, top: 70 });
+  assert.deepEqual(timerHintPosition(dial, 300, 400, 280, 350), { left: 0, top: 0 });
 });
 
 test("effect hints face away from the capacitor and follow a shifted HUD inside the viewport", () => {

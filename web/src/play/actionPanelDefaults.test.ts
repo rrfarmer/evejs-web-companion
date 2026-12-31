@@ -6,6 +6,56 @@ import { hudHorizontalOffset } from "./legacyHudPosition.ts";
 
 const chatPanelDefaults = (...args: Parameters<typeof sidePanelDefaults>) => sidePanelDefaults(...args).chat;
 
+test("the automatic chat leaves the two status timers and a scrollable system header clear on the shortest desktops", () => {
+  for (const [width, height] of [[900, 350], [800, 390], [900, 375]] as const) {
+    for (const top of [false, true]) for (const timers of [false, true]) for (const right of [0, 48]) {
+      const d = { width, height, left: 48 - right, right };
+      const offset = hudHorizontalOffset(0, width, d, false);
+      const { chat, info, timerTop, timerLeft, compactTimers } = sidePanelDefaults(d, {
+        offset, top, timers, readout: true, effects: 0, fighters: false,
+      });
+      assert.ok(chat.h >= 120 && chat.y + chat.h <= height);
+      assert.ok(info.top >= 0 && info.top + 28 <= chat.y - 8);
+      assert.ok(info.width >= 168 && info.left >= d.left);
+      if (!timers) continue;
+      assert.equal(compactTimers, true);
+      assert.ok(timerTop + 32 <= chat.y - 4 && timerTop >= 0);
+      assert.ok(timerLeft + 92 <= info.left && timerLeft >= d.left);
+      assert.ok(top ? timerTop >= 194 : chat.y + chat.h <= height - 190);
+    }
+  }
+});
+
+test("short chat stays out of both incoming icons, even as the timer row compacts", () => {
+  for (const [width, height] of [[900, 350], [800, 408], [800, 400]] as const) {
+    for (const top of [false, true]) for (const right of [0, 48]) {
+      const d = { width, height, left: 48 - right, right };
+      const offset = hudHorizontalOffset(0, width, d, false);
+      const { chat, info, timerTop } = sidePanelDefaults(d, {
+        offset, top, readout: false, timers: true, effects: 96, fighters: false,
+      });
+      const edge = width / 2 + offset - 48;
+      assert.ok(chat.x >= d.left);
+      assert.ok(chat.x + chat.w + 8 <= edge || (top ? chat.y : height - chat.y - chat.h) >= 244);
+      assert.ok(info.left + info.width + 8 <= edge || (top ? info.top : height - chat.y) >= 244);
+      assert.ok(timerTop + 32 <= chat.y - 4 && info.top + 28 <= chat.y - 8);
+    }
+  }
+});
+
+test("sharing one row respects the effects reserve and ends as soon as both rows fit", () => {
+  const d = { width: 800, height: 410, left: 48 };
+  const hud = { offset: -131, top: true, readout: true, timers: true, effects: 48, fighters: false };
+  const short = sidePanelDefaults(d, hud);
+  assert.equal(short.compactTimers, true);
+  assert.ok(short.timerTop >= 244 && short.info.top >= 244);
+  const roomy = sidePanelDefaults({ ...d, height: 510 }, hud);
+  assert.equal(roomy.compactTimers, false);
+  assert.equal(roomy.timerLeft, 104);
+  assert.equal(roomy.info.left, d.left);
+  assert.equal(roomy.info.top, roomy.timerTop + 38);
+});
+
 test("short desktops reuse the empty timer band without ever covering a timer", () => {
   const d = { width: 800, height: 510, left: 48 };
   const hud = { offset: -131, top: false, readout: true, effects: 0, fighters: false };

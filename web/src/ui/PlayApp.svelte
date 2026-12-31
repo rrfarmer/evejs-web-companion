@@ -8054,7 +8054,7 @@
   <!-- the crimewatch timers on the side panels (CrimewatchTimers.svelte, crimewatchTimers.py), in space -->
   {#if session && spaceViewActive}
     <CrimewatchTimers store={session.store} flow={session.flow}
-      top={sideLayout.timerTop} left={sideLayout.info.left + 56} onVisible={on => { timersShown = on; }}
+      top={sideLayout.timerTop} left={sideLayout.timerLeft} compact={sideLayout.compactTimers} onVisible={on => { timersShown = on; }}
       showPilot={(characterID) => showInfo({ kind: "character", characterID })}
       pilotMenu={(event, id) => {
         if (!session) return;
