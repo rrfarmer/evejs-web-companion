@@ -9737,6 +9737,8 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     if (sessionNames?.some((name) => name === "stationid" || name === "solarsystemid" || name === "shipid" || name === "structureid")) {
       buffBarSignal.set(shipEffectsReset(jammersReset(buffBarSignal.get())));
       fighters.retainEffects(() => false);
+    } else if (method === "DoBallClear") {
+      buffBarSignal.set(shipEffectsReset(buffBarSignal.get()));
     }
     contactLoggedOnOrOff(method, args);
     // The client's session takes the new corporation, alliance and roles as the change says them; so does the

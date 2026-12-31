@@ -50,6 +50,8 @@ import { MountedBeams } from "./mountedBeam.ts";
 import { impactOverlayOf, IMPACT_ANIMATIONS, type ImpactOverlay } from "../three/impactOverlay.ts";
 import { MissileFx } from "./missileFx.ts";
 import { ShipFx } from "./shipFx.ts";
+import { TetherFx } from "./tetherFx.ts";
+import { tetherGraphic } from "./tetherLinks.ts";
 import { MiningSurveyWave, miningWaveSounds, miningWaveTargets } from "./miningSurveyWave.ts";
 import { iskAndRound, miningBracketReadout, type MiningScanTypeFacts } from "../bridge/miningScanResults.ts";
 import { AsteroidModels } from "../three/asteroidModel.ts";
@@ -1368,6 +1370,7 @@ export class SpaceView {
   readonly missileFx = new MissileFx();
   /** The ShipEffects playing (shipFx.ts): a web's vortex on its target and the like. */
   readonly shipFx = new ShipFx();
+  readonly tetherFx = new TetherFx(tetherGraphic);
   private readonly miningSurvey = new MiningSurveyWave();
   private readonly miningHoldBracket = document.createElement("button");
   /** The hold's used volume at the last update, for CircularInventoryGauge.animate_full on an arrival into a full hold. */
@@ -2022,7 +2025,7 @@ export class SpaceView {
     // SpaceShadowAtlas uses the renderer's depth draws for the sun's cascades.
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
-    this.scene.add(this.warpTunnel.object, this.turretFx.group, this.missileFx.group, this.shipFx.group, this.mountedBeams.group);
+    this.scene.add(this.warpTunnel.object, this.turretFx.group, this.missileFx.group, this.shipFx.group, this.tetherFx.group, this.mountedBeams.group);
     this.scene.add(this.miningSurvey.group);
     live.fxListeners.add(this.hearFx);
     this.camera.position.set(-600, 250, 900);
@@ -2504,6 +2507,7 @@ export class SpaceView {
     this.live.fxListeners.delete(this.hearFx);
     this.turretFx.dispose();
     this.mountedBeams.dispose();
+    this.tetherFx.dispose();
     this.miningSurvey.dispose();
     this.asteroidModels.dispose();
     this.collectionExplosions.clear();
@@ -7661,13 +7665,16 @@ export class SpaceView {
     this.turretFx.update((id) => this.placeOf(id, origin), now, (id) => this.snapshot?.entities.find((e) => e.itemID === id)?.radius ?? this.gone.get(id)?.radius ?? null, this.camera, this.graphics.lost ? null : this.renderer);
     // the ShipEffects at their balls: the model's bounding sphere radius (GetBoundingSphereRadius: its SOF hull's),
     // else the ball's
+    const effectRadiusOf = (id: number, model?: THREE.Object3D) => {
+      const sphere = model?.userData.boundingSphere as number[] | null | undefined;
+      return sphere?.[3] ?? this.snapshot?.entities.find((e) => e.itemID === id)?.radius ?? null;
+    };
     const effectBallOf = (id: number) => {
       const position = this.placeOf(id, origin);
       if (!position) return null;
       const mark = this.marks.get(id);
       const model = mark?.userData.model as THREE.Object3D | undefined;
-      const sphere = model?.userData.boundingSphere as number[] | null | undefined;
-      const radius = sphere?.[3] ?? this.snapshot?.entities.find((e) => e.itemID === id)?.radius ?? null;
+      const radius = effectRadiusOf(id, model);
       // its model's local box (the first level's meshes, in the model's frame), kept; its centre where the model is now
       let box = model?.userData.localBox as { min: THREE.Vector3; max: THREE.Vector3 } | undefined;
       if (model && !box) {
@@ -7692,8 +7699,14 @@ export class SpaceView {
       };
     };
     this.shipFx.update(effectBallOf, now);
-    this.mountedBeams.update(this.live.mountedEffects.active, this.live.effectSimNow() ?? this.live.simNow(),
-      id => this.marks.has(id) ? effectBallOf(id) : null);
+    const fxTime = this.live.effectSimNow() ?? this.live.simNow();
+    const onGrid = (id: number) => this.marks.has(id) ? effectBallOf(id) : null;
+    this.mountedBeams.update(this.live.mountedEffects.active, fxTime, onGrid);
+    this.tetherFx.update(this.live.tethers.active, fxTime, id => {
+      // Tethers follow the ball centres. Avoid measuring every mesh in a large structure for its local box.
+      const mark = this.marks.get(id);
+      return mark ? { position: mark.position, radius: effectRadiusOf(id, mark.userData.model) } : null;
+    });
     this.stepMissiles(origin, moved, dt);
     this.stepTurrets(origin, dt);
     this.stepImpacts(dt);
@@ -7753,6 +7766,7 @@ export class SpaceView {
     // fxSequencer: with Effects off the ship effects (not the turrets') are disabled
     this.shipFx.group.visible = settings.effectsEnabled;
     this.mountedBeams.group.visible = settings.effectsEnabled;
+    this.tetherFx.group.visible = settings.effectsEnabled;
     this.miningSurvey.group.visible = settings.effectsEnabled;
     const surveyTime = this.miningSurveyUsesSimClock ? this.live.effectSimNow() : now;
     if (surveyTime !== undefined) this.miningSurvey.update(surveyTime, ego, id => {
@@ -7821,6 +7835,7 @@ export class SpaceView {
     // only their minScreenSize acts (775 of the 783 meshes under the dynamic ones have one)
     childMeshesHidden += this.gateChildMeshes(this.missileFx.group, 2, eye, ahead, across, lod.lodFactor, 30);
     childMeshesHidden += this.gateChildMeshes(this.shipFx.group, 2, eye, ahead, across, lod.lodFactor, 30);
+    childMeshesHidden += this.gateChildMeshes(this.tetherFx.group, 2, eye, ahead, across, lod.lodFactor, 30);
     this.lodCulled = culled;
     this.frustumCulled = outOfView;
     this.lodBoostersHidden = boostersHidden;

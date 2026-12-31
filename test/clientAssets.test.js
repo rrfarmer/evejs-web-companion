@@ -184,6 +184,34 @@ test("a cold SKIN request bakes a separate SOF variant over the stock geometry",
   assert.deepEqual(extracted, [["--type-skin", "95630", "3657"]]);
 });
 
+test("the local asset route refreshes only old tether links and can still serve a portable cache", async t => {
+  const temp = await fs.mkdtemp(path.join(os.tmpdir(), "flight-link-"));
+  t.after(() => fs.rm(temp, { recursive: true, force: true }));
+  const clientRoot = path.join(temp, "install"), root = path.join(temp, "assets"), dir = path.join(root, "3724492");
+  const link = "effects.Tethering", other = "effects.ArmorRepair";
+  await put(clientRoot, "tq/start.ini", "build=3724492\n");
+  for (const guid of [link, other]) await put(dir, `fx/${guid}.json`, JSON.stringify({ fxBuild: 5, guid }));
+  const read = async (url, guid) => {
+    const response = await fetch(url(`/client-assets/fx/${guid}.json`));
+    assert.equal(response.status, 200);
+    return response.json();
+  };
+  const calls = [];
+  await withAssets({ root, async extract() { assert.fail("a portable cache works without an install"); } }, async url => {
+    assert.equal((await read(url, link)).fxBuild, 5);
+  });
+  await withAssets({ root, clientRoot, async extract(args) {
+    calls.push(args.slice(-2));
+    await put(dir, `fx/${link}.json`, JSON.stringify({ fxBuild: 6, guid: link, linkEffect: { root: {} } }));
+  } }, async url => {
+    assert.equal((await read(url, other)).fxBuild, 5);
+    const links = await Promise.all([read(url, link), read(url, link)]);
+    for (const item of links) assert.deepEqual(item.linkEffect, { root: {} });
+    assert.equal((await read(url, link)).fxBuild, 6);
+  });
+  assert.deepEqual(calls, [["--fx", link]]);
+});
+
 test("the portal's production route refreshes the cached shader quality branches", async t => {
   const temp = await fs.mkdtemp(path.join(os.tmpdir(), "evejs-client-portal-"));
   t.after(() => fs.rm(temp, { recursive: true, force: true }));

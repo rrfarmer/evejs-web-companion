@@ -5451,8 +5451,11 @@ function createGamePortPilots({
         // targetMgr.DoBallsAdded_: a target held for its ball is one now.
         entry.targets.ballsAdded(slims.map((slim) => slim.get("itemID")));
       };
-      // targetMgr.DoBallClear: a whole new state empties both lists.
-      entry.space.park.onBallClear = () => entry.targets.ballClear();
+      // DoBallClear precedes the new state's effectStates, even if the pilot and system are unchanged.
+      entry.space.park.onBallClear = () => {
+        entry.targets.ballClear();
+        if (sessions.has(entry.handle)) record(entry, notificationToBridgeJson({ method: "DoBallClear", args: [] }));
+      };
       // subwaySvc.OnSpecialFX (417 to 438): a travel effect (IsTravelEffect) played on the pilot's own ship begins its
       // jump through the effect's target (StartJump, PreJumpServiceCalls: OnJumpStarted(gateID, destinationID)). The
       // entry is the ballpark's, which the page is not given: that one is handed on as the server sent it, in order

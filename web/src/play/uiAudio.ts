@@ -334,14 +334,14 @@ export function typeSoundsOf(): Promise<Record<string, string>> {
 }
 
 /** A looping sound in the world: moved with its object, stopped when it is let go. */
-export interface WorldLoop { move(at: Vec3): void; stop(fadeMs?: number): void }
+export interface WorldLoop { move(at: Vec3, level?: number): void; stop(fadeMs?: number): void }
 /**
  * An ambient event at an object (SetupAmbientAudio / PlayAmbientAudio): its sounds looped (the ship sounds are
  * loops in Wwise - the loop flag is not read from the bank here), placed and moved with the object, at master x
  * World level, until stopped (the client's shipsounds_stop as the camera looks elsewhere).
  */
-export function playWorldLoop(name: string, at: Vec3, signal?: AbortSignal): Promise<WorldLoop> {
-  return playMovingWorldSound(name, at, true, signal);
+export function playWorldLoop(name: string, at: Vec3, signal?: AbortSignal, scale = 1): Promise<WorldLoop> {
+  return playMovingWorldSound(name, at, true, signal, scale);
 }
 
 /** A moving emitter's event, with the loop flags from its sound bank. */
@@ -349,7 +349,7 @@ export function playMovingWorldEvent(name: string, at: Vec3, signal?: AbortSigna
   return playMovingWorldSound(name, at, false, signal);
 }
 
-async function playMovingWorldSound(name: string, at: Vec3, forceLoop: boolean, signal?: AbortSignal): Promise<WorldLoop & { readonly active: boolean }> {
+async function playMovingWorldSound(name: string, at: Vec3, forceLoop: boolean, signal?: AbortSignal, scale = 1): Promise<WorldLoop & { readonly active: boolean }> {
   const distance = Math.hypot(at.x - listenerAt.x, at.y - listenerAt.y, at.z - listenerAt.z);
   await Promise.all([askAttenuations(), askSoundProps()]);
   const sounds = pick((await eventsMap())[String(wwiseId(name))] ?? null, distance);
@@ -363,13 +363,13 @@ async function playMovingWorldSound(name: string, at: Vec3, forceLoop: boolean, 
     sound: string; opening: (time: number) => number }>();
   const handle = {
     get active() { return nodes.size > 0; },
-    move(p: Vec3) {
+    move(p: Vec3, level = 1) {
       // (its attenuation followed as it or the camera moves)
       const d = Math.hypot(p.x - listenerAt.x, p.y - listenerAt.y, p.z - listenerAt.z);
-      const gain = volume();
+      const gain = volume() * level;
       for (const n of nodes) {
         n.panner.positionX.value = p.x; n.panner.positionY.value = p.y; n.panner.positionZ.value = p.z;
-        n.gain.gain.value = gain * n.base * attenuationAt(n.sound, d);
+        n.gain.gain.value = gain * n.base * attenuationAt(n.sound, d, scale);
       }
     },
     stop(fadeMs = 0) {
@@ -405,7 +405,7 @@ async function playMovingWorldSound(name: string, at: Vec3, forceLoop: boolean, 
     const gain = ctx.createGain();
     const envelope = ctx.createGain();
     const base = sounds[n]!.gain * own.gain;
-    gain.gain.value = volume() * base * attenuationAt(sound, distance);
+    gain.gain.value = volume() * base * attenuationAt(sound, distance, scale);
     const panner = placer(ctx, at);
     panner.connect(ctx.destination);
     source.connect(envelope).connect(gain).connect(forceLoop ? panner : muffled(ctx, sound, panner));

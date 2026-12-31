@@ -495,7 +495,7 @@ function meshAreas(mesh, skipped, smartBeam = false, staticSprites = false) {
       const fx = named === "quadinstancedv5" ? "quadv5" : named;
       const opts = Object.fromEntries((a.effect?.options?.items ?? []).filter((r) => Array.isArray(r)));
       // a distortion area draws into the distortion map (ubershaderdistortion.fx, the one effect such areas use)
-      const drawn = kind === "distortion" ? fx === "ubershaderdistortion" : ["ubershader", "fx3dv5", "ubershadertwosided", "ubershadercube", "flare", "twocolorflare", "quadv5", "quadglassv5", "quaddetailv5", "fxv5", "wormholefx", "wormholetransition", "jumptunneluber", "sunwhisps", "childhazespherical"].includes(fx)
+      const drawn = kind === "distortion" ? fx === "ubershaderdistortion" : ["ubershader", "fx3dv5", "fxlinkv5", "ubershadertwosided", "ubershadercube", "flare", "twocolorflare", "quadv5", "quadglassv5", "quaddetailv5", "fxv5", "wormholefx", "wormholetransition", "jumptunneluber", "sunwhisps", "childhazespherical"].includes(fx)
         || fx === "texturecolor"
         || (staticSprites && STATIC_SPRITE_EFFECTS.has(fx))
         || (smartBeam && kind === "additive" && fx === "ubershaderinstanced")
@@ -1359,6 +1359,24 @@ export function readEffectFile(rf, path, selectRoot = (root) => root, { allShade
   }
   return { res, root, skipped, external, ownerBindings, childEffects: childEffectRoots(), duration: o?.duration ?? -1, boundingSphereRadius: o?.boundingSphereRadius ?? 0,
     firstSet: firstSetOf(o) };
+}
+
+/** Only the tether needs a new local definition. Other effects keep their cached geometry. */
+export function fxBuildFor(guid) {
+  return guid === "effects.Tethering" ? 6 : 5;
+}
+
+/** Keep a targeted link's mesh in its own frame. The two live balls replace its preview orientation.
+ * The parameter bindings use link strength as their input and must never advance on their own.
+ */
+export function linkEffectRoot(link) {
+  if (link?.type !== "EveChildLink" || link.mesh?.type !== "Tr2Mesh" || !link.mesh.geometryResPath) return null;
+  return {
+    type: "EveChildContainer", name: link.name,
+    objects: [{ type: "EveChildMesh", mesh: link.mesh, minScreenSize: link.minScreenSize }],
+    curveSets: [{ type: "TriCurveSet", name: "linkStrength", playOnLoad: false,
+      curves: link.linkStrengthCurves ?? [], bindings: link.linkStrengthBindings ?? [] }],
+  };
 }
 
 /**

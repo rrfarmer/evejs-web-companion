@@ -6,6 +6,7 @@
 import { createSignal } from "../store/signals.ts";
 import { MoonDrillGrid } from "./moonDrillGrid.ts";
 import { MountedEffects } from "../bridge/mountedEffects.ts";
+import { Tethers } from "../bridge/tether.ts";
 import { Park, Ballpark, marshalDecode, readFeedItem, applyToPark, type Ball, type FeedItem } from "virtual:destiny";
 
 interface ClockSample { simTime: number; simDilation?: number }
@@ -14,6 +15,7 @@ export interface FeedHello extends ClockSample { solarSystemID: number | null; s
 export class LivePark {
   readonly moonDrills = new MoonDrillGrid();
   readonly mountedEffects = new MountedEffects();
+  readonly tethers = new Tethers();
   park = this.wire(new Park({ ballpark: new Ballpark() }));
   /** The hull whose SetState, including replayed effects, has been applied. */
   readonly readyHull = createSignal<number | null>(null);
@@ -45,6 +47,7 @@ export class LivePark {
       if (this.hello.reset) {
         this.moonDrills.reset();
         this.mountedEffects.reset();
+        this.tethers.reset();
         this.park = this.wire(new Park({ ballpark: new Ballpark() }));
         this.items = 0;
         this.resets++;
@@ -85,11 +88,15 @@ export class LivePark {
   private wire(park: Park): Park {
     // A fresh SetState can replace an observation without changing solar systems.
     // Clear the previous phases before Park replays the ones still on grid.
-    park.onBallClear = () => this.mountedEffects.reset();
+    park.onBallClear = () => {
+      this.mountedEffects.reset();
+      this.tethers.reset();
+    };
     park.onEvent = (name, args) => {
       if (name === "OnSpecialFX") {
         this.moonDrills.onEffect(args);
         this.mountedEffects.hear(args, this.effectSimNow() ?? this.simNow());
+        this.tethers.hear(args);
       }
       for (const fn of this.fxListeners) { try { fn(name, args); } catch { /* a listener's failure is its own */ } }
     };
@@ -102,6 +109,7 @@ export class LivePark {
     this.effectClock = null;
     this.moonDrills.reset();
     this.mountedEffects.reset();
+    this.tethers.reset();
     this.readyHull.set(null);
   }
 
@@ -167,7 +175,10 @@ export class LivePark {
     if (this.offset === null) return 0;
     const steps = this.park.onTick(this.simNow());
     if (steps > 0) this.syncReadyHull();
-    if (this.park.validState) this.mountedEffects.step(this.effectSimNow() ?? this.simNow(), this.park.ballpark.balls);
+    if (this.park.validState) {
+      this.mountedEffects.step(this.effectSimNow() ?? this.simNow(), this.park.ballpark.balls);
+      this.tethers.prune(this.park.ballpark.balls);
+    }
     return steps;
   }
 

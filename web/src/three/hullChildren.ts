@@ -7,6 +7,7 @@
 import * as THREE from "three";
 import { gfx } from "../play/gfxSettings.ts";
 import { logDepth } from "./logDepth.ts";
+import { linkMaterial } from "./linkMaterial.ts";
 import { wormholeMaterial } from "./wormholeMaterial.ts";
 import { wormholeTransitMaterial } from "./wormholeTransitMaterial.ts";
 import { jumpTunnelMaterial } from "./jumpTunnelMaterial.ts";
@@ -1436,6 +1437,7 @@ async function childMesh(node: SofChildMesh, animator?: ChildAnimator): Promise<
         }
         if (!materials.has(area)) {
           const make = ({ fx3dv5: fx3dMaterial, motionvectorramp: motionVectorRampMaterial, ubershadertwosided: twoSidedUberMaterial,
+            fxlinkv5: (a: SofChildMeshArea) => linkMaterial(a, sampledChildTexture),
             texturecolor: textureColorMaterial, flare: flareMaterial, twocolorflare: twoColorFlareMaterial, ubershadercube: uberCubeMaterial,
             wormholefx: (a: SofChildMeshArea) => wormholeMaterial(a, childTexture),
             wormholetransition: (a: SofChildMeshArea) => wormholeTransitMaterial(a, (url) => sampledChildTexture(url, 16)),

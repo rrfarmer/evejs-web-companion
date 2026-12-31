@@ -11,6 +11,7 @@ const { isPaperDollPreviewHair } = require("../../tools/client-extract/lib/paper
 const { droneTurret } = require("../../tools/client-extract/lib/droneTurrets.mjs");
 const { SOF_BUILD, GRAPHIC_SOF_DEFAULTS, sofVariant } = require("../../tools/client-extract/lib/sof.mjs");
 const { TURRET_BUILD } = require("../../tools/client-extract/lib/turret.mjs");
+const { fxBuildFor } = require("../../tools/client-extract/lib/children.mjs");
 const { CELESTIAL_BUILD } = require("../../tools/client-extract/lib/typeGraphics.mjs");
 const { brotliVariant, compressibleAsset, sourceTag } = require("../../tools/client-extract/lib/assetCompression.cjs");
 const { encoderPath, hullColor, ktx2Variant, needsHullColor, suffix: KTX2_SUFFIX } = require("../../tools/client-extract/lib/hullColorCompression.cjs");
@@ -310,7 +311,10 @@ async function resolveAsset(rel, dir, ensure, canExtract, queueColors) {
     return { file: await ensure(file, ["--effect", id], wormhole ? '"effectBuild":7' : portal ? '"effectBuild":6' : '"effectBuild":4') };
   }
   const fx = /^\/fx\/(effects\.[A-Za-z0-9_]+)\.json$/.exec(rel);
-  if (fx) return { file: await ensure(`fx/${fx[1]}.json`, ["--fx", fx[1]], canExtract() ? '"fxBuild":5' : '"fxBuild":') };
+  if (fx) {
+    const build = fxBuildFor(fx[1]);
+    return { file: await ensure(`fx/${fx[1]}.json`, ["--fx", fx[1]], canExtract() ? `"fxBuild":${build}` : '"fxBuild":') };
+  }
 
   const graphicsForType = (id) => readJson(path.join(dir, "typeGraphics.json"))[id];
   const typeGraphic = /^\/type-graphic\/([1-9]\d{0,9})$/.exec(rel);

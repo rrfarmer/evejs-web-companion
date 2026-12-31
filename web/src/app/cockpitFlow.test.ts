@@ -342,6 +342,32 @@ test("the ship HUD combines GetAllInfo, local effect details and live changes wi
   assert.equal(loadedIcons, 1);
 });
 
+test("a full grid replaces tether and repair effects without requiring a session change", async () => {
+  const { flow, source } = await onlineFlow();
+  await flow.loadFlightStatus();
+  const shown = () => flow.buffBar.get().shipEffects.map(effect => effect.guid);
+  let sequence = 0;
+  const link = (guid: string, start = true, ship = SHIP_ID) => source.emit(notificationFrame("OnSpecialFX",
+    [ship, null, null, 101, null, guid, false, start, true, -1, null, null, 0], ++sequence));
+  link("effects.Tethering");
+  link("effects.TetheringRepair");
+  await settle();
+  assert.deepEqual(shown(), ["effects.Tethering", "effects.TetheringRepair"]);
+  link("effects.TetheringRepair", false);
+  await settle();
+  assert.deepEqual(shown(), ["effects.Tethering"]);
+  link("effects.TetheringRepair");
+  source.emit(notificationFrame("DoBallClear", [], ++sequence));
+  link("effects.TetheringRepair", true, RAT_ID);
+  link("effects.Tethering");
+  link("effects.Tethering");
+  await settle();
+  assert.deepEqual(shown(), ["effects.Tethering"]);
+  source.emit(notificationFrame("DoBallClear", [], ++sequence));
+  await settle();
+  assert.deepEqual(shown(), []);
+});
+
 test("death zone updates follow the local system and active ship, with an explicit protected state", async () => {
   const { flow, source } = await onlineFlow();
   await flow.loadFlightStatus();

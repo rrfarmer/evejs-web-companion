@@ -799,6 +799,24 @@ test("a drone order asked of entity by its name is made as the client makes it: 
   assert.deepEqual(docked.pilots.callLedger().find((each) => each.pair === "entity.CmdSalvage").statuses, { "web-only": 1 });
 });
 
+test("a replacement park clears standing HUD effects before replaying our tether", async () => {
+  const hand = handTicked();
+  const built = build(IN_SPACE, hand.options);
+  const { bridgeSessionID: handle } = await built.pilots.selectCharacter([PILOT, null, true], null, FIELDS);
+  await built.pilots.bindObject("beyonce", "MachoBindObject", [], null, WHOSE, handle);
+  const park = hand.parks[0].space.park;
+  const beam = (ship, guid) => park.onEvent("OnSpecialFX",
+    [ship, null, null, STATION, null, Buffer.from(guid), false, true, true, -1, null, null, 0, new Map()]);
+  beam(SHIP, "effects.TetheringRepair");
+  park.onBallClear();
+  beam(SHIP + 1, "effects.Tethering");
+  beam(SHIP, "effects.Tethering");
+  const { notifications } = await built.pilots.readSpaceSnapshot(handle);
+  assert.deepEqual(notifications.map(n => [n.method, n.args[5]]), [
+    ["OnSpecialFX", "effects.TetheringRepair"], ["DoBallClear", undefined], ["OnSpecialFX", "effects.Tethering"],
+  ]);
+});
+
 test("the park carries Breacher Pod sets and clears in order for our ship and other targets", async () => {
   const hand = handTicked();
   const built = build(IN_SPACE, hand.options);
@@ -836,7 +854,7 @@ test("the space snapshot and the flight status are read from the pilot's own bal
   const { space, notifications } = await built.pilots.readSpaceSnapshot(handle);
   assert.deepEqual([space.inSpace, space.solarSystemID, space.shipID, space.entities.length], [true, SYSTEM, SHIP, 76]);
   assert.deepEqual(notifications.map(({ method, args }) => [method, args]),
-    [["OnDbuffUpdated", [SHIP, { type: "list", items: [] }]]], "only the ship's buff reset reaches the page, never raw grid updates");
+    [["DoBallClear", []], ["OnDbuffUpdated", [SHIP, { type: "list", items: [] }]]], "only the grid reset and the ship's buff reset reach the page, never raw grid updates");
   const own = space.entities.find((row) => row.isSelf);
   assert.deepEqual([own.itemID, own.kind, own.typeID, own.name, own.characterID, own.mode, own.maxVelocity], [SHIP, "ship", 588, "Reaper", PILOT, "GOTO", 341]);
   assert.deepEqual([space.ship.itemID, space.ship.mode, space.ship.position, space.ship.velocity], [SHIP, "GOTO", own.position, own.velocity]);
