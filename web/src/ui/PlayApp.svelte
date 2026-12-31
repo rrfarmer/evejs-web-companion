@@ -297,7 +297,7 @@
   import { ACTIVATE_GATE_LABEL, IN_WARP_HINT_LABEL } from "../bridge/gateActivation.ts";
   import { bridgeShipCheck, JUMP_USING_BRIDGE } from "../play/gateTravel.ts";
   import type { HudModule } from "../play/shipHud.ts";
-  import { CRYSTAL_GROUPS, DOT_DURATION_ATTRIBUTE, MODULE_TOOLTIP_LABELS, moduleRangeParts, moduleTooltipRows, waitingForCharge } from "../play/moduleTooltip.ts";
+  import { CRYSTAL_GROUPS, DOT_DURATION_ATTRIBUTE, MODULE_TOOLTIP_LABELS, moduleRange, moduleTooltipRows, waitingForCharge } from "../play/moduleTooltip.ts";
   import { cycleRamp, reactivationDial, type RackClock } from "../play/legacyTimers.ts";
   import { REACTIVATION_DELAY } from "../bridge/moduleReactivation.ts";
   import { NewShipHud } from "../play/newShipHud.ts";
@@ -7669,7 +7669,8 @@
         heat: () => hudSource().ship?.rackHeat ?? null,
         tooltip: (m) => moduleTooltip(m),
         warning: moduleWarning,
-        rangeParts: (m) => moduleRangeParts(moduleReadings(m)),
+        range: m => moduleRange(moduleReadings(m), typeID =>
+          factsOf(typeID)?.attributes.find(([id]) => id === 162)?.[1] ?? null),
         capacitorFlow: () => {
           const { fit: f, ship } = hudSource();
           if (!f) return null;

@@ -95,6 +95,7 @@ const ATTR = {
   maxRange: 54, falloff: 158, trackingSpeed: 160, speedBoostFactor: 567, massAddition: 796,
   chargedArmorDamageMultiplier: 1886, warpScrambleStrength: 105, dotDuration: 5735, dotMaxDamagePerTick: 5736,
   flightTime: 281, falloffEffectiveness: 2044, maxFofTargetRange: 2700,
+  empFieldRange: 99, isCovert: 1252, cynoSpawnRadius: 2455,
 } as const;
 export const DOT_DURATION_ATTRIBUTE = ATTR.dotDuration;
 const GROUP_SMART_BOMB = 72;
@@ -434,22 +435,44 @@ export function formatSeconds(seconds: number, word: TooltipWord): string {
 
 const EFFECTIVENESS_FALLOFF_GROUPS = new Set([71, 68, 67, 325, 41, 585, 208, 201, 290, 209, 1672, 379, 291, 1697]);
 
-/** tactical.FindMaxRange: the range and falloff shared by the tooltip and tactical overlay. */
-export function moduleRangeParts(f: Pick<ModuleTooltipFacts, "groupID" | "rangeAttributeID" | "attr" | "charge" | "chargeAttr" | "chargePending">): readonly [number, number] {
-  if (f.chargePending) return [0, 0];
+type RangeFacts = Pick<ModuleTooltipFacts, "groupID" | "rangeAttributeID" | "attr" | "charge" | "chargeAttr" | "chargePending">;
+export interface ModuleRange {
+  readonly parts: readonly [optimal: number, falloff: number];
+  /** The radius at the end of a bomb's flight or around the beacon's spawn area. */
+  readonly area?: { readonly kind: "bomb" | "cyno"; readonly radius: number };
+}
+
+const NO_RANGE: ModuleRange = { parts: [0, 0] };
+
+/** tactical.FindMaxRange. The slot, tooltip and brackets share the travel
+ * distance. A projected area changes only how the compass shows that range. */
+export function moduleRange(f: RangeFacts, beaconRadius?: (typeID: number) => number | null): ModuleRange {
+  if (f.chargePending) return NO_RANGE;
+  if (f.groupID === 658 && beaconRadius) {
+    const radius = beaconRadius(f.attr(ATTR.isCovert) ? 28650 : 21094);
+    const spawn = f.attr(ATTR.cynoSpawnRadius);
+    if (radius === null || spawn === null) return NO_RANGE;
+    return { parts: [0, 0], area: { kind: "cyno", radius: spawn + 2 * radius } };
+  }
   const optimal = f.rangeAttributeID === null ? 0 : f.attr(f.rangeAttributeID) ?? 0;
   if (optimal > 0) {
     const falloffAttribute = EFFECTIVENESS_FALLOFF_GROUPS.has(f.groupID ?? 0) ? ATTR.falloffEffectiveness : ATTR.falloff;
-    return [optimal, f.attr(falloffAttribute) ?? 0];
+    return { parts: [optimal, f.attr(falloffAttribute) ?? 0] };
   }
   // Scanner probes and survey probes use their own range controls.
-  if (!f.charge?.quantity || f.charge.groupID === 479 || f.charge.groupID === 492) return [0, 0];
+  if (!f.charge?.quantity || f.charge.groupID === 479 || f.charge.groupID === 492) return NO_RANGE;
   const flightTime = f.chargeAttr(ATTR.flightTime) ?? 0;
   const speed = f.chargeAttr(ATTR.maxVelocity) ?? 0;
-  if (flightTime <= 0 || speed <= 0) return [0, 0];
+  if (flightTime <= 0 || speed <= 0) return NO_RANGE;
   const flightRange = flightTime * speed / 1000;
   const fofRange = f.chargeAttr(ATTR.maxFofTargetRange);
-  return [fofRange === null ? flightRange : Math.min(flightRange, fofRange), 0];
+  const parts = [fofRange === null ? flightRange : Math.min(flightRange, fofRange), 0] as const;
+  const blast = f.chargeAttr(ATTR.empFieldRange) ?? 0;
+  return blast > 0 ? { parts, area: { kind: "bomb", radius: blast } } : { parts };
+}
+
+export function moduleRangeParts(f: RangeFacts): readonly [number, number] {
+  return moduleRange(f).parts;
 }
 
 /** GetOptimalRangeText: a launcher's flight range, a turret's optimal, or another module's range. */

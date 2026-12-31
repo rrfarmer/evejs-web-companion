@@ -80,6 +80,7 @@ import { aimShot, sweepOffsets, type Sweep, type WeaponOrder } from "./weaponAim
 import { weaponVolume } from "./weaponVolume.ts";
 import { PendingMoves, tacticalOrders, type Position } from "./tacticalOrders.ts";
 import { drawPointGuide, drawTacticalPaths, relativeToShip, updateTacticalMesh } from "./tacticalPaths.ts";
+import { compassCircle, ModuleRangeHover, TacticalRanges } from "./tacticalRange.ts";
 import { radialDelay, radialDomButton } from "./radialSettings.ts";
 
 /** Command.GetIcon for the combat commands that have one (eveicon control_icons, read live), the 32 px art. */
@@ -288,8 +289,8 @@ export interface SpaceViewOptions {
     /** The new HUD's module tooltip rows (moduleButtonTooltip.UpdateToolTips), null where it has none to give. */
     tooltip?(m: HudModule): readonly import("./moduleTooltip.ts").ModuleTooltipRow[] | null;
     warning?(m: HudModule): import("./targetSafety.ts").SafetyWarning | null;
-    /** tactical.FindMaxRange: the module's range and its falloff (maxRange, falloffDist), the range 0 for none. */
-    rangeParts?(m: HudModule): readonly [number, number];
+    /** tactical.FindMaxRange for the rack, brackets and tactical overlay. */
+    range?(m: HudModule): import("./moduleTooltip.ts").ModuleRange;
     /**
      * capacitorFlow: the ship's peak recharge and its fit's whole drain (CapacitorSimulator, GJ a second), and what its
      * running modules drain now (_GetActiveDrain); null where not known.
@@ -762,7 +763,7 @@ export class SpaceView {
   private readonly sensorEls = new Map<string, HTMLDivElement>();
   private readonly sensorData = new WeakMap<HTMLElement, SensorMark>();
   /** The tactical overlay's compass (its geometry by base radius and active range, its labels' places). */
-  private tactical: { key: string; group: THREE.Group; labels: HTMLElement; places: { el: HTMLElement; at: THREE.Vector3 }[]; connectors: THREE.Mesh; velocity: THREE.Mesh; action: THREE.LineSegments; navBrackets: HTMLDivElement[]; maps: THREE.Texture[]; anchors: THREE.Mesh } | null = null;
+  private tactical: { key: string; group: THREE.Group; ranges: TacticalRanges; labels: HTMLElement; places: { el: HTMLElement; at: THREE.Vector3 }[]; connectors: THREE.Mesh; velocity: THREE.Mesh; action: THREE.LineSegments; navBrackets: HTMLDivElement[]; maps: THREE.Texture[]; anchors: THREE.Mesh } | null = null;
   /**
    * sensorSuite._DoSystemEnterScan's sweep: started as a system's sites first come (systemReadyTime), the camera's view
    * angle in the plane then (GetViewAngleInPlane), each scannable site's delay (GetSiteListOrderedByDelay), the ones
@@ -775,13 +776,9 @@ export class SpaceView {
   /** A system entered and its sweep not yet begun (the sites not yet read). */
   private sweepDue: { at: number } | null = null;
   private readonly bracketEls = new Map<number, HTMLDivElement>();
-  /** bracketMgr.ShowModuleRange's distance while a module is hovered (its brackets within it brighter), else null. */
-  private moduleRange: number | null = null;
+  private readonly rangeHover = new ModuleRangeHover();
   /** The frame's overview relationships (for the tactical overlay's aggressor flags). */
   private lastRelations: OverviewRelationships | undefined;
-  /** The tactical compass's firing range (optimal, falloff) of the module hovered, null for none. */
-  private firingRange: readonly [number, number] | null = null;
-  private firingRangeClear: ReturnType<typeof setTimeout> | undefined;
   private readonly damageDealers = new DamageDealers();
   private biggestDamageDealers: number[] = [];
 
@@ -1842,7 +1839,8 @@ export class SpaceView {
         void this.act(moduleID ? "Load ammunition" : "Fit module", () => accept(flag, moduleID, drop, shift));
       this.shipHud.bindSensorFilters(this.sensors);
       const legacy = this.shipHud;
-      legacy.rangeParts = options.rack?.rangeParts;
+      const range = options.rack?.range;
+      if (range) legacy.rangeParts = m => range(m).parts;
       this.radial.onRangePreview = metres => legacy.previewRange(metres);
     }
     try { this.autoTracking = localStorage.getItem(this.trackingKey()) === "true"; } catch { /* session setting only */ }
@@ -1855,14 +1853,7 @@ export class SpaceView {
     this.shipHud.onModuleMenu = (m, x, y) => this.actions.moduleMenu?.(m.itemID, m.typeID, x, y);
     this.shipHud.onShipMenu = (x, y) => { const id = this.snapshot?.ship?.itemID; if (id) dispatchEvent(new CustomEvent("companion:open-space-menu", { detail: { itemID: id, x, y, tail: [] } })); };
     this.shipHud.onModuleHover = (m) => {
-      const [optimal, falloff] = m ? this.options.rack?.rangeParts?.(m) ?? [0, 0] : [0, 0];
-      const r = optimal + falloff;
-      this.moduleRange = r > 0 ? r : null;
-      // tactical.ShowModuleRange / ClearModuleRange (cleared 500 ms after the pointer leaves, unless another is shown):
-      // TacticalCompass.SetFiringRange(optimal, falloff) where the optimal is above 0
-      clearTimeout(this.firingRangeClear);
-      if (m) this.firingRange = optimal > 0 ? [optimal, falloff] : null;
-      else this.firingRangeClear = setTimeout(() => { this.firingRange = null; }, 500);
+      this.rangeHover.hover(m, this.live.simNow());
       this.moduleLink.hover(m?.itemID ?? null);
     };
     this.shipHud.onSetSpeed = (ratio) => void this.setSpeedRatio(ratio);
@@ -2493,7 +2484,7 @@ export class SpaceView {
     this.speedOrders.cancel();
     this.moduleTargetOrders.clear();
     this.moduleLink.hover(null);
-    clearTimeout(this.firingRangeClear);
+    this.rangeHover.clear();
     this.pointerAt = null;
     this.abortMoveCommand();
     this.pendingMoves.clear();
@@ -5962,8 +5953,7 @@ export class SpaceView {
     const targeting = this.actions.shipAttribute?.(76) ?? 0;
     // TacticalCompass.SetTargetingRange: the active range max(150 km, 1.1 x the targeting range)
     const active = Math.max(150_000, targeting * 1.1);
-    const firing = this.firingRange;
-    const key = `${Math.round(base)}:${Math.round(active)}:${firing ? firing.map(Math.round).join(",") : ""}`;
+    const key = `${base}:${active}`;
     if (!this.tactical || this.tactical.key !== key) {
       this.dropTactical();
       const RANGES = [5, 10, 20, 30, 40, 50, 75, 100, 150, 200, 250, 300, 400, 500, 750, 1000, 1500, 2000];
@@ -5975,24 +5965,12 @@ export class SpaceView {
       const group = new THREE.Group();
       group.renderOrder = 5;
       const material = new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false });
-      const circle = (radius: number, rgba: readonly number[]) => {
-        const pts: number[] = [], cols: number[] = [];
-        for (let i = 0; i <= 128; i++) {
-          const a = (i / 128) * Math.PI * 2;
-          pts.push(Math.cos(a) * radius, 0, -Math.sin(a) * radius);
-          cols.push(rgba[0]!, rgba[1]!, rgba[2]!, rgba[3]!);
-        }
-        const g = new THREE.BufferGeometry();
-        g.setAttribute("position", new THREE.Float32BufferAttribute(pts, 3));
-        g.setAttribute("color", new THREE.Float32BufferAttribute(cols, 4));
-        group.add(new THREE.Line(g, material));
-      };
       for (const r of RANGES) {
         const radius = km(r);
         if (radius > R) break;
         const c = MAJOR.includes(r) ? 0.33 : 0.125;
         const a = 0.75 * Math.pow((R - radius) / R, 0.4) + 0.25;
-        circle(radius, [1, 1, 1, c * a]);
+        group.add(compassCircle(material, radius, [1, 1, 1, c * a]));
       }
       const straight = (angle: number, rgba: readonly number[]) => {
         const x = Math.cos(angle), z = -Math.sin(angle);
@@ -6012,49 +5990,7 @@ export class SpaceView {
         straight(angle + 2 * incS, [1, 1, 1, 0.025]);
         straight(angle + 3 * incS, [1, 1, 1, 0.015]);
       }
-      // gradientcircle.fx on a unit plane in the compass's plane (tacticalDarkDisc.red and tacticalOptimal/FalloffGradient.red):
-      // r = 2 |uv - 0.5|; Color0 to Color1 over GradientControls x..y, to Color2 over y..z; FadeControls.w premultiplies;
-      // the edge cut beyond FadeControls.z; faded within FadeControls.y of the camera (the scene-depth fade not drawn)
-      const gradientDisc = (diameter: number, c0: readonly number[], c1: readonly number[], c2: readonly number[],
-        g: readonly number[], f: readonly number[], additive: boolean, order: number) => {
-        const v4 = (x: readonly number[]) => new THREE.Vector4(x[0], x[1], x[2], x[3]);
-        const m = new THREE.ShaderMaterial({
-          uniforms: { c0: { value: v4(c0) }, c1: { value: v4(c1) }, c2: { value: v4(c2) }, g: { value: v4(g) }, f: { value: v4(f) } },
-          vertexShader: "varying vec2 vUv; varying float vDepth; void main() { vUv = uv; vec4 mv = modelViewMatrix * vec4(position, 1.0); vDepth = -mv.z; gl_Position = projectionMatrix * mv; }",
-          fragmentShader: [
-            "uniform vec4 c0; uniform vec4 c1; uniform vec4 c2; uniform vec4 g; uniform vec4 f; varying vec2 vUv; varying float vDepth;",
-            "void main() {",
-            "  float r = 2.0 * length(vUv - 0.5);",
-            "  vec4 c = mix(mix(c0, c1, clamp((r - g.x) / (g.y - g.x), 0.0, 1.0)), c2, clamp((r - g.y) / (g.z - g.y), 0.0, 1.0));",
-            "  float a = c.a * clamp(vDepth / f.y, 0.0, 1.0);",
-            "  vec3 rgb = c.rgb * (f.w * (a - 1.0) + 1.0);",
-            "  gl_FragColor = (1.0 - clamp((r - f.z) / (1.0 - f.z), 0.0, 1.0)) * vec4(rgb, a);",
-            "}",
-          ].join("\n"),
-          transparent: true, depthWrite: false, side: THREE.DoubleSide,
-          blending: THREE.CustomBlending, blendSrc: additive ? THREE.OneFactor : THREE.SrcAlphaFactor,
-          blendDst: additive ? THREE.OneFactor : THREE.OneMinusSrcAlphaFactor,
-        });
-        const plane = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), m);
-        plane.rotation.x = -Math.PI / 2;
-        plane.scale.setScalar(diameter);
-        plane.renderOrder = order;
-        plane.frustumCulled = false;
-        group.add(plane);
-      };
-      // the dark disc: CompassDisc.SetActiveRange scales it to the outer circle's diameter
-      gradientDisc(2 * R, [0, 0, 0, 0.1961], [0, 0, 0, 0.1569], [0, 0, 0, 0], [0, 0.5, 1, 0], [1000, 250, 0.999, 0], false, -1);
-      if (targeting > 0) circle(targeting + base, [1, 0.1, 0.025, 0.5]);
-      // CompassDisc.ShowFiringRange(optimal, falloff + optimal): _COLOR_OPTIMAL (attack 0.66) at the optimal, and
-      // _COLOR_FALLOFF (0.33) at optimal + falloff where there is falloff, both beyond the ship's radius
-      if (firing) {
-        circle(firing[0] + base, [1, 0.1, 0.025, 0.66]);
-        if (firing[1] > 0) circle(firing[0] + firing[1] + base, [1, 0.1, 0.025, 0.33]);
-        // the optimal and falloff gradients (optimalQuad 2 x optimal, falloffQuad 2 x falloff x 1.1), added
-        const RED = [[1, 0, 0, 0], [1, 0, 0, 0.0784], [1, 0, 0, 0], [0.2, 0.4, 1, 0], [1000, 250, 0.999, 1]] as const;
-        gradientDisc(2 * (firing[0] + base), RED[0], RED[1], RED[2], RED[3], RED[4], true, 0);
-        if (firing[1] > 0) gradientDisc(2 * (firing[0] + firing[1] + base) * 1.1, RED[0], RED[1], RED[2], RED[3], RED[4], true, 0);
-      }
+      const ranges = new TacticalRanges(group, material, R);
       const labels = document.createElement("div");
       labels.className = "tactical-labels";
       const places: { el: HTMLElement; at: THREE.Vector3 }[] = [];
@@ -6113,14 +6049,14 @@ export class SpaceView {
       anchors.frustumCulled = false;
       group.add(anchors);
       this.scene.add(group);
-      this.tactical = { key, group, labels, places, connectors, velocity, action, navBrackets: [navBracket], maps: [arrow, anchorMap], anchors };
+      this.tactical = { key, group, ranges, labels, places, connectors, velocity, action, navBrackets: [navBracket], maps: [arrow, anchorMap], anchors };
     }
     // the connectors, each frame: from the thing (relative to the ship) along the great circle to the plane
     const limit = active + base + Math.max(targeting * 0.25, 50_000);
     const segs: { a: THREE.Vector3; b: THREE.Vector3; ka: number; kb: number }[] = [];
     // the interest range: a hovered module's (SetFiringRange: max(optimal, optimal + falloff)), else the targeting range
-    const firingNow = this.firingRange;
-    const interest = firingNow ? Math.max(firingNow[0], firingNow[0] + firingNow[1]) : targeting;
+    const facing = this.marks.get(this.snapshot.ship.itemID)?.quaternion;
+    const interest = this.tactical.ranges.update(base, targeting, this.rangeHover.preview, facing, this.camera.position);
     const fadeLength = Math.max(targeting * 0.25, 50_000);
     const vel: { at: THREE.Vector3; v: THREE.Vector3; radius: number; blink: boolean }[] = [];
     const wantedVel = new Map<number, { at: THREE.Vector3; v: THREE.Vector3; radius: number; blink: boolean }>();
@@ -7152,6 +7088,7 @@ export class SpaceView {
       snap = projectSpace(park, { solarSystemID: null, shipID: this.live.hello?.shipID ?? null, simTime: this.live.simNow() }) as unknown as Snapshot;
     }
     const hullChanged = snap?.ship?.itemID !== this.snapshot?.ship?.itemID;
+    if (hullChanged) this.rangeHover.clear();
     if (hullChanged || (snap?.ship?.mode === "WARP" && this.snapshot?.ship?.mode !== "WARP")) {
       this.speedOrders.cancel();
       this.abortMoveCommand();
@@ -7270,7 +7207,8 @@ export class SpaceView {
     this.lastRelations = relations;
     const misc = overviewMisc();
     const lockRange = ego ? this.actions.shipAttribute?.(76) ?? null : null;
-    const updateRanges = this.bracketRanges.update(now, misc, lockRange, this.moduleRange);
+    this.rangeHover.update(this.live.simNow(), this.options.rack?.range);
+    const updateRanges = this.bracketRanges.update(now, misc, lockRange, this.rangeHover.bracketRange);
     for (const e of snap?.entities ?? []) {
       seen.add(e.itemID);
       if (e.typeID) this.typeOfID.set(e.itemID, e.typeID);
