@@ -68,7 +68,8 @@ import { CameraTaskGestures, type CameraTaskEvent } from "../bridge/cameraTasks.
 import { initialOrbitDistance, isOwnStargateDeparture, MAX_JUMP_CAMERA_COORDINATE, setCameraDistance, setCameraPose, translateCameraPose, validCameraPosition } from "./spaceCameraPose.ts";
 import { ENTRY_CAMERA_DURATION_MS, entryCameraFov, spaceEntryCamera, type EntryCameraPath } from "./spaceEntryCamera.ts";
 import { explosionCameraFov, spaceExplosionCamera, type ExplosionCameraPath } from "./spaceExplosionCamera.ts";
-import { gfx, setGfx, spaceRendering, lodSettings } from "./gfxSettings.ts";
+import { gfx, setGfx, onGfx, spaceRendering, lodSettings } from "./gfxSettings.ts";
+import { screenCamera, setSpaceProjection } from "./cameraCenter.ts";
 import { playUiEvent, playWorldEvent, setListener, fxSoundsOf, explosionSoundsOf, pickExplosion, typeSoundsOf, playWorldLoop, effectAudioScale, stopEmitter, stopUiSound, type WorldLoop } from "./uiAudio.ts";
 import { broadcastRadialDomButton, buttonBit, commandForKey, combatForModifiers, isCombatCommand, labelOf, scannerSliderCommand, shortcutOf, type CombatCommand } from "./shortcutKeys.ts";
 import { navigationOrders } from "./navigationOrders.ts";
@@ -741,14 +742,7 @@ export class SpaceView {
   /** The camera as the mirrored canvas shows it: the same place and view, its screen x mirrored (HANDEDNESS). */
   private readonly mirrorCam = new THREE.PerspectiveCamera();
   private get screenCam(): THREE.PerspectiveCamera {
-    const c = this.camera, m = this.mirrorCam;
-    m.matrixWorld.copy(c.matrixWorld);
-    m.matrixWorldInverse.copy(c.matrixWorldInverse);
-    m.projectionMatrix.copy(c.projectionMatrix);
-    const e = m.projectionMatrix.elements;
-    e[0] = -e[0]!; e[4] = -e[4]!; e[8] = -e[8]!; e[12] = -e[12]!;
-    m.projectionMatrixInverse.copy(m.projectionMatrix).invert();
-    return m;
+    return screenCamera(this.camera, this.mirrorCam);
   }
   private readonly controls: OrbitControls;
   private readonly flightCamera = new FlightCamera();
@@ -2436,6 +2430,12 @@ export class SpaceView {
     const resize = () => this.resize();
     addEventListener("resize", resize);
     this.unhold.push(() => removeEventListener("resize", resize));
+    let center = gfx().cameraOffset;
+    this.unhold.push(onGfx(settings => {
+      if (center === settings.cameraOffset) return;
+      center = settings.cameraOffset;
+      this.updateCameraCenter();
+    }));
     if (this.legacyHud) {
       const move = () => {
         this.legacyHud?.placement.resize(neocomSideOffset());
@@ -2792,14 +2792,17 @@ export class SpaceView {
     this.overview.window.placeDefault(bounds.overview);
   }
 
-  private resize(): void {
-    const w = innerWidth, h = innerHeight;
-    this.legacyHud?.placement.resize(neocomSideOffset());
+  private updateCameraCenter(): void {
+    const center = gfx().cameraOffset;
+    setSpaceProjection(this.camera, innerWidth, innerHeight, center);
+    this.legacyHud?.placement.resize(neocomSideOffset(), center);
     this.layoutActionPanels();
-    this.renderer.setSize(w, h);
-    this.bloom?.setSize(w, h);
-    this.camera.aspect = w / h;
-    this.camera.updateProjectionMatrix();
+  }
+
+  private resize(): void {
+    this.updateCameraCenter();
+    this.renderer.setSize(innerWidth, innerHeight);
+    this.bloom?.setSize(innerWidth, innerHeight);
   }
 
   private starfield(): THREE.Points {

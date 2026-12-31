@@ -1,19 +1,20 @@
 import { createSignal, type ReadableSignal } from "../store/signals.ts";
 import { hideLabelShortcutTooltip } from "./labelShortcutTooltip.ts";
+import { cameraCenterShift } from "./cameraCenter.ts";
 
 export const LEGACY_RACK_WIDTH = 512;
 type Sides = { left: number; right: number };
 
 /** ShipUI's center moves between the utility controls and the far end of the rack.
  * On a desktop too small for both, keep the dial reachable. */
-export function hudHorizontalOffset(desired: number, width: number, sides: Sides, fighters: boolean, drag = false) {
+export function hudHorizontalOffset(desired: number, width: number, sides: Sides, fighters: boolean, drag = false, center = 0) {
   const half = width / 2;
   const room = Math.max(0, width - sides.left - sides.right);
   const min = sides.left + Math.min(180, room / 2) - half;
   const max = Math.max(min, half - LEGACY_RACK_WIDTH / 2 - (fighters ? 300 : 275) - sides.right);
   const wanted = Number.isFinite(desired) ? desired : 0;
   const result = Math.max(min, Math.min(max, wanted));
-  return drag && Math.abs(result) <= 8 && min <= 0 && max >= 0 ? 0 : result;
+  return drag && Math.abs(result - center) <= 8 && min <= center && max >= center ? center : result;
 }
 
 /** Leave a small inset on both sides when a dragged gauge approaches the Neocom. */
@@ -31,6 +32,7 @@ export class LegacyHudPosition {
   private sides: Sides = { left: 0, right: 0 };
   private key: string | null = null;
   private fighters = false;
+  private cameraOffset = 0;
   private saved = 0;
   private grab: Grab | null = null;
 
@@ -54,9 +56,12 @@ export class LegacyHudPosition {
     this.resize();
   }
 
-  resize(sides = this.sides) {
+  resize(sides = this.sides, cameraOffset = this.cameraOffset) {
     this.sides = sides;
-    this.shift.set(hudHorizontalOffset(this.grab?.moved ? this.shift.get() : this.saved, innerWidth, sides, this.fighters));
+    this.cameraOffset = cameraOffset;
+    const center = cameraCenterShift(innerWidth, this.cameraOffset);
+    const wanted = this.grab?.moved ? this.shift.get() : center + this.saved;
+    this.shift.set(hudHorizontalOffset(wanted, innerWidth, sides, this.fighters));
   }
 
   bind(root: HTMLElement, cap: HTMLElement, click: (ctrl: boolean) => void) {
@@ -75,14 +80,15 @@ export class LegacyHudPosition {
       if (!g || g.id !== e.pointerId || !g.moved && g.startX === e.clientX) return;
       if (!g.moved) hideLabelShortcutTooltip();
       dragged = g.moved = true;
-      this.shift.set(hudHorizontalOffset(g.offset + e.clientX - g.startX, innerWidth, this.sides, this.fighters, true));
+      const center = cameraCenterShift(innerWidth, this.cameraOffset);
+      this.shift.set(hudHorizontalOffset(g.offset + e.clientX - g.startX, innerWidth, this.sides, this.fighters, true, center));
     });
     cap.addEventListener("pointerup", e => {
       if (e.pointerId !== this.grab?.id) return;
       const old = this.grab;
       this.grab = null;
       if (!old.moved) return;
-      this.saved = this.shift.get();
+      this.saved = this.shift.get() - cameraCenterShift(innerWidth, this.cameraOffset);
       if (this.key) {
         try { localStorage.setItem(this.key, String(this.saved)); } catch { /* keep it for this flight */ }
       }

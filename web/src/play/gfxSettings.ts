@@ -4,6 +4,7 @@
 // cameraShakeEnabled) as the play page keeps them: in the browser's storage, the system menu writing them and the views
 // reading them each frame. Defaults as a high-classification device gets them.
 
+import { cameraCenterPercent } from "./cameraCenter.ts";
 import { colorTheme, DEFAULT_COLORTHEMEID, highlightGlow, lighten, scaleSaturation } from "./colorThemes.ts";
 import { applyHudTints, hudHueMask, ORIGINAL_COLORS, validHudColors, type HudColorSettings } from "./hudColors.ts";
 
@@ -28,6 +29,7 @@ export interface GfxSettings extends HudColorSettings {
   explosionEffectsEnabled: boolean;
   droneModelsEnabled: boolean;
   cameraShakeEnabled: boolean;
+  cameraOffset: number;
   dynamicCameraMovement: boolean;
   /** uiColorSettings.show_window_bg_blur_setting (enableWindowBlur, default on). */
   windowBlur: boolean;
@@ -58,7 +60,7 @@ export const GFX_DEFAULTS: Readonly<GfxSettings> = {
   ...ORIGINAL_COLORS,
   shaderQuality: 3, postProcessingQuality: 2, textureQuality: 0, lodQuality: 3, shadowQuality: 2, aoQuality: 3,
   volumetricQuality: 3, reflectionQuality: 3, turretsEnabled: true, effectsEnabled: true, missilesEnabled: true,
-  explosionEffectsEnabled: true, droneModelsEnabled: true, cameraShakeEnabled: true, dynamicCameraMovement: true,
+  explosionEffectsEnabled: true, droneModelsEnabled: true, cameraShakeEnabled: true, cameraOffset: 0, dynamicCameraMovement: true,
   windowBlur: true, windowTransparency: 1, windowTransparencyNoBlur: 0.05, windowTransparencyLightMode: 1, colorThemeID: DEFAULT_COLORTHEMEID,
   audioEnabled: true, useCombatMusic: true, suppressTurret: false, useOldJukeboxOverride: false, masterVolume: 0.8, uiGain: 0.5, eveampGain: 0.5, evevoiceGain: 0.7, worldVolume: 0.7,
 };
@@ -80,7 +82,7 @@ function load(): GfxSettings {
         if (typeof v === typeof (GFX_DEFAULTS as Record<string, unknown>)[k]) merged[k] = v;
       }
       const ready = merged as unknown as GfxSettings;
-      return { ...ready, ...validHudColors(ready) };
+      return { ...ready, cameraOffset: cameraCenterPercent(ready.cameraOffset), ...validHudColors(ready) };
     }
   } catch { /* storage refused: the defaults */ }
   return { ...GFX_DEFAULTS };
@@ -99,6 +101,7 @@ export function gfx(): Readonly<GfxSettings> {
 /** Settings changed (the menu's combos and checkboxes apply at once, as the client's OnGraphicsSettingCombo does). */
 export function setGfx(change: Partial<GfxSettings>): void {
   current = { ...current, ...change };
+  current.cameraOffset = cameraCenterPercent(current.cameraOffset);
   Object.assign(current, validHudColors(current));
   setMipLevelSkipCount(current.textureQuality);
   applyWindowAppearance(current);

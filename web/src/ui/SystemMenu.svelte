@@ -78,6 +78,10 @@
     antiAliasing: `${G}AntiAliasing`, brightness: `${G}Brightness`, optimize: `${G}OptimizeSettings`, reset: `${G}ResetGraphicSettings`,
     effects: `${P}Effects/Header`, cameraHeader: `${P}CameraSettings/InSpaceCameraSettings`, cameraShake: `${P}Effects/CameraShake`,
     dynamicCamera: `${P}CameraSettings/CameraDynamicMovement`, dynamicCameraHint: `${P}CameraSettings/CameraDynamicMovementTooltip`,
+    center: `${P}DisplaySetup/CameraCenter`, centerHint: `${P}DisplaySetup/CameraCenterSliderTooltip`,
+    centerLeft: `${P}DisplaySetup/CameraCenterSliderLeft`, centerRight: `${P}DisplaySetup/CameraCenterSliderRight`,
+    centerDefault: `${P}DisplaySetup/CameraCenterSliderCenteredValue`,
+    centerLeftValue: `${P}DisplaySetup/CameraCenterSliderLeftValue`, centerRightValue: `${P}DisplaySetup/CameraCenterSliderRightValue`,
     windowAppearance: "UI/SystemMenu/GeneralSettings/WindowAppearance", windowBlur: "UI/SystemMenu/GeneralSettings/General/EnableWindowBlur",
     blurDisabledHint: "UI/SystemMenu/GeneralSettings/WindowBlurDisabledHint", transparency: "UI/SystemMenu/GeneralSettings/Transparency", transparencyLight: "UI/SystemMenu/GeneralSettings/TransparencyLightMode",
     transparencyHint: "UI/SystemMenu/GeneralSettings/Tooltips/TransparencyHint", transparencyLightHint: "UI/SystemMenu/GeneralSettings/Tooltips/LightTransparencyHint",
@@ -135,6 +139,13 @@
     void flow.readCharacterSetting("autoRejectDuelInvitations").then((v) => { autoRejectDuels = settingOn(v); }).catch(() => { autoRejectDuels = false; });
   });
   let settings = $state<GfxSettings>({ ...gfx() });
+  const centerText = $derived.by(() => {
+    const offset = settings.cameraOffset;
+    if (!offset) return word(WORDS.centerDefault, "Centered");
+    const value = Math.abs(Math.trunc(offset));
+    return offset < 0 ? wordWith(WORDS.centerLeftValue, value + "% left", { value })
+      : wordWith(WORDS.centerRightValue, value + "% right", { value });
+  });
   let fullScreen = $state(typeof document !== "undefined" && document.fullscreenElement !== null);
   onMount(() => {
     flow.requestWords([...Object.values(WORDS), ...PANELS.map((p) => p[1]), ...SHORTCUT_PANELS.map((p) => p[1]), ...Object.values(Q),
@@ -447,6 +458,16 @@
           <h3 class="first">{word(WORDS.cameraHeader, "In-Space Camera Settings")}</h3>
           <label class="sm-check" title={word(WORDS.dynamicCameraHint, "")}><input type="checkbox" checked={settings.dynamicCameraMovement}
             onchange={(ev) => setGfx({ dynamicCameraMovement: ev.currentTarget.checked })} /> {word(WORDS.dynamicCamera, "Dynamic Camera Movement")}</label>
+          <div class="sm-slider sm-camera-center" title={word(WORDS.centerHint, "Move the camera center and the ship controls left or right.")}>
+            <div class="sm-center-value">
+              <label for="camera-center">{word(WORDS.center, "Camera Center")}</label>
+              <output for="camera-center">{centerText}</output>
+            </div>
+            <small>{word(WORDS.centerLeft, "Left")}</small>
+            <input id="camera-center" type="range" min="-100" max="100" step="1" value={settings.cameraOffset}
+              aria-valuetext={centerText} oninput={(ev) => setGfx({ cameraOffset: ev.currentTarget.valueAsNumber })} />
+            <small>{word(WORDS.centerRight, "Right")}</small>
+          </div>
           <label class="sm-check"><input type="checkbox" checked={settings.cameraShakeEnabled}
             onchange={(ev) => setGfx({ cameraShakeEnabled: ev.currentTarget.checked })} /> {word(WORDS.cameraShake, "Camera Shake")}</label>
         {:else}
@@ -518,6 +539,9 @@
   .sm-slider span { flex: 0 0 300px; }
   .sm-slider input { flex: 0 1 220px; }
   .sm-slider small { opacity: 0.6; white-space: nowrap; }
+  .sm-center-value { display: flex; align-items: baseline; flex: 0 1 300px; gap: 16px; flex-wrap: wrap; row-gap: 0; }
+  .sm-camera-center input { min-width: 70px; }
+  .sm-camera-center output { white-space: nowrap; font-variant-numeric: tabular-nums; opacity: 0.8; }
   .sm-buttons { display: flex; gap: 8px; margin-top: 32px; }
   .sm-buttons button, .sm-bottom button { height: 32px; padding: 0 16px; font-size: 13px; }
   .sm-bottom { flex: 0 0 96px; display: flex; align-items: center; justify-content: flex-end; gap: 8px; padding-right: 16px; background: rgba(40, 46, 50, 0.5); }
