@@ -94,6 +94,7 @@ interface Where {
 function harness(options: {
   readonly where?: Where;
   readonly stream?: EventSourceLike;
+  readonly effectSimNow?: () => number | undefined;
   /** No pilot is online: nothing has been chosen yet. */
   readonly nobody?: boolean;
   readonly states?: readonly Charge[];
@@ -158,6 +159,7 @@ function harness(options: {
     return respond(200, { ok: true });
   }) as unknown as typeof fetch;
   const flow = createAppFlow(store, { fetch: fakeFetch,
+    ...(options.effectSimNow ? { effectSimNow: options.effectSimNow } : {}),
     ...(options.stream ? { livePush: false, eventSource: () => options.stream!, gamePortStreamOnly: true } : {}),
   });
   /** What the page asked of the dogma service, in order. */
@@ -191,6 +193,46 @@ async function emptyGun(previous: Charge = { typeID: 185, quantity: 1 }) {
   };
   return { ...h, notice };
 }
+
+test("the ammo menu follows simulation time for a full magazine with a reload timer", async () => {
+  let sim = 17_000;
+  const h = harness({ states: [{ typeID: 185, quantity: 10 }], stock: [], effectSimNow: () => sim });
+  await h.flow.loadFitting();
+  const canUnload = async () => (await h.flow.rackAmmoMenu(MODULE_ID, { bankCount: 1 }))?.some(row => row.kind === "unload");
+  assert.equal(await canUnload(), true);
+  h.store.apply({ type: "fitting/reload-started", moduleIDs: [MODULE_ID], chargeTypeID: 185,
+    atMs: Date.now() - 30_000, atSimMs: 10_000, durationMs: 10_000 });
+  assert.equal(await canUnload(), false);
+  sim = 19_999;
+  assert.equal(await canUnload(), false);
+  sim = 20_000;
+  assert.equal(await canUnload(), true);
+  assert.deepEqual(h.calls(), []);
+});
+
+test("a menu opened before reloading cannot unload a magazine that has since started loading", async () => {
+  let sim = 1_000;
+  const h = harness({ states: [{ typeID: 185, quantity: 10 }, null], stock: [], effectSimNow: () => sim });
+  await h.flow.loadFitting();
+  const menu = await h.flow.rackAmmoMenu(MODULE_ID, { bankCount: 1 });
+  assert.ok(menu?.some(row => row.kind === "unload"));
+  h.store.apply({ type: "fitting/reload-started", moduleIDs: [MODULE_ID], chargeTypeID: 185,
+    atMs: Date.now(), atSimMs: sim, durationMs: 10_000 });
+  await h.flow.unloadRackCharge(MODULE_ID);
+  assert.deepEqual(h.calls(), []);
+  sim += 10_000;
+  await h.flow.unloadRackCharge(MODULE_ID);
+  assert.equal(h.calls().length, 1);
+  assert.equal(h.calls()[0]?.method, "UnloadAmmo");
+});
+
+test("an ammo menu resolving after the last shot cannot offer to unload the spent round", async () => {
+  const h = harness({ states: [{ typeID: 185, quantity: 1 }], stock: [] });
+  await h.flow.loadFitting();
+  const opening = h.flow.rackAmmoMenu(MODULE_ID, { bankCount: 1 });
+  h.store.apply({ type: "fitting/charge-quantity", changes: [{ shipID: SHIP_ID, flagID: 27, chargeTypeID: 185, quantity: 0 }] });
+  assert.equal((await opening)?.some(row => row.kind === "unload"), false);
+});
 
 test("reload remembers the latest rounds seen only in live quantity changes, even after the last one fires", async () => {
   const h = await emptyGun({ typeID: 184, quantity: 5 });

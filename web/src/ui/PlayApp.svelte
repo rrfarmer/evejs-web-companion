@@ -1835,12 +1835,9 @@
   /** The windows that draw a More menu with entries of their own (headerActions, and the chat in its tab strip). */
   const OWN_WINDOW_MENUS: ReadonlySet<TabID> = new Set<TabID>(["log", "fleet", "drones", "inventory", "scanner", "miningScan", "chat", "market", "marketOrders"]);
   async function openModuleMenu(s: Session, moduleID: number, typeID: number, x: number, y: number, damageIcon: (id: number) => string | null): Promise<void> {
-    const fit = s.store.fitting.get();
-    const reload = (fit.reloads as Record<number, { startedAtMs: number; durationMs: number }> | undefined)?.[moduleID];
-    const reloading = reload !== undefined && Date.now() < reload.startedAtMs + reload.durationMs;
     const bankCount = weaponTray(s.store.space.get().snapshot?.ship?.weaponBanks ?? {}).size(moduleID);
     const [ammo, own] = await Promise.all([
-      s.flow.rackAmmoMenu(moduleID, { reloading, bankCount }).catch(() => null),
+      s.flow.rackAmmoMenu(moduleID, { bankCount }).catch(() => null),
       s.flow.rackModuleMenu(moduleID).catch(() => null),
     ]);
     // menuDataFactory.CreateMenuDataWithEntries: the entries sorted (stable) by their caption's menuUtil group's place
@@ -1855,7 +1852,7 @@
       const damageIcons = a.kind === "load" ? a.damageAttributes?.map(id => id == null ? null : damageIcon(id)) : undefined;
       ranked.push({ rank: a.kind === "unload" ? 14 : 1, entry: { label: a.text, ...(damageIcons ? { damageIcons } : {}), run: () => {
         if (a.kind === "load") void s.flow.loadAmmo([moduleID], a.itemIDs, "cargo").catch(() => {});
-        else if (a.kind === "reloadAll") void s.flow.reloadAll(new Set(reloading ? [moduleID] : [])).catch(() => {});
+        else if (a.kind === "reloadAll") void s.flow.reloadAll().catch(() => {});
         else void s.flow.unloadRackCharge(moduleID).catch(() => {});
       } } });
     }

@@ -303,9 +303,15 @@ test("a vacant physical slot fits the first inventory row by its real flag and n
 });
 
 test("a flag cruiser uses the pilot's specialized ammunition hold when unloading", async () => {
-  const { flow, writes } = await rackFlow(1972);
+  const { flow, writes } = await rackFlow(1972, true);
   await flow.unloadRackCharge(5001);
   assert.deepEqual(writes().map(r => [r.method, r.args]), [["UnloadAmmo", [9001, 5001, [9001, 90000001, 143], null]]]);
+});
+
+test("a stale unload choice on a flag cruiser skips the empty launcher", async () => {
+  const { flow, writes } = await rackFlow(1972);
+  await flow.unloadRackCharge(5001);
+  assert.deepEqual(writes(), []);
 });
 
 async function launcherRack(chargeTypeID: number | null) {

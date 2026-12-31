@@ -499,7 +499,7 @@
     if (!flow) return;
     const [entries, own] = await Promise.all([
       takesCharges(module)
-        ? flow.rackAmmoMenu(module.itemID, { reloading: reloadingNow(module), bankCount: module.bankSize }).catch(() => null)
+        ? flow.rackAmmoMenu(module.itemID, { bankCount: module.bankSize }).catch(() => null)
         : Promise.resolve([]),
       flow.rackModuleMenu(module.itemID).catch(() => null),
     ]);

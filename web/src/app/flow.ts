@@ -2756,7 +2756,7 @@ export interface AppFlow {
    * A charge-taking module's ammunition menu on the rack, as the client's GetAmmoMenu makes it (bridge/ammoMenu.ts),
    * each entry with its words; null where the module or the static data is not to be had.
    */
-  rackAmmoMenu(moduleID: number, context: { readonly reloading: boolean; readonly bankCount: number }): Promise<readonly (AmmoMenuEntry & { readonly text: string })[] | null>;
+  rackAmmoMenu(moduleID: number, context: { readonly bankCount: number }): Promise<readonly (AmmoMenuEntry & { readonly text: string })[] | null>;
   /** The rack menu's Unload to Cargo: UnloadAmmoToContainer of the module's charge to the cargo. */
   unloadRackCharge(moduleID: number): Promise<void>;
   /** The HUD's target order follows the relevant effect, including a launcher's loaded charge. */
@@ -45803,7 +45803,9 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       if (flagID === null) throw new Error("That module is not in a slot of the ship.");
       const current = hullSession(), session = ammoSession(), structureID = controlledRack();
       const ownerID = structureID === null ? null : (await loadStructureCargo(structureID)).ownerID;
-      if (!current() || slotWithFlag(flagID)?.module?.itemID !== moduleID) return;
+      // The pilot can leave a menu open across a shot or the start of a reload.
+      const gun = slotWithFlag(flagID)?.module;
+      if (!current() || gun?.itemID !== moduleID || !gun.charge?.quantity || moduleReloading(moduleID)) return;
       const target = rackDestination(session.shipID, session.characterID, store.flight.get().status?.shipGroupID ?? null, ownerID);
       await unloadChargeInSlot(flagID, target.destination);
       if (current() && structureID === null) {
@@ -45831,6 +45833,14 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       const mine = needing.length > 0 ? skillLevelsOf(await bridgeAsk("skillHandler", "GetSkills", [])) : null;
       const usable = (typeID: number): boolean =>
         !needs?.available || mine === null || missingSkills(typeID, needs.order, mine).size === 0;
+      await Promise.all([
+        resolveNamesNow(chargeTypes.map((id) => ({ kind: "type" as const, id }))).catch(() => {}),
+        wordsNow(["ReloadUsed", "Reload", "ReloadAll", "UnloadToCargo", "UnloadToAmmoHold", "AmmoTypeAndStatus", "AmmoTypeAndQuantity"].map((name) => `UI/Inflight/ModuleRacks/${name}`)).catch(() => {}),
+      ]);
+      // GetAmmoMenu reads the charge and IsModuleReloading together. The
+      // magazine can fill before its simulation timer expires.
+      const gun = slotWithFlag(flagID)?.module;
+      if (!current() || gun?.itemID !== moduleID) return null;
       // GetAccurateAttributeValue: the module's reach, and the loaded charge's multipliers, as the dogma location has them.
       const ships = store.dogma.get().allInfo?.ships ?? [];
       const valueOf = (item: DogmaItemInfo | undefined, attributeID: number): number | null => {
@@ -45839,20 +45849,15 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       };
       const moduleInfo = ships.find((item) => Number(item.itemID) === moduleID);
       const chargeInfo = ships.find((item) => item.flagID === flagID && (item.sublocation || item.categoryID === 8));
-      await Promise.all([
-        resolveNamesNow(chargeTypes.map((id) => ({ kind: "type" as const, id }))).catch(() => {}),
-        wordsNow(["ReloadUsed", "Reload", "ReloadAll", "UnloadToCargo", "UnloadToAmmoHold", "AmmoTypeAndStatus", "AmmoTypeAndQuantity"].map((name) => `UI/Inflight/ModuleRacks/${name}`)).catch(() => {}),
-      ]);
-      if (!current() || slotWithFlag(flagID)?.module?.itemID !== moduleID) return null;
       const nameOf = (typeID: number): string => nameCache.get(nameKey("type", typeID)) ?? `Type ${typeID}`;
       const entries = ammoMenu(staticData, {
         moduleTypeID: module.typeID,
         ammoHold: structureID !== null || store.flight.get().status?.shipGroupID === 1972,
-        charge: module.charge && module.charge.quantity !== 0
-          ? { typeID: module.charge.typeID, quantity: module.charge.quantity, rangeMultiplier: valueOf(chargeInfo, AMMO_ATTRIBUTE.WEAPON_RANGE_MULTIPLIER), falloffMultiplier: valueOf(chargeInfo, AMMO_ATTRIBUTE.FALLOFF_MULTIPLIER) }
+        charge: gun.charge && gun.charge.quantity !== 0
+          ? { typeID: gun.charge.typeID, quantity: gun.charge.quantity, rangeMultiplier: valueOf(chargeInfo, AMMO_ATTRIBUTE.WEAPON_RANGE_MULTIPLIER), falloffMultiplier: valueOf(chargeInfo, AMMO_ATTRIBUTE.FALLOFF_MULTIPLIER) }
           : null,
         usedChargeTypeID: usedChargeTypes.get(moduleID) ?? null,
-        reloading: context.reloading,
+        reloading: moduleReloading(moduleID),
         bankCount: context.bankCount,
         module: { maxRange: valueOf(moduleInfo, AMMO_ATTRIBUTE.MAX_RANGE), falloff: valueOf(moduleInfo, AMMO_ATTRIBUTE.FALLOFF) },
         cargo,
