@@ -46,6 +46,20 @@ function view() {
   return { camera, controls, distance, measure, zoom: new DistanceZoom() };
 }
 
+test("starting Orbit tracking only widens a close view to the 45 percent zoom proportion", () => {
+  const { zoom, camera, controls, measure, distance } = view();
+  zoom.startTracking(camera, controls);
+  assert.equal(zoom.active, false);
+  const pivot = controls.target.clone();
+  camera.position.copy(pivot).addScaledVector(new Vector3(0, .6, .8), distance(.22));
+  zoom.startTracking(camera, controls);
+  assert.equal(zoom.active, true);
+  zoom.step(camera, controls, .25, 1);
+  assert.ok(Math.abs(measure() - distance(.45)) < 1e-7);
+  assert.deepEqual(controls.target, pivot);
+  assert.equal(zoom.active, false);
+});
+
 test("sensitivity and inertia are reciprocal either side of neutral, with independent limits", () => {
   const settings = { cameraSensitivity: -6, cameraInertia: 5 };
   normalizeCameraSliders(settings);

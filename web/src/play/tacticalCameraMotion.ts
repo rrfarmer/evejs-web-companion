@@ -1,7 +1,7 @@
 import { MathUtils, Vector3, type PerspectiveCamera } from "three";
 import { setCameraPose, translateCameraPose, validCameraPosition } from "./spaceCameraPose.ts";
+import { LOOK_AT_RANGE } from "./cameraFocus.ts";
 
-export const TACTICAL_LIMIT = 10_000_000; // evecamera.LOOKATRANGE_MAX_NEW
 const PIVOT = 100; // TacticalCamera.SetAtPosToFixedDistance
 
 type Controls = { target: Vector3; minDistance: number };
@@ -34,18 +34,24 @@ export class TacticalCameraMotion {
     if (validCameraPosition(delta)) this.pending.add(delta);
   }
 
+  /** Losing the focused ball leaves Tactical where it was, with the same
+   * 100 m pivot as a manual pan and no movement from a synthetic drag. */
+  detach(camera: PerspectiveCamera, controls: Controls): boolean {
+    if (this.returning) return false;
+    if (this.detached) return true;
+    const eye = camera.position;
+    const forward = controls.target.clone().sub(eye);
+    if (!forward.lengthSq() || !validCameraPosition(forward)) return false;
+    const pivot = eye.clone().addScaledVector(forward.normalize(), PIVOT);
+    this.cursor.copy(controls.target);
+    if (!setCameraPose(eye, controls.target, eye, pivot)) return false;
+    this.previousNear = controls.minDistance;
+    controls.minDistance = Math.min(PIVOT, controls.minDistance);
+    return true;
+  }
+
   drag(camera: PerspectiveCamera, controls: Controls, x: number, y: number): boolean {
-    if (!Number.isFinite(x) || !Number.isFinite(y) || !(x || y) || this.returning) return false;
-    if (!this.detached) {
-      const eye = camera.position;
-      const forward = controls.target.clone().sub(eye);
-      if (!forward.lengthSq() || !validCameraPosition(forward)) return false;
-      const pivot = eye.clone().addScaledVector(forward.normalize(), PIVOT);
-      this.cursor.copy(controls.target);
-      if (!setCameraPose(eye, controls.target, eye, pivot)) return false;
-      this.previousNear = controls.minDistance;
-      controls.minDistance = Math.min(PIVOT, controls.minDistance);
-    }
+    if (!Number.isFinite(x) || !Number.isFinite(y) || !(x || y) || !this.detach(camera, controls)) return false;
     this.add(camera, new Vector3(-3 * x, 3 * y, 0));
     return true;
   }
@@ -79,7 +85,7 @@ export class TacticalCameraMotion {
     if (moved.lengthSq() && translateCameraPose(eye, controls.target, moved)) this.cursor.add(moved);
     const remaining = this.pending.length();
     if (remaining && dt > 0 && inertia > 0) {
-      if (eye.length() > .99 * TACTICAL_LIMIT && controls.target.dot(this.pending) > 0) {
+      if (eye.length() > .99 * LOOK_AT_RANGE && controls.target.dot(this.pending) > 0) {
         this.pending.set(0, 0, 0);
       } else {
         const portion = remaining < .001 ? 1 : Math.min(1, 8 * dt * inertia);
@@ -88,8 +94,8 @@ export class TacticalCameraMotion {
         else this.pending.set(0, 0, 0);
       }
     }
-    if (eye.lengthSq() > TACTICAL_LIMIT ** 2) {
-      translateCameraPose(eye, controls.target, eye.clone().setLength(TACTICAL_LIMIT).sub(eye));
+    if (eye.lengthSq() > LOOK_AT_RANGE ** 2) {
+      translateCameraPose(eye, controls.target, eye.clone().setLength(LOOK_AT_RANGE).sub(eye));
     }
   }
 }

@@ -42,6 +42,13 @@ export class DistanceZoom {
     return MathUtils.clamp(linear, 0, 1) ** (1 / 9);
   }
 
+  /** ShipOrbitCamera._TrackZoomOutIfTooClose uses the non-linear zoom
+   * proportion, so tracking a distant gate never changes the focus point. */
+  startTracking(camera: PerspectiveCamera, focus: Focus) {
+    if (focus.maxDistance > focus.minDistance && Number.isFinite(focus.maxDistance)
+        && this.fraction(camera, focus) < .45) this.target = .45;
+  }
+
   add(camera: PerspectiveCamera, focus: Focus, delta: number) {
     const { minDistance, maxDistance } = focus;
     if (!Number.isFinite(delta) || !delta || !(maxDistance > minDistance) || !Number.isFinite(maxDistance)) return;

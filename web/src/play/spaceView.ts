@@ -163,6 +163,7 @@ import { StanceButtons } from "./stanceButtons.ts";
 import { alternateCamerasAllowed, cameraChoices, FlightCamera, flightWheelDelta, TRACK_COMMAND, type CameraMode } from "./flightCamera.ts";
 import { RegisteredCamera } from "./registeredCamera.ts";
 import { cameraRange, closestCameraDistance, focusRadius, lockedOrbit } from "./cameraZoomLimits.ts";
+import { LOOK_AT_RANGE, lookAtAction } from "./cameraFocus.ts";
 import { cameraMultiplier } from "./cameraSettings.ts";
 import { DistanceZoom, orbitAngle } from "./flightCameraMotion.ts";
 import { FlightCameraDrag } from "./flightCameraDrag.ts";
@@ -3218,7 +3219,7 @@ export class SpaceView {
 
   /** stateSvc.SetState(itemID, selected, 1): the object selected, with no click's combat command or scan run on it. */
   private setSelectedState(itemID: number | null): void {
-    if (itemID !== this.selected && itemID !== null && this.autoTracking && this.flightCamera.mode === "orbit" &&
+    if (itemID !== this.selected && itemID !== null && this.autoTracking &&
         !this.combat && !this.modifierCombat() && !this.dscanKey) {
       this.trackObject(itemID);
     }
@@ -3530,7 +3531,12 @@ export class SpaceView {
     this.endExplosionCamera();
     this.stopEntryCamera();
     this.undockCam = null;
-    this.trackedObjective = target === (this.lookAt ?? this.snapshot?.ship?.itemID) ? null : target;
+    const attached = this.flightCamera.tactical.detached ? null : this.lookAt ?? this.snapshot?.ship?.itemID;
+    if (target === attached) target = null;
+    if (this.flightCamera.mode === "orbit" && target !== null && this.trackedObjective === null) {
+      this.distanceZoom.startTracking(this.camera, this.controls);
+    }
+    this.trackedObjective = target;
     this.flightCamera.center();
   }
 
@@ -3726,7 +3732,7 @@ export class SpaceView {
       const mine = this.actions.word?.("UI/Menusvc/MenuHints/IsYourShip") ?? "This is your ship";
       for (const k of ["approach", "align", "board", "orbit", "keep", "lock"]) reasons[k] = mine;
     }
-    if ((this.lookAt ?? this.snapshot?.entities.find((x) => x.isSelf)?.itemID) === e.itemID) reasons.look = this.actions.word?.("UI/Menusvc/MenuHints/AlreadyLookingAtItem") ?? "Looking at this item";
+    if (!this.flightCamera.tactical.detached && (this.lookAt ?? this.snapshot?.ship?.itemID) === e.itemID) reasons.look = this.actions.word?.("UI/Menusvc/MenuHints/AlreadyLookingAtItem") ?? "Looking at this item";
     if (e.categoryID === 6 && !e.isSelf && (e.isInteractive ?? !!e.characterID)) reasons.board = this.actions.word?.("UI/Menusvc/MenuHints/ShipAlreadyPiloted") ?? "There is already a pilot in this ship";
     const lockRange = this.actions.shipAttribute?.(76) ?? null;
     if (lockRange !== null && this.distanceTo(e) >= lockRange) reasons.lock = this.actions.word?.("UI/Menusvc/MenuHints/NotInTargetRange") ?? undefined;
@@ -3981,9 +3987,28 @@ export class SpaceView {
   } | null = null;
 
   private focusOn(id: number | null): void {
+    if (this.gateJump && !this.gateJump.returned) return;
+    if (id !== null) {
+      const ship = this.snapshot?.ship;
+      const target = id === ship?.itemID ? ship : this.snapshot?.entities.find(e => e.itemID === id);
+      const action = lookAtAction(this.flightCamera.mode, ship, target, this.lookAt);
+      if (action === "ignore") return;
+      if (action === "track") {
+        this.flightCamera.resetOrbitFov();
+        this.trackObject(id);
+        return;
+      }
+      if (action === "ship") id = null;
+    }
+    if (this.flightCamera.mode === "pov") {
+      if (id === null) return;
+      this.switchCamera("orbit");
+    }
     this.endExplosionCamera();
-    if (this.flightCamera.mode === "pov") this.switchCamera("orbit");
+    this.stopEntryCamera();
+    this.undockCam = null;
     this.trackedObjective = null;
+    this.flightCamera.resetOrbitFov();
     this.flightCamera.requestTacticalFocus();
     this.lookAt = id;
   }
@@ -5332,7 +5357,7 @@ export class SpaceView {
         break;
       }
       case "CmdShowItemInfo": this.options.showInfo?.(id, e?.typeID ?? null); break;
-      case "CmdToggleLookAtItem": this.focusOn(this.lookAt === id ? null : id); break;
+      case "CmdToggleLookAtItem": this.focusOn(id); break;
       case "CmdToggleCameraTracking": this.trackObject(this.trackedObjective === id ? null : id); break;
       case "CmdSelectTargetItem": break;
       // CmdSendBroadcast_Target (X): fleetSvc.SendBroadcast_Target - SendBubbleBroadcast('Target') on the thing clicked
@@ -5971,7 +5996,7 @@ export class SpaceView {
       if (this.scanTowards({ x, y, z }, el)) return;
       const cmd = this.combat?.cmd ?? this.modifierCombat();
       if (!cmd) {
-        if (this.autoTracking && this.flightCamera.mode === "orbit") this.trackObject(el);
+        if (this.autoTracking) this.trackObject(el);
         return;
       }
       if (!this.navigationOrders().allows(cmd)) return;
@@ -7645,10 +7670,17 @@ export class SpaceView {
         this.switchCamera(this.registeredCamera.current(systemID, this.actions.controllingStructure?.()), "restore");
       }
       // Keep the eye and target together as the looked-at ball moves.
-      if (this.lookAt !== null && !seen.has(this.lookAt)) this.lookAt = null;
-      const looked = this.lookAt === null ? null : this.marks.get(this.lookAt);
-      const want = looked?.position ?? new THREE.Vector3();
       const tactical = this.flightCamera.tactical;
+      const anchor = this.lookAt !== null && seen.has(this.lookAt) ? this.marks.get(this.lookAt) : undefined;
+      if (this.lookAt !== null && !anchor) {
+        // TacticalCamera.OnBallRemoved leaves the eye in space. Orbit returns to the pilot.
+        if (this.flightCamera.mode === "tactical" && tactical.detach(this.camera, this.controls)) this.framedLook = null;
+        this.lookAt = null;
+      } else if (anchor && this.flightCamera.mode === "tactical" && anchor.position.lengthSq() > LOOK_AT_RANGE ** 2) {
+        this.focusOn(null);
+      }
+      const looked = this.lookAt === null ? null : anchor;
+      const want = looked?.position ?? new THREE.Vector3();
       const focusDistance = tactical.step(this.camera, this.controls, moved, want, dt, inertia);
       const refocus = focusDistance !== undefined || this.lookAt !== this.framedLook;
       const shift = this.flightCamera.mode === "pov" || tactical.detached ? new THREE.Vector3()

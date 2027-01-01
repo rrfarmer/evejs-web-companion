@@ -1,7 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { MathUtils, PerspectiveCamera, Vector3 } from "three";
-import { TacticalCameraMotion, TACTICAL_LIMIT, cursorVector } from "./tacticalCameraMotion.ts";
+import { TacticalCameraMotion, cursorVector } from "./tacticalCameraMotion.ts";
+import { LOOK_AT_RANGE } from "./cameraFocus.ts";
 import { flightWheelDelta } from "./flightCamera.ts";
 
 const zero = new Vector3();
@@ -19,6 +20,22 @@ function setup(z = 15000) {
   const drag = (x = 10, y = -1) => motion.drag(camera, controls, x, y);
   return { camera, controls, motion, drag, step };
 }
+
+test("losing an attached target leaves the tactical eye in place without injecting a pan", () => {
+  const { camera, controls, motion, step } = setup();
+  const eye = camera.position.clone();
+  assert.equal(motion.detach(camera, controls), true);
+  assert.equal(motion.detached, true);
+  step();
+  assert.deepEqual(camera.position, eye);
+  close(eye.distanceTo(controls.target), 100);
+  assert.equal(controls.minDistance, 100);
+  motion.requestFocus();
+  assert.equal(motion.detach(camera, controls), false);
+  assert.equal(step(), 15000);
+  assert.equal(motion.detached, false);
+  assert.equal(controls.minDistance, 250);
+});
 
 test("right drag moves both ends in screen axes using distance to the original focus", () => {
   const { camera, controls, motion, drag, step } = setup();
@@ -119,11 +136,11 @@ test("return to ship or Look At drops pending motion and measures the new focus 
 });
 
 test("the 10,000 km bound preserves direction, stops outward inertia and still allows return", () => {
-  const { camera, controls, motion, drag, step } = setup(TACTICAL_LIMIT * .98);
+  const { camera, controls, motion, drag, step } = setup(LOOK_AT_RANGE * .98);
   drag(1, 0);
   motion.zoom(camera, 550);
   step();
-  close(camera.position.length(), TACTICAL_LIMIT, .01);
+  close(camera.position.length(), LOOK_AT_RANGE, .01);
   close(camera.position.distanceTo(controls.target), 100);
   const start = camera.position.clone();
   motion.zoom(camera, 550);
@@ -131,6 +148,6 @@ test("the 10,000 km bound preserves direction, stops outward inertia and still a
   close(start.distanceTo(camera.position), 0);
   motion.zoom(camera, -10);
   step();
-  assert.ok(camera.position.length() < TACTICAL_LIMIT);
+  assert.ok(camera.position.length() < LOOK_AT_RANGE);
   close(camera.position.distanceTo(controls.target), 100);
 });
