@@ -161,16 +161,53 @@ export function actionPanelDefaults(desktop: Desktop, hudTop: boolean, carrier: 
 }
 
 export interface FlightPanels {
-  /** Only unplaced, standalone windows reserve space in the layout. */
+  /** Only unplaced, standalone windows can move with the layout. */
   drones?: boolean;
   watchlist?: 1 | 2;
   chatRight?: number;
+  placedDrones?: PanelBounds;
+  placedWatchlist?: PanelBounds;
+}
+
+function intersects(a: PanelBounds, b: PanelBounds | null) {
+  return !!b && a.left < b.left + b.width && b.left < a.left + a.width &&
+    a.top < b.top + b.height && b.top < a.top + a.height;
+}
+
+/** Moving a window takes it out of automatic placement. Keep its neighbour
+ * in the shared layout if releasing that space would hide either window. */
+export function flightPanelDefaults(
+  desktop: Desktop, hudTop: boolean, carrier: boolean, effectEdge: number, panels: FlightPanels,
+) {
+  const layout = (opts: FlightPanels) => automaticPanels(desktop, hudTop, carrier, effectEdge, opts);
+  const { placedDrones, placedWatchlist } = panels;
+  let bounds = layout(panels);
+  if (placedDrones && intersects(placedDrones, bounds.watchlist)) {
+    const shared = layout({ ...panels, drones: true });
+    if (!intersects(placedDrones, shared.watchlist)) bounds = shared;
+    else {
+      // A floating drone panel may occupy the whole middle of the desktop.
+      const beside = layout({ ...panels, chatRight: Math.max(panels.chatRight ?? 0, placedDrones.left + placedDrones.width) });
+      if (!intersects(placedDrones, beside.watchlist)) bounds = beside;
+    }
+  }
+  if (placedWatchlist && intersects(placedWatchlist, bounds.drones)) {
+    const shared = layout({ ...panels, watchlist: placedWatchlist.width >= 400 ? 2 : 1, chatRight: desktop.width });
+    if (!intersects(placedWatchlist, shared.drones)) bounds = shared;
+  }
+  const { overview } = bounds;
+  for (const fixed of [placedDrones, placedWatchlist]) {
+    if (fixed && intersects(fixed, overview) && fixed.top >= overview.top + 128) {
+      overview.height = fixed.top - overview.top;
+    }
+  }
+  return { ...bounds, drones: placedDrones ? null : bounds.drones, watchlist: placedWatchlist ? null : bounds.watchlist };
 }
 
 /** DronesWindow follows the bottom of the top-right group (GetDroneViewTop).
  * Keep the Watch List near its usual center when there is room between the
  * other windows. Otherwise share the right column, leaving its top rows usable. */
-export function flightPanelDefaults(
+function automaticPanels(
   desktop: Desktop, hudTop: boolean, carrier: boolean, effectEdge: number, panels: FlightPanels,
 ) {
   const { selected, overview, targetLeft } = actionPanelDefaults(desktop, hudTop, carrier, effectEdge);

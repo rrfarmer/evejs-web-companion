@@ -306,6 +306,40 @@ test("when a carrier has room for just one row, Drones and Overview share it", (
   }
 });
 
+test("narrowing Drones by hand leaves its neighbours in place until it is minimized", () => {
+  const d = { width: 800, height: 600, left: 48 };
+  const initial = flightPanelDefaults(d, true, false, 24, { drones: true, watchlist: 1 });
+  assert.ok(initial.drones);
+  const placedDrones = Object.freeze({ left: 480, top: 464, width: 240, height: 120 });
+  const reserved = flightPanelDefaults(d, true, false, 24, { placedDrones, watchlist: 1 });
+  assert.equal(reserved.drones, null);
+  assert.deepEqual(reserved.watchlist, initial.watchlist);
+  assert.deepEqual(reserved.overview, initial.overview);
+  assert.ok(reserved.watchlist && separate(placedDrones, reserved.watchlist));
+  const minimized = flightPanelDefaults(d, true, false, 24, { watchlist: 1 });
+  assert.ok(minimized.watchlist && !separate(placedDrones, minimized.watchlist));
+});
+
+test("automatic windows use the actual position of a moved panel, including after a resize", () => {
+  const desktop = { width: 1360, height: 800, left: 48 };
+  const middle = { left: 325, top: 283, width: 395, height: 301 };
+  const a = flightPanelDefaults(desktop, false, false, 24, { placedDrones: middle, watchlist: 1 });
+  assert.ok(a.watchlist && separate(middle, a.watchlist) && separate(a.overview, a.watchlist));
+  const right = { left: 822, top: 390, width: 522, height: 202 };
+  const b = flightPanelDefaults(desktop, false, false, 24, { placedDrones: right, watchlist: 1 });
+  assert.ok(b.watchlist && separate(right, b.watchlist));
+  assert.equal(b.overview.top + b.overview.height, right.top);
+  assert.deepEqual(flightPanelDefaults(desktop, false, false, 24, { placedDrones: middle, placedWatchlist: right }),
+    { ...b, drones: null, watchlist: null });
+});
+
+test("a manually placed watch list can keep its own place beneath the automatic drone window", () => {
+  const placedWatchlist = { left: 608, top: 438, width: 400, height: 74 };
+  const a = flightPanelDefaults({ width: 1024, height: 720, left: 48 }, false, false, 24, { placedWatchlist, drones: true });
+  assert.equal(a.watchlist, null);
+  assert.ok(a.drones && separate(a.drones, placedWatchlist) && separate(a.overview, a.drones));
+});
+
 test("roomy desktops retain the large Overview and shorter ones adapt to the ship and Neocom", () => {
   const panels = (height: number, carrier = false, right = 0) =>
     actionPanelDefaults({ width: 1920, height, right }, false, carrier);

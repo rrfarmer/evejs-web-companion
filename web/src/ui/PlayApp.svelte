@@ -5986,28 +5986,35 @@
   });
   // Leave space for the first effect even when the bar is empty, so the
   // windows on narrow screens stay put as the first cycle starts and stops.
-  const autoDrones = $derived(followsDesktop.drones && wins.some(w => w.id === "drones" && !w.minimized));
-  const autoWatch = $derived(followsDesktop.watchlist && wins.some(w => w.id === "watchlist" && !w.minimized));
+  const droneFrame = $derived(wins.find(w => w.id === "drones" && !w.minimized));
+  const watchFrame = $derived(wins.find(w => w.id === "watchlist" && !w.minimized));
   const watchColumns = $derived(watchlistPanel?.columnCount() ?? 1);
+  function panelBounds(win: WindowRect | undefined) {
+    return win && { left: win.x, top: win.y, width: win.w, height: win.h };
+  }
   $effect(() => {
     const space = view;
     if (!space?.legacyHud || !spaceViewActive) return;
     const chat = sideLayout.chat;
+    const autoDrones = !!droneFrame && followsDesktop.drones && !windowFlags("drones").locked;
+    const autoWatch = !!watchFrame && followsDesktop.watchlist && !windowFlags("watchlist").locked;
     const bounds = space.layoutActionPanels(tubeCount > 0, $hudTop, ($hudOffset ?? 0) + Math.max(24, buffBarWidth / 2), {
-      drones: autoDrones && !windowFlags("drones").locked,
-      watchlist: autoWatch && !windowFlags("watchlist").locked ? watchColumns : undefined,
+      drones: autoDrones,
+      watchlist: autoWatch ? watchColumns : undefined,
+      placedDrones: autoDrones ? undefined : panelBounds(droneFrame),
+      placedWatchlist: autoWatch ? undefined : panelBounds(watchFrame),
       chatRight: chat.x + chat.w,
     });
     if (!bounds || (!bounds.drones && !bounds.watchlist)) return;
     untrack(() => {
-      wins = wins.map(win => {
-        if (win.id !== "drones" && win.id !== "watchlist") return win;
+      for (const win of wins) {
+        if (win.id !== "drones" && win.id !== "watchlist") continue;
         const place = bounds[win.id];
-        if (!place) return win;
+        if (!place) continue;
         const { left: x, top: y, width: w, height: h } = place;
-        if (win.x === x && win.y === y && win.w === w && win.h === h) return win;
-        return { ...win, x, y, w, h };
-      });
+        if (win.x === x && win.y === y && win.w === w && win.h === h) continue;
+        Object.assign(win, { x, y, w, h });
+      }
     });
   });
   // WatchListPanel.UpdateColumnDisplay also applies to a window moved by hand
