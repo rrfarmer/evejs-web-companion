@@ -245,8 +245,7 @@ export class SpaceShadowAtlas {
       this.opaqueShadowMask.value = this.mask.render(this.renderer, camera, width, height);
       this.opaqueShadowReady.value = true;
     }
-    if (normals && this.occlusionQuality !== 0) {
-      this.occlusion ??= new AmbientOcclusion();
+    if (normals && this.occlusion && this.occlusionQuality !== 0) {
       this.opaqueShadowMask.value = this.occlusion.render(this.renderer, camera, width, height, normals, this.opaqueShadowMask.value, this.occlusionQuality);
       this.opaqueOcclusionReady.value = true;
     }
@@ -325,6 +324,10 @@ export class SpaceShadowAtlas {
         this.hasOpaque = true;
       }
     });
+    if (this.occlusionQuality !== 0) {
+      this.occlusion ??= new AmbientOcclusion();
+      if (!this.occlusion.ready(renderer, this.occlusionQuality)) this.occlusionQuality = 0;
+    }
     if (!enabled) return;
     for (const cloud of clouds) {
       const m = this.modelView.multiplyMatrices(view.matrixWorldInverse, cloud.matrixWorld).elements;

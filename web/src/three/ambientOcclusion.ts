@@ -204,12 +204,17 @@ const GENERATE = `
     #else
       float budget = 1.0;
     #endif
-    vec2 a = generate(pixel, 0, budget), b = generate(pixel, 1, budget);
-    vec2 c = generate(pixel, 2, budget), d = generate(pixel, 3, budget);
-    vec4 visibility = vec4(a.x, b.x, c.x, d.x);
+    // Keep the four depth slices in one loop. Inlining four copies makes
+    // the driver optimize the full tap and edge calculation four times.
+    vec4 visibility, edges;
+    for (int slice = 0; slice < 4; slice++) {
+      vec2 value = generate(pixel, slice, budget);
+      visibility[slice] = value.x;
+      edges[slice] = value.y;
+    }
     #ifdef HALF_RES_AO
       outVisibility = visibility;
-      outEdges = vec4(a.y, b.y, c.y, d.y);
+      outEdges = edges;
     #else
       gl_FragColor = visibility;
     #endif
@@ -381,6 +386,59 @@ export class AmbientOcclusion {
     ...SOFT_DEPTH, source: { value: this.filteredMedium.texture }, edges: this.edges, shadow: this.shadow, hasShadow: this.hasShadow,
   });
 
+  // Compiling these full-screen passes synchronously can stop the HUD for
+  // most of an entry sweep. Keep drawing the scene while the selected set
+  // links, then run Three's first-use checks before issuing any of its draws.
+  private readonly prepared = new Map<1 | 2 | 3, boolean>();
+  ready(renderer: THREE.WebGLRenderer, quality: 1 | 2 | 3): boolean {
+    const ready = this.prepared.get(quality);
+    if (ready !== undefined) return ready;
+    if (!renderer.extensions.has("KHR_parallel_shader_compile")) {
+      this.prepared.set(quality, true);
+      return true;
+    }
+    const stages = quality === 3
+      ? [this.generateHighBase, this.generateImportance, this.filterImportance, this.sumImportance, this.generateHigh, this.blurPass, this.resolveMedium]
+      : quality === 2 ? [this.generateMedium, this.blurPass, this.resolveMedium]
+        : [this.generate, this.blurPass, this.interleave, this.resolve];
+    const batch = new THREE.Scene();
+    // FullScreenQuad has position and uv but no normal. Three keys its
+    // programs on these attributes even when compiling without a draw.
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute("position", new THREE.Float32BufferAttribute([], 3));
+    geometry.setAttribute("uv", new THREE.Float32BufferAttribute([], 2));
+    batch.add(new THREE.Mesh(geometry, stages));
+
+    this.prepared.set(quality, false);
+    const done = () => {
+      if (this.prepared.has(quality)) this.prepared.set(quality, true);
+    };
+    const previous = renderer.getRenderTarget();
+    const face = renderer.getActiveCubeFace(), mip = renderer.getActiveMipmapLevel();
+    try {
+      // Compile against the same linear output as the real passes. Compiling
+      // against the canvas would request different programs on the first draw.
+      renderer.setRenderTarget(this.resolved);
+      const pending = renderer.compileAsync(batch, new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1));
+      void pending.then(() => {
+        if (!this.prepared.has(quality) || renderer.getContext().isContextLost()) return;
+        // Three checks diagnostics and looks up uniforms lazily. Doing this
+        // between passes forces the driver to finish each previous draw.
+        for (const stage of stages) {
+          const { currentProgram } = renderer.properties.get(stage) as { currentProgram?: THREE.WebGLProgram };
+          currentProgram?.getUniforms();
+        }
+      }).then(done, done);
+    } catch {
+      // If the driver rejects precompilation, fall back to the usual draw.
+      done();
+    } finally {
+      renderer.setRenderTarget(previous, face, mip);
+      geometry.dispose();
+    }
+    return this.prepared.get(quality) === true;
+  }
+
   render(renderer: THREE.WebGLRenderer, camera: THREE.Camera, width: number, height: number,
     normals: THREE.Texture, shadow: THREE.Texture | null, quality: 1 | 2 | 3): THREE.Texture {
     const halfResolution = quality >= 2;
@@ -479,6 +537,7 @@ export class AmbientOcclusion {
   }
 
   dispose(): void {
+    this.prepared.clear();
     for (const material of [this.generate, this.generateMedium, this.generateHighBase, this.generateHigh,
       this.generateImportance, this.filterImportance, this.sumImportance, this.blurPass, this.interleave,
       this.resolve, this.resolveMedium]) material.dispose();
