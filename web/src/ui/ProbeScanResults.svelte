@@ -5,6 +5,10 @@
   import { fleetWarpCommands } from "./fleetWarpCommands.ts";
   import { playUiEvent } from "../play/uiAudio.ts";
   import { resultColor } from "../bridge/probeResults.ts";
+  import {
+    MIN_RESULT_WIDTH, PROBE_COLUMNS, fitProbeColumns, loadProbeLayout, nextProbeSort,
+    resizeProbeColumn, saveProbeLayout, sortedProbeRows, type ProbeLayout, type Resizable,
+  } from "../play/probeResultColumns.ts";
   import { selectedSites, selectSite, setSelectedSites } from "../app/probeSiteSelection.ts";
   // Results stay with the current system's scan history. The flight palette
   // adds signal colors, change bars and a warp command for eligible points.
@@ -113,7 +117,16 @@
   // scanHandler.GetResults: the ignored left out, and counted.
   // scanHandler.GetResults: the ignored and the filtered left out, and counted (bridge/probeResults.ts splitResults).
   const split = $derived(held === null ? null : splitResults(held.results, ignoredIDs, held.filter));
-  const rows = $derived(split === null ? [] : resultRows(split.shown, myPosition, wording));
+  // ScrollColumnHeader is per character. Widths are measured inside the padded
+  // palette, including changes when the vertical scroll bar appears.
+  const station = $derived(store.station);
+  const pilot = $derived(retail ? $station.online?.characterID ?? null : null);
+  let layout = $derived(loadProbeLayout(pilot));
+  let resultBounds = $state<DOMRectReadOnly>();
+  const available = $derived(resultBounds?.width || 406);
+  const sizes = $derived(fitProbeColumns(layout, available));
+  const baseRows = $derived(split === null ? [] : resultRows(split.shown, myPosition, wording));
+  const rows = $derived(retail && baseRows.length ? sortedProbeRows(baseRows, layout.sort) : baseRows);
   const ignoredCount = $derived(split?.ignored ?? 0);
   // The filtered box (ShowFilteredAndIgnored, 816 to 818): the filtered and the anomalies left out, together.
   const filteredCount = $derived(split === null ? 0 : split.filtered + split.anomaliesFiltered);
@@ -297,43 +310,47 @@
     }));
   }
 
-  // ScanResults' ScrollColumnHeader (settingsID probescannerwindow_resultScrollList, ScanResultNew's columns): Distance, ID
-  // and Name scalable - a 4 px scaler at each header's top right dragged to a width no narrower than the column's own
-  // (GetColumnsMinSize 50 / 30 / 70), kept (RegisterCurrentSizes); a double-click puts the column back to its
-  // GetColumnsDefaultSize (70 / 60 / 100: OnColumnSizeReset). Group stretches; the icon (16) and Signal Strength (60) are fixed.
-  const SCALABLE = [
-    { key: "distance", own: "Distance", min: 58, def: 74 },
-    { key: "id", own: "ID", min: 56, def: 70 },
-    { key: "name", own: "Name", min: 70, def: 124 },
-  ] as const;
-  type Scalable = (typeof SCALABLE)[number];
-  const WIDTHS_KEY = "companion.ui.columnWidths.probescannerwindow_resultScrollList";
-  let colWidths = $state<Record<string, number>>((() => { try { const v = JSON.parse(globalThis.localStorage?.getItem(WIDTHS_KEY) ?? "null"); return v && typeof v === "object" ? v : {}; } catch { return {}; } })());
-  const columnWidth = (col: Scalable) => {
-    const width = colWidths[col.key];
-    return typeof width === "number" && Number.isFinite(width) ? Math.max(col.min, Math.min(1600, width)) : col.def;
-  };
-  // Icon, group and signal always have space, even with a narrow saved window or a custom column size.
-  const tableMinimum = $derived(SCALABLE.reduce((sum, col) => sum + columnWidth(col), 20 + 86 + 64));
-  function keepWidths(next: Record<string, number>): void {
-    colWidths = next;
-    try { globalThis.localStorage?.setItem(WIDTHS_KEY, JSON.stringify(next)); } catch { /* lasts the page */ }
+  function keepLayout(next: ProbeLayout): void {
+    layout = next;
+    saveProbeLayout(pilot, layout);
   }
-  function startScale(col: Scalable, e: PointerEvent): void {
-    if (e.button !== 0) return;
+  let drag: { pointer: number; col: Resizable; origin: number; width: number; before: ProbeLayout; pilot: number | null } | null = null;
+  function startScale(col: Resizable, e: PointerEvent): void {
+    if (e.button !== 0 || !e.isPrimary) return;
     e.preventDefault(); e.stopPropagation();
-    const th = (e.currentTarget as HTMLElement).parentElement as HTMLElement;
-    const x0 = e.clientX, w0 = th.getBoundingClientRect().width;
-    if (w0 <= 0) return;
-    const move = (m: PointerEvent) => { colWidths = { ...colWidths, [col.key]: Math.max(col.min, Math.round(w0 + m.clientX - x0)) }; };
-    const up = () => { removeEventListener("pointermove", move); removeEventListener("pointerup", up); keepWidths({ ...colWidths }); };
-    addEventListener("pointermove", move); addEventListener("pointerup", up);
+    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+    drag = { pointer: e.pointerId, col, origin: e.clientX, width: sizes[col.key], before: layout, pilot };
   }
-  function resetWidth(col: Scalable): void { keepWidths({ ...colWidths, [col.key]: col.def }); }
+  function scale(e: PointerEvent): void {
+    if (drag?.pointer !== e.pointerId || drag.pilot !== pilot) return;
+    const change = Math.round(e.clientX - drag.origin);
+    layout = change === 0 ? drag.before : resizeProbeColumn(drag.before, drag.col, drag.width + change, available);
+  }
+  function finishScale(e: PointerEvent, cancelled = false): void {
+    if (drag?.pointer !== e.pointerId) return;
+    if (drag.pilot === pilot) {
+      if (cancelled) layout = drag.before;
+      else {
+        scale(e);
+        if (layout !== drag.before) keepLayout(layout);
+      }
+    }
+    drag = null;
+  }
+  function activateKey(e: KeyboardEvent): void {
+    // Leave native button activation to the browser before Space can focus chat.
+    if ((e.key === " " || e.key === "Enter") && !e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey) e.stopPropagation();
+  }
+  function sizeKey(col: Resizable, e: KeyboardEvent): void {
+    activateKey(e);
+    if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+    e.preventDefault(); e.stopPropagation();
+    keepLayout(resizeProbeColumn(layout, col, sizes[col.key] + (e.key === "ArrowLeft" ? -4 : 4), available));
+  }
 </script>
 
 {#if held !== null}
-  <section class="probe-results" class:ps-retail={retail}>
+  <section class="probe-results" class:ps-retail={retail} bind:contentRect={resultBounds}>
     {#if retail}<span class="ps-caption">{word(PROBE_RESULT_LABELS.scanResults) ?? "Scan Results"}</span>
       <!-- ConstructFilterCont's solarSystemMapButton (24 wide, solarSystem.png, btnSolarsystemMap): MapBtnClicked -->
       <button type="button" class="ps-map" title={word("UI/Map/MapPallet/btnSolarsystemMap") ?? "Solar System Map"}
@@ -415,24 +432,37 @@
     {#if rows.length === 0}
       <p class="note">{word(PROBE_RESULT_LABELS.noResults) ?? "No signatures or anomalies in current system"}</p>
     {:else}
-      <table class="guests" style:min-width={retail ? `${tableMinimum}px` : null}>
+      <table class="guests" class:ps-overflow={retail && available < MIN_RESULT_WIDTH} style:min-width={retail ? `${MIN_RESULT_WIDTH}px` : null}>
         <thead>
           <tr>
-            {#if retail}<th class="ps-ic"></th>{/if}
-            {#each SCALABLE as col (col.key)}
-              <th style:width={retail ? `${columnWidth(col)}px` : null}>{word(PROBE_RESULT_LABELS[col.key]) ?? col.own}{#if retail}
-                <button type="button" class="ps-scaler" aria-label={`Resize ${word(PROBE_RESULT_LABELS[col.key]) ?? col.own}`}
-                  onpointerdown={(e) => startScale(col, e)}
-                  onkeydown={(e) => {
-                    if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
-                    e.preventDefault(); e.stopPropagation();
-                    const next = Math.min(1600, Math.max(col.min, columnWidth(col) + (e.key === "ArrowLeft" ? -4 : 4)));
-                    keepWidths({ ...colWidths, [col.key]: next });
-                  }}
-                  onclick={(e) => { e.stopPropagation(); if (e.detail === 0 || e.detail === 2) resetWidth(col); }}></button>{/if}</th>
+            {#each PROBE_COLUMNS as col (col.key)}
+              {@const label = col.key === "icon" ? col.own : word(PROBE_RESULT_LABELS[col.key]) ?? (!retail && col.key === "signalStrength" ? "Signal" : col.own)}
+              {#if retail}
+                {@const active = layout.sort.column === col.key}
+                {@const width = "fixed" in col ? col.fixed : "def" in col ? sizes[col.key] : null}
+                <th scope="col" class:ps-ic={col.key === "icon"} style:width={width === null ? null : `${width}px`}
+                  aria-sort={active ? layout.sort.ascending ? "ascending" : "descending" : undefined}>
+                  <button type="button" class="ps-sort" aria-label={label} title={label} onkeydown={activateKey}
+                    onclick={(e) => {
+                      e.stopPropagation();
+                      const next = { ...layout, sort: nextProbeSort(layout.sort, col.key) };
+                      keepLayout(e.detail === 2 && "def" in col ? resizeProbeColumn(next, col, null, available) : next);
+                    }}>{col.key === "icon" ? "" : label}</button>
+                  {#if "def" in col}
+                    <button type="button" class="ps-scaler" aria-label={`Resize ${label}`}
+                      onpointerdown={(e) => startScale(col, e)} onpointermove={scale} onpointerup={(e) => finishScale(e)}
+                      onpointercancel={(e) => finishScale(e, true)} onlostpointercapture={(e) => finishScale(e, true)}
+                      onkeydown={(e) => sizeKey(col, e)}
+                      onclick={(e) => {
+                        e.stopPropagation();
+                        if (e.detail === 0 || e.detail === 2) keepLayout(resizeProbeColumn(layout, col, null, available));
+                      }}></button>
+                  {/if}
+                </th>
+              {:else if col.key !== "icon"}
+                <th class:num={col.key === "signalStrength"}>{label}</th>
+              {/if}
             {/each}
-            <th>{word(PROBE_RESULT_LABELS.group) ?? "Group"}</th>
-            <th class="num">{word(PROBE_RESULT_LABELS.signalStrength) ?? "Signal"}</th>
             {#if !retail}<th></th>{/if}
           </tr>
         </thead>
@@ -445,13 +475,13 @@
               onkeydown={retail ? (event) => { if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) openSiteMenu(event, row); else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "c") { event.preventDefault(); event.stopPropagation(); void copyResults(); } else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "a") { event.preventDefault(); event.stopPropagation(); setSelectedSites(rows.map((x) => x.id)); } else if (event.key === "Home" || event.key === "End") { event.preventDefault(); event.stopPropagation(); scrollListHomeEnd(event.currentTarget as HTMLElement, event.key === "End"); } else if (event.key === "ArrowUp" || event.key === "ArrowDown") { event.preventDefault(); event.stopPropagation(); browse(event.key === "ArrowUp", event.shiftKey, event.currentTarget as HTMLElement); } } : undefined}
               oncontextmenu={retail ? (event) => openSiteMenu(event, row) : undefined}>
               {#if retail}<td class="ps-ic"><span class="ps-result-icon" style={`--icon: url(/client-res/${row.icon})`}></span></td>{/if}
-              <td class="num">{row.distance === null ? "" : fmtDist(row.distance)}</td>
+              <td class="num" title={row.distance === null ? undefined : fmtDist(row.distance)}>{row.distance === null ? "" : fmtDist(row.distance)}</td>
               <td title={row.id}>{row.id}</td>
               <td title={row.name}>{row.name}</td>
               <td title={row.group}>{row.group}</td>
               <td class="num">
                 {#if retail && row.isPerfect && accurateIDs.has(row.id) && row.distance !== null && row.distance > MIN_WARP_DISTANCE}
-                  <button type="button" class="ps-warp" title={word(PROBE_RESULT_LABELS.warpTo) ?? "Warp To"} onclick={() => warpTo(row.id, defaultWarp)}><img alt="" src="/client-res/ui/texture/icons/44_32_18.png" /></button>
+                  <button type="button" class="ps-warp" onkeydown={activateKey} aria-label={`${word(PROBE_RESULT_LABELS.warpTo) ?? "Warp To"} ${row.id}`} title={word(PROBE_RESULT_LABELS.warpTo) ?? "Warp To"} onclick={() => warpTo(row.id, defaultWarp)}><img alt="" src="/client-res/ui/texture/icons/44_32_18.png" /></button>
                 {:else}{row.signal}{/if}
               </td>
               {#if !retail}

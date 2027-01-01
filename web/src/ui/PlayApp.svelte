@@ -9569,25 +9569,38 @@
   .fly-windows :global(.ps-results) { flex: 1; min-height: 0; overflow: auto; }
   .fly-windows :global(.ps-filter) { height: 22px; line-height: 22px; padding-left: 2px; font-size: 14px; border-bottom: 1px solid rgba(255, 255, 255, 0.08); }
   .fly-windows :global(.ps-none) { text-align: center; color: rgba(255, 255, 255, 0.5); font-size: 12px; margin-top: 24px; }
-  /* ScanResultNew: 24 high; the icon 16 in the certainty's colour (GetResultColor); the status bar 2 high at the bottom
-     - the base and the change; the warp button 22 in the signal column; the filter row: Scan Results at the left */
-  /* Fixed distance, ID, name and signal columns leave the remaining space for the site group. */
+  /* ScanResultNew uses a fixed icon, the change in certainty along the bottom and
+     a right-aligned signal column that can hold a 22 px warp button. */
   /* measured in the client through gridcheck: the rows EveLabelMedium 14, the column headers EveLabelSmall 12 */
   .fly-windows :global(.ps-retail table) { width: 100%; border-collapse: collapse; font-size: 14px; table-layout: fixed; }
   .fly-windows :global(.ps-retail :is(th, td)) { box-sizing: border-box; }
-  .fly-windows :global(.ps-retail :is(th, td):nth-child(6)) { width: 64px; text-align: right; }
-  .fly-windows :global(.ps-retail th) { position: relative; font-family: var(--font-small); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .fly-windows :global(.ps-retail th .ps-scaler) { padding: 0; border: 0; min-width: 0; min-height: 0; background: none; position: absolute; top: 0; right: 0; width: 4px; height: calc(100% - 1px); cursor: ew-resize; }
+  .fly-windows :global(.ps-retail td:nth-child(6)) { text-align: right; }
+  .fly-windows :global(.ps-retail th) { position: relative; font-family: var(--font-small); white-space: nowrap;
+    font-size: 12px; text-align: left; font-weight: 400; color: rgba(255, 255, 255, 0.6); padding: 0; }
+  .fly-windows :global(.ps-retail th button) { margin: 0; border: 0; min-width: 0; min-height: 0; background: none;
+    padding: 0; color: inherit; font: inherit; text-align: inherit; }
+  .fly-windows :global(.ps-retail th .ps-sort) { display: block; box-sizing: border-box; width: 100%; height: 16px;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding: 0 5px 0 4px; cursor: pointer; }
+  .fly-windows :global(.ps-retail th[aria-sort] .ps-sort) { padding-right: 19px; color: rgba(255, 255, 255, 0.85); }
+  .fly-windows :global(.ps-retail th[aria-sort] .ps-sort::after) { content: ""; position: absolute; top: 0; right: 3px; width: 16px; height: 16px;
+    background: url(/client-res/ui/texture/eveicon/system_icons/caret_up_16px.png) center / 16px no-repeat; pointer-events: none; }
+  .fly-windows :global(.ps-retail th[aria-sort="descending"] .ps-sort::after) { background-image: url(/client-res/ui/texture/eveicon/system_icons/caret_down_16px.png); }
+  .fly-windows :global(.ps-retail th.ps-ic .ps-sort) { padding: 0; }
+  .fly-windows :global(.ps-retail th.ps-ic .ps-sort::after) { right: 0; }
+  .fly-windows :global(.ps-retail th .ps-scaler) { position: absolute; top: 0; right: 0; width: 4px; height: calc(100% - 1px); cursor: ew-resize; touch-action: none; }
+  .fly-windows :global(.ps-retail th button:is(:hover, :focus-visible)) { color: white; background-color: rgba(255, 255, 255, 0.14); outline-offset: -1px; }
   .fly-windows :global(.ps-retail td) { overflow: hidden; text-overflow: ellipsis; }
-  .fly-windows :global(.ps-retail th) { font-size: 12px; text-align: left; font-weight: 400; color: rgba(255, 255, 255, 0.6); padding: 2px 4px; }
+  .fly-windows :global(.ps-retail .ps-overflow :is(th, td):nth-child(6)) { position: sticky; right: 0; background-color: #10151b; z-index: 1; }
   /* ScanResultNew rows 20 high in the client (gridcheck: 348 x 20 under a 16 px header) */
   .fly-windows :global(.ps-row) { height: 20px; background-image: linear-gradient(90deg, color-mix(in srgb, var(--cert) 35%, black) var(--base),
     color-mix(in srgb, var(--cert) 50%, black) var(--base) calc(var(--base) + var(--change)), transparent 0);
     background-size: 100% 2px; background-repeat: no-repeat; background-position: bottom; }
   .fly-windows :global(.ps-row td) { padding: 0 4px; white-space: nowrap; height: 20px; line-height: 20px; }
+  .fly-windows :global(.ps-row td:nth-child(3)) { padding: 0 1px; }
+  .fly-windows :global(.ps-retail th:nth-child(3) .ps-sort) { padding-left: 1px; }
   .fly-windows :global(.ps-row) { cursor: default; }
   .fly-windows :global(.ps-row.ps-selected) { background-color: rgba(255, 255, 255, 0.14); }
-  .fly-windows :global(.ps-ic) { width: 20px; padding: 0 2px !important; }
+  .fly-windows :global(.ps-ic) { width: 16px; padding: 0 !important; }
   .fly-windows :global(.ps-result-icon) { display: block; width: 16px; height: 16px; background: var(--cert, #fff);
     -webkit-mask: var(--icon) center / 16px 16px no-repeat; mask: var(--icon) center / 16px 16px no-repeat; }
   .fly-windows :global(.ps-warp) { display: block; margin-left: auto; background: none; border: 0; padding: 0; width: 22px; height: 20px; min-height: 0; cursor: pointer; }
