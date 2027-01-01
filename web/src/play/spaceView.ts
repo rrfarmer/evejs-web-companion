@@ -2123,7 +2123,7 @@ export class SpaceView {
       if (!this.acceptCameraInput()) return;
       this.distanceZoom.cancel();
       this.undockCam = null;
-      this.trackedObjective = null;
+      if (this.trackedObjective !== null) this.trackObject(null);
       this.stopEntryCamera();
     };
     this.controls.addEventListener("start", beginCameraDrag);
@@ -2496,7 +2496,7 @@ export class SpaceView {
       if ((mode === "orbit" && !(e.buttons & 2)) || (mode === "pov" && !(e.buttons & 1))) releaseLook();
       const gesture = drag.move(e, {
         mode, sensitivity: this.controls.rotateSpeed, invertY: settings.cameraInvertY,
-        invertZoom: settings.invertCameraZoom, tracking: this.trackedObjective !== null,
+        invertZoom: settings.invertCameraZoom, tracking: this.trackedObjective !== null && !this.chasing,
         lookingAround: this.flightCamera.lookingAround, detached: this.flightCamera.tactical.detached,
       });
       if (!gesture) return;
@@ -2506,7 +2506,7 @@ export class SpaceView {
           this.flightCamera.freeLook(this.camera, gesture.x, gesture.y, this.controls.target);
           break;
         case "orbit":
-          if (!this.controls.enableRotate || e.ctrlKey || e.metaKey || e.shiftKey) break;
+          if (!this.controls.enableRotate || e.ctrlKey || e.metaKey || e.shiftKey || this.turningToTrack()) break;
           beginCameraDrag();
           rotateLeft(-gesture.x);
           rotateUp(gesture.y);
@@ -2520,7 +2520,10 @@ export class SpaceView {
           break;
         case "zoom":
           if (!this.controls.enableZoom) break;
-          if (gesture.yaw) rotateLeft(-gesture.yaw);
+          if (gesture.yaw && !this.turningToTrack()) {
+            if (mode === "orbit" && this.trackedObjective !== null) this.trackObject(null);
+            rotateLeft(-gesture.yaw);
+          }
           if (gesture.amount) {
             this.zoomSpace(gesture.amount, e.altKey || gesture.fov, "drag");
             if (e.isTrusted) this.zoomGesture?.(gesture.amount);
@@ -3438,10 +3441,7 @@ export class SpaceView {
   private toggleAutoTracking(): void {
     this.autoTracking = !this.autoTracking;
     try { localStorage.setItem(this.trackingKey(), String(this.autoTracking)); } catch { /* session setting only */ }
-    if (!this.autoTracking) {
-      if (this.flightCamera.mode === "tactical" && this.trackedObjective !== null) this.distanceZoom.cancel();
-      this.trackedObjective = null;
-    }
+    this.trackObject(this.autoTracking ? this.selected : null);
     this.refreshCameraButton();
     this.toast("Automatic camera tracking " + (this.autoTracking ? "on" : "off"));
   }
@@ -3549,20 +3549,33 @@ export class SpaceView {
     this.refreshCameraButton();
   }
 
+  private get chasing(): boolean {
+    return this.flightCamera.mode === "orbit" && this.trackedObjective !== null
+      && this.trackedObjective === (this.lookAt ?? this.snapshot?.ship?.itemID);
+  }
+
+  private turningToTrack(): boolean {
+    return this.flightCamera.mode === "orbit" && gfx().dynamicCameraMovement && !this.reducedMotion.matches
+      && this.flightCamera.orbitTracking.turning(this.live.effectSimNow() ?? performance.now());
+  }
+
   private trackObject(target: number | HTMLElement | null): void {
-    if (this.flightCamera.mode === "pov" || this.gateJump && !this.gateJump.returned) return;
+    const mode = this.flightCamera.mode;
+    if (mode === "pov" || this.gateJump && !this.gateJump.returned) return;
+    if (mode === "tactical") {
+      const attached = this.flightCamera.tactical.detached ? null : this.lookAt ?? this.snapshot?.ship?.itemID;
+      if (target === attached || target === this.trackedObjective) target = null;
+    }
+    if (target === this.trackedObjective) return;
     this.flightCamera.transit.stop(this.camera, this.controls.target);
     this.endExplosionCamera();
     this.stopEntryCamera();
     this.undockCam = null;
-    const attached = this.flightCamera.tactical.detached ? null : this.lookAt ?? this.snapshot?.ship?.itemID;
-    if (target === attached) target = null;
-    if (this.flightCamera.mode === "tactical") {
-      if (target === this.trackedObjective) target = null;
-      this.distanceZoom.cancel();
-    }
-    if (this.flightCamera.mode === "orbit" && target !== null && this.trackedObjective === null) {
-      this.distanceZoom.startTracking(this.camera, this.controls);
+    this.distanceZoom.cancel();
+    if (mode === "orbit") {
+      this.flightCamera.orbitTracking.begin(this.live.effectSimNow() ?? performance.now());
+      if (target !== null && this.trackedObjective === null)
+        this.distanceZoom.startTracking(this.camera, this.controls);
     }
     this.trackedObjective = target;
     this.flightCamera.center();
@@ -4858,7 +4871,6 @@ export class SpaceView {
     if (!fieldOfView && !this.acceptCameraInput()) return;
     this.undockCam = null;
     const free = this.flightCamera.tactical.detached && this.trackedObjective === null;
-    if (this.flightCamera.mode !== "tactical") this.trackedObjective = null;
     this.stopEntryCamera();
     if (fieldOfView) {
       this.distanceZoom.cancel();
@@ -5423,7 +5435,7 @@ export class SpaceView {
       }
       case "CmdShowItemInfo": this.options.showInfo?.(id, e?.typeID ?? null); break;
       case "CmdToggleLookAtItem": this.focusOn(id); break;
-      case "CmdToggleCameraTracking": this.trackObject(this.trackedObjective === id ? null : id); break;
+      case "CmdToggleCameraTracking": this.trackObject(id); break;
       case "CmdSelectTargetItem": break;
       // CmdSendBroadcast_Target (X): fleetSvc.SendBroadcast_Target - SendBubbleBroadcast('Target') on the thing clicked
       case "CmdSendBroadcast_Target": this.actions.broadcastOnItem?.("Target", id, e?.typeID ?? null); break;
@@ -6066,7 +6078,7 @@ export class SpaceView {
       }
       if (!this.navigationOrders().allows(cmd)) return;
       switch (cmd) {
-        case "CmdToggleCameraTracking": this.trackObject(this.trackedObjective === el ? null : el); break;
+        case "CmdToggleCameraTracking": this.trackObject(el); break;
         case "CmdAlignToItem": this.alignSite(site); break;
         case "CmdWarpToItem": this.warpFromSite(el); break;
         // Show Info via shortcut deliberately skips site balls. Structures have a menu entry.
@@ -7771,9 +7783,9 @@ export class SpaceView {
           this.distanceZoom.cancel();
         } else if (this.flightCamera.mode === "tactical") {
           interest = { id: target, position: point };
-        } else {
-          const direction = point.clone().sub(this.controls.target);
-          if (direction.lengthSq() > 0) this.aimSpaceCamera(direction);
+        } else if (this.controls.enabled && this.flightCamera.mode === "orbit") {
+          this.flightCamera.orbitTracking.step(this.camera.position, this.controls.target, point,
+            this.chasing && mark ? mark.quaternion : null, bracketSimNow ?? now, this.reducedMotion.matches);
         }
       }
       if (refocus) tactical.tracking.reset();

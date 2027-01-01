@@ -6,6 +6,7 @@ import { FLIGHT_KEYS } from "./flightSteering.ts";
 import { approachCamera, povZoomProgress } from "./flightCameraMotion.ts";
 import { TacticalCameraMotion } from "./tacticalCameraMotion.ts";
 import { CameraTransit, defaultTacticalEye, restoredOrbitDistance, tacticalDirection } from "./cameraTransit.ts";
+import { OrbitTracking } from "./orbitTracking.ts";
 
 export const cameraChoices = [
   { mode: "tactical", command: "CmdSetCameraTactical", path: "Tooltips/Hud/TacticalCamera", name: "Tactical camera", icon: "tactical" },
@@ -61,6 +62,7 @@ export class FlightCamera {
   mode: CameraMode = "orbit";
   readonly tactical = new TacticalCameraMotion();
   readonly transit = new CameraTransit();
+  readonly orbitTracking = new OrbitTracking();
   private readonly tacticalBearing = defaultTacticalEye();
   private tacticalRadius = this.tacticalBearing.length();
   private orbit: { eye: Vector3; fov: number; near: number; far: number } | null = null;
@@ -99,6 +101,7 @@ export class FlightCamera {
       this.tacticalBearing.copy(direction);
     }
     this.tactical.reset(controls);
+    this.orbitTracking.reset();
     this.mode = next;
     this.povTransition = null;
     this.wheel = 0;
