@@ -27,7 +27,7 @@
   import { isPlayerItemID } from "../nav/waypoints.ts";
   import { getContext, onDestroy, tick, untrack } from "svelte";
   import { DO_NOT_ASK_AGAIN_LABEL, DO_NOT_SHOW_AGAIN_LABEL, answerKept, suppressKey } from "../bridge/dialogSuppression.ts";
-  import { addGameLogLine, LOGGED_DIALOG_TYPES } from "./gameLog.ts";
+  import { addGameLogLine, pendingGameLogLine, LOGGED_DIALOG_TYPES } from "./gameLog.ts";
   import { combatMovingMode } from "./combatSettings.ts";
   import type { CombatMessage } from "../play/combatMessage.ts";
   import QuickMessage from "./QuickMessage.svelte";
@@ -755,8 +755,13 @@
   const audioKey = (one: SaidDialog): string => `dialog:${one.dialog}/audio`;
 
   // The dialogs' texts, types and names from the install, asked once each; and the types' own words for a title.
+  // A newer strip can replace this one before its log entry has all the names.
+  const pendingLogs = new Map<SaidDialog, (text: string) => void>();
   $effect(() => {
     const parts = $said.flatMap((one) => [partOf(one, "title"), partOf(one, "body")]);
+    for (const entry of pendingLogs.keys()) {
+      if (!$said.includes(entry)) parts.push(partOf(entry, "body"));
+    }
     if (parts.length === 0) {
       return;
     }
@@ -794,19 +799,26 @@
   }));
 
   // dialog_handler.handle_player_fsd_dialog: the dialog logged once, as it is put up, where its type is logged.
-  const loggedDialogs = new Set<number>();
+  const loggedDialogs = new WeakSet<SaidDialog>();
   const soundedDialogs = new WeakSet<SaidDialog>();
-  // (the log keeps the line as written, so it waits for the names its body asks for - "The target Veldspar is too far
-  // away", not "type 64071" - up to NAME_WAIT_MS, then writes what it has)
   const NAME_WAIT_MS = 3000;
-  const firstSeen = new Map<number, number>();
-  let nameWaitTick = $state(0);
   const UNRESOLVED = "\u0000";
   function pendingName(kind: NameKind, id: number): string {
     return resolvedName($names.resolved, kind, id, UNRESOLVED);
   }
+  function logText(entry: SaidDialog): string | null {
+    const body = partOf(entry, "body");
+    if (wordsLabels([body], client).some(key => !(key in client.templates))) return null;
+    const text = questionText(body, pendingName, client);
+    return text.includes(UNRESOLVED) ? null : plainText(text || entry.fallback);
+  }
   $effect(() => {
-    void nameWaitTick;
+    for (const [entry, complete] of pendingLogs) {
+      const text = logText(entry);
+      if (text === null) continue;
+      complete(text);
+      pendingLogs.delete(entry);
+    }
     for (const one of shown) {
       if (one.kind === "pending") continue;
       // An immediate fallback strip may be drawn before its local audio key arrives.
@@ -815,14 +827,15 @@
         soundedDialogs.add(one.said);
         void playUiEvent(audio);
       }
-      if (loggedDialogs.has(one.said.n)) continue;
-      const seen = firstSeen.get(one.said.n) ?? Date.now();
-      if (!firstSeen.has(one.said.n)) { firstSeen.set(one.said.n, seen); setTimeout(() => { nameWaitTick += 1; }, NAME_WAIT_MS + 50); }
-      if (one.type !== null && LOGGED_DIALOG_TYPES.has(one.type) && Date.now() - seen < NAME_WAIT_MS
-        && questionText(partOf(one.said, "body"), pendingName, client).includes(UNRESOLVED)) continue;
-      loggedDialogs.add(one.said.n);
-      if (one.type !== null && LOGGED_DIALOG_TYPES.has(one.type)) {
-        addGameLogLine(plainText(questionText(partOf(one.said, "body"), nameOf, client) || one.said.fallback), one.type);
+      const entry = one.said;
+      if (loggedDialogs.has(entry)) continue;
+      loggedDialogs.add(entry);
+      if (one.type === null || !LOGGED_DIALOG_TYPES.has(one.type)) continue;
+      const text = logText(entry);
+      if (text !== null) addGameLogLine(text, one.type);
+      else {
+        pendingLogs.set(entry, pendingGameLogLine(plainText(entry.fallback), one.type));
+        setTimeout(() => pendingLogs.delete(entry), NAME_WAIT_MS);
       }
     }
   });

@@ -461,6 +461,26 @@ test("a launch reports each native UserError once and never treats it as a succe
   assert.equal(ctrl.state.get().tubes[0]?.task, "READY");
 });
 
+test("a partially throttled recall keeps the wait interval for only the refused squadron", async () => {
+  const wait = dict(["remainingTime", { type: "long", value: "500000" }]);
+  const key = "FighterMovementCommandThrottled";
+  const error = { type: "objectex1", header: [{ type: "token", value: "eveexceptions.UserError" }, [key, wait]] };
+  const calls: unknown[] = [];
+  const { ctrl, dialogs } = make({
+    ask: async () => read([], [tube, outside]),
+    act: async (s, m, a) => {
+      calls.push([s, m, a]);
+      return dict([{ type: "long", value: String(deployed) }, error], [id, null]);
+    },
+  });
+  await ctrl.attach(ship, 2, true);
+  await ctrl.recall();
+  assert.deepEqual(calls, [["fighterMgr", "RecallFightersToTubes", [list(id, deployed)]]]);
+  assert.deepEqual(dialogs.map(d => d.slice(0, 2)), [[key, wait]]);
+  assert.deepEqual(ctrl.state.get().tubes.map(t => t.task), ["RECALLING", "INSPACE"]);
+  assert.equal(ctrl.state.get().warning, null);
+});
+
 test("one tube order in flight at a time and stale results do not affect a new hull", async () => {
   let release!: (value: JsonValue) => void, attempts = 0;
   const { ctrl } = make({ act: () => { ++attempts; return new Promise(done => { release = done; }); } });

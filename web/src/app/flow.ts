@@ -16471,8 +16471,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     const said = refusalDialogOf(error);
     if (said === null || kept.has(said.dialog)) return false;
     if (silent.has(said.dialog)) return true;
-    const notice = flightNotice(said.dialog);
-    sayDialog(said.dialog, said.values, notice ?? fallback, notice ? "notify" : undefined);
+    sayDialog(said.dialog, said.values, fallback);
     return true;
   }
 
@@ -16481,6 +16480,13 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     if (dialog === "ModuleReactivationDelayed2") moduleReactivations.delayed(values, options.effectSimNow?.());
     // An answer kept for it (_handle_player_fsd_dialog, 59 to 64): not put up.
     if (dialogAnswerKept(dialog) !== null) return;
+    // The same UserError can arrive in a call, a squadron result or OnRemoteMessage.
+    // Keep explicit presentation hints and let local dialog text replace the fallback.
+    const notice = fallbackType === undefined ? flightNotice(dialog) : undefined;
+    if (notice) {
+      fallback = notice;
+      fallbackType = "notify";
+    }
     dialogsSaidCount += 1;
     putDialog({ n: dialogsSaidCount, dialog, values, fallback, ...(fallbackType === undefined ? {} : { fallbackType }) });
   }

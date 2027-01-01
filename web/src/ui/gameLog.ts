@@ -107,6 +107,21 @@ export function addGameLogLine(text: string, type: string | null, markup?: strin
   });
 }
 
+/** Preserve the arrival time, filters and ordering while a dialog's names load.
+ * A clear or a change of pilot retires the captured line, even at the same index. */
+export function pendingGameLogLine(fallback: string, type: string): (text: string) => void {
+  const index = captureLines.length;
+  addGameLogLine(fallback, type);
+  const original = captureLines[index]!;
+  return (text) => {
+    if (!text || text === fallback || captureLines[index] !== original) return;
+    const resolved = { ...original, text };
+    captureLines[index] = resolved;
+    const lines = get(gameLog);
+    if (lines.includes(original)) gameLog.set(lines.map(line => line === original ? resolved : line));
+  };
+}
+
 export function setLogFilter(type: string, on: boolean): void {
   const filter = LOG_FILTERS.find((f) => f.type === type);
   if (!filter) return;

@@ -15,6 +15,7 @@ import {
   SILENT_REFUSAL_TEXT,
   UNKNOWN_REFUSAL_TEXT,
   describeRefusal,
+  flightNotice,
   isPlainPlayerLanguage,
   refusalWords,
 } from "./refusals.ts";
@@ -22,7 +23,36 @@ import {
 // Every key with dedicated wording needs a readable message and a raw detail.
 // Keep the expected set independent of the browser table so accidental removals
 // and additions are visible in review.
+const FIGHTER_NOTICES = [
+  "CannotActivateAbilityAlreadyActive",
+  "CannotActivateAbilityDisallowedInHighSec",
+  "CannotActivateAbilityDisallowedInLowSec",
+  "CannotActivateAbilityHasCooldown",
+  "CannotActivateAbilityNoChargesLeft",
+  "CannotActivateAbilityRequiresTarget",
+  "CannotActivateAbilityViolatesSafety",
+  "CannotControlFighterNotControlledByYourShip",
+  "CannotControlFighterTooDistant",
+  "CannotDeactivateAbilityNotActive",
+  "CannotLoadFighterSourceNotInFighterBay",
+  "CannotLoadFighterTubeDifferentTypeAlreadyLoaded",
+  "CannotLoadFighterTubeNoTubesAvailableForClass",
+  "CannotLoadFighterTubeNoTubesExistForClass",
+  "CannotLoadFighterTubeSquadronIsFull",
+  "CannotOpenFighterTubesWhileCloaked",
+  "CannotOpenFighterTubesWhileWarping",
+  "CannotRecallFighterWarpScrambled",
+  "CannotScoopControlledFighter",
+  "FighterAbilityCommandThrottled",
+  "FighterAbilityIsBlocked",
+  "FighterHasSkillPrerequisites",
+  "FighterMovementCommandThrottled",
+  "FighterTubeCommandThrottled",
+  "FighterTubeIsBusy",
+  "StructureCannotUseFighterTubeNotFullyOnline",
+];
 const FLIGHT_REFUSAL_KEYS: readonly string[] = [
+  ...FIGHTER_NOTICES,
   "CannotMoveQuantityToGoalDeliveries",
   "CannotMoveTypeToGoalDeliveries",
   "PerformSessionChangeInProgress",
@@ -106,6 +136,16 @@ const FLIGHT_REFUSAL_KEYS: readonly string[] = [
   "ThrottleGeneric",
   "WarpDisrupted",
 ];
+
+test("fighter orders can always show an immediate notification without local dialog text", () => {
+  for (const key of FIGHTER_NOTICES) {
+    const notice = flightNotice(key);
+    assert.ok(notice && isPlainPlayerLanguage(notice), key);
+    assert.equal(describeRefusal("CALL_REFUSED: " + key).text, notice);
+  }
+  assert.equal(flightNotice("CustomInfo"), undefined);
+  assert.equal(flightNotice("toString"), undefined);
+});
 
 test("flight errors retain their reviewed messages across game port and gateway replies", () => {
   assert.deepEqual(

@@ -15,6 +15,7 @@ const tests = [
   "web/src/app/agentsFlow.test.ts",
   "web/src/bridge/questions.test.ts",
   "web/src/bridge/serverDialogs.test.ts",
+  "web/src/ui/gameLog.test.ts",
   "web/src/app/serverDialogsFlow.test.ts",
   "web/src/app/autopilotWarpFlow.test.ts",
   "web/src/app/navigationFlow.test.ts",
