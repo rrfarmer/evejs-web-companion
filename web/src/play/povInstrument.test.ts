@@ -1,17 +1,17 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { MathUtils, PerspectiveCamera, Quaternion, Vector3 } from "three";
-import { screenCamera, setSpaceProjection } from "./cameraCenter.ts";
+import { SpaceCamera, screenCamera, setSpaceProjection } from "./cameraCenter.ts";
 import { sightAngles, sightProjection } from "./povInstrument.ts";
 
 const close = (a: number, b: number) => assert.ok(Math.abs(a - b) < 1e-7, `${a} differs from ${b}`);
 
 test("the sight tracks the mirrored projection through zoom steps and desktop resizing", () => {
-  const camera = new PerspectiveCamera(), screen = new PerspectiveCamera();
+  const camera = new SpaceCamera(), screen = new PerspectiveCamera();
   camera.position.set(100, -40, 7);
   camera.lookAt(new Vector3(150, 200, 330));
   camera.updateMatrixWorld();
-  for (const [width, height, percent] of [[1440, 900, -25], [1920, 1080, 0], [1280, 1024, 65]] as const) {
+  for (const [width, height, percent] of [[1440, 900, -25], [1920, 1080, 0], [2560, 1080, 32], [1280, 1024, 65]] as const) {
     setSpaceProjection(camera, width, height, percent);
     let previous = 0;
     for (const fov of [1, 0.625, 0.25]) {

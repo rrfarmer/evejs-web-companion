@@ -450,7 +450,7 @@ export class TurretFx {
       const centre = live.reduce((c, l) => c.add(l.at), new THREE.Vector3()).divideScalar(live.length);
       const spread = Math.max(...live.map((l) => l.at.distanceTo(centre)));
       const angle = Math.atan(spread * 2 / (camera.position.distanceTo(centre) + 1));
-      const lod = THREE.MathUtils.degToRad(camera.fov) * LOD_ANGLE_FACTOR;
+      const lod = THREE.MathUtils.degToRad(camera.getEffectiveFOV()) * LOD_ANGLE_FACTOR;
       merge = angle <= lod ? 0 : Math.min((angle - lod) / lod, 1);
     }
     live.forEach(({ s, at }, i) => {

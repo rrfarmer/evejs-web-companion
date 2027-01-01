@@ -152,7 +152,7 @@ function spritePoints(sets: readonly SofSpriteSet[]): THREE.Points | null {
     tick();
     const cam = camera as THREE.PerspectiveCamera;
     const h = renderer.getDrawingBufferSize(new THREE.Vector2()).y;
-    mat.uniforms.scale!.value = cam.isPerspectiveCamera ? h / (2 * Math.tan(THREE.MathUtils.degToRad(cam.fov) / 2)) : 1;
+    mat.uniforms.scale!.value = cam.isPerspectiveCamera ? h * cam.projectionMatrix.elements[5]! / 2 : 1;
   };
   useHighSoftDepth(mat, "lightDepthProfile");
   // x the ship's activation strength (EveSpriteSet::AddToQuadRenderer puts activation x the set's intensity in each

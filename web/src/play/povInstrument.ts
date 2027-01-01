@@ -101,10 +101,10 @@ export class PovInstrument {
   private drawFallback(camera: PerspectiveCamera, height: number, ctx: CanvasRenderingContext2D) {
     const { pitch, roll } = attitude(camera.matrixWorld.elements);
     const degrees = pitch * 180 / Math.PI;
-    const key = [Math.round(degrees * 40), Math.round(roll * 500), camera.fov, height].join("/");
+    const key = [Math.round(degrees * 40), Math.round(roll * 500), camera.fov, camera.zoom, height].join("/");
     if (key === this.last) return;
     this.last = key;
-    const focal = height / 2 / Math.tan(camera.fov * Math.PI / 360);
+    const focal = height * camera.projectionMatrix.elements[5]! / 2;
     ctx.setTransform(2, 0, 0, 2, 260, 220);
     ctx.clearRect(-130, -110, 260, 220);
     ctx.strokeStyle = ctx.fillStyle = "#e3faff";

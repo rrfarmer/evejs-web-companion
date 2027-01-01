@@ -74,7 +74,7 @@ import { initialOrbitDistance, isOwnStargateDeparture, MAX_JUMP_CAMERA_COORDINAT
 import { ENTRY_CAMERA_DURATION_MS, entryCameraFov, spaceEntryCamera, type EntryCameraPath } from "./spaceEntryCamera.ts";
 import { explosionCameraFov, spaceExplosionCamera, type ExplosionCameraPath } from "./spaceExplosionCamera.ts";
 import { gfx, setGfx, onGfx, spaceRendering, lodSettings } from "./gfxSettings.ts";
-import { screenCamera, setSpaceProjection } from "./cameraCenter.ts";
+import { SpaceCamera, screenCamera, setSpaceProjection } from "./cameraCenter.ts";
 import { playUiEvent, playWorldEvent, setListener, fxSoundsOf, explosionSoundsOf, pickExplosion, typeSoundsOf, playWorldLoop, playMovingWorldEvent, effectAudioScale, stopEmitter, stopUiSound, type WorldLoop } from "./uiAudio.ts";
 import { broadcastRadialDomButton, buttonBit, commandForKey, combatForModifiers, isCombatCommand, labelOf, scannerControlCommand, shortcutOf, type CombatCommand } from "./shortcutKeys.ts";
 import { navigationOrders } from "./navigationOrders.ts";
@@ -775,7 +775,7 @@ export class SpaceView {
    */
   private exposure = new DynamicExposure();
   private readonly scene = new THREE.Scene();
-  private readonly camera = new THREE.PerspectiveCamera(THREE.MathUtils.radToDeg(1), 1, 1, 1e13);
+  private readonly camera = new SpaceCamera();
   /** The camera as the mirrored canvas shows it: the same place and view, its screen x mirrored (HANDEDNESS). */
   private readonly mirrorCam = new THREE.PerspectiveCamera();
   private get screenCam(): THREE.PerspectiveCamera {
@@ -4685,7 +4685,7 @@ export class SpaceView {
       if (now >= a.next) { a.next += a.cycle; impact?.setImpactAnimation(a.name, true, a.cycle / 1000); }
     }
     const byID = new Map((this.snapshot?.entities ?? []).map(e => [e.itemID, e]));
-    const pixelsPerRadian = innerHeight / (2 * Math.tan(THREE.MathUtils.degToRad(this.camera.fov) / 2));
+    const pixelsPerRadian = innerHeight * this.camera.projectionMatrix.elements[5]! / 2;
     const camAt = this.camera.getWorldPosition(new THREE.Vector3());
     for (const [id, mark] of this.marks) {
       const impact = mark.userData.impact as ImpactOverlay | undefined;
@@ -6518,7 +6518,7 @@ export class SpaceView {
     const camDir = new THREE.Vector3();
     this.camera.getWorldDirection(camDir);
     const ahead = (p: THREE.Vector3) => p.clone().sub(cam).dot(camDir);
-    const pxWorld = (p: THREE.Vector3) => (2 * Math.tan((this.camera.fov * Math.PI) / 360) * Math.max(1e-3, ahead(p))) / h;
+    const pxWorld = (p: THREE.Vector3) => 2 * Math.max(1e-3, ahead(p)) / (h * this.camera.projectionMatrix.elements[5]!);
     const toPx = (p: THREE.Vector3) => { const q = p.clone().project(this.screenCam); return new THREE.Vector2(((q.x + 1) / 2) * w, ((1 - q.y) / 2) * h); };
     const WIDTH = 14;
     const pulse = 0.625 + 0.375 * Math.cos(8 * (performance.now() / 1000));
@@ -6635,7 +6635,7 @@ export class SpaceView {
     const camDir = new THREE.Vector3();
     this.camera.getWorldDirection(camDir);
     const ahead = (p: THREE.Vector3) => p.clone().sub(cam).dot(camDir);
-    const pxWorld = (p: THREE.Vector3) => (2 * Math.tan((this.camera.fov * Math.PI) / 360) * Math.max(1e-3, ahead(p))) / h;
+    const pxWorld = (p: THREE.Vector3) => 2 * Math.max(1e-3, ahead(p)) / (h * this.camera.projectionMatrix.elements[5]!);
     const HALF = 2;
     for (const s of segs) {
       if (ahead(s.a) <= 0 && ahead(s.b) <= 0) continue;

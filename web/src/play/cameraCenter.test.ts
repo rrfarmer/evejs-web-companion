@@ -1,12 +1,50 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { PerspectiveCamera, Raycaster, Vector2, Vector3 } from "three";
-import { cameraCenterPercent, cameraCenterShift, screenCamera, setSpaceProjection } from "./cameraCenter.ts";
+import { SpaceCamera, cameraCenterPercent, cameraCenterShift, screenCamera, setSpaceProjection } from "./cameraCenter.ts";
 
 test("Camera Center is a signed percentage of half the desktop, bounded even for stale settings", () => {
   assert.deepEqual([NaN, Infinity, -130, -0.5, 0, 130].map(cameraCenterPercent), [0, 0, -100, -0.5, 0, 100]);
   assert.equal(cameraCenterShift(1440, -25), -180);
   assert.equal(cameraCenterShift(2400, 25), 300);
+});
+
+test("wide space cameras scale the centered angle and shifted frustum independently", () => {
+  const camera = new SpaceCamera();
+  assert.equal(camera.near, 6);
+  for (const [width, height] of [[1920, 1080], [3440, 1440], [1440, 900], [900, 1200]] as const) {
+    const k = Math.min(1, 1.6 * height / width);
+    for (const offset of [0, 25, -45, 0]) {
+      setSpaceProjection(camera, width, height, offset);
+      for (const angle of [.3, .8, 1, 1.2]) {
+        camera.fov = angle * 180 / Math.PI;
+        camera.updateProjectionMatrix();
+        const f = offset ? 1 / (k * Math.tan(angle / 2)) : 1 / Math.tan(k * angle / 2);
+        const p = camera.projectionMatrix.elements;
+        assert.ok(Math.abs(p[5]! - f) < 1e-10);
+        assert.ok(Math.abs(p[0]! - f * height / width) < 1e-10);
+        assert.ok(Math.abs(p[8]! - offset / 100) < 1e-10);
+        assert.ok(Math.abs(camera.fov * Math.PI / 180 - angle) < 1e-10);
+        if (width / height <= 1.6) assert.equal(camera.zoom, 1);
+      }
+    }
+  }
+});
+
+test("the wide view picks off-center brackets through the same mirrored projection", () => {
+  const camera = new SpaceCamera(), mirror = new PerspectiveCamera();
+  camera.position.set(100, 0, 0);
+  camera.lookAt(0, 0, 0);
+  camera.updateMatrixWorld();
+  const point = new Vector3(0, 9, -14);
+  for (const shift of [0, -33, 47]) {
+    setSpaceProjection(camera, 2560, 1080, shift);
+    const view = screenCamera(camera, mirror);
+    const projected = point.clone().project(view);
+    const picker = new Raycaster();
+    picker.setFromCamera(new Vector2(projected.x, projected.y), view);
+    assert.ok(picker.ray.distanceToPoint(point) < 1e-8);
+  }
 });
 
 test("the mirrored camera projects and picks the same focus after changing FOV, offset and size", () => {
