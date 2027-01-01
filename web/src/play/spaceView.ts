@@ -148,7 +148,7 @@ import { directionalScannerSuppressed, probeScannerSuppressed, ZARZAKH } from ".
 import { aggressorFlagHolds, gridBracketWanted, iconAndBackgroundFlags, type BracketOverride, type OverviewRelationships, stateFlagColor } from "./overviewFilters.ts";
 import { panelErrorWords } from "../bridge/refusals.ts";
 import { PlayWindow, clientTexture } from "./window.ts";
-import { flightPanelDefaults, selectedItemLayout, type FlightPanels } from "./actionPanelDefaults.ts";
+import { flightPanelDefaults, targetBottomInset, selectedItemLayout, type FlightPanels } from "./actionPanelDefaults.ts";
 import { legacyCaptionWidth } from "./legacyHudPosition.ts";
 import { squadronOnGrid } from "./legacyFighters.ts";
 import type { FighterPanel, FighterTube } from "../bridge/fighterControls.ts";
@@ -2943,6 +2943,7 @@ export class SpaceView {
   private panelsHaveTubes = false;
   private effectEdge = 24;
   private targetLeft?: number;
+  private targetBottom = 0;
   private flightPanels: FlightPanels = {};
   layoutActionPanels(carrier = this.panelsHaveTubes, top = hudSettingNow("shipuialigntop"), effectEdge = this.effectEdge, panels = this.flightPanels) {
     if (!this.legacyHud) return;
@@ -2956,6 +2957,7 @@ export class SpaceView {
     this.modeEl.style.setProperty("--caption-width", legacyCaptionWidth(innerWidth, center, sides) + "px");
     const bounds = flightPanelDefaults({ width: innerWidth, height: innerHeight, ...sides }, top, carrier, effectEdge, panels);
     this.targetLeft = bounds.targetLeft;
+    this.targetBottom = targetBottomInset(top, carrier, effectEdge - this.legacyHud.placement.offset.get() > 24);
     this.selectedWin.placeDefault(bounds.selected);
     this.overview.window.placeDefault(bounds.overview);
     return bounds;
@@ -8135,6 +8137,7 @@ export class SpaceView {
     this.targetBar.setAnchor({
       left: win.left ? parseFloat(win.left) : innerWidth - 480, top: parseFloat(win.top) || 15, width: parseFloat(win.width) || 464,
       reservedTop: this.actions.targetBarInset?.() ?? 0,
+      reservedBottom: this.targetBottom,
       reservedLeft: !this.observing && this.selectedWin.followsDesktop && this.targetBar.root.parentElement === this.root
         ? this.targetLeft : undefined,
     });

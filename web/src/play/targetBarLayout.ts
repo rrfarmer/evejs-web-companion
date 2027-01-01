@@ -1,5 +1,6 @@
 // The target list grows away from its anchor along both axes (targetMgr.py).
 export const MAX_TARGET_WIDTH = 110;
+export const ASSIGNED_HEIGHT = 32;
 export const TARGET_ANCHOR_GAP = 15;
 const OBSERVED_TARGET_WIDTH = 160;
 const AVG_TARGET_HEIGHT = 200;
@@ -25,7 +26,7 @@ export function moveTargetAnchor(x: number, y: number, width: number, height: nu
   return [clampAnchor(x, width) / width, clampAnchor(y, height) / height];
 }
 
-export interface TargetBarAnchor { left: number; top: number; width: number; reservedTop?: number; reservedLeft?: number }
+export interface TargetBarAnchor { left: number; top: number; width: number; reservedTop?: number; reservedLeft?: number; reservedBottom?: number }
 
 // targetMgr.PrepareRowsOrColumns and ArrangeTargets. Retain existing rows when
 // targets leave and reflow overflow on a resize, including the wider observer cards.
@@ -37,20 +38,13 @@ export function targetGridSize(width: number, height: number, observing: boolean
   return { cardWidth, capacity, tracks: Math.max(1, Math.floor(secondary)) };
 }
 
-/** Wrap before the system panel. When that would drop a lock, borrow just the
- * columns required to keep the same cards accessible as the unrestricted grid. */
-export function targetListWidth(width: number, height: number, horizontal: boolean, count: number, reservedLeft: number) {
-  if (reservedLeft <= 0) return width;
-  const clear = Math.max(0, width - reservedLeft);
-  const { tracks, capacity } = targetGridSize(clear, height, false, horizontal);
-  const columns = Math.ceil(count / (horizontal ? tracks : capacity));
-  // Horizontal DoesTargetFit uses strict <, vertical tracks accept equality.
-  const minimum = columns * MAX_TARGET_WIDTH + (horizontal ? 1 : 0);
-  return Math.min(width, Math.max(clear, minimum));
+export function arrangeTargetRows(ids: readonly number[], previous: readonly (readonly number[])[], width: number, height: number, observing: boolean, horizontal = true) {
+  const size = targetGridSize(width, height, observing, horizontal);
+  return { rows: fillTargetRows(ids, previous, size), cardWidth: size.cardWidth };
 }
 
-export function arrangeTargetRows(ids: readonly number[], previous: readonly (readonly number[])[], width: number, height: number, observing: boolean, horizontal = true) {
-  const { cardWidth, capacity: columns, tracks: maxRows } = targetGridSize(width, height, observing, horizontal);
+function fillTargetRows(ids: readonly number[], previous: readonly (readonly number[])[], size: { capacity: number; tracks: number }) {
+  const { capacity: columns, tracks: maxRows } = size;
   const remaining = new Set(ids);
   const rows = previous.slice(0, maxRows).map(row => {
     const kept: number[] = [];
@@ -66,7 +60,7 @@ export function arrangeTargetRows(ids: readonly number[], previous: readonly (re
     row.push(id);
   }
   while (rows.length && !rows[rows.length - 1]!.length) rows.pop();
-  return { rows, cardWidth };
+  return rows;
 }
 
 // A pixel saved as a fraction can come back just below the original integer
@@ -119,11 +113,11 @@ export interface TargetTrack {
 
 export function targetTracks(
   rows: readonly (readonly number[])[], count: number, cardWidth: number, heightOf: (id: number) => number,
-  horizontal: boolean, observing: boolean,
+  horizontal: boolean, observing: boolean, lineHeights?: readonly number[],
 ): TargetTrack[] {
   // Vertical lists pad each corresponding line to the tallest card across columns.
   const heights: number[] = [];
-  if (!horizontal && !observing) {
+  if (!horizontal && !observing && !lineHeights) {
     for (const row of rows) row.forEach((id, i) => {
       heights[i] = Math.max(heights[i] ?? 0, heightOf(id) + TARGET_PADDING);
     });
@@ -132,10 +126,10 @@ export function targetTracks(
   return Array.from({ length: count }, (_, i) => {
     const row = rows[i] ?? [];
     const size = !horizontal ? cardWidth : observing ? AVG_TARGET_HEIGHT
-      : Math.max(MIN_TARGET_HEIGHT, ...row.map(heightOf)) + TARGET_PADDING;
+      : lineHeights?.[i] ?? Math.max(MIN_TARGET_HEIGHT, ...row.map(heightOf)) + TARGET_PADDING;
     let offset = 0;
     const cards = row.map((id, j) => {
-      const span = horizontal ? cardWidth : heights[j] ?? heightOf(id) + TARGET_PADDING;
+      const span = horizontal ? cardWidth : lineHeights?.[j] ?? heights[j] ?? heightOf(id) + TARGET_PADDING;
       // UpdateToBottomAlignment subtracts height with the shared bottom padding.
       // The rings in one line stay level even if their label counts differ.
       const card = { id, offset, span, height: horizontal ? size : span };
@@ -146,6 +140,60 @@ export function targetTracks(
     start += size;
     return track;
   });
+}
+
+export interface CompactTargets {
+  body: number;
+  weapon: number;
+}
+
+/** Automatic legacy placement has a fixed lane between the system panel and
+ * Selected Item. Keep the ordinary rings when the occupied rows fit. Only
+ * compact a crowded list, with identical tracks for painting and dragging. */
+export function layoutTargetList(
+  ids: readonly number[], previous: readonly (readonly number[])[], width: number, height: number,
+  horizontal: boolean, observing: boolean, heightOf: (id: number) => number, weaponRows: (id: number) => number,
+  lane?: { left: number; bottom: number },
+) {
+  const room = width - (lane?.left ?? 0);
+  const available = height - (lane?.bottom ?? 0);
+  const size = targetGridSize(room, height, observing, horizontal);
+  const { cardWidth } = size;
+  const rows = fillTargetRows(ids, previous, size);
+  const tracks = targetTracks(rows, size.tracks, cardWidth, heightOf, horizontal, observing);
+  // The last card does not paint the spacer for an empty weapons rack.
+  const fits = (list: TargetTrack[]) => list.every(track => track.cards.every(card => {
+    const bottom = (horizontal ? track.start : card.offset) + heightOf(card.id);
+    return bottom - (weaponRows(card.id) ? 0 : ASSIGNED_HEIGHT) <= available;
+  }));
+  if (!lane || (rows.flat().length === ids.length && fits(tracks))) {
+    return { rows, tracks, capacity: size.capacity, cardWidth, compact: null };
+  }
+
+  const columns = Math.max(1, Math.floor(room / cardWidth));
+  const lines = Math.max(1, Math.ceil(ids.length / columns));
+  const capacity = horizontal ? columns : lines;
+  const count = horizontal ? lines : columns;
+  const packed = fillTargetRows(ids, previous, { capacity, tracks: count });
+  if (lines * MIN_TARGET_HEIGHT <= available) {
+    const full = targetTracks(packed, count, cardWidth, heightOf, horizontal, observing);
+    if (fits(full)) return { rows: packed, tracks: full, capacity, cardWidth, compact: null };
+  }
+  // Only reserve space for occupied weapon rows. A second row on one target
+  // must neither cover the next ring nor make every other card that tall.
+  const controls: number[] = Array(lines).fill(0);
+  packed.forEach((row, i) => row.forEach((id, j) => {
+    const line = horizontal ? i : j;
+    controls[line] = Math.max(controls[line]!, weaponRows(id));
+  }));
+  const total = controls.reduce((a, b) => a + b, 0);
+  const weapon = total ? Math.min(24, Math.max(14, Math.floor((available - lines * 32) / total))) : 0;
+  const body = Math.max(28, Math.floor((available - weapon * total) / lines));
+  const heights = controls.map(n => body + weapon * n);
+  return {
+    rows: packed, capacity, cardWidth, compact: { body, weapon },
+    tracks: targetTracks(packed, count, cardWidth, heightOf, horizontal, observing, heights),
+  };
 }
 
 export interface TargetDrop {

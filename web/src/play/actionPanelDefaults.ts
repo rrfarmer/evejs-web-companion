@@ -8,6 +8,12 @@ export interface PanelBounds { left: number; top: number; width: number; height:
 const CHAT_MIN_WIDTH = 260;
 const PANEL_GAP = 8;
 
+export function targetBottomInset(top: boolean, carrier: boolean, effects: boolean) {
+  if (top) return 0;
+  if (carrier) return FIGHTER_TRAY_HEIGHT + 16;
+  return (effects ? LEGACY_HUD_WITH_BUFFS_HEIGHT : 200) + PANEL_GAP;
+}
+
 interface SideHud {
   offset: number;
   top: boolean;

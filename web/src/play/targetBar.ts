@@ -7,8 +7,8 @@ import { hudSettingNow } from "../store/hudSettings.ts";
 import { ContextMenu } from "./contextMenu.ts";
 import { holdToOpen } from "./radialMenu.ts";
 import { TargetCardDrag, TargetListAnchor } from "./targetListAnchor.ts";
-import { MAX_TARGET_WIDTH, arrangeTargetRows, reorderTarget, targetBarOrigin, targetCorner, targetGridSize, targetListWidth, targetTracks,
-  type TargetBarAnchor, type TargetGrid } from "./targetBarLayout.ts";
+import { ASSIGNED_HEIGHT, MAX_TARGET_WIDTH, layoutTargetList, reorderTarget, targetBarOrigin, targetCorner, targetGridSize,
+  type CompactTargets, type TargetBarAnchor, type TargetGrid } from "./targetBarLayout.ts";
 export { arrangeTargetRows, targetBarOrigin, type TargetBarAnchor } from "./targetBarLayout.ts";
 
 // The target bar: the retail client's locked targets, ported from its own Python and drawn with its own textures
@@ -66,7 +66,6 @@ const TARGET_HEIGHT = 150; // OnTargetAdded: height=150 (the target sizes itself
 const ICON_SIZE = 94;
 const MASK_SIZE = 50;
 const BAR_HEIGHT = 100;
-const ASSIGNED_HEIGHT = 32;
 const LINE_HEIGHT = 12; // EveLabelSmall: 10 px
 // TargetInBar's labelContainer lines (gridcheck on a locked Veldspar in 3698585: EveLabelSmall 12 px, each 16 high, the
 // name at 100 and the distance at 116, the assigned row at 132)
@@ -227,6 +226,19 @@ const CSS = `
   text-shadow: 1px 1px 0 rgba(0,0,0,0.6); }
 .target-bar .tb-label.fade { text-align: left; -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 10px), transparent 100%);
   mask-image: linear-gradient(to right, #000 calc(100% - 10px), transparent 100%); }
+.target-bar .tb-packed .tb-bar { height: var(--tb-body) !important; background: rgba(7,14,20,.42); }
+.target-bar .tb-packed .tb-bar:is(:hover, .hovered, :focus-visible) { background: rgba(27,48,60,.7); }
+.target-bar .tb-packed .tb-icons { transform-origin: top center; scale: var(--tb-scale); }
+.target-bar .tb-packed .tb-labels { top: calc(var(--tb-body) - 28px) !important; height: 28px !important; }
+.target-bar .tb-packed .tb-label:not(:last-child) { display: none !important; }
+.target-bar .tb-packed .tb-labels::before, .target-bar .tb-packed .tb-label:last-child {
+  display: block; position: static !important; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  width: 100% !important; height: 14px !important; color: #ecf5fc; text-align: center; font: 12px/14px ${FONT}; text-shadow: 1px 1px 1px #000; }
+.target-bar .tb-packed .tb-labels::before { content: attr(data-name); }
+.target-bar .tb-packed .tb-assigned { top: var(--tb-body) !important; transform-origin: top center; scale: var(--tb-weapon); }
+.target-bar .tb-inline .tb-icons { left: 2px !important; top: 50% !important; translate: 0 -50%; transform-origin: center left; }
+.target-bar .tb-inline .tb-labels { left: var(--tb-text) !important; width: calc(100% - var(--tb-text) - 2px) !important; top: calc(var(--tb-body) / 2 - 14px) !important; }
+.target-bar .tb-inline .tb-labels::before, .target-bar .tb-inline .tb-label:last-child { text-align: left; }
 @keyframes tb-spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
 @keyframes tb-pulse { 0%, 100% { opacity: 0.2; } 50% { opacity: 0.5; } }
 .target-bar .tb-spin { animation: tb-spin 3.5s linear infinite, tb-pulse 3s cubic-bezier(0.3333, 0, 0.6667, 1) infinite; }
@@ -418,12 +430,14 @@ class TargetInBar {
     // gap at the bottom) the hint left as it is; else SetHintText - each layer's remaining share, floor(100 x),
     // UI/Inflight/Target/Gauge{Shield,Armor,Structure}Remaining, one a line. None with no health bars.
     this.bar.addEventListener("mousemove", (e) => {
-      if (this.health.hidden) { this.setHint(""); return; }
+      const text = this.root.classList.contains("tb-packed") ? [this.name, this.typeName].filter(Boolean).join("\n") : "";
+      if (this.health.hidden) { this.setHint(text); return; }
       const r = this.iconContainer.getBoundingClientRect();
-      const x = e.clientX - (r.left + r.width / 2), y = e.clientY - (r.top + r.height / 2);
-      if (y > 55) { this.setHint(""); return; }
+      const scale = r.width / ICON_SIZE || 1;
+      const x = (e.clientX - r.left - r.width / 2) / scale, y = (e.clientY - r.top - r.height / 2) / scale;
+      if (y > 55) { this.setHint(text); return; }
       const length2 = x * x + y * y;
-      if (length2 < 28 * 28 || length2 > 42 * 42) { this.setHint(""); return; }
+      if (length2 < 28 * 28 || length2 > 42 * 42) { this.setHint(text); return; }
       let degrees = Math.atan2(y, x) * 180 / Math.PI;
       if (degrees < 0) degrees += 360;
       if (degrees > 45 && degrees < 135) return;
@@ -543,7 +557,7 @@ class TargetInBar {
     this.stepHealth(now);
     this.updateMining(e.mining);
     const modules = e.weapons ?? [];
-    if (this.arrangeWeapons(modules, e.drones ?? null)) resized = this.setLabels() || true;
+    if (this.arrangeWeapons(modules, e.drones ?? null)) { this.setLabels(); resized = true; }
     // A successful roll can change independently of module activation. Keep
     // the element under the pointer while the ring and hint count down.
     modules.forEach(({ ecm }, i) => {
@@ -559,7 +573,7 @@ class TargetInBar {
 
   /**
    * TargetInBar.ArrangeWeapons: 32 px icons, 24 px from three on, four to a row; the box at least 32 high. Returns true
-   * when its height changed.
+   * when the space needed for controls changed.
    */
   private arrangeWeapons(modules: readonly TargetWeapon[], drones: { readonly hint: string } | null = null): boolean {
     // the drones' icon (res:/UI/Texture/Icons/56_64_5.png, moduleID 'drones') after the modules'
@@ -568,6 +582,7 @@ class TargetInBar {
     if (key === this.weaponsKey) return false;
     this.weaponsKey = key;
     const size = weapons.length > 2 ? 24 : 32;
+    const countChanged = this.assigned.childElementCount !== weapons.length;
     this.assigned.replaceChildren(...weapons.map((w, i) => {
       const img = document.createElement("img");
       let icon: HTMLElement = img;
@@ -609,7 +624,7 @@ class TargetInBar {
     this.assigned.style.width = `${width}px`;
     this.assigned.style.left = `calc(50% - ${width / 2}px)`;
     const height = Math.max(32, size * rows);
-    const changed = height !== this.assignedHeight;
+    const changed = countChanged || height !== this.assignedHeight;
     this.assignedHeight = height;
     this.assigned.style.height = `${height}px`;
     return changed;
@@ -715,7 +730,7 @@ class TargetInBar {
   }
 
   showDepleted(): void {
-    this.root.className = "tb-target-depleted";
+    this.root.classList.replace("tb-target", "tb-target-depleted");
     this.root.removeAttribute("data-item-id");
     this.root.dataset.depletedItemId = String(this.itemID);
     if (this.miningGauge) this.miningGauge.root.hidden = true;
@@ -747,7 +762,7 @@ class TargetInBar {
    * 6 loops, linear); then the icon container Tr2DScaleTo (1, 1) -> (1, 0) over 0.04 s and hidden.
    */
   showDeath(): void {
-    this.root.className = "tb-target-depleted";
+    this.root.classList.replace("tb-target", "tb-target-depleted");
     this.root.removeAttribute("data-item-id");
     const wait = Math.random() * 200;
     window.setTimeout(() => void playUiEvent("target_destroy_play"), wait);
@@ -770,9 +785,29 @@ class TargetInBar {
     this.setLabels();
   }
 
+  get weaponRows(): number {
+    return Math.ceil(this.assigned.childElementCount / 4);
+  }
+
+  fitToLane(compact: CompactTargets | null): void {
+    const inline = !!compact && compact.body < 84;
+    this.root.classList.toggle("tb-packed", !!compact);
+    this.root.classList.toggle("tb-inline", inline);
+    if (!compact) return;
+    // Scale only the ring and its overlays. Labels and the selectable area
+    // stay in desktop pixels, including when the ring moves beside the text.
+    const body = Math.min(132, compact.body - 2);
+    const ring = Math.min(inline ? 44 : ICON_SIZE, body - (inline ? 4 : 32));
+    this.root.style.setProperty("--tb-body", body + "px");
+    this.root.style.setProperty("--tb-scale", String(ring / ICON_SIZE));
+    this.root.style.setProperty("--tb-text", (ring + 5) + "px");
+    this.root.style.setProperty("--tb-weapon", String(compact.weapon / (this.assigned.childElementCount > 2 ? 24 : 32)));
+  }
+
   private setLabels(): boolean {
     const [label, label2, shipLabel] = this.labels as [HTMLDivElement, HTMLDivElement, HTMLDivElement, HTMLDivElement];
     const full = this.name ?? "";
+    this.labelBox.dataset.name = full || this.typeName || String(this.itemID);
     let first = full, rest = "";
     if (textWidth(full) > this.width) {
       // GetIndexUnderPos(width): the characters that fit
@@ -1196,8 +1231,10 @@ export class TargetBar {
     const { baseLeft, baseTop, toLeft, toTop } = targetBarOrigin(this.anchor, W, H, this.handle.position);
     const space = H - baseTop - (toTop ? this.anchor?.reservedTop ?? 0 : 0);
     const inset = toLeft && !this.handle.position && !this.observing ? this.anchor?.reservedLeft ?? 0 : 0;
-    const width = targetListWidth(W - baseLeft, space, horizontal, this.targets.size, inset);
-    const key = `${W}x${H}:${width},${baseLeft},${baseTop},${toLeft},${toTop},${space},${horizontal}`;
+    const width = W - baseLeft;
+    const bottom = toTop ? 0 : this.anchor?.reservedBottom ?? 0;
+    const key = `${W}x${H}:${inset},${bottom},${baseLeft},${baseTop},${toLeft},${toTop},${space},${horizontal}`;
+    const reflow = !!inset && key !== this.layoutKey;
     if (!force && key === this.layoutKey) return;
     this.layoutKey = key;
 
@@ -1209,15 +1246,21 @@ export class TargetBar {
       this.drag.cancel();
       return;
     }
-    const { rows, cardWidth } = arrangeTargetRows([...this.targets.keys()], this.rows, width, space, this.observing, horizontal);
-    this.rows = rows;
+    const { cardWidth } = targetGridSize(width, space, this.observing, horizontal);
     for (const target of this.targets.values()) target.setWidth(cardWidth);
-    const size = targetGridSize(width, space, this.observing, horizontal);
-    const tracks = targetTracks(rows, size.tracks, cardWidth, id => this.targets.get(id)!.height, horizontal, this.observing);
-    this.grid = { x, y, toLeft, toTop, horizontal, cardWidth, capacity: size.capacity, tracks };
+    const ordered = new Set(this.rows.flat().filter(id => this.targets.has(id)));
+    for (const id of this.targets.keys()) ordered.add(id);
+    const { rows, capacity, tracks, compact } = layoutTargetList(
+      [...ordered], reflow ? [] : this.rows, width, space, horizontal, this.observing,
+      id => this.targets.get(id)!.height, id => this.targets.get(id)!.weaponRows,
+      inset ? { left: inset, bottom } : undefined,
+    );
+    this.rows = rows;
+    this.grid = { x, y, toLeft, toTop, horizontal, cardWidth, capacity, tracks };
     for (const track of tracks) {
       for (const card of track.cards) {
         const t = this.targets.get(card.id)!;
+        t.fitToLane(compact);
         const pos = targetCorner(this.grid, card.offset, track.start, cardWidth, card.height);
         t.root.style.left = `${pos.left}px`;
         t.root.style.top = `${pos.top}px`;

@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   arrangeTargetRows, moveTargetAnchor, readTargetPosition, reorderTarget, targetBarOrigin, targetCorner, targetDropAt,
-  targetGridSize, targetListWidth, targetTracks, type TargetGrid,
+  targetGridSize, layoutTargetList, targetTracks, type TargetGrid,
 } from "./targetBarLayout.ts";
 
 test("a wide Selected Item window leaves its target ring and handle on the unobstructed side", () => {
@@ -32,21 +32,47 @@ test("a moved target anchor keeps the same proportion and can always be grabbed 
   }
 });
 
-test("automatic targets wrap at the info panel and expand only far enough to avoid losing cards", () => {
-  const ids = [1, 2, 3, 4, 5, 6, 7];
+test("automatic targets wrap at the info panel and retain full rings until a row reaches the HUD", () => {
   for (const horizontal of [true, false]) {
-    const width = (count: number) => targetListWidth(588, 704, horizontal, count, 364);
-    const before = arrangeTargetRows(ids.slice(0, 6), [], width(6), 704, false, horizontal);
-    assert.equal(width(6), 224);
-    assert.deepEqual(before.rows, horizontal ? [[1, 2], [3, 4], [5, 6]] : [[1, 2, 3], [4, 5, 6]]);
-    const overflow = arrangeTargetRows(ids, before.rows, width(7), 704, false, horizontal);
-    assert.equal(width(7), horizontal ? 331 : 330);
-    assert.deepEqual(overflow.rows.flat().sort(), ids);
-    const restored = arrangeTargetRows(ids.slice(0, 6), overflow.rows, width(6), 704, false, horizontal);
-    assert.deepEqual(restored.rows, before.rows);
-    assert.equal(targetListWidth(588, 704, horizontal, 2, 0), 588);
-    assert.equal(targetListWidth(588, 704, horizontal, 50, 364), 588);
+    const layout = (n: number) => layoutTargetList(Array.from({ length: n }, (_, i) => i + 1), [], 588, 704,
+      horizontal, false, () => 164, () => 0, { left: 364, bottom: 208 });
+    const plain = layout(4);
+    assert.equal(plain.compact, null);
+    assert.deepEqual(plain.rows, horizontal ? [[1, 2], [3, 4]] : [[1, 2, 3], [4]]);
+    const packed = layout(7);
+    assert.deepEqual(packed.rows, horizontal ? [[1, 2], [3, 4], [5, 6], [7]] : [[1, 2, 3, 4], [5, 6, 7]]);
+    assert.equal(packed.compact?.body, 124);
   }
+});
+
+test("a ten-lock list fits between chat, Selected Item and the dial with a two-row fighter control", () => {
+  const ids = Array.from({ length: 10 }, (_, i) => i + 1);
+  for (const horizontal of [true, false]) {
+    const list = layoutTargetList(ids, [], 442, 584, horizontal, false, () => 180, id => id === 1 ? 2 : 0, { left: 328, bottom: 208 });
+    assert.deepEqual(list.compact, { body: 32, weapon: 24 });
+    assert.deepEqual(list.rows.flat(), ids);
+    const grid = { ...list, x: 442, y: 16, toLeft: true, toTop: false, horizontal };
+    for (const track of list.tracks) for (const card of track.cards) {
+      const p = targetCorner(grid, card.offset, track.start, grid.cardWidth, card.height);
+      assert.equal(p.left, 332);
+      assert.equal(p.top, card.id === 1 ? 16 : 96 + (card.id - 2) * 32);
+      assert.ok(p.top + card.height <= 392);
+    }
+    const drop = targetDropAt(grid, 2, 387, 107)!;
+    assert.equal(drop.full, false);
+    assert.equal(drop.track, horizontal ? 1 : 0);
+  }
+});
+
+test("packed columns reserve the largest control row on each line and release it on removal", () => {
+  const ids = [3, 2, 4, 5, 6, 1, 7];
+  const layout = (weapons: boolean) => layoutTargetList(ids, [], 588, 704, false, false, () => 180,
+    id => weapons && (id === 3 || id === 6) ? 1 : 0, { left: 364, bottom: 208 });
+  const active = layout(true);
+  assert.deepEqual(active.compact, { body: 118, weapon: 24 });
+  assert.deepEqual(active.rows.flat(), ids);
+  assert.deepEqual(active.tracks.map(t => t.cards[1]!.offset), [142, 142]);
+  assert.deepEqual(layout(false).tracks.map(t => t.cards[1]!.offset), [124, 124]);
 });
 
 test("dragging a target anchor supersedes the automatic left column", () => {
@@ -55,14 +81,17 @@ test("dragging a target anchor supersedes the automatic left column", () => {
     { baseLeft: 128, baseTop: 360, toLeft: false, toTop: false });
 });
 
-test("reserving a column never removes a card the desktop could show", () => {
+test("manual and observer lists keep their standard card size and track limits", () => {
   for (const width of [218, 330, 443, 588, 953]) for (const height of [190, 400, 600, 704]) {
     for (const horizontal of [false, true]) for (let count = 1; count <= 12; count++) {
       const ids = Array.from({ length: count }, (_, i) => i + 1);
-      const grid = targetGridSize(width, height, false, horizontal);
-      const clear = targetListWidth(width, height, horizontal, count, 364);
-      const { rows } = arrangeTargetRows(ids, [], clear, height, false, horizontal);
-      assert.deepEqual(rows.flat(), ids.slice(0, grid.capacity * grid.tracks));
+      for (const observing of [true, false]) {
+        const grid = targetGridSize(width, height, observing, horizontal);
+        const list = layoutTargetList(ids, [], width, height, horizontal, observing, () => 190, () => 0);
+        assert.equal(list.compact, null);
+        assert.equal(list.cardWidth, observing ? 160 : 110);
+        assert.deepEqual(list.rows.flat(), ids.slice(0, grid.capacity * grid.tracks));
+      }
     }
   }
 });

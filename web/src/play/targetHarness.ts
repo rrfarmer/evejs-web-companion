@@ -3,7 +3,7 @@
 
 import { TargetBar, type TargetBarEntry } from "./targetBar.ts";
 import { fleetTagMenu } from "./fleetTagMenu.ts";
-import { actionPanelDefaults, sidePanelDefaults } from "./actionPanelDefaults.ts";
+import { actionPanelDefaults, targetBottomInset, sidePanelDefaults } from "./actionPanelDefaults.ts";
 
 const bar = new TargetBar();
 document.body.appendChild(bar.root);
@@ -17,7 +17,7 @@ const placePanels = () => {
   const { info: b } = sidePanelDefaults(desktop, { top: false, offset: 0, readout: false, effects: 0, fighters: false });
   Object.assign(selected.style, { left: `${a.left}px`, top: `${a.top}px`, width: `${a.width}px`, height: `${a.height}px` });
   Object.assign(info.style, { left: `${b.left}px`, top: `${b.top}px`, width: `${b.width}px`, height: "164px" });
-  bar.setAnchor({ ...a, reservedLeft: targetLeft });
+  bar.setAnchor({ ...a, reservedLeft: targetLeft, reservedBottom: targetBottomInset(false, false, false) });
 };
 placePanels();
 addEventListener("resize", placePanels);
