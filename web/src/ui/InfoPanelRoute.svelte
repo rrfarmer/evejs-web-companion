@@ -14,11 +14,17 @@
   //     under the last marker.
   // _GetNumJumps: the route's distinct systems (a station as its system), less one where the first is the pilot's.
   // The header button: AutopilotSettings' menu (RouteSettingsMenu.svelte).
-  // Not here: the header menu's search; the markers' menus, drag and hover; the lawless and Triglavian markers; the animations. A structure waypoint's own system is
-  // not put before it (the route window reads no system for a structure).
-  import { onMount } from "svelte";
+  import { onDestroy, onMount } from "svelte";
   import type { ClientStore } from "../store/clientStore.ts";
-  import type { AppFlow, RouteWindowWaypoints } from "../app/flow.ts";
+  import type { AppFlow } from "../app/flow.ts";
+  import type { HudRouteMarker } from "../app/hudRoute.ts";
+  import type { BookmarkPlace } from "../bridge/locationsList.ts";
+  import { ContextMenu } from "../play/contextMenu.ts";
+  import { hideLabelShortcutTooltip, hideTooltipWithin, showRouteTooltip, tooltipDue } from "../play/labelShortcutTooltip.ts";
+  import { startLinkDrag } from "./linkFollowers.ts";
+  import { locationObjectMenu, mapLocationMenu, mapLocationMenuWords } from "./mapLocationMenu.ts";
+  import BookmarkWindow from "./BookmarkWindow.svelte";
+  import HomeStationPanel from "./HomeStationPanel.svelte";
   import type { StarMapData } from "../app/api.ts";
   import { formatTemplate, plainText } from "../bridge/clientWords.ts";
   import { securityStatusColor, shownSecurity } from "../bridge/systemSecurity.ts";
@@ -26,77 +32,101 @@
   import { clientTexture } from "../play/window.ts";
   import { showInfo } from "./showInfo.ts";
   import RouteSettingsMenu, { ROUTE_MENU_WORD_LABELS } from "./RouteSettingsMenu.svelte";
-  let { store, flow, compact, onToggle, openRouteWindow }: { store: ClientStore; flow: AppFlow; compact: boolean; onToggle: () => void; openRouteWindow?: () => void } = $props();
+  let { store, flow, compact, onToggle, openRouteWindow, onShowSystem, onShowMapBrowser }: {
+    store: ClientStore; flow: AppFlow; compact: boolean; onToggle: () => void;
+    openRouteWindow?: () => void; onShowSystem?: (id: number) => void; onShowMapBrowser?: (id: number) => void;
+  } = $props();
   // svelte-ignore state_referenced_locally
   const words = store.words;
   // svelte-ignore state_referenced_locally
   const names = store.names;
   // svelte-ignore state_referenced_locally
-  const waypointsSignal = flow.waypoints;
-  // svelte-ignore state_referenced_locally
-  const flight = store.flight;
-  // svelte-ignore state_referenced_locally
-  const station = store.station;
-  const R = "UI/Neocom/Autopilot/";
-  const LABELS = ["UI/InfoWindow/TabNames/Route", "UI/Market/MarketQuote/NumberOfJumps", "UI/Inflight/NoDestination", R + "CurrentDestination", R + "NextSystemInRoute", "UI/Map/MapPallet/ManageRoute"];
-  const word = (label: string, values: Record<string, unknown> = {}) => plainText(formatTemplate($words.templates[label] ?? "", values as never, { nameOf: (k, id) => resolvedName($names.resolved, k, id, "") }));
-  let map = $state<StarMapData | null>(null), plan = $state<RouteWindowWaypoints | null>(null), menu = $state(false);
-  onMount(() => { flow.requestWords([...LABELS, ...ROUTE_MENU_WORD_LABELS]); void flow.loadStarMap().then((m) => { map = m; }, () => {}); });
-  const systemID = $derived($flight.status?.solarSystemID ?? $station.online?.solarSystemID ?? null);
-  // OnDestinationSet: the waypoints changed, the pilot's system, or the autopilot's settings (the star map plots the
-  // route again on OnAutopilotUpdated).
-  // svelte-ignore state_referenced_locally
-  const routeSettings = flow.routeSettings;
-  $effect(() => { void $waypointsSignal; void systemID; void $routeSettings; void flow.routeWindowWaypoints().then((p) => { plan = p; }, () => { plan = null; }); });
-  const isSystem = (id: number) => id >= 30_000_000 && id <= 39_999_999;
-  const isStation = (id: number) => id >= 60_000_000 && id < 64_000_000;
-  // The autopilot route: each waypoint's way there, then (a station) its system, then it.
-  const route = $derived.by((): readonly number[] => {
-    if (!plan) return $waypointsSignal;
-    const out: number[] = [];
-    for (const w of plan.waypoints) {
-      out.push(...w.between);
-      if (!isSystem(w.id) && isStation(w.id) && w.within[0] !== undefined && out.at(-1) !== w.within[0] && w.within[0] !== plan.currentSystemID) out.push(w.within[0]);
-      out.push(w.id);
+  const route = flow.hudRoute;
+  const R = "UI/Neocom/Autopilot/", Q = "UI/Market/MarketQuote/";
+  const LABELS = ["UI/InfoWindow/TabNames/Route", "UI/Inflight/NoDestination", R + "CurrentDestination", R + "NextSystemInRoute",
+    "UI/Common/numberOfJumps", Q + "NumberOfJumps", Q + "UnknownNumberOfJumps", Q + "MinimumPossibleNumberOfJumps"];
+  const word = (label: string, values: Record<string, number> = {}) =>
+    plainText(formatTemplate($words.templates[label] ?? "", values, { nameOf: (k, id) => resolvedName($names.resolved, k, id, "") }));
+  let map = $state.raw<StarMapData | null>(null), menu = $state(false);
+  let bookmark = $state.raw<BookmarkPlace | null>(null), homeStationID = $state<number | null>(null);
+  let row: HTMLDivElement | undefined = $state();
+  const context = new ContextMenu();
+  onMount(() => {
+    flow.requestWords([...LABELS, ...ROUTE_MENU_WORD_LABELS, ...mapLocationMenuWords]);
+    void flow.loadStarMap().then(m => { map = m; }, () => {});
+  });
+  onDestroy(() => context.close());
+  $effect(() => {
+    const owner = row;
+    void $route;
+    return () => { context.close(); if (owner) hideTooltipWithin(owner); };
+  });
+  const markers = $derived($route?.markers ?? []);
+  const distance = $derived.by(() => {
+    const num = $route?.jumps ?? 0;
+    switch ($route?.count) {
+      case "unknown": return word(Q + "UnknownNumberOfJumps") || "Unknown jumps";
+      case "minimum": return word(Q + "MinimumPossibleNumberOfJumps", { num }) || `At least ${num} jumps`;
+      case "exact": return word(Q + "NumberOfJumps", { num }) || `${num} ${num === 1 ? "jump" : "jumps"}`;
+      default: return "";
     }
-    return out;
   });
-  const systemOf = (id: number): number | null => (isSystem(id) ? id : plan?.waypoints.find((w) => w.id === id)?.within[0] ?? null);
-  // UpdateRoute's routeIDs.
-  const routeIDs = $derived.by(() => {
-    const out: number[] = [];
-    let lastStationSystemID: number | null = null;
-    route.forEach((id, i) => {
-      const isLast = i === route.length - 1;
-      if (isSystem(id) && !isLast && !isSystem(route[i + 1]!)) return;
-      if (isSystem(id) && lastStationSystemID === id) return;
-      lastStationSystemID = isStation(id) ? systemOf(id) : null;
-      out.push(id);
-    });
-    return out;
-  });
-  // _GetNumJumps
-  const numJumps = $derived.by(() => {
-    const ids: number[] = [];
-    let last: number | null = null;
-    for (const raw of route) {
-      const id = isStation(raw) ? systemOf(raw) ?? raw : raw;
-      if (id !== last && isSystem(id)) ids.push(id);
-      last = id;
-    }
-    return ids.length && ids[0] === systemID ? ids.length - 1 : ids.length;
-  });
-  const sys = (id: number | null) => (map && id ? map.systems.find((s) => s[0] === id) ?? null : null);
-  const securityOf = (id: number | null) => { const s = sys(id); return s && typeof s[8] === "number" ? s[8] : null; };
-  // GetSolarSystemTrace's parts for an entry's system.
+  const systems = $derived(new Map(map?.systems.map(s => [s[0], s] as const)));
   function trace(id: number) {
-    const systemIDOf = systemOf(id);
-    const s = sys(systemIDOf);
-    const c = s ? map?.constellations?.find((x) => x[0] === s[6]) ?? null : null;
-    const r = s ? map?.regions?.find((x) => x[0] === s[5]) ?? null : null;
-    return { systemID: systemIDOf, name: s?.[7] ?? (systemIDOf ? resolvedName($names.resolved, "system", systemIDOf, "") : ""), security: securityOf(systemIDOf), constellation: c, region: r };
+    const s = systems.get(id);
+    const c = s ? map?.constellations?.find(x => x[0] === s[6]) ?? null : null;
+    const r = s ? map?.regions?.find(x => x[0] === s[5]) ?? null : null;
+    const name = s?.[7] ?? resolvedName($names.resolved, "system", id, String(id));
+    return { systemID: id, name, security: s?.[8] ?? null, constellation: c, region: r };
   }
-  const markerOf = (id: number, waypoints: readonly number[]) => (isSystem(id) ? (waypoints.includes(id) ? "waypointMarker" : "normalMarker") : "stationMarker");
+  const placeName = (m: HudRouteMarker) => m.name || (m.kind === "station"
+    ? resolvedName($names.resolved, "station", m.destinationID, String(m.destinationID)) : trace(m.solarSystemID).name);
+  const jumpText = (numJumps: number) => numJumps
+    ? word("UI/Common/numberOfJumps", { numJumps }) || `${numJumps} ${numJumps === 1 ? "jump" : "jumps"}` : null;
+  function hint(button: HTMLButtonElement, marker: HudRouteMarker) {
+    tooltipDue(button, () => {
+      if (!button.getClientRects().length || !markers.includes(marker)) return;
+      const t = trace(marker.solarSystemID);
+      showRouteTooltip(button, {
+        system: t.name,
+        security: t.security === null ? "" : shownSecurity(t.security).toFixed(1),
+        color: t.security === null ? "" : securityStatusColor(t.security),
+        parents: [t.constellation?.[4], t.region?.[4]].filter((v): v is string => !!v),
+        destination: marker.kind === "station" ? placeName(marker) : null,
+        jumps: jumpText(marker.numJumps),
+      });
+    });
+  }
+  function info(m: HudRouteMarker) {
+    hideLabelShortcutTooltip();
+    if (m.kind === "station") showInfo({ kind: "spaceObject", itemID: m.destinationID, typeID: m.typeID });
+    else showInfo({ kind: "mapLocation", typeID: 5, itemID: m.destinationID });
+  }
+  function save(place: BookmarkPlace) { homeStationID = null; bookmark = place; }
+  function openMenu(event: MouseEvent | KeyboardEvent, m: HudRouteMarker) {
+    event.preventDefault();
+    event.stopPropagation();
+    hideLabelShortcutTooltip();
+    const button = event.currentTarget as HTMLButtonElement;
+    const rect = button.getBoundingClientRect();
+    const pointer = event instanceof MouseEvent && (event.clientX || event.clientY);
+    const id = m.destinationID;
+    const here = store.flight.get().status?.solarSystemID ?? store.station.get().online?.solarSystemID;
+    const station = id >= 60_000_000 && id < 64_000_000;
+    const entries = m.kind !== "station"
+      ? mapLocationMenu(store, flow, id, () => placeName(m), save, onShowSystem, onShowMapBrowser)
+      : m.typeID === null ? [] : locationObjectMenu(store, flow,
+        { id, typeID: m.typeID, name: placeName(m), station, structure: !station },
+        !!here && systems.get(here)?.[5] === 10000070, save, target => { bookmark = null; homeStationID = target; });
+    if (entries.length) context.open(pointer ? event.clientX : rect.left, pointer ? event.clientY : rect.bottom, entries, button);
+  }
+  function drag(event: DragEvent, m: HudRouteMarker) {
+    hideLabelShortcutTooltip();
+    if (!m.typeID) { event.preventDefault(); return; }
+    const text = placeName(m);
+    startLinkDrag(event, `showinfo:${m.typeID}//${m.destinationID}`, text);
+    event.dataTransfer?.setData("text/plain", text);
+  }
 </script>
 
 {#snippet traceLine(id: number, hint: string)}
@@ -121,36 +151,50 @@
     </div>
     {#if !compact}
       <div class="rt-header"><span class="rt-title">{word("UI/InfoWindow/TabNames/Route") || "Route"}</span>
-        {#if $waypointsSignal.length}<span class="rt-small">{word("UI/Market/MarketQuote/NumberOfJumps", { num: numJumps })}</span>{/if}</div>
-    {:else if route.length}
-      <div class="rt-header rt-compact">{@render traceLine(route[0]!, word(R + "CurrentDestination"))}</div>
+        {#if distance}<span class="rt-small">{distance}</span>{/if}</div>
+    {:else if markers.length}
+      <div class="rt-header rt-compact">{@render traceLine(markers[0]!.solarSystemID, word(R + "CurrentDestination"))}</div>
     {:else}
       <div class="rt-header rt-compact">{word("UI/Inflight/NoDestination") || "No Destination"}</div>
     {/if}
   </div>
   {#if !compact}
     <div class="ip-main">
-      {#if !route.length}
+      {#if !markers.length}
         <div class="rt-none">{word("UI/Inflight/NoDestination") || "No Destination"}</div>
       {:else}
-        <div class="rt-box">{@render traceLine(route[0]!, word(R + "NextSystemInRoute"))}</div>
+        <div class="rt-box">{@render traceLine(markers[0]!.solarSystemID, word(R + "NextSystemInRoute"))}</div>
         <img class="rt-pointer" alt="" src={clientTexture("res:/UI/Texture/classes/LocationInfo/pointerDown.png")} />
-        <div class="rt-markers">
-          {#each routeIDs as id, i (`${i}:${id}`)}
-            {@const sec = securityOf(systemOf(id))}
-            <button type="button" class="rt-marker" title={trace(id).name} style:--marker={sec === null ? "#5a6168" : securityStatusColor(sec)}
-              style:mask-image={`url(${clientTexture(`res:/UI/Texture/classes/LocationInfo/${markerOf(id, $waypointsSignal)}.png`)})`}
-              onclick={() => (isSystem(id) ? showInfo({ kind: "mapLocation", typeID: 5, itemID: id }) : showInfo({ kind: "spaceObject", itemID: id, typeID: null }))}></button>
+        <div class="rt-markers" bind:this={row}>
+          {#each markers as m, i (`${i}:${m.destinationID}`)}
+            {@const sec = systems.get(m.solarSystemID)?.[8] ?? null}
+            <button type="button" class="rt-marker" aria-label={[placeName(m), jumpText(m.numJumps)].filter(Boolean).join(", ")}
+              style:--marker={sec === null ? "#5a6168" : securityStatusColor(sec)}
+              style:mask-image={`url(${clientTexture(`res:/UI/Texture/classes/LocationInfo/${m.kind}Marker.png`)})`}
+              aria-haspopup="menu" draggable={m.typeID !== null} ondragstart={e => drag(e, m)}
+              onmouseenter={e => hint(e.currentTarget, m)} onmouseleave={hideLabelShortcutTooltip}
+              onfocus={e => { if (e.currentTarget.matches(":focus-visible")) hint(e.currentTarget, m); }} onblur={hideLabelShortcutTooltip}
+              onclick={() => info(m)} oncontextmenu={e => openMenu(e, m)}
+              onkeydown={e => { if (e.key === "ContextMenu" || (e.shiftKey && e.key === "F10")) openMenu(e, m); }}></button>
           {/each}
         </div>
-        {#if routeIDs.length > 1}
-          <img class="rt-pointer up" alt="" style:margin-left={`${((routeIDs.length - 1) % 25) * 10}px`} src={clientTexture("res:/UI/Texture/classes/LocationInfo/pointerUp.png")} />
-          <div class="rt-box">{@render traceLine(routeIDs.at(-1)!, word(R + "CurrentDestination"))}</div>
+        {#if markers.length > 1}
+          <img class="rt-pointer up" alt="" style:margin-left={`${((markers.length - 1) % 25) * 10}px`} src={clientTexture("res:/UI/Texture/classes/LocationInfo/pointerUp.png")} />
+          <div class="rt-box">{@render traceLine(markers.at(-1)!.solarSystemID, word(R + "CurrentDestination"))}</div>
         {/if}
       {/if}
     </div>
   {/if}
 </section>
+
+{#if bookmark}
+  <BookmarkWindow {store} {flow} place={bookmark} onDone={() => bookmark = null} />
+{/if}
+{#if homeStationID !== null}
+  {#key homeStationID}
+    <HomeStationPanel {store} {flow} targetStationID={homeStationID} onClose={() => homeStationID = null} />
+  {/key}
+{/if}
 
 <style>
   /* InfoPanelBase: no gap between panels, the main content padded MAINPADBOTTOM 10 (Route 56 high on the live client) */
@@ -182,7 +226,10 @@
   .rt-pointer { display: block; width: 10px; height: 10px; opacity: 0.3; }
   .rt-pointer.up { margin-top: 2px; }
   .rt-markers { display: flex; flex-wrap: wrap; gap: 2px; padding: 2px 0; }
-  .rt-marker { all: unset; cursor: pointer; width: 8px; height: 8px; background: var(--marker); mask-size: contain; -webkit-mask-size: contain; }
+  .rt-marker { all: unset; cursor: pointer; width: 8px; height: 8px; background: var(--marker); mask-size: contain; -webkit-mask-size: contain; transition: filter 0.11s; }
+  /* all: unset also resets the browser's default for draggable buttons. */
+  .rt-marker[draggable="true"] { -webkit-user-drag: element; }
+  .rt-marker:is(:hover, :focus-visible) { filter: brightness(1.5); }
   .evelink { all: unset; cursor: pointer; }
   .evelink:hover { text-decoration: underline; }
 </style>

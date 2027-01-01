@@ -16,6 +16,11 @@ const CLIENT_WORDS: Record<string, string> = {
   "UI/Map/MapPallet/cbPreferSafer": "Most careful",
   "UI/Map/MapPallet/cbPreferRisky": "Least careful",
   "UI/Map/MapPallet/lblSecurityPenelity": "Carefulness",
+  "UI/Map/MapPallet/IncludeJumpGates": "Use jump gates",
+  "UI/Map/MapPallet/cbAdvoidPodkill": "Avoid pod kills",
+  "UI/Map/MapPallet/cbAvoidTriglavianTales": "Avoid Triglavian systems",
+  "UI/Map/MapPallet/cbAvoidEdencomSystems": "Avoid EDENCOM",
+  "UI/Map/MapPallet/cbDisableAtEachWaypoint": "Stop at waypoints",
   "UI/Map/MapPallet/cbAdvoidSystemsOnList": "Keep clear of my list",
 };
 
@@ -42,22 +47,22 @@ const checked = (html: string): string[] => [...html.matchAll(/<input[^>]*>/g)].
 
 test("with nothing set: the safer route chosen, the penalty at 50, and avoiding ticked, in the client's words", () => {
   const html = drawn({}, true);
-  assert.equal(text(html), "Route settings Quickest Most careful Least careful Carefulness 50 Keep clear of my list");
-  assert.deepEqual(checked(html), ["safe", "checkbox"]);
+  assert.equal(text(html), "Route settings Quickest Most careful Least careful Carefulness 50 Use jump gates Avoid pod kills Avoid Triglavian systems Avoid EDENCOM Keep clear of my list Stop at waypoints");
+  assert.deepEqual(checked(html), ["safe", "checkbox", "checkbox"]);
   assert.match(html, /<input[^>]*type="range"[^>]*min="1"[^>]*max="100"[^>]*value="50"/);
 });
 
 test("what the pilot has set is what is drawn", () => {
   const html = drawn({ pfRouteType: "shortest", pfPenalty: 12.7, pfAvoidSystems: false }, true);
-  assert.deepEqual(checked(html), ["shortest"]);
-  assert.match(text(html), /Carefulness 12 Keep clear of my list$/);
+  assert.deepEqual(checked(html), ["shortest", "checkbox"]);
+  assert.match(text(html), /Carefulness 12 .*Keep clear of my list Stop at waypoints$/);
   // The slider stands where it was let go, though its label is in whole numbers.
   assert.match(html, /<input[^>]*type="range"[^>]*value="12.7"/);
-  assert.deepEqual(checked(drawn({ pfRouteType: "unsafe", pfAvoidSystems: true }, true)), ["unsafe", "checkbox"]);
+  assert.deepEqual(checked(drawn({ pfRouteType: "unsafe", pfAvoidSystems: true }, true)), ["unsafe", "checkbox", "checkbox"]);
   // A route type the panel does not offer is none of its three.
-  assert.deepEqual(checked(drawn({ pfRouteType: "unsafe + zerosec" }, true)), ["checkbox"]);
+  assert.deepEqual(checked(drawn({ pfRouteType: "unsafe + zerosec" }, true)), ["checkbox", "checkbox"]);
 });
 
 test("without the client's words the settings are in this page's own", () => {
-  assert.equal(text(drawn({}, false)), "Route settings Prefer shorter Prefer safer Prefer less secure Security penalty 50 Avoid the systems on the list");
+  assert.equal(text(drawn({}, false)), "Route settings Prefer shorter Prefer safer Prefer less secure Security penalty 50 Take jump gates Avoid where pods were killed Avoid the Triglavians' minor victories Avoid EDENCOM's systems Avoid the systems on the list Turn the autopilot off at each waypoint");
 });

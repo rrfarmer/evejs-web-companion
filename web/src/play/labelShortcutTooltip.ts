@@ -589,6 +589,39 @@ export function showGenericHint(anchor: HTMLElement, html: string): void {
   } else placeTip(tip, anchor, POINT.BOTTOM_2);
 }
 
+/** AutopilotDestinationIcon.LoadTooltipPanel. Use text nodes for player
+ * structure names and place the frame above the marker near its left edge. */
+export function showRouteTooltip(anchor: HTMLElement, location: {
+  system: string; security: string; color: string; parents: string[];
+  destination: string | null; jumps: string | null;
+}) {
+  showLabelShortcutTooltip(anchor, "", "", [], "bottom");
+  const grid = tip?.querySelector<HTMLElement>(":scope > .lst-grid");
+  if (!tip || !grid) return;
+  grid.replaceChildren();
+  grid.style.gridTemplateColumns = "auto";
+  grid.style.whiteSpace = "normal";
+  grid.style.maxWidth = "min(420px, calc(100vw - 44px))";
+  grid.style.overflowWrap = "anywhere";
+  function line(text: string) {
+    const row = document.createElement("div");
+    row.textContent = text;
+    grid!.append(row);
+    return row;
+  }
+  const trace = line(location.system);
+  if (location.security) {
+    const sec = document.createElement("span");
+    sec.textContent = " " + location.security;
+    sec.style.color = location.color;
+    trace.append(sec);
+  }
+  for (const place of location.parents) trace.append(" < " + place);
+  if (location.destination) line(location.destination);
+  if (location.jumps) Object.assign(line(location.jumps).style, { color: "rgba(255,255,255,0.5)", fontSize: "12px" });
+  placeTip(tip, anchor, POINT.BOTTOM_1);
+}
+
 /**
  * InfoPanelLocationInfo._security_status_tooltip_panel: a two-column LayoutGrid of fixed width 320 - the range's tagline
  * (EveLabelMedium bold, TextColor.HIGHLIGHT; cell padding 16, 16, 16, 0), its description (cell padding 16) and

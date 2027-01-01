@@ -9,7 +9,7 @@
   import { ContextMenu, type ContextEntry } from "../play/contextMenu.ts";
   import { celestialRouteEntries, isDeprecatedStationType } from "../nav/waypoints.ts";
   import { showInfo } from "./showInfo.ts";
-  import { mapBrowserConnections, type MapBrowserConnection } from "./mapBrowserConnections.ts";
+  import { mapBrowserConnections, projectMap as project, type MapBrowserConnection } from "./mapBrowserConnections.ts";
   import { solarGeometry } from "./mapBrowserSolarGeometry.ts";
   import { clientTexture } from "./skillGroupIcons.ts";
   import BookmarkWindow from "./BookmarkWindow.svelte";
@@ -179,28 +179,6 @@
       { nameOf: (_, id) => id === solarSystemID ? systemName : typeName }));
   }
 
-  function project(points: readonly Point[], edges?: ReadonlyMap<string, MapBrowserConnection>, neighbors?: readonly Point[]) {
-    if (points.length === 0) return { points: [], lines: [] };
-    const xs = points.map(point => point.x), zs = points.map(point => point.z);
-    const left = Math.min(...xs), right = Math.max(...xs), bottom = Math.min(...zs), top = Math.max(...zs);
-    const range = Math.max(right - left, top - bottom, 1);
-    const position = (point: Point, outside = false) => ({ ...point, outside,
-      left: 50 + 76 * (point.x - (right + left) / 2) / range,
-      top: 54 - 76 * (point.z - (top + bottom) / 2) / range,
-    });
-    const projected = new Map(points.map(point => [point.id, position(point)]));
-    const lines = [];
-    for (const [from, to, group] of edges?.values() ?? []) {
-      for (const id of [from, to]) {
-        if (projected.has(id)) continue;
-        const point = neighbors?.find(row => row.id === id);
-        if (point) projected.set(id, position(point, true));
-      }
-      const a = projected.get(from), b = projected.get(to);
-      if (a && b) lines.push({ a, b, group });
-    }
-    return { points: [...projected.values()], lines };
-  }
   function trackSolarWidth(node: HTMLElement, solar: boolean) {
     if (!solar) return;
     const measure = () => { solarPlotWidth = node.clientWidth; };

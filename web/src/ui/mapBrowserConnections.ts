@@ -32,3 +32,31 @@ export function mapBrowserConnections(data: StarMapData) {
   }
   return { universe, regions, constellations };
 }
+
+/** Project one area and its nearest external links. The browser reserves
+ * room for a title. The compact Show Info drawing is centered. */
+export function projectMap<T extends { id: number; x: number; z: number }>(
+  points: readonly T[], edges?: ReadonlyMap<string, MapBrowserConnection>, neighbors?: readonly T[],
+  fill = 76, centerY = 54,
+) {
+  if (points.length === 0) return { points: [], lines: [] };
+  const xs = points.map(point => point.x), zs = points.map(point => point.z);
+  const left = Math.min(...xs), right = Math.max(...xs), bottom = Math.min(...zs), top = Math.max(...zs);
+  const range = Math.max(right - left, top - bottom, 1);
+  const position = (point: T, outside = false) => ({ ...point, outside,
+    left: 50 + fill * (point.x - (right + left) / 2) / range,
+    top: centerY - fill * (point.z - (top + bottom) / 2) / range,
+  });
+  const projected = new Map(points.map(point => [point.id, position(point)]));
+  const lines = [];
+  for (const [from, to, group] of edges?.values() ?? []) {
+    for (const id of [from, to]) {
+      if (projected.has(id)) continue;
+      const point = neighbors?.find(row => row.id === id);
+      if (point) projected.set(id, position(point, true));
+    }
+    const a = projected.get(from), b = projected.get(to);
+    if (a && b) lines.push({ a, b, group });
+  }
+  return { points: [...projected.values()], lines };
+}

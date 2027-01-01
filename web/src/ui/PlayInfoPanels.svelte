@@ -265,7 +265,7 @@
     </section>
   {/if}
   <div class:hidden={hidden[1]} class="ip-wrap" data-panel="1" style:order={panelOrder(1)}><InfoPanelLocation {store} {flow} compact={compactMode(1)} onToggle={() => toggleMode(1)} /></div>
-  <div class:hidden={hidden[2]} class="ip-wrap" data-panel="2" style:order={panelOrder(2)}><InfoPanelRoute {store} {flow} compact={compactMode(2)} onToggle={() => toggleMode(2)} {openRouteWindow} /></div>
+  <div class:hidden={hidden[2]} class="ip-wrap" data-panel="2" style:order={panelOrder(2)}><InfoPanelRoute {store} {flow} compact={compactMode(2)} onToggle={() => toggleMode(2)} {openRouteWindow} {onShowSystem} {onShowMapBrowser} /></div>
   <div class:hidden={hidden[4]} class="ip-wrap" data-panel="4" style:order={panelOrder(4)}><InfoPanelIncursions {store} {flow} compact={compactMode(4)} onToggle={() => toggleMode(4)} onAvailable={(on) => setAvailable(4, on)} /></div>
   <div class:hidden={hidden[5]} class="ip-wrap" data-panel="5" style:order={panelOrder(5)}><InfoPanelFactionalWarfare {store} {flow} compact={compactMode(5)} onToggle={() => toggleMode(5)} onAvailable={(on) => setAvailable(5, on)} /></div>
   <!-- the panel is built while hidden, so its reads run and its count says whether it is available -->

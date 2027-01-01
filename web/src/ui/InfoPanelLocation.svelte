@@ -16,9 +16,9 @@
   // defence multiplier), factional warfare's victory points, the dynamic bounty output, the emanation lock, the
   // interference and security tooltips, TiDi, the abyssal and void names.
   import { onDestroy, onMount } from "svelte";
-  import { ContextMenu, type ContextEntry } from "../play/contextMenu.ts";
-  import { celestialRouteEntries, isDeprecatedStationType } from "../nav/waypoints.ts";
-  import { celestialRowName, surroundingsTailEntries, systemSurroundingsEntries, systemSurroundingsWords, systemThings, type SurroundingThing } from "./systemSurroundings.ts";
+  import { ContextMenu } from "../play/contextMenu.ts";
+  import { locationObjectMenu, mapLocationMenuWords } from "./mapLocationMenu.ts";
+  import { celestialRowName, surroundingsTailEntries, systemSurroundingsEntries, systemSurroundingsWords, systemThings } from "./systemSurroundings.ts";
   import type { ClientStore } from "../store/clientStore.ts";
   import type { AppFlow } from "../app/flow.ts";
   import type { StarMapData } from "../app/api.ts";
@@ -47,41 +47,13 @@
   const word = (label: string, own: string) => plainText($words.templates[label] ?? "") || own;
   let map = $state<StarMapData | null>(null);
   onMount(() => {
-    flow.requestWords([...LABELS, ...systemSurroundingsWords, ...ROUTE_WORDS.map(([path]) => path)]);
+    flow.requestWords([...LABELS, ...systemSurroundingsWords, ...mapLocationMenuWords]);
     void flow.loadStarMap().then((m) => { map = m; }, () => {});
   });
   const surroundingsMenu = new ContextMenu();
   onDestroy(() => surroundingsMenu.close());
-  const ROUTE_WORDS = [["UI/Inflight/SetDestination", "Set Destination"], ["UI/Inflight/AddWaypoint", "Add Waypoint"], ["UI/Inflight/RemoveWaypoint", "Remove Waypoint"],
-    ["UI/Inflight/BookmarkLocation", "Save Location..."], ["UI/Menusvc/SetHomeStation", "Set Home Station"]] as const;
   let bookmark = $state<BookmarkPlace | null>(null);
   let homeStationID = $state<number | null>(null);
-  /**
-   * A thing's submenu (menusvc.py _CelestialMenu, read natively docked at Jita): Show Info and, for a station or a
-   * structure, its route entries, then after a line a station's Save Location... and, docked and not in a Triglavian
-   * system (celestialCheckers.OfferSetHomeStation), Set Home Station - in the Map Browser's celestial menu's order.
-   */
-  function thingMenu(thing: SurroundingThing, here: number | null): (ContextEntry | null)[] {
-    const entries: (ContextEntry | null)[] = [{ path: "UI/Commands/ShowInfo", label: word("UI/Commands/ShowInfo", "Show Info"), info: true,
-      run: () => showInfo({ kind: "spaceObject", itemID: thing.id, typeID: thing.typeID }) }];
-    if ((thing.station && !isDeprecatedStationType(thing.typeID)) || thing.structure) {
-      const route = celestialRouteEntries(thing.id, true, here, flow.waypoints.get());
-      const [dest, add, remove, save, home] = ROUTE_WORDS;
-      if (route.setDestination) entries.push({ path: dest[0], label: word(dest[0], dest[1]), run: () => flow.setDestination(thing.id) });
-      if (route.addWaypoint) entries.push({ path: add[0], label: word(add[0], add[1]), run: () => flow.addWaypoint(thing.id) });
-      if (route.removeWaypoint) entries.push({ path: remove[0], label: word(remove[0], remove[1]), run: () => flow.clearWaypoints(thing.id) });
-      const docked = $flight.status?.docked ?? ($station.online?.stationID != null || $station.online?.structureID != null);
-      const late: ContextEntry[] = [];
-      if (thing.station) late.push({ path: save[0], label: word(save[0], save[1]), run: () => {
-        homeStationID = null;
-        flow.requestNames([{ kind: "type", id: thing.typeID }]);
-        bookmark = { itemID: thing.id, name: () => thing.name, typeName: () => resolvedName($names.resolved, "type", thing.typeID, "Station"), askIfKnown: true };
-      } });
-      if (docked && !isPochven) late.push({ path: home[0], label: word(home[0], home[1]), run: () => { bookmark = null; homeStationID = thing.id; } });
-      if (late.length) entries.push(null, ...late);
-    }
-    return entries;
-  }
   /** ListSurroundingsBtn (groupByType, useDynamicMapItems): the system's celestials with their orbit indexes and its structures. */
   async function openSurroundings(event: MouseEvent): Promise<void> {
     const target = event.currentTarget as HTMLElement;
@@ -97,7 +69,8 @@
     const bounds = target.getBoundingClientRect();
     surroundingsMenu.open(bounds.left, bounds.bottom, [...systemSurroundingsEntries({ things, word, homeStationID: null, keepStationOrbit: true,
       showSystemInfo: () => showInfo({ kind: "mapLocation", typeID: 5, itemID: here }),
-      sub: (thing) => thingMenu(thing, here),
+      sub: (thing) => locationObjectMenu(store, flow, thing, isPochven,
+        place => { homeStationID = null; bookmark = place; }, id => { bookmark = null; homeStationID = id; }),
       groupName: (group) => resolvedName($names.resolved, "group", group, String(group)) }), ...surroundingsTailEntries(store, flow, word)]);
   }
   const systemID = $derived($flight.status?.solarSystemID ?? $station.online?.solarSystemID ?? null);

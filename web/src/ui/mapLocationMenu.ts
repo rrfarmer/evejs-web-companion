@@ -2,7 +2,9 @@ import type { AppFlow } from "../app/flow.ts";
 import { formatTemplate, plainText } from "../bridge/clientWords.ts";
 import type { BookmarkPlace } from "../bridge/locationsList.ts";
 import { avoidanceItems, isAvoidablePlace } from "../nav/autopilotSettings.ts";
-import { celestialRouteEntries, isWaypointPlace } from "../nav/waypoints.ts";
+import { celestialRouteEntries, isDeprecatedStationType, isWaypointPlace } from "../nav/waypoints.ts";
+import { resolvedName } from "../store/names.ts";
+import type { SurroundingThing } from "./systemSurroundings.ts";
 import type { ContextEntry } from "../play/contextMenu.ts";
 import type { ClientStore } from "../store/clientStore.ts";
 import { notify } from "./notices.ts";
@@ -18,6 +20,7 @@ const labels = {
   removeWaypoint: ["UI/Inflight/RemoveWaypoint", "Remove Waypoint"],
   travelTo: ["UI/Fleet/FleetBroadcast/Commands/BroadcastTravelTo", "Broadcast: Travel To"],
   saveLocation: ["UI/Inflight/BookmarkLocation", "Save Location…"],
+  home: ["UI/Menusvc/SetHomeStation", "Set Home Station"],
   bookmarkLabel: ["UI/PeopleAndPlaces/NewBookmarkLocationLabel", "{loc} ({group})"],
   map: ["UI/Commands/ShowLocationOnMap", "Show on Map"],
   mapBrowser: ["UI/Inflight/ShowInMapBrowser", "Show in Mapbrowser ({locationType})"],
@@ -79,5 +82,40 @@ export function mapLocationMenu(
     });
   }
   if (onBookmark && travel) entries.push(null, travel);
+  return entries;
+}
+
+/** The Location and Route panels open the same celestial menu for a station
+ * or structure. Other objects in the surroundings list only offer Show Info. */
+export function locationObjectMenu(
+  store: ClientStore, flow: AppFlow, thing: Pick<SurroundingThing, "id" | "typeID" | "name" | "station" | "structure">,
+  inPochven: boolean, onBookmark: (place: BookmarkPlace) => void, onSetHome: (id: number) => void,
+): (ContextEntry | null)[] {
+  const templates = store.words.get().templates;
+  const action = (key: keyof typeof labels, run: () => void): ContextEntry => {
+    const [path, fallback] = labels[key];
+    return { label: plainText(templates[path] ?? "") || fallback, path, run };
+  };
+  const entries: (ContextEntry | null)[] = [{
+    ...action("info", () => showInfo({ kind: "spaceObject", itemID: thing.id, typeID: thing.typeID })), info: true,
+  }];
+  if (!thing.structure && (!thing.station || isDeprecatedStationType(thing.typeID))) return entries;
+  const status = store.flight.get().status, online = store.station.get().online;
+  const here = status?.solarSystemID ?? online?.solarSystemID ?? null;
+  const route = celestialRouteEntries(thing.id, true, here, flow.waypoints.get());
+  if (route.setDestination) entries.push(action("destination", () => flow.setDestination(thing.id)));
+  if (route.addWaypoint) entries.push(action("addWaypoint", () => flow.addWaypoint(thing.id)));
+  if (route.removeWaypoint) entries.push(action("removeWaypoint", () => flow.clearWaypoints(thing.id)));
+  const docked = status?.docked ?? (online?.stationID != null || online?.structureID != null);
+  const tail: ContextEntry[] = [];
+  if (thing.station) tail.push(action("saveLocation", () => {
+    flow.requestNames([{ kind: "type", id: thing.typeID }]);
+    onBookmark({
+      itemID: thing.id, name: () => thing.name, askIfKnown: true,
+      typeName: () => resolvedName(store.names.get().resolved, "type", thing.typeID, "Station"),
+    });
+  }));
+  if (docked && !inPochven) tail.push(action("home", () => onSetHome(thing.id)));
+  if (tail.length) entries.push(null, ...tail);
   return entries;
 }

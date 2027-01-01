@@ -335,6 +335,7 @@ import type { PocketTimer } from "../bridge/pocketTimer.ts";
 import { createPocketTimerFlow } from "./pocketTimerFlow.ts";
 import { createGateLockFlow, GATE_LOCK_API, type GateLock } from "./gateLockFlow.ts";
 import { gateAllowed, gatesForRoute } from "../nav/stargateAccess.ts";
+import { createHudRoute, type HudRoute } from "./hudRoute.ts";
 import { createManualGateJump, type GateVisit } from "./manualGateJump.ts";
 import { DEFAULT_ACTIVE_RESULT_FILTERS, EMPTY_RESULTS_HISTORY, type CustomResultFilter, clearResults, decodeScanStopped, heldResult, injectResults, lastResults, registerResults, sitesAsProbeResults, type ResultFilterSettings, type ResultsHistory } from "../bridge/probeResults.ts";
 import { decodeObjectives } from "../bridge/missionObjectives.ts";
@@ -1501,6 +1502,10 @@ export interface RouteWindowPlace {
 
 /** A waypoint in the route window, with the systems the autopilot's route goes through to it (GetRouteBetween[1:-1]). */
 export interface RouteWindowWaypoint extends RouteWindowPlace {
+  readonly solarSystemID: number | null;
+  readonly typeID: number | null;
+  readonly placeName: string | null;
+  readonly unreachable: boolean;
   readonly between: readonly number[];
 }
 
@@ -6568,6 +6573,7 @@ export interface AppFlow {
    * the window leaves it. Null with no waypoint, or no system known for the pilot.
    */
   routeWindowWaypoints(): Promise<RouteWindowWaypoints | null>;
+  readonly hudRoute: ReadableSignal<HudRoute | null>;
   /** The route window's avoidance list (LoadAvoidance, 182 to 213): each place on the list as it is kept. */
   routeWindowAvoidance(): Promise<readonly RouteWindowPlace[]>;
   /**
@@ -38181,10 +38187,26 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
 
   /** A waypoint's system, as the route's resolver tells it: asked once for each place, and kept where it answered. */
   const waypointSystems = new Map<number, number | null>();
+  const stationFacts = new Map<number, {
+    readonly solarSystemID: number;
+    readonly stationTypeID: number | null;
+    readonly stationName: string | null;
+  } | null>();
+  function rememberStation(resolved: api.ResolvedDestination) {
+    const station = resolved.kind === "station" && resolved.solarSystemID !== null ? {
+      solarSystemID: resolved.solarSystemID,
+      stationTypeID: resolved.stationTypeID,
+      stationName: resolved.stationName,
+    } : null;
+    stationFacts.set(resolved.id, station);
+    if (station) waypointSystems.set(resolved.id, station.solarSystemID);
+    return station;
+  }
   async function waypointSystemOf(id: number): Promise<number | null> {
     if (waypointSystems.has(id)) return waypointSystems.get(id) ?? null;
     try {
       const destination = await api.resolveDestination(id, callOptions);
+      if (destination.kind === "station") rememberStation(destination);
       let systemID = destination.solarSystemID;
       if (systemID === null && destination.kind === "structure") {
         systemID = (await api.resolveAccessibleStructure(id, callOptions)).solarSystemID;
@@ -38510,6 +38532,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       let systemID: number | null;
       let what: NameRef | null;
       let within: number[];
+      let placeName: string | null = null;
       if (id >= 30_000_000 && id <= 39_999_999) {
         systemID = id;
         what = { kind: "type", id: TYPE_SOLAR_SYSTEM };
@@ -38517,17 +38540,23 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       } else if (id >= 60_000_000 && id < 64_000_000) {
         systemID = await waypointSystemOf(id);
         what = { kind: "stationType", id };
+        placeName = stationFacts.get(id)?.stationName ?? null;
         within = systemID === null ? [] : [systemID, ...parentsOf(systemID)];
       } else {
         // A structure the directory knows (its answer's solarSystemID and typeID); one it does not know is left out.
         const info = await structureInfo(id).catch(() => null);
         if (info === null) continue;
         systemID = info.solarSystemID;
+        placeName = info.itemName;
         what = info.typeID === null ? null : { kind: "type", id: info.typeID };
         within = parentsOf(systemID);
       }
       const way = fromSystemID === null || systemID === null ? null : autopilotPath(map, fromSystemID, systemID, settings);
-      listed.push({ id, what, within, between: way === null ? [] : way.slice(1, -1) });
+      const typeID = what?.kind === "type" ? what.id : stationFacts.get(id)?.stationTypeID ?? null;
+      listed.push({
+        id, what, within, solarSystemID: systemID, typeID, placeName,
+        unreachable: way === null, between: way === null ? [] : way.slice(1, -1),
+      });
       fromSystemID = systemID;
     }
     return { currentSystemID, waypoints: listed };
@@ -39014,9 +39043,6 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     autopilotRouteChanged();
   }
 
-  /** A station's system and type as the map tells them (api.resolveDestination), asked once for each and kept. */
-  const stationFacts = new Map<number, { readonly solarSystemID: number; readonly stationTypeID: number | null } | null>();
-
   /**
    * What _IsDestinationValid reads (nav/waypoints.ts destinationValid): the map's Triglavian systems, the place as a
    * station of the map, and whether the structure directory knows it. A read that fails refuses nothing.
@@ -39035,11 +39061,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
         station = stationFacts.get(destinationID) ?? null;
       } else {
         try {
-          const resolved = await api.resolveDestination(destinationID, callOptions);
-          station = resolved.kind === "station" && resolved.solarSystemID !== null
-            ? { solarSystemID: resolved.solarSystemID, stationTypeID: resolved.stationTypeID }
-            : null;
-          stationFacts.set(destinationID, station);
+          station = rememberStation(await api.resolveDestination(destinationID, callOptions));
         } catch {
           station = "unread";
         }
@@ -44533,6 +44555,10 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     routeOfWaypoints,
     optimizeRoute,
     routeWindowWaypoints,
+    hudRoute: createHudRoute({
+      flight: store.flight, station: store.station, settings: routeSettingsView, waypoints: waypointsView,
+      origin: () => pilotPlace().solarSystemID, pilot: onlineCharacterID, read: routeWindowWaypoints,
+    }),
     routeWindowAvoidance,
     moveWaypoint,
     dialogsSaid: readonlySignal(dialogsSaidSignal),

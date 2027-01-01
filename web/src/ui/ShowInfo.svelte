@@ -13,6 +13,7 @@
   // would make a player check every other number by hand.
   import { onMount } from "svelte";
   import TypeIcon from "./TypeIcon.svelte";
+  import MapLocationIcon from "./MapLocationIcon.svelte";
   import BlueprintIcon from "./BlueprintIcon.svelte";
   import { blueprintIconStyle } from "./blueprintIconStyle.ts";
   import CorpLogo from "./CorpLogo.svelte";
@@ -1523,6 +1524,8 @@
         <span class="type-icon type-icon-lg"><OwnerPicture name={title} urls={characterPortraitUrls} size={72} /></span>
       {:else if $subject.kind === "rank"}
         <TypeIcon typeID={null} name={title} size="lg" imageUrl={clientTexture(`res:/UI/Texture/Medals/Ranks/${$subject.factionID}_${$subject.rank}.png`)} />
+      {:else if $subject.kind === "mapLocation"}
+        <MapLocationIcon {store} {flow} id={$subject.itemID} typeID={$subject.typeID} {title} />
       {:else}
       {#snippet typePicture()}
       {#if headBlueprintStyle && typeID !== null}<BlueprintIcon {typeID} name={title} size="lg" style={headBlueprintStyle} />{:else}

@@ -5208,16 +5208,6 @@
     mapHost.appendChild(m.root);
     m.start();
     // the destination path (starmap GetDestinationPath: the pilot's system, then each waypoint's way and the waypoint)
-    const route = () => void s.flow.routeWindowWaypoints().then((read) => {
-      if (starMap !== m) return;
-      const path: number[] = read ? [read.currentSystemID] : [];
-      for (const w of read?.waypoints ?? []) {
-        const systemID = w.id >= 30_000_000 && w.id <= 39_999_999 ? w.id : w.within.find((x) => x >= 30_000_000 && x <= 39_999_999);
-        path.push(...w.between);
-        if (systemID !== undefined) path.push(systemID);
-      }
-      m.setRoute(path);
-    }).catch(() => {});
     void s.flow.loadStarMap().then((data) => {
       if (starMap !== m) return;
       m.build(data, currentMapSystem());
@@ -5228,8 +5218,9 @@
         const target = requestedMapLocation;
         if (starMap === m && target?.zoom) m.selectLocation(target.id);
       });
-      route();
-      const stop = s.flow.waypoints.subscribe(() => route());
+      const stop = s.flow.hudRoute.subscribe(route => {
+        if (starMap === m) m.setRoute(route?.systems ?? []);
+      });
       const filters = mountStarMapFilterControls(m, s, () => open("miningLedger"));
       mapFilters = filters;
       const stopFit = s.store.fitting.subscribe(updateJumpRange);
@@ -6884,21 +6875,9 @@
     void s.flow.loadNpcAttackFlags();
     let overloadSkillsAsked = false;
     let routeNextNow: { nextSystemID: number | null; firstWaypoint: number | null } = { nextSystemID: null, firstWaypoint: null };
-    const readRouteNext = () => void s.flow.routeWindowWaypoints().then((read) => {
-      const path: number[] = [];
-      for (const w of read?.waypoints ?? []) {
-        const systemID = w.id >= 30_000_000 && w.id <= 39_999_999 ? w.id : w.within.find((x) => x >= 30_000_000 && x <= 39_999_999);
-        path.push(...w.between);
-        if (systemID !== undefined) path.push(systemID);
-      }
-      routeNextNow = { nextSystemID: path.find((x) => x !== read?.currentSystemID) ?? null, firstWaypoint: read?.waypoints[0]?.id ?? null };
+    const stopRouteNext = s.flow.hudRoute.subscribe(route => {
+      routeNextNow = { nextSystemID: route?.systems[1] ?? null, firstWaypoint: route?.firstWaypoint ?? null };
       readSkyAhead(routeNextNow.nextSystemID);
-    }).catch(() => {});
-    const stopRouteNext = s.flow.waypoints.subscribe(() => readRouteNext());
-    let routeNextSystem: number | null = null;
-    const stopRouteNextSystem = s.store.flight.subscribe((f) => {
-      const here = f.status?.solarSystemID ?? null;
-      if (here !== routeNextSystem) { routeNextSystem = here; readRouteNext(); }
     });
     // A gunner can give orders to squadrons. The structure itself has no propulsion.
     const fixed = () => hasControlSeat(s.store.flight.get().status);
@@ -7890,7 +7869,7 @@
       for (const d of t.damageLog) if (d.id > lastDamageID) logCombatLine(d, v.reportDamage(d));
       lastDamageID = t.damageLog.at(-1)?.id ?? lastDamageID;
     });
-    return () => { clearInterval(comingTimer); spaceComing = false; disposed = true; stopManeuvers(); stopTargeting(); stopNpcAttacks(); npcAttacks.observe(null); stopRouteNext(); stopRouteNextSystem(); stopNeocomPortrait(); v.dispose(); if (view === v) view = null; };
+    return () => { clearInterval(comingTimer); spaceComing = false; disposed = true; stopManeuvers(); stopTargeting(); stopNpcAttacks(); npcAttacks.observe(null); stopRouteNext(); stopNeocomPortrait(); v.dispose(); if (view === v) view = null; };
     });
   });
 
