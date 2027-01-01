@@ -21,7 +21,7 @@ interface PushSource {
   close(): void;
 }
 
-async function online() {
+async function online(tacticalMessagesEnabled?: () => boolean) {
   const store = createClientStore();
   const fetchImpl = (async (input: unknown, init?: { method?: string; body?: unknown }) => {
     const path = String(input);
@@ -40,7 +40,7 @@ async function online() {
     sources.push(source);
     return source;
   };
-  const flow = createAppFlow(store, { fetch: fetchImpl, eventSource, gamePortStreamOnly: true });
+  const flow = createAppFlow(store, { fetch: fetchImpl, eventSource, gamePortStreamOnly: true, tacticalMessagesEnabled });
   await flow.selectCharacter(PILOT);
   await new Promise((resolve) => setTimeout(resolve, 25));
   const source = sources[0];
@@ -100,6 +100,45 @@ test("each live notification uses its own cue, including consecutive sounds of t
     await pilot.push("OnSeasonalGoalCompleted", []);
     assert.deepEqual(heard, ["scope_complete_task_play", "ui_forced_decloak_play", "scope_earn_rewards_play", "scope_earn_rewards_play"]);
   } finally { off(); await pilot.flow.logout(); }
+});
+
+test("Tactical Messages only filters nearby self-destruct notices and follows changes during flight", async () => {
+  let enabled = false;
+  const pilot = await online(() => enabled);
+  try {
+    const nearby = ["SelfDestructInitiatedOther", "SelfDestructAbortedOther2", "SelfDestructImmediateOther"];
+    const own = ["SelfDestructInitiated", "SelfDestructAborted2", "SelfDestructImmediate", "SelfDestructCancelledWarp"];
+    const values = { type: "dict", entries: [["charID", PILOT + 1], ["shipTypeID", 621]] };
+    const send = (key: string) => pilot.push("OnRemoteMessage", [key, values], true);
+    const names = () => pilot.said().map(s => s.dialog);
+    for (const key of nearby) await send(key);
+    assert.deepEqual(names(), []);
+    for (const key of own) await send(key);
+    await pilot.push("__MultiEvent", [
+      ["OnRemoteMessage", [nearby[0], values]], ["OnRemoteMessage", ["ShipInWarp", null]],
+    ], true);
+    assert.deepEqual(names(), [...own, "ShipInWarp"]);
+    enabled = true;
+    for (const key of nearby) await send(key);
+    enabled = false;
+    await send("SelfDestructInitiatedOther");
+    assert.deepEqual(names(), [...own, "ShipInWarp", ...nearby]);
+    for (const message of pilot.flow.dialogsSaid.get()) {
+      assert.equal(message.fallbackType, "notify");
+      assert.deepEqual(message.values, message.dialog === "ShipInWarp" ? null : values);
+    }
+  } finally { await pilot.flow.logout(); }
+});
+
+test("a nearby pilot's self-destruct is a transient notice by default without installed words", async () => {
+  const pilot = await online();
+  try {
+    await pilot.push("OnRemoteMessage", ["SelfDestructInitiatedOther", null]);
+    const shown = pilot.flow.dialogsSaid.get().at(-1)!;
+    assert.equal(shown.dialog, "SelfDestructInitiatedOther");
+    assert.equal(shown.fallbackType, "notify");
+    assert.match(shown.fallback, /nearby/);
+  } finally { await pilot.flow.logout(); }
 });
 
 test("the server's message is put up as the dialog it names, with its dict and the page's words beside it", async () => {

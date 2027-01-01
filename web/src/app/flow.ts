@@ -594,7 +594,7 @@ import {
 } from "../bridge/miningLedger.ts";
 import { decodeAgencySeason, decodeAgencySeasonChoices, decodeAgencySeasonProgress, decodeAgencySeasonReward, decodeSeasonSelectionDefinition,
   isVanguardTrackCompleted, seasonRewardClaimable, VANGUARD_TRACK_INSTANCE, type AgencySeason, type AgencySeasonReward } from "../bridge/agencySeason.ts";
-import { FORCED_DECLOAK, REMOTE_MESSAGE, remoteDialogOf, type RemoteDialogFallbackType } from "../bridge/serverDialogs.ts";
+import { FORCED_DECLOAK, REMOTE_MESSAGE, isTacticalDialog, remoteDialogOf, type RemoteDialogFallbackType } from "../bridge/serverDialogs.ts";
 import { convertTyped, DATE_LABELS, formatInterval, formatTemplate, LIST_DELIMITER, plainText, QUANTITY_AND_ITEM } from "../bridge/clientWords.ts";
 import { corporationApplicationsOf, applicationEnded, applicationAcceptable, type CorporationApplication } from "../bridge/corporationApplications.ts";
 import { decodeKillReports, type KillReport } from "../bridge/corpKillReports.ts";
@@ -1590,6 +1590,8 @@ export interface AppFlowOptions {
   readonly gamePortStreamOnly?: boolean;
   /** Latest BlueNet simulation time in milliseconds for paid effect timers. */
   readonly effectSimNow?: () => number | undefined;
+  /** Read the current Tactical Messages preference when another pilot's notice arrives. */
+  readonly tacticalMessagesEnabled?: () => boolean;
   /** Surface distance from the current ballpark. A probe off grid has no ball. */
   readonly liveProbeDistance?: (itemID: number) => number | null;
   /** A reciprocal stargate link and own ball mass on the current grid. */
@@ -9734,6 +9736,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     if (method === REMOTE_MESSAGE || method === FORCED_DECLOAK) {
       const said = remoteDialogOf(args);
       if (said !== null) {
+        if (method === REMOTE_MESSAGE && isTacticalDialog(said.dialog) && options.tacticalMessagesEnabled?.() === false) return;
         if (method === FORCED_DECLOAK) notificationCue.set("ui_forced_decloak_play");
         if (said.dialog === "DronesDroppedBecauseOfBandwidthModification") scheduleDroneRefresh();
         sayDialog(said.dialog, said.values, said.fallback, said.fallbackType);

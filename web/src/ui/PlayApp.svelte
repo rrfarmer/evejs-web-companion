@@ -2361,6 +2361,7 @@
     error = "";
     const s = createSession({
       gamePortStreamOnly: true, droneSettingsFor, effectSimNow: () => live?.effectSimNow(),
+      tacticalMessagesEnabled: () => combatFlag("notifyMessagesEnabled"),
       liveProbeDistance: id => view?.probeDistanceTo(id) ?? null,
       liveStargate: id => view?.stargateVisit(id) ?? null,
     });

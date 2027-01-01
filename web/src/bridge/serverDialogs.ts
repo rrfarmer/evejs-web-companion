@@ -41,6 +41,17 @@ const CUSTOM_KEYS: Readonly<Record<string, string>> = Object.freeze({
   CustomWarning: "warning",
 });
 
+// gameui.OnRemoteMessage applies Tactical Messages to these three notices alone.
+const NEARBY_SELF_DESTRUCT = Object.freeze({
+  SelfDestructInitiatedOther: "A ship nearby has begun to self-destruct.",
+  SelfDestructImmediateOther: "A ship nearby has self-destructed.",
+  SelfDestructAbortedOther2: "A ship nearby has stopped its self-destruct.",
+});
+
+export function isTacticalDialog(dialog: string): boolean {
+  return Object.hasOwn(NEARBY_SELF_DESTRUCT, dialog);
+}
+
 /** Presentation known from the message contract; an installed dialog remains authoritative. */
 const FALLBACK_TYPES: Readonly<Record<string, RemoteDialogFallbackType>> = Object.freeze({
   CustomNotify: "notify",
@@ -55,6 +66,10 @@ const FALLBACK_TYPES: Readonly<Record<string, RemoteDialogFallbackType>> = Objec
   CloakDeactivatedByDecloakEmitter: "notify",
   CloakDeactivatedByTrap: "notify",
   CloakingDisengagedPolicePursuit: "notify",
+  SelfDestructInitiated: "notify",
+  SelfDestructAborted2: "notify",
+  SelfDestructImmediate: "notify",
+  SelfDestructCancelledWarp: "notify",
 });
 
 /** This client's words for the client's own dialogs this server sends. */
@@ -68,9 +83,11 @@ const OWN_WORDS: Readonly<Record<string, string>> = Object.freeze({
   CloakDeactivatedByDecloakEmitter: "A decloaking pulse from a deployed emitter disrupted your cloak.",
   CloakDeactivatedByTrap: "A trap disrupted your cloak.",
   CloakingDisengagedPolicePursuit: "Police pursuit disabled your cloak.",
-  SelfDestructInitiatedOther: "A ship nearby has begun to self-destruct.",
-  SelfDestructImmediateOther: "A ship nearby has self-destructed.",
-  SelfDestructAbortedOther2: "A ship nearby has stopped its self-destruct.",
+  ...NEARBY_SELF_DESTRUCT,
+  SelfDestructInitiated: "Your ship has begun to self-destruct.",
+  SelfDestructImmediate: "Your ship has self-destructed.",
+  SelfDestructAborted2: "You stopped your ship’s self-destruct.",
+  SelfDestructCancelledWarp: "Warp canceled your ship’s self-destruct.",
 });
 
 /** A dict's text under `key`: a string, or a wstring's. */
@@ -90,7 +107,8 @@ export function remoteDialogOf(args: readonly unknown[]): RemoteDialog | null {
   const dialog = typeof args[0] === "string" ? args[0] : null;
   if (dialog === null || !DIALOG_NAME.test(dialog)) return null;
   const values = (args[1] ?? null) as JsonValue | null;
-  const fallbackType = Object.hasOwn(FALLBACK_TYPES, dialog) ? FALLBACK_TYPES[dialog] : undefined;
+  const fallbackType = isTacticalDialog(dialog) ? "notify"
+    : Object.hasOwn(FALLBACK_TYPES, dialog) ? FALLBACK_TYPES[dialog] : undefined;
   const presentation = fallbackType === undefined ? {} : { fallbackType };
   const customKey = CUSTOM_KEYS[dialog];
   if (customKey !== undefined) {
