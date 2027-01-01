@@ -250,17 +250,17 @@
   .loc-header { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 4px; padding-top: 0; min-width: 0; }
   /* InfoPanelLocationInfo.headerCls EveCaptionSmall: STYLE_HEADER (EveSansNeue-Condensed), EVE_XLARGE_FONTSIZE (19 as
      the live client draws it, g283), TextColor.HIGHLIGHT (0.9); the traces in it at <fontsize=12> */
-  .loc-system { font: 19px/23px "EVE Sans Neue Condensed", "EVE Sans Neue", sans-serif; color: rgb(255 255 255 / 0.9); }
-  .loc-sec { font: 19px/23px "EVE Sans Neue Condensed", "EVE Sans Neue", sans-serif; padding-left: 2px; }
+  .loc-system { font: var(--eve-caption, 19px)/23px "EVE Sans Neue Condensed", "EVE Sans Neue", sans-serif; color: rgb(255 255 255 / 0.9); }
+  .loc-sec { font: var(--eve-caption, 19px)/23px "EVE Sans Neue Condensed", "EVE Sans Neue", sans-serif; padding-left: 2px; }
   /* headerLabelSecStatus then headerLabelSecStatusIcon beside it (g283: the system name to 131, the status at 137, its
      icon at 163) */
   .loc-sec-cont { display: inline-flex; align-items: center; gap: 4px; flex: none; padding: 0; border: 0; background: none; color: inherit; cursor: pointer; }
   .loc-sec-cont:focus-visible { outline: 1px solid #7cdcf4; outline-offset: 2px; }
   .loc-range { width: 16px; height: 16px; align-self: center; }
-  .loc-trace { padding-left: 2px; height: 23px; font: 12px/23px "EVE Sans Neue Condensed", "EVE Sans Neue", sans-serif; color: rgb(255 255 255 / 0.9); }
+  .loc-trace { padding-left: 2px; height: 23px; font: var(--eve-small, 12px)/23px "EVE Sans Neue Condensed", "EVE Sans Neue", sans-serif; color: rgb(255 255 255 / 0.9); }
   .ip-main { padding-left: 56px; }
   /* nearestLocationInfo and the sov holder: EveLabelMedium (14, lines 18, TextColor.NORMAL 0.75) */
-  .loc-body { padding-bottom: 10px; display: flex; flex-direction: column; gap: 2px; font-size: 14px; line-height: 18px; color: rgb(255 255 255 / 0.75); }
+  .loc-body { padding-bottom: 10px; display: flex; flex-direction: column; gap: 2px; font-size: var(--eve-body, 14px); line-height: 18px; color: rgb(255 255 255 / 0.75); }
   .loc-sov { padding-top: 2px; height: 42px; display: flex; align-items: center; }
   .loc-sov-icon { width: 40px; margin-right: 4px; flex: none; display: flex; }
   .loc-sov-icon img { width: 32px; height: 32px; margin-left: 4px; }

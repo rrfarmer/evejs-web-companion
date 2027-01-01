@@ -38,6 +38,15 @@
 
 html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); font: 13px/1.35 var(--font); overflow: hidden; }
 #play { position: fixed; inset: 0; }
+/* Only font presets track clientFontSize. Positive sizes on the dial and
+   icon artwork keep their own measurements. */
+body {
+  --eve-small: calc(12px + var(--eve-font-step, 0px));
+  --eve-body: calc(14px + var(--eve-font-step, 0px));
+  --eve-large: calc(16px + var(--eve-font-step, 0px));
+  --eve-caption: calc(19px + var(--eve-font-step, 0px));
+  --eve-headline: calc(24px + var(--eve-font-step, 0px));
+}
 
 /* EveLabel and TextCustom both use the standard offset. Explicit shadows on
    combat messages and brackets take precedence over the inherited value. */
@@ -405,14 +414,14 @@ button { font: inherit; color: inherit; }
 }
 /* ShipUI reserves 200px for the gauges, 44px for effects and an 8px gap. */
 .ship-mode.legacy-caption {
-  left: var(--caption-center, 50%); width: var(--caption-width, min(800px, 95vw)); font-size: 14px;
+  left: var(--caption-center, 50%); width: var(--caption-width, min(800px, 95vw)); font-size: var(--eve-body, 14px);
   container: flight-caption / inline-size;
   color: #d1d6da; text-shadow: 0 1px 2px black, 0 0 4px black; overflow-wrap: anywhere; text-wrap: balance;
 }
 .legacy-caption.legacy-caption-top { bottom: auto; top: 252px; }
 .ship-hud-root > .legacy-caption { left: 50%; bottom: calc(100% + 52px); }
 .ship-hud-root > .legacy-caption.legacy-caption-top { bottom: auto; top: calc(100% + 52px); }
-.legacy-caption .ship-mode-header:not(:empty) { font-size: 24px; font-weight: 400; color: white; }
+.legacy-caption .ship-mode-header:not(:empty) { font-size: var(--eve-headline, 24px); font-weight: 400; color: white; }
 .legacy-caption .ship-mode-progress {
   position: absolute; top: -10px; left: 50%; transform: translateX(-50%); margin: 0; max-width: 100%; box-shadow: 0 0 3px #000a;
 }
@@ -534,12 +543,12 @@ button { font: inherit; color: inherit; }
 .pw-head.pw-head-slotted { height: 32px; padding-top: 1px; }
 .pw-head.pw-head-slotted .pw-icon, .pw-head.pw-head-slotted .pw-caption { display: none; }
 .pw-head .ov-tabs { flex: 1; align-self: stretch; padding: 0; border: 0; gap: 0; min-width: 0; overflow: hidden; }
-.pw-head .ov-tab { display: flex; align-items: center; padding: 0 6px; font-size: 12px; color: rgba(255, 255, 255, 0.5);
+.pw-head .ov-tab { display: flex; align-items: center; padding: 0 6px; font-size: var(--eve-small, 12px); color: rgba(255, 255, 255, 0.5);
   background: none; border: 0; border-bottom: 2px solid transparent; cursor: pointer; white-space: nowrap; }
 .pw-head .ov-tab:hover:not(.active) { color: rgba(255, 255, 255, 0.8); }
 .pw-head .ov-tab.active { color: rgb(102, 255, 102); background: none; border-color: transparent; border-bottom-color: rgb(102, 255, 102); }
 /* SmallWindowHeader's caption: a 12 px Label (Selected Item, Overview, Drones read through gridcheck) */
-.pw-caption { flex: 1; font-size: 12px; color: #c8ccc8; letter-spacing: .02em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pw-caption { flex: 1; font-size: var(--eve-small, 12px); color: #c8ccc8; letter-spacing: .02em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pw-buttons { display: flex; gap: 2px; }
 .pw-btn { width: 16px; height: 16px; padding: 2px; opacity: .55; cursor: pointer; }
 .pw-btn:hover { opacity: 1; background: rgba(255, 255, 255, 0.08); }
@@ -549,7 +558,7 @@ button { font: inherit; color: inherit; }
 
 /* ── overview (overview.ts) ── */
 .ov-tabs { display: flex; gap: 2px; padding: 4px 6px 0; border-bottom: 1px solid rgba(255, 255, 255, 0.07); flex: none; }
-.ov-tab { padding: 3px 10px; font-size: 12px; color: var(--text-dim); border: 1px solid transparent; border-bottom: none; cursor: pointer; }
+.ov-tab { padding: 3px 10px; font-size: var(--eve-small, 12px); color: var(--text-dim); border: 1px solid transparent; border-bottom: none; cursor: pointer; }
 .ov-tab:hover:not(.active) { color: #c8ccc8; }
 .ov-tab.active { color: #e8ebe6; background: rgba(255, 255, 255, 0.06); border-color: rgba(255, 255, 255, 0.10); }
 .ov-scroll { flex: 1; overflow: auto; }
@@ -607,12 +616,12 @@ button { font: inherit; color: inherit; }
 .fly-drones .list::-webkit-scrollbar { width: 16px; }
 .fly-drones .list::-webkit-scrollbar-thumb { border-width: 3px 3px 3px 11px; }
 .fly-drones .list::-webkit-scrollbar-thumb:hover { border-width: 3px 2px 3px 10px; }
-.ov .ov-tab { display: flex; align-items: center; padding: 0; font-size: 14px; color: rgba(255, 255, 255, 0.5); border: 0; background: none;
+.ov .ov-tab { display: flex; align-items: center; padding: 0; font-size: var(--eve-body, 14px); color: rgba(255, 255, 255, 0.5); border: 0; background: none;
   box-shadow: none; white-space: nowrap; }
 .ov .ov-tab:hover:not(.active) { color: rgba(255, 255, 255, 0.75); background: none; }
 .ov .ov-tab.active { color: rgba(255, 255, 255, 0.9); background: none; border: 0; box-shadow: inset 0 -1px 0 #fff; }
 .ov .ov-scroll { margin: 8px 0 0 2px; scrollbar-width: thin; scrollbar-color: rgba(255, 255, 255, 0.25) transparent; }
-.ov .ov-table { table-layout: fixed; font-size: 14px; font-family: "EVE Sans Neue", "Barlow Semi Condensed", sans-serif; }
+.ov .ov-table { table-layout: fixed; font-size: var(--eve-body, 14px); font-family: "EVE Sans Neue", "Barlow Semi Condensed", sans-serif; }
 /* Right-aligned 16px indicators share the row with the existing columns. */
 .ov .ov-table tr.ov-status { position: relative; }
 .ov .ov-table td.ov-indicators {
@@ -625,7 +634,7 @@ button { font: inherit; color: inherit; }
 .ov .ov-table th.ov-dist { text-align: left; }
 .ov .ov-table th[data-col] { position: relative; }
 .ov .ov-table th .ov-scaler { position: absolute; top: 0; right: 0; width: 4px; height: 100%; cursor: ew-resize; z-index: 1; }
-.ov .ov-table th { height: 24px; box-sizing: border-box; padding: 0 8px; font-size: 12px; color: rgba(255, 255, 255, 0.5); background: transparent;
+.ov .ov-table th { height: 24px; box-sizing: border-box; padding: 0 8px; font-size: var(--eve-small, 12px); color: rgba(255, 255, 255, 0.5); background: transparent;
   border: 0; overflow: hidden; white-space: nowrap; }
 .ov .ov-table thead { background: transparent; }
 .ov .ov-table td { height: 24px; box-sizing: border-box; padding: 0 8px; border: 0; overflow: hidden; text-overflow: clip; color: #fff;
@@ -917,9 +926,9 @@ select.client-combo option { background: #0a0c0e; color: rgba(255, 255, 255, 0.7
 /* SpaceObjectIcon.SetBackgroundColorFlag: FadeTo(0 -> a, duration 0.75, ANIM_WAVE) */
 .ov-app-bg.blink { animation: state-flag-blink 0.75s cubic-bezier(0.3333, 0, 0.6667, 1) infinite; }
 /* UseSmallFont: the entries in EVE_SMALL_FONTSIZE; UseSmallColortags: the flags 6 x 6 without their glyph */
-.ov.ov-small-font .ov-table { font-size: 12px; }
+.ov.ov-small-font .ov-table { font-size: var(--eve-small, 12px); }
 /* GetEntryHeight: small text 17 high, compact or not */
-.ov.ov-small-font .ov-table td, .pw.ov-compact .ov.ov-small-font .ov-table td { height: 17px; }
+.ov.ov-small-font .ov-table td, .pw.ov-compact .ov.ov-small-font .ov-table td { height: 17px; line-height: 16px; }
 .ov-small-tags .ov-table .state-flag { width: 6px; height: 6px; }
 .ov-small-tags :is(.bracket, .bo-symbol) .bracket-flag .state-flag { width: 5px; height: 5px; left: 10px; top: 10px; }
 .ov-small-tags .ov-table .state-flag > span, .ov-small-tags .bracket .state-flag > span { display: none; }
@@ -1114,12 +1123,12 @@ select.client-combo option { background: #0a0c0e; color: rgba(255, 255, 255, 0.7
 .si-chat:hover { opacity: 1; }
 .si-char { cursor: pointer; }
 .si-labels { min-width: 0; max-height: 100%; overflow: hidden auto; scrollbar-width: thin; padding-top: 2px; box-sizing: border-box; }
-.si-name { color: rgba(255, 255, 255, 0.9); font-size: 14px; line-height: 22px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.si-name { color: rgba(255, 255, 255, 0.9); font-size: var(--eve-body, 14px); line-height: 22px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .si-sec:empty { display: none; }
-.si-sec { color: rgba(255, 255, 255, 0.9); font-size: 14px; }
-.si-dist { color: rgba(255, 255, 255, 0.9); font-size: 14px; line-height: 18px; font-variant-numeric: tabular-nums; }
+.si-sec { color: rgba(255, 255, 255, 0.9); font-size: var(--eve-body, 14px); }
+.si-dist { color: rgba(255, 255, 255, 0.9); font-size: var(--eve-body, 14px); line-height: 18px; font-variant-numeric: tabular-nums; }
 .si-timer:empty { display: none; }
-.si-timer { color: #eee; font-size: 14px; line-height: 18px; white-space: pre-line; }
+.si-timer { color: #eee; font-size: var(--eve-body, 14px); line-height: 18px; white-space: pre-line; }
 .si-short .si-labels { padding-top: 0; }
 .si-short :is(.si-name, .si-dist) { line-height: 16px; }
 .si-actions { display: flex; gap: 4px; padding: 16px; flex: none; overflow: auto hidden; scrollbar-width: none; }
@@ -1440,7 +1449,7 @@ body.companion-ui-hidden .fly-space .space > *:not(canvas):not(.jump-flash) { vi
 /* the action display's navigation point (NavigationPointBracket: selectioncircle.png 24 px, COLOR_MOVE at 0.5) */
 .tactical-labels .tactical-nav-point { position: absolute; left: 0; top: 0; width: 24px; height: 24px; margin: -12px 0 0 -12px; background: rgba(0, 173, 238, 0.5); }
 /* the overview in compact mode: entries GetEntryHeight(compact) 19 */
-.pw.ov-compact .ov .ov-table td { height: 19px; }
+.pw.ov-compact .ov .ov-table td { height: 19px; line-height: 18px; }
 /* SelectedItemWnd in compact mode: no caption, the content up into the header (extend_content_into_header), its top
    padded right by the header's buttons (header_inset); the header over it, still dragging the window */
 .pw.si-compact .pw-caption { visibility: hidden; }

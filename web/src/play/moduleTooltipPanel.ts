@@ -9,7 +9,7 @@ export function tooltipFrame(panel: HTMLDivElement): HTMLDivElement {
   if (!panel.isConnected) {
     Object.assign(panel.style, {
       position: "fixed", pointerEvents: "none", zIndex: "100000",
-      font: "14px 'EVE Sans Neue','Segoe UI',sans-serif", color: "rgba(255,255,255,0.75)", whiteSpace: "nowrap",
+      font: "var(--eve-body, 14px) 'EVE Sans Neue','Segoe UI',sans-serif", color: "rgba(255,255,255,0.75)", whiteSpace: "nowrap",
     });
     document.body.append(panel);
   }

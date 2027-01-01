@@ -849,7 +849,7 @@
      chosen one's in the accent (white 0.69 while the window is not the active one) */
   .chat-head { position: relative; display: flex; align-items: stretch; flex: none; height: 32px; padding: 0 28px 0 8px; box-shadow: inset 0 -1px 0 rgba(255, 255, 255, 0.1); }
   .chat-tabs { display: flex; align-items: stretch; gap: 24px; flex: 1; min-width: 0; overflow: hidden; }
-  .chat-tabs button:not(.chat-icon) { position: relative; flex: none; min-width: 0; min-height: 0; height: 32px; padding: 0; border: 0; background: none; box-shadow: none; font: inherit; font-size: 14px; white-space: nowrap; color: rgba(255, 255, 255, 0.5); cursor: pointer; }
+  .chat-tabs button:not(.chat-icon) { position: relative; flex: none; min-width: 0; min-height: 0; height: 32px; padding: 0; border: 0; background: none; box-shadow: none; font: inherit; font-size: var(--eve-body, 14px); white-space: nowrap; color: rgba(255, 255, 255, 0.5); cursor: pointer; }
   .chat-tabs button:not(.chat-icon):is(:hover, .active) { color: rgba(255, 255, 255, 0.9); background: none; }
   .chat-tabs button.active::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 1px; background: rgba(255, 255, 255, 0.69); }
   :global(.win.focused) .chat-tabs button.active::after { background: var(--theme-focus, #58a7bf); box-shadow: 0 0 8px var(--theme-focus, #58a7bf); }

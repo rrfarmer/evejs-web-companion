@@ -311,7 +311,7 @@
   .ip-expand-slot { width: 28px; flex: none; }
   .ip-search .ip-icon img { width: 18px; height: 18px; }
   .ip-search-edit { box-sizing: border-box; width: 256px; min-width: 0; text-shadow: inherit; height: 24px; min-height: 0; line-height: 22px; margin: 2px 0; padding: 0 8px; border: 1px solid rgba(255, 255, 255, 0.15);
-    background: rgba(0, 0, 0, 0.25); color: rgba(255, 255, 255, 0.75); font: 14px "EVE Sans Neue", "Segoe UI", sans-serif; outline: none; }
+    background: rgba(0, 0, 0, 0.25); color: rgba(255, 255, 255, 0.75); font: var(--eve-body, 14px) "EVE Sans Neue", "Segoe UI", sans-serif; outline: none; }
   .ip-search-edit::placeholder { color: rgba(255, 255, 255, 0.5); }
   .ip-search-edit:focus { border-color: rgba(255, 255, 255, 0.3); }
   .ip-panel.hidden, .ip-main.hidden { display: none; }
@@ -322,6 +322,6 @@
   .ip-expand img { width: 7px; height: 7px; transform: rotate(-90deg); }
   .ip-expand.expanded img { transform: none; }
   .ip-icon img { width: 18px; height: 18px; }
-  .ip-caption { font-size: 14px; letter-spacing: 0.04em; color: rgb(255 255 255 / 0.85); }
+  .ip-caption { font-size: var(--eve-body, 14px); letter-spacing: 0.04em; color: rgb(255 255 255 / 0.85); }
   .ip-main { padding-left: 56px; max-height: 450px; overflow-y: auto; }
 </style>

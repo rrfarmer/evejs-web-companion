@@ -24,10 +24,12 @@
   import { RADIAL_BUTTON_OPTIONS, RADIAL_DELAY_MAX, RADIAL_DELAY_MIN, RADIAL_SETTING_WORDS, radialButton, radialDelay, setRadialButton, setRadialDelay,
     BRACKET_DELAY_MAX, BRACKET_DELAY_MIN, bracketListCompact, bracketListDelay, setBracketListCompact, setBracketListDelay, genericTooltipDelay, setGenericTooltipDelay } from "../play/radialSettings.ts";
   import type { AppFlow } from "../app/flow.ts";
+  import { CLIENT_FONT_SIZES, type ClientFontSize } from "../play/clientFont.ts";
   import type { ClientStore } from "../store/clientStore.ts";
 
-  let { store, flow, onClose, textShadow, setTextShadow, inSpace = false, hyperNetAvailable = false, onSafeLogoff, onLogOff, onQuit }: { store: ClientStore; flow: AppFlow; onClose: () => void;
+  let { store, flow, onClose, clientFont, setClientFont, textShadow, setTextShadow, inSpace = false, hyperNetAvailable = false, onSafeLogoff, onLogOff, onQuit }: { store: ClientStore; flow: AppFlow; onClose: () => void;
     textShadow: boolean; setTextShadow: (enabled: boolean) => void;
+    clientFont: ClientFontSize; setClientFont: (id: number) => void;
     inSpace?: boolean; hyperNetAvailable?: boolean; onSafeLogoff?: () => void; onLogOff?: () => void; onQuit?: () => void } = $props();
   const safeLogoffRunning = flow.safeLogoff;
   // svelte-ignore state_referenced_locally
@@ -92,6 +94,7 @@
     centerDefault: `${P}DisplaySetup/CameraCenterSliderCenteredValue`,
     centerLeftValue: `${P}DisplaySetup/CameraCenterSliderLeftValue`, centerRightValue: `${P}DisplaySetup/CameraCenterSliderRightValue`,
     general: "UI/SystemMenu/GeneralSettings/General/Header", textShadow: "UI/SystemMenu/GeneralSettings/TextShadowOption",
+    fontSize: "UI/SystemMenu/GeneralSettings/General/ClientFontSize",
     windowAppearance: "UI/SystemMenu/GeneralSettings/WindowAppearance", windowBlur: "UI/SystemMenu/GeneralSettings/General/EnableWindowBlur",
     blurDisabledHint: "UI/SystemMenu/GeneralSettings/WindowBlurDisabledHint", transparency: "UI/SystemMenu/GeneralSettings/Transparency", transparencyLight: "UI/SystemMenu/GeneralSettings/TransparencyLightMode",
     transparencyHint: "UI/SystemMenu/GeneralSettings/Tooltips/TransparencyHint", transparencyLightHint: "UI/SystemMenu/GeneralSettings/Tooltips/LightTransparencyHint",
@@ -161,6 +164,7 @@
   onMount(() => {
     flow.requestWords([...Object.values(WORDS), ...PANELS.map((p) => p[1]), ...SHORTCUT_PANELS.map((p) => p[1]), ...Object.values(Q),
       ...cameraSliders.flatMap(s => s.words),
+      ...CLIENT_FONT_SIZES.map(option => option.label),
       ...HUD_COLOR_WORDS, ...COMBOS.map((c) => c.label), ...EFFECTS.map((e) => e.label), ...COLOR_THEMES.map((t) => t.id), ...VOLUMES.map((v) => v[1]), ...AUTO_TARGET_BACK_WORDS, ...RADIAL_SETTING_WORDS,
       "UI/SystemMenu/GeneralSettings/TooltipsHeader", "UI/SystemMenu/GeneralSettings/Tooltips/GeneralTooltipsDelay", "UI/SystemMenu/GeneralSettings/Tooltips/NoTooltipsDelay", "UI/SystemMenu/GeneralSettings/Tooltips/LongTooltipsDelay"]);
     const off = onGfx((s) => { settings = { ...s }; });
@@ -328,6 +332,13 @@
           {/each}
         {:else if panel === "generic"}
           <h3 class="first">{word(WORDS.general, "General")}</h3>
+          <label class="sm-combo"><span>{word(WORDS.fontSize, "Font Size")}</span>
+            <select name="clientFontSize" value={clientFont.id} onchange={event => setClientFont(Number(event.currentTarget.value))}>
+              {#each CLIENT_FONT_SIZES as option (option.id)}
+                <option value={option.id}>{word(option.label, option.name)}</option>
+              {/each}
+            </select>
+          </label>
           <label class="sm-check"><input type="checkbox" name="global_font_shadow_enabled"
             checked={textShadow} onchange={ev => setTextShadow(ev.currentTarget.checked)} />
             {word(WORDS.textShadow, "Text shadow")}</label>
@@ -533,31 +544,31 @@
 <style>
   .sysmenu { position: fixed; inset: 0; z-index: 900; backdrop-filter: blur(12px); background: rgba(0, 0, 0, 0.35); }
   .sm-content { position: absolute; top: 0; bottom: 0; left: 50%; transform: translateX(-50%); width: max(40%, min(1024px, 100%)); max-width: 1200px;
-    display: flex; flex-direction: column; background: rgba(0, 0, 0, 0.45); color: #ccc; font-size: 13px; }
+    display: flex; flex-direction: column; background: rgba(0, 0, 0, 0.45); color: #ccc; font-size: var(--eve-body, 14px); }
   .sm-top { flex: 0 0 64px; display: flex; align-items: center; position: relative; background: rgba(40, 46, 50, 0.5); border-bottom: 1px solid rgba(255, 255, 255, 0.1); }
   .sm-top img { position: absolute; left: 32px; width: 32px; height: 32px; }
   .sm-headline { position: absolute; left: 68px; font-size: 20px; color: #fff; }
-  .sm-close { position: absolute; right: 4px; width: 32px; height: 32px; background: none; border: 0; color: #ccc; font-size: 16px; cursor: pointer; }
+  .sm-close { position: absolute; right: 4px; width: 32px; height: 32px; background: none; border: 0; color: #ccc; font-size: var(--eve-large, 16px); cursor: pointer; }
   .sm-center { flex: 1; display: flex; padding: 32px 32px 32px 16px; min-height: 0; }
   .sm-tree { flex: 0 0 300px; display: flex; flex-direction: column; overflow: auto; margin: -32px 0 -32px -16px; padding: 32px 0 32px 16px; background: rgba(255, 255, 255, 0.03); }
-  .sm-node { text-align: left; background: none; border: 0; color: #bbb; font-size: 14px; height: 36px; padding: 0 12px; cursor: pointer; }
+  .sm-node { text-align: left; background: none; border: 0; color: #bbb; font-size: var(--eve-body, 14px); height: 36px; padding: 0 12px; cursor: pointer; }
   .sm-node.sel { background: rgba(255, 255, 255, 0.1); color: #fff; }
   .sm-panel { flex: 1; overflow: auto; padding-left: 32px; min-width: 0; }
-  .sm-panel h3 { margin: 48px 0 8px; font-size: 16px; font-weight: normal; color: #fff; }
+  .sm-panel h3 { margin: 48px 0 8px; font-size: var(--eve-large, 16px); font-weight: normal; color: #fff; }
   .sm-panel h3.first { margin-top: 0; }
   .sm-desc { margin: 0 0 8px; opacity: 0.6; }
   .sm-combo { display: flex; align-items: center; margin-bottom: 8px; }
   .sm-combo span { flex: 0 0 300px; }
   .sm-combo select { flex: 1; max-width: 300px; height: 28px; }
   .sm-check { display: flex; align-items: center; gap: 6px; height: 24px; }
-  .sm-theme-head { margin-top: 12px; opacity: 0.45; font-size: 14px; }
+  .sm-theme-head { margin-top: 12px; opacity: 0.45; font-size: var(--eve-body, 14px); }
   .sm-theme { display: flex; align-items: center; gap: 8px; width: 100%; max-width: 420px; height: 32px; padding: 0 2px; text-align: left;
-    background: none; border: 0; color: inherit; font-size: 13px; cursor: pointer; }
+    background: none; border: 0; color: inherit; font-size: var(--eve-body, 14px); cursor: pointer; }
   .sm-theme:hover { background: rgba(255, 255, 255, 0.05); }
   .sm-theme.sel { background: color-mix(in srgb, var(--theme-focus, #58a7bf) 25%, transparent); }
   .sm-theme .tiles { display: flex; gap: 2px; }
   .sm-theme .tiles i { width: 16px; height: 16px; display: block; }
-  .sm-node.sub { height: 30px; padding-left: 32px; font-size: 13px; }
+  .sm-node.sub { height: 30px; padding-left: 32px; font-size: var(--eve-body, 14px); }
   .sm-shortcuts { display: flex; flex-direction: column; height: 100%; min-height: 0; }
   .sm-filter { width: 160px; margin: 0 0 8px 16px; height: 24px; }
   .sm-sc-head, .sm-sc-row { display: grid; grid-template-columns: 1fr 180px; padding: 0 6px; }
@@ -570,7 +581,7 @@
   /* MapCmdWindow: 320 wide, the prompt and Cancel */
   .sm-mapcmd { position: fixed; left: 50%; top: 40%; transform: translate(-50%, -50%); width: 320px; z-index: 10; padding: 10px 12px 12px;
     background: rgba(20, 24, 28, 0.97); border: 1px solid rgba(255, 255, 255, 0.2); box-shadow: 0 4px 24px rgba(0, 0, 0, 0.6); }
-  .sm-mapcmd-caption { font-size: 12px; text-transform: uppercase; color: rgba(255, 255, 255, 0.7); margin-bottom: 8px; }
+  .sm-mapcmd-caption { font-size: var(--eve-small, 12px); text-transform: uppercase; color: rgba(255, 255, 255, 0.7); margin-bottom: 8px; }
   .sm-mapcmd-head { font-weight: bold; margin-bottom: 4px; }
   .sm-mapcmd-btns { display: flex; justify-content: center; gap: 6px; margin-top: 16px; }
   .sm-buttons.sc { margin-top: 16px; }
@@ -584,6 +595,6 @@
   .sm-camera-center input { min-width: 70px; }
   .sm-camera-center output { white-space: nowrap; font-variant-numeric: tabular-nums; opacity: 0.8; }
   .sm-buttons { display: flex; gap: 8px; margin-top: 32px; }
-  .sm-buttons button, .sm-bottom button { height: 32px; padding: 0 16px; font-size: 13px; }
+  .sm-buttons button, .sm-bottom button { height: 32px; padding: 0 16px; font-size: var(--eve-body, 14px); }
   .sm-bottom { flex: 0 0 96px; display: flex; align-items: center; justify-content: flex-end; gap: 8px; padding-right: 16px; background: rgba(40, 46, 50, 0.5); }
 </style>

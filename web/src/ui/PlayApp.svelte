@@ -239,6 +239,7 @@
   import { sendMusicEvent, securitySwitch, combatSwitch } from "../play/music.ts";
   import { gfx, onGfx, setGfx } from "../play/gfxSettings.ts";
   import { fontShadowPreferences } from "../play/fontShadow.ts";
+  import { readClientFontSize, saveClientFontSize } from "../play/clientFont.ts";
   import ErrorBoundary from "./ErrorBoundary.svelte";
   import { MIN_H, MIN_W, openWindow, closeWindow, focusWindow, focusedId as frontWindow, moveWindow, placeOnDesktop, toggleMinimize, type RegisteredPlace, type WinState } from "./desktop.ts";
   import { joinStacks, members, parseStacks, placeStack, splitStack, stackable, stackMinimum, stackRect, stackViews, stepStack, type WindowStacks } from "../play/windowStacks.ts";
@@ -5965,6 +5966,13 @@
   });
   const hudOffset = $derived(view?.legacyHud?.placement.offset);
   $effect(() => view?.legacyHud?.placement.setPilot($station?.online?.characterID ?? null));
+  let clientFont = $state(readClientFontSize());
+  function setClientFont(id: number) { clientFont = saveClientFontSize(id); }
+  $effect(() => {
+    if (stage !== "game") return;
+    document.body.style.setProperty("--eve-font-step", `${clientFont.offset}px`);
+    return () => { document.body.style.removeProperty("--eve-font-step"); };
+  });
   const labelPreferences = fontShadowPreferences();
   const textPilot = $derived(stage === "game" ? $station?.online?.characterID ?? null : null);
   let textShadow = $state(true);
@@ -8733,7 +8741,8 @@
   <ErrorBoundary name="Hacking"><HackingWindow {session} /></ErrorBoundary>
   <Toasts />
   {#if systemMenu}
-    <ErrorBoundary name="System menu"><SystemMenu store={session.store} flow={session.flow} {hyperNetAvailable} {textShadow} {setTextShadow} onClose={() => (systemMenu = false)} inSpace={!docked}
+    <ErrorBoundary name="System menu"><SystemMenu store={session.store} flow={session.flow} {hyperNetAvailable}
+      {clientFont} {setClientFont} {textShadow} {setTextShadow} onClose={() => (systemMenu = false)} inSpace={!docked}
       onSafeLogoff={() => startSafeLogoff()}
       onLogOff={() => void logOffDocked()} onQuit={() => void quitGame()} /></ErrorBoundary>
   {/if}

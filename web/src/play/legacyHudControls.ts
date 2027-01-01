@@ -131,8 +131,8 @@ export const LEGACY_CONTROL_STYLE = HUD_OPTIONS_STYLE + COMPASS_STYLE + SENSOR_F
 .ship-hud-root .legacy-buttons .legacy-button[aria-pressed="true"]::before { content: ""; opacity: .6; }
 .ship-hud-root .legacy-button :is(.load,.cargo-blink,.tracking-blink) { opacity: 0; }
 .ship-hud-root .legacy-button :is(.cargo-blink,.tracking-blink) { background: #fff; mix-blend-mode: screen; }
-.ship-hud-root .health-readout { position: absolute; top: 22px; right: 755px; left: calc(606px - var(--hud-left-room, 600px)); min-width: max-content; max-width: 200px; margin-left: auto; font-size: 12px; line-height: 15px;
-  text-align: right; color: #efefef; text-shadow: 0 1px 2px #000, 0 0 3px #000; white-space: nowrap; }
+.ship-hud-root .health-readout { position: absolute; top: 22px; right: 755px; left: calc(606px - var(--hud-left-room, 600px)); min-width: max-content; max-width: 200px; margin-left: auto; font-size: var(--eve-small, 12px); line-height: 15px;
+  text-align: right; color: #efefef; font-family: var(--font-small); white-space: nowrap; }
 .ship-hud-root .health-readout > div::after { content: ""; display: inline-block; vertical-align: middle;
   width: clamp(0px, var(--hud-left-room, 600px) - 210px, 55px); height: 1px; background: #a6b5bc80; margin-left: 4px; }
 .ship-hud-root .legacy-speed { cursor: pointer; clip-path: polygon(7% 72%,93% 72%,93% 100%,7% 100%); pointer-events: auto; }

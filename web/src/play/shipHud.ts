@@ -143,6 +143,7 @@ const SHIP_UI_HEIGHT = 200;
 const SLOTS_CONTAINER_LEFT = SHIP_UI_WIDTH / 2 + 70; // shipUI.py
 const SLOTS_CONTAINER_TOP = -1;
 const SLOTS_CONTAINER_HEIGHT = 152;
+const SLOT_STEP_X = Math.trunc(32 * 1.6);
 
 /** carbonui's CENTER alignment, with Python 2's integer division (it floors). */
 const mid = (parent: number, size: number): number => Math.floor((parent - size) / 2);
@@ -325,12 +326,17 @@ const CSS = `
 .ship-hud-root .module-icon.lit, .ship-hud-root .legacy-hit:hover > .module-icon { filter: brightness(1.3); }
 .ship-hud-root .module-icon { transition: filter 100ms ease-in-out; }
 .ship-hud-root .module-slot > .module-icon.range-preview { filter: brightness(1.5); }
-.ship-hud-root .slot-readout { color: #fff; text-align: center; font: bold 10px/12px 'EVE Sans Neue','Segoe UI',sans-serif;
-  pointer-events: none; z-index: 2; border-radius: 3px; background: rgba(0,0,0,.88); }
-.ship-hud-root .slot-readout.bank-size { background: #823431; }
-.ship-hud-root .label { position: absolute; white-space: nowrap; text-align: center; font-size: 10px; line-height: 12px;
-  font-family: "EVE Sans Neue Expanded", "EveSansNeue-Expanded", "Eve Sans Neue", "Barlow Semi Condensed", "Segoe UI", sans-serif;
-  text-shadow: 1px 1px 0 rgba(0,0,0,0.5); }
+/* ShipModuleButton uses explicit 9px numbers on two adjoining underlays.
+   Tint only the stack texture, keeping its digit white. */
+.ship-hud-root .slot-readout { box-sizing: border-box; padding-left: 3px; color: #fff; white-space: nowrap; letter-spacing: 1px;
+  text-align: left; font: 9px/10px 'EVE Sans Neue','Segoe UI',sans-serif; pointer-events: none; z-index: 2;
+  background: url("/client-res/ui/texture/classes/shipui/slotquantityunderlay.png") center / 100% 100% no-repeat; }
+.ship-hud-root .slot-readout.bank-size { padding-left: 5px; text-shadow: none; background: none; }
+.ship-hud-root .slot-readout.bank-size::before { content: ""; position: absolute; inset: 0; z-index: -1; background: #820000;
+  mask: url("/client-res/ui/texture/classes/shipui/slotstackunderlay.png") center / 100% 100% no-repeat; }
+.ship-hud-root .label { position: absolute; white-space: nowrap; text-align: center; font-size: var(--eve-small, 12px); line-height: 12px;
+  font-family: var(--font-small, "EVE Sans Neue Expanded", "EVE Sans Neue", "Segoe UI", sans-serif); }
+.ship-hud-root [data-rack-command] { width: max-content; translate: -50% 0; pointer-events: none; }
 @keyframes ship-hud-blink { from { opacity: 1; } to { opacity: 0.15; } }
 .ship-hud-root .cap-blink { animation: ship-hud-blink 0.75s cubic-bezier(0.3333, 0, 0.6667, 1) infinite alternate; }
 .ship-hud-root .slot-glow { position: absolute; background-color: var(--hud-running, #3dab29); pointer-events: none;
@@ -552,6 +558,7 @@ export class ShipHud extends LegacyHudControls {
     this.activations.clear();
     this.retiringRack?.remove();
     this.unbindShortcuts();
+    this.shortcutSizes.disconnect();
     this.disposeControls();
     this.cancelAlerts();
     removeEventListener("pointermove", this.onPointer);
@@ -769,6 +776,16 @@ export class ShipHud extends LegacyHudControls {
   // ── slots ──
 
   private slotsBox: HTMLElement | null = null;
+  // The 64px buttons overlap. A remapped shortcut or larger label can
+  // cross into the next slot. Keep a two-pixel margin on each side.
+  private readonly shortcutSizes = new ResizeObserver(entries => {
+    const available = SLOT_STEP_X - 4;
+    for (const { target, contentRect } of entries) {
+      if (target instanceof HTMLElement) {
+        target.style.transform = contentRect.width > available ? `scaleX(${available / contentRect.width})` : "";
+      }
+    }
+  });
   private readonly rackReveal = new RackReveal();
   private readonly reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
   private retiringRack: HTMLElement | null = null;
@@ -1145,6 +1162,7 @@ export class ShipHud extends LegacyHudControls {
   }
 
   private buildSlots(counts: RackCounts, modules: readonly HudModule[] = [], onModule?: (m: HudModule, ctrlRepeat?: boolean) => void): void {
+    this.shortcutSizes.disconnect();
     const box = div(this.root, SLOTS_CONTAINER_LEFT - 8, mid(SHIP_UI_HEIGHT, SLOTS_CONTAINER_HEIGHT) + SLOTS_CONTAINER_TOP,
       LEGACY_RACK_WIDTH, SLOTS_CONTAINER_HEIGHT, "slotsContainer");
     this.slotsBox = box;
@@ -1154,8 +1172,7 @@ export class ShipHud extends LegacyHudControls {
     box.append(this.groupAll.el);
     const fitted = legacySlots(modules, counts, this.slotOrder, hudSettingNow("showPassiveModules"), !onModule || hudSettingNow("showEmptySlots"));
     // InitSlots: xstep = int(ICONSIZE * 1.6), ystep = int(ICONSIZE * 1.4), grid [[1, 0], [1.5, 1], [1, 2]]
-    const ICONSIZE = 32;
-    const xstep = Math.trunc(ICONSIZE * 1.6), ystep = Math.trunc(ICONSIZE * 1.4);
+    const xstep = SLOT_STEP_X, ystep = Math.trunc(32 * 1.4);
     const grid = [[1.0, 0.0], [1.5, 1.0], [1.0, 2.0]] as const;
     const hints = ["Empty high power slot", "Empty medium power slot", "Empty low power slot"];
     // Later children are drawn on top in the DOM; in the client the overload buttons come after the slots, so under them.
@@ -1193,8 +1210,9 @@ export class ShipHud extends LegacyHudControls {
         hint.textContent = shortcutOf(hint.dataset.rackCommand) || "_";
         hint.style.color = "rgba(255,255,255,0.25)";
         hint.style.textShadow = "none"; // shadowOffset (0, 0)
-        place(hint, 0, 30, 64);
+        place(hint, 32, 30);
         slot.appendChild(hint);
+        if (!module) this.shortcutSizes.observe(hint);
         if (module) {
           slot.setAttribute("aria-label", module.name ?? hint.textContent);
           hint.hidden = true;
@@ -1211,7 +1229,7 @@ export class ShipHud extends LegacyHudControls {
           button.style.opacity = module.online ? "1" : "0.25";
           slot.appendChild(button);
           button.className = "module-icon";
-          const qty = div(slot, 26, 36, 26, 12, "quantityParent");
+          const qty = div(slot, 26, 35, 24, 10, "quantityParent");
           qty.className = "slot-readout";
           this.slotIcons.set(module.itemID, { icon: button, qty, dial });
           // slotGlow.png tinted GLOWCOLOR, as a mask over the colour
@@ -1228,7 +1246,7 @@ export class ShipHud extends LegacyHudControls {
           slot.appendChild(sweep);
           this.sweeps.set(module.itemID, sweep);
           if ((module.groupSize ?? 1) > 1) {
-            const badge = div(slot, 13, 36, 13, 12, "weaponGroupSize");
+            const badge = div(slot, 14, 35, 12, 10, "weaponGroupSize");
             badge.textContent = String(module.groupSize);
             badge.className = "slot-readout bank-size";
           }
