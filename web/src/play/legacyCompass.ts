@@ -2,17 +2,12 @@ import { hudSettingNow } from "../store/hudSettings.ts";
 import { HUD_POINTERS } from "./legacyHudPointers.ts";
 
 import { siteDisplay, type SiteKind } from "./sensorSites.ts";
+import { compassSwipe, type SensorSweepFrame } from "./sensorSweep.ts";
 type Point = { x: number; y: number; z: number };
 interface CompassSite {
   readonly targetID: string;
   readonly kind: SiteKind;
   readonly position?: readonly [number, number, number] | null;
-}
-
-interface CompassSweep {
-  readonly start: number;
-  readonly viewAngle: number;
-  readonly delays: ReadonlyMap<string, number>;
 }
 
 /** Local space uses a reflected Z axis. Our camera faces -Z when looking along simulation +Z. */
@@ -110,16 +105,17 @@ export class LegacyCompass {
     }
   }
 
-  update(now: number, on: boolean, ego: Point | null, camera: Point, sites: readonly CompassSite[], sweep: CompassSweep | null): void {
+  update(now: number, on: boolean, ego: Point | null, camera: Point, sites: readonly CompassSite[], sweep: SensorSweepFrame | null): void {
     if (!this.visible || now - this.last < 40) return;
     this.last = now;
     this.root.classList.toggle("off", !on);
     const yaw = Math.atan2(camera.x, -camera.z);
     this.dots.style.transform = "rotate(" + (-yaw) + "rad)";
-    const elapsed = sweep ? (now - sweep.start) / 1000 : 0;
-    this.sweep.hidden = !sweep || elapsed < 5 || elapsed >= 13;
-    if (sweep && !this.sweep.hidden) {
-      this.sweep.style.transform = "rotate(" + (sweep.viewAngle + Math.PI / 2 - yaw + Math.PI / 4 * (elapsed - 5)) + "rad)";
+    const swipe = sweep && compassSwipe(sweep.elapsed);
+    this.sweep.hidden = !swipe;
+    if (swipe && sweep) {
+      this.sweep.style.opacity = String(swipe.opacity);
+      this.sweep.style.transform = "rotate(" + (sweep.viewAngle + Math.PI / 2 - yaw + swipe.angle) + "rad)";
     }
     const keep = new Set<string>();
     if (ego) for (const site of sites) {
@@ -140,7 +136,7 @@ export class LegacyCompass {
       mark.style.setProperty("--offset", v.offset + "px");
       mark.style.setProperty("--alpha", String(v.opacity));
       const delay = sweep?.delays.get(site.targetID);
-      mark.style.opacity = delay == null ? "" : String(Math.min(1, Math.max(0, (elapsed - delay) / .2)));
+      mark.style.opacity = !sweep || delay == null ? "" : String(Math.min(1, Math.max(0, (sweep.elapsed - delay) / .2)));
     }
     this.prune(keep);
   }

@@ -140,7 +140,9 @@ import { SolarSystemMapWindow, MARKER_GROUPS, type MapScanResult } from "./solar
 import { Neocom, NEOCOM_POSITION_CHANGED, neocomSideOffset, type ChatRailEntry, type NeocomSkillState } from "./neocom.ts";
 import { bracketIcon, bracketLabelsLeft, hasBracketData, loadBrackets } from "./brackets.ts";
 import { BracketUpdates, bracketRow } from "./bracketRows.ts";
-import { sensorOrders, sensorWarpTarget, siteCorners, siteDisplay, visibleSensorLocations, waitsForSweep, type SensorLocation, type SensorMark } from "./sensorSites.ts";
+import { sensorOrders, sensorWarpTarget, siteCorners, siteDisplay, visibleSensorLocations, type SensorLocation, type SensorMark } from "./sensorSites.ts";
+import { SensorSweep } from "./sensorSweep.ts";
+import { sensorAudio } from "./sensorAudio.ts";
 import { sensorPreferences, type SensorPreferences } from "./sensorPreferences.ts";
 import { PROXIMITY_TRAP_RANGES } from "./proximityTraps.ts";
 import { probeNumber } from "../bridge/scannerWrites.ts";
@@ -778,17 +780,10 @@ export class SpaceView {
   private readonly sensorData = new WeakMap<HTMLElement, SensorMark>();
   /** The tactical overlay's compass (its geometry by base radius and active range, its labels' places). */
   private tactical: { key: string; group: THREE.Group; ranges: TacticalRanges; labels: HTMLElement; places: { el: HTMLElement; at: THREE.Vector3 }[]; connectors: THREE.Mesh; velocity: THREE.Mesh; action: THREE.LineSegments; navBrackets: HTMLDivElement[]; maps: THREE.Texture[]; anchors: THREE.Mesh } | null = null;
-  /**
-   * sensorSuite._DoSystemEnterScan's sweep: started as a system's sites first come (systemReadyTime), the camera's view
-   * angle in the plane then (GetViewAngleInPlane), each scannable site's delay (GetSiteListOrderedByDelay), the ones
-   * whose result has played, and whether the sweep's end has.
-   */
-  private sweep: { start: number; viewAngle: number; delays: Map<string, number>; played: Set<string>; ended: boolean } | null = null;
+  private readonly sensorSounds = sensorAudio();
+  private readonly sensorSweep = new SensorSweep(this.sensorSounds.cue);
   /** The pointer's place on the page (the sensor overlay's mouse tracking), and the site its sound is on. */
   private pointerAt: { x: number; y: number; target: EventTarget | null } | null = null;
-  private sensorSoundSite: string | null = null;
-  /** A system entered and its sweep not yet begun (the sites not yet read). */
-  private sweepDue: { at: number } | null = null;
   private readonly bracketEls = new Map<number, HTMLDivElement>();
   private readonly rangeHover = new ModuleRangeHover();
   /** The frame's overview relationships (for the tactical overlay's aggressor flags). */
@@ -2586,6 +2581,8 @@ export class SpaceView {
   dispose(): void {
     this.setCombatView(false);
     this.speedOrders.cancel();
+    this.sensorSweep.reset();
+    this.sensorSounds.pointAt(null);
     this.moduleTargetOrders.clear();
     this.moduleLink.hover(null);
     this.rangeHover.clear();
@@ -4706,7 +4703,7 @@ export class SpaceView {
   }
 
   private toggleSensorOverlay(): void {
-    if (this.sensors.toggleOverlay()) void playUiEvent("ui_scanner_stop");
+    if (this.sensors.toggleOverlay() && !this.sensorSweep.running) this.sensorSounds.cue("ui_scanner_stop");
   }
 
   /**
@@ -5729,7 +5726,7 @@ export class SpaceView {
    * id in bold, its distance FmtDist(d, 1) after it; siteName: its dungeon under them); a double click AlignTo, a right
    * click its menu. CmdToggleSensorOverlay (Ctrl-O) shows or hides it (settings.char.ui sensorSuiteEnabled, on by default).
    */
-  private drawSensorOverlay(origin: { x: number; y: number; z: number }, w: number, h: number): void {
+  private drawSensorOverlay(origin: { x: number; y: number; z: number }, w: number, h: number, ready: boolean, simMs: number): void {
     const on = this.sensorOverlayOn() && this.snapshot?.ship !== null && this.snapshot?.ship !== undefined;
     // anomalies (AnomalyBracket) and signatures (SignatureBracket: SITE_COLOR_SIGNATURE, bracket_sig_accurate_N once its
     // signal strength is 1 else bracket_sig_inaccurate_N, the two CircleDots spinners at 0.15 turning 60 s and 40 s)
@@ -5739,29 +5736,22 @@ export class SpaceView {
     // and the journal's mission bookmarks (MissionBracket: SensorSuite/missions, bracket_mission_N in SITE_COLOR_MISSION
     // (0, 255, 255), the label the mission's name, its menu the bookmark's)
     const compass = this.shipHud instanceof ShipHud ? this.shipHud.compass : null;
-    const sites: SensorMark[] = on || (compass?.visible && this.snapshot?.ship)
+    const sites: SensorMark[] = on || this.sensorSweep.running || (compass?.visible && this.snapshot?.ship)
       ? [...(this.actions.anomalies?.() ?? []).map((a) => ({ ...a, kind: "anomaly" as const })), ...(this.actions.signatures?.() ?? []).map((g) => ({ ...g, kind: "signature" as const })),
         ...visibleSensorLocations(this.actions.sensorLocations?.() ?? [], this.snapshot?.entities ?? []).map(location => ({ ...location, location })),
         ...(this.actions.bookmarkSites?.() ?? []).map((b) => ({ targetID: `bm:${b.bookmarkID}`, strength: 0, dungeonName: b.note, position: b.position, code: b.memo, bookmarkID: b.bookmarkID, kind: (b.shared ? "sharedBookmark" : "bookmark") as "bookmark" | "sharedBookmark" })),
         ...(this.frameCount % 60 === 0 ? (this.actions.missionsMenu?.(), []) : []),
         ...(this.actions.missionSites?.() ?? []).map((m) => ({ targetID: m.key, strength: 0, dungeonName: m.name, position: m.position, code: m.name, kind: "mission" as const }))]
       : [];
-    // the sweep (SWEEP_START_GRACE_TIME_SEC 5, SWEEP_CYCLE_TIME_SEC 8): begun as the entered system's first scannable sites
-    // are had (within two minutes of entering: the scanner's read comes after the space's), ui_scanner_start
     const now = performance.now();
     const visibleSites = sites.filter(s => this.sensors.includes(s.kind));
-    if (this.sweepDue && on && visibleSites.some(s => waitsForSweep(s.kind))) {
-      const d = new THREE.Vector3();
-      this.camera.getWorldDirection(d);
-      this.sweep = { start: now, viewAngle: Math.atan2(d.x, -d.z), delays: new Map(), played: new Set(), ended: false };
-      this.sweepDue = null;
-      void playUiEvent("ui_scanner_start");
-    } else if (this.sweepDue && now - this.sweepDue.at > 120_000) this.sweepDue = null;
-    const sweep = this.sweep;
     const ego = this.snapshot?.ship?.position ?? null;
+    const direction = this.camera.getWorldDirection(new THREE.Vector3());
+    const sweep = this.sensorSweep.advance(simMs - this.live.park.timeAdjusted, ready,
+      on && !this.actions.controllingStructure?.(), ego, direction, visibleSites);
     const seen = new Set<string>();
     for (const s of visibleSites) {
-      if (!on) break;
+      if (!on && !sweep) break;
       if (!s.position) continue;
       seen.add(s.targetID);
       let el = this.sensorEls.get(s.targetID);
@@ -5802,25 +5792,12 @@ export class SpaceView {
         el.dataset.set = set;
         el.querySelectorAll<HTMLElement>(".ss-outer").forEach((o, n) => o.style.setProperty("--tex", `url(${clientTexture(`res:/UI/Texture/classes/SensorSuite/${set}_${n + 1}.png`)})`));
       }
-      // during the sweep a scannable site shows at its delay (GetLocationFlashCurve: 0 until then, 1 over
-      // locatorFadeInTimeSec 0.25), its result sound then (ui_scanner_result_anomaly / _signature), not pickable till the
-      // sweep is done; a personal one (IsSiteInstantlyAccessible) at once
-      if (sweep && waitsForSweep(s.kind) && ego) {
-        let delay = sweep.delays.get(s.targetID);
-        if (delay === undefined) {
-          const angle = (((Math.atan2(-(s.position[2] - ego.z), s.position[0] - ego.x) - sweep.viewAngle) % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI);
-          delay = 5 + 8 * (angle / (2 * Math.PI));
-          sweep.delays.set(s.targetID, delay);
-        }
-        const t = (now - sweep.start) / 1000;
-        el.style.opacity = String(t < delay ? 0 : Math.min(1, (t - delay) / 0.25));
+      // Personal, shared and mission markers stay usable while other sites
+      // fade in. Only the sweep's end enables those brackets.
+      const delay = sweep?.delays.get(s.targetID);
+      if (sweep && delay !== undefined) {
+        el.style.opacity = String(Math.max(0, Math.min(1, (sweep.elapsed - delay) / .25)));
         el.style.pointerEvents = "none";
-        if (t >= delay && !sweep.played.has(s.targetID)) {
-          sweep.played.add(s.targetID);
-          if (s.kind === "anomaly" || s.kind === "signature") {
-            void playUiEvent(s.kind === "anomaly" ? "ui_scanner_result_anomaly" : "ui_scanner_result_signature");
-          }
-        }
       } else if (el.style.opacity !== "") { el.style.opacity = ""; el.style.pointerEvents = ""; }
       const rel = new THREE.Vector3(s.position[0] - origin.x, s.position[1] - origin.y, -(s.position[2] - origin.z));
       const p = rel.clone().project(this.screenCam);
@@ -5836,7 +5813,7 @@ export class SpaceView {
     }
     for (const [id, el] of this.sensorEls) if (!seen.has(id)) this.retireSite(id, el);
     if (compass?.visible) {
-      compass.update(now, on, ego, this.camera.getWorldDirection(new THREE.Vector3()), visibleSites, sweep);
+      compass.update(now, on, ego, direction, visibleSites, sweep);
     }
     // UpdateMouseTracking: over space, the closest pickable site within MAX_MOUSEOVER_RANGE (40 px) of the pointer with a
     // hover sound (anomalies, signatures) - as it becomes the one, its hoverSoundEvent, ui_scanner_state_difficulty_easy
@@ -5853,24 +5830,7 @@ export class SpaceView {
         if (d < 1600 && (!closest || d < closest.d)) closest = { id, d, sound: el.dataset.sound };
       }
     }
-    if (closest && closest.id !== this.sensorSoundSite) {
-      this.sensorSoundSite = closest.id;
-      void playUiEvent(closest.sound);
-      void playUiEvent("ui_scanner_state_difficulty_easy");
-      void playUiEvent("ui_scanner_mouseover");
-    } else if (!closest && this.sensorSoundSite !== null) {
-      this.sensorSoundSite = null;
-      void playUiEvent("ui_scanner_mouseover_stop");
-    }
-    // the sweep's end (grace + cycle): ui_scanner_stop, the brackets pickable again, and a second on DoScanEnded's
-    // ui_scanner_result_positive (sites found) or _negative
-    if (sweep && !sweep.ended && (now - sweep.start) / 1000 >= 13) {
-      sweep.ended = true;
-      void playUiEvent("ui_scanner_stop");
-      const found = sweep.delays.size > 0;
-      setTimeout(() => { void playUiEvent(found ? "ui_scanner_result_positive" : "ui_scanner_result_negative"); }, 1000);
-      this.sweep = null;
-    }
+    this.sensorSounds.pointAt(closest);
   }
 
   /** Resolve again on activation. A sweep, a gate or a grid change can retire a visible bracket. */
@@ -7299,13 +7259,15 @@ export class SpaceView {
         this.dscan?.close();
       }
       if (systemID === ZARZAKH && this.systemMap?.isOpen) this.systemMap.close();
-      this.sweep = null;
-      this.sweepDue = { at: performance.now() };
       this.actions.locationsMenu?.();
       this.actions.missionsMenu?.();
       this.actions.anomalies?.();
     }
-    if (gridReset || systemChanged) this.dscanKey = null;
+    if (gridReset || systemChanged) {
+      this.dscanKey = null;
+      this.sensorSweep.reset();
+      this.sensorSounds.pointAt(null);
+    }
     const gridReady = scanGridReady(this.live.hello, this.live.readyHull.get(), shipNow);
     this.dscan?.syncGrid(gridReady, gridReset || systemChanged);
     const jumpHeader = this.temporaryIndication.takeJump(systemID, shipNow, gridReady && this.entryReady());
@@ -7518,8 +7480,9 @@ export class SpaceView {
       el.remove();
       this.bracketEls.delete(id);
     }
-    this.updateDamageDealers(now, bracketSimNow ?? this.live.simNow(), misc.damageIndications);
-    this.drawSensorOverlay(origin, w, h);
+    const simMs = bracketSimNow ?? this.live.simNow();
+    this.updateDamageDealers(now, simMs, misc.damageIndications);
+    this.drawSensorOverlay(origin, w, h, gridReady, simMs);
     if (this.overlapUpdates && (!ego || !this.overlapUpdates.refresh(now, snap?.entities ?? []))) this.closeOverlapTooltip();
     this.drawTactical(w, h);
     this.drawMoveCommand(w, h);
