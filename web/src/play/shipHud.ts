@@ -38,7 +38,7 @@ import { moduleElapsed, type ModuleWindow } from "../bridge/moduleTiming.ts";
 import { gfx } from "./gfxSettings.ts";
 import { hudColor, hudHueMask, hudTint, tintDamageCells, type HudRgb } from "./hudColors.ts";
 import { speedDial } from "./legacySpeed.ts";
-import { capacitorLayout, CapacitorLayers } from "./legacyCapacitor.ts";
+import { capacitorBlinkCell, capacitorLayout, CapacitorLayers } from "./legacyCapacitor.ts";
 import { fadeOldRack, RackReveal } from "./legacyRackMotion.ts";
 import { rackInventoryDrop, type RackInventoryDrop } from "../bridge/rackCharges.ts";
 import { HUD_SLOT_DRAG_TYPE, startRackDrag } from "./rackDrag.ts";
@@ -337,16 +337,17 @@ const CSS = `
 .ship-hud-root .label { position: absolute; white-space: nowrap; text-align: center; font-size: var(--eve-small, 12px); line-height: 12px;
   font-family: var(--font-small, "EVE Sans Neue Expanded", "EVE Sans Neue", "Segoe UI", sans-serif); }
 .ship-hud-root [data-rack-command] { width: max-content; translate: -50% 0; pointer-events: none; }
-@keyframes ship-hud-blink { from { opacity: 1; } to { opacity: 0.15; } }
-.ship-hud-root .cap-blink { animation: ship-hud-blink 0.75s cubic-bezier(0.3333, 0, 0.6667, 1) infinite alternate; }
+@keyframes ship-hud-blink { 0%, 100% { opacity: var(--blink-peak, 1); } 50% { opacity: 0; } }
+.ship-hud-root .cap-blink { animation: ship-hud-blink 750ms linear infinite; }
 .ship-hud-root .slot-glow { position: absolute; background-color: var(--hud-running, #3dab29); pointer-events: none;
   mask: var(--glow) center / 100% 100% no-repeat, radial-gradient(circle, transparent 13px, black 21px);
   mask-composite: intersect;
-  animation: ship-hud-slot-blink 1s cubic-bezier(0.3333, 0, 0.6667, 1) infinite alternate; }
-@keyframes ship-hud-slot-blink { from { opacity: 0.75; } to { opacity: 0.15; } }
+  --blink-peak: 0.75; animation: ship-hud-blink 1000ms linear infinite; }
 .ship-hud-root .slot-glow.winding-down { background-color: var(--hud-stopping, #ff2100); }
-.ship-hud-root .slot-glow.repairing { background-color: rgb(255, 255, 255); animation: ship-hud-repair-glow 2500ms linear infinite; }
-@keyframes ship-hud-repair-glow { 0% { opacity: 0.9; } 50% { opacity: 0; } 100% { opacity: 0.9; } }
+.ship-hud-root .slot-glow.repairing { background-color: white; --blink-peak: 0.9; animation-duration: 2500ms; }
+@media (prefers-reduced-motion: reduce) {
+  .ship-hud-root .cap-blink, .ship-hud-root .slot-glow { animation: none; opacity: var(--blink-peak, 1); }
+}
 .ship-hud-root .slot-target-blink { animation: ship-hud-target-blink 500ms step-end infinite; }
 @keyframes ship-hud-target-blink { 0% { opacity: 1; } 50% { opacity: 0.25; } }
 .ship-hud-root .slot-damage-blink { animation: ship-hud-damage-blink var(--t, 2000ms) linear 2; }
@@ -414,6 +415,7 @@ export class ShipHud extends LegacyHudControls {
 
   private readonly capCtx: CanvasRenderingContext2D;
   private readonly capBlinkHost: HTMLDivElement;
+  private capBlink: { col: HTMLDivElement; sprite: HTMLCanvasElement } | null = null;
   private capCellTex: HTMLImageElement | null = null;
   private capGlowTex: HTMLImageElement | null = null;
   private readonly capLayers = new CapacitorLayers<ReturnType<typeof capacitorLayout> & {
@@ -689,8 +691,9 @@ export class ShipHud extends LegacyHudControls {
     const layout = capacitorLayout(this.capMax, this.capRatio);
     const current = this.capLayers.current;
     if (this.capDirty || layout.columns !== current?.columns || layout.proportion !== current?.proportion) {
+      const resetBlink = this.capDirty || layout.columns !== current?.columns;
       this.capDirty = false;
-      const { proportion, blink, width, degrees } = layout;
+      const { proportion, width } = layout;
       const charged = hudColor(COLOR_ORANGE, this.colorMask);
       const glow = (k: number) => COLOR_DARK_ORANGE[k]! * (1 - proportion) + charged[k]! * proportion;
       // Approximate the local glow by adding it to the cell's own gray.
@@ -700,21 +703,23 @@ export class ShipHud extends LegacyHudControls {
         full: tinted(cell, [bright(0), bright(1), bright(2), 1]),
         shadow: tinted(cell, [0, 0, 0, .5]),
         empty: tinted(cell, [.5, .5, .5, .5]),
-      }, now, matchMedia("(prefers-reduced-motion: reduce)").matches);
+      }, now, this.reducedMotion.matches);
 
-      // Keep the additive blink on the innermost fully charged cell at the boundary.
-      this.capBlinkHost.replaceChildren();
-      if (blink !== null) {
-        const row = blink % 4;
+      // Move one sprite as charge changes. Hiding it at either limit keeps its clock running.
+      if (resetBlink || !this.capBlink) {
+        this.capBlinkHost.replaceChildren();
         const col = div(this.capBlinkHost, mid(60, width), mid(60, 56), width, 56, "powerColumn");
-        col.style.transformOrigin = "50% 50%";
-        col.style.transform = `rotate(${Math.floor(blink / 4) * degrees}deg)`;
-        const w = 10 - row * 2 + 3;
         const sprite = additive(glowTex, glowTex.naturalWidth, glowTex.naturalHeight,
           (r, g, b) => [r * charged[0] * 2, g * charged[1] * 2, b * charged[2] * 2]);
         sprite.className = "add cap-blink";
-        place(sprite, mid(width, w), row * 5, w, 7);
         col.appendChild(sprite);
+        this.capBlink = { col, sprite };
+      }
+      const active = capacitorBlinkCell(layout);
+      this.capBlinkHost.style.visibility = active ? "" : "hidden";
+      if (active) {
+        this.capBlink.col.style.transform = `rotate(${active.rotation}deg)`;
+        place(this.capBlink.sprite, mid(width, active.width), active.top, active.width, 7);
       }
     } else if (!this.capLayers.animating) return;
 
@@ -821,6 +826,7 @@ export class ShipHud extends LegacyHudControls {
   });
   private modulesSig = "";
   private glows = new Map<number, HTMLElement>();
+  private moduleBlinkStart: number | null = null;
   private sweeps = new Map<number, HTMLElement>();
 
   private slotCounts: RackCounts = { high: 0, mid: 0, low: 0 };
@@ -946,8 +952,16 @@ export class ShipHud extends LegacyHudControls {
     button?.classList.toggle("activating", this.activations.pending(m.itemID));
     const g = this.glows.get(m.itemID);
     if (g) {
-      g.style.display = m.active || m.repair || winding ? "" : "none";
+      const visible = m.active || m.repair || winding;
+      if (visible && g.style.display === "none") {
+        // BlinkSpriteA shares a wall clock across the rack, independent of cycle speed.
+        const time = Number(document.timeline.currentTime ?? performance.now());
+        this.moduleBlinkStart ??= time;
+        g.style.animationDelay = `${this.moduleBlinkStart - time}ms`;
+      }
+      g.style.display = visible ? "" : "none";
       g.classList.toggle("winding-down", winding);
+      g.classList.toggle("repairing", !!m.repair);
     }
     // The cycle, as the client's ramps sweep round a running module (ShipModuleButtonRamps): a share of the ring.
     const sw = this.sweeps.get(m.itemID);
@@ -1050,13 +1064,11 @@ export class ShipHud extends LegacyHudControls {
    */
   private setRepair(m: HudModule, d: SlotDamageState): void {
     const r = m.repair ?? null;
-    const glow = this.glows.get(m.itemID);
     if (!r) {
-      if (d.repair) { d.repair = null; d.ramps.style.display = "none"; d.img.style.visibility = ""; glow?.classList.remove("repairing"); if (glow && !m.active) glow.style.display = "none"; }
+      if (d.repair) { d.repair = null; d.ramps.style.display = "none"; d.img.style.visibility = ""; }
       return;
     }
     if (d.repair?.timer !== r) d.repair = { timer: r, share: m.damage ?? d.damage };
-    if (glow) { glow.classList.add("repairing"); glow.style.display = ""; }
     if (!(d.repair.share > 0) || !(r.durationMs > 0)) return;
     const done = Math.max(0, Math.min(1, moduleElapsed(r, Date.now(), this.effectSimNow?.()) / r.durationMs));
     const hp = 1 - d.repair.share * (1 - done);
@@ -1238,7 +1250,7 @@ export class ShipHud extends LegacyHudControls {
           glow.className = "slot-glow";
           glow.style.setProperty("--glow", `url("${TEX.slotGlow}")`);
           slot.appendChild(glow);
-          glow.style.display = module.active ? "" : "none";
+          glow.style.display = "none";
           this.glows.set(module.itemID, glow);
           const sweep = document.createElement("div");
           sweep.className = "slot-sweep legacy-cycle";

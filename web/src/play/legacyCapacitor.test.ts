@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { CapacitorLayers, capacitorLayout } from "./legacyCapacitor.ts";
+import { CapacitorLayers, capacitorBlinkCell, capacitorLayout } from "./legacyCapacitor.ts";
 import { overshot } from "./hudAnimation.ts";
 
 type Ring = { columns: number; charge: number };
@@ -27,6 +27,16 @@ test("capacitor columns follow hull capacity and the blink marks the last full c
   assert.equal(capacitorLayout(650, .5).width, 14);
   assert.equal(capacitorLayout(24000, .5).columns, 18);
   assert.equal(capacitorLayout(812.5, NaN).visible, 0);
+});
+
+test("the capacitor glow tracks the row, changes column and disappears at both limits", () => {
+  const at = (charge: number | null) => capacitorBlinkCell(capacitorLayout(812.5, charge));
+  for (const empty of [null, 0, .01, 1]) assert.equal(at(empty), null);
+  assert.deepEqual(at(.02), { rotation: 337.5, top: 15, width: 7 });
+  assert.deepEqual(at(.49), { rotation: 180, top: 5, width: 11 });
+  assert.deepEqual(at(.50), { rotation: 180, top: 0, width: 13 });
+  assert.deepEqual(at(.52), { rotation: 157.5, top: 15, width: 7 });
+  assert.deepEqual(at(.99), { rotation: 0, top: 5, width: 11 });
 });
 
 test("a late capacity starts one clockwise sweep while subsequent charge changes keep its phase", () => {

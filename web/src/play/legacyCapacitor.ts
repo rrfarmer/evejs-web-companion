@@ -16,6 +16,13 @@ export function capacitorLayout(maximum: number | null, ratio: number | null) {
   };
 }
 
+/** The additive glow follows the last charged cell, including its column rotation. */
+export function capacitorBlinkCell({ blink, degrees }: ReturnType<typeof capacitorLayout>) {
+  if (blink === null) return null;
+  const row = blink % 4;
+  return { rotation: Math.floor(blink / 4) * degrees, top: row * 5, width: 10 - row * 2 + 3 };
+}
+
 /** One layer per hull. Charge updates replace the artwork while keeping the
  * current sweep. A switch during a reveal fades only columns already visible. */
 export class CapacitorLayers<T extends { columns: number }> {
