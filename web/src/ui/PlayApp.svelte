@@ -51,7 +51,7 @@
   const dronesCompact = droneWindowCompact;
   import { combatFlag, combatFontSize, damageMessageShown } from "./combatSettings.ts";
   import type { CombatMessageIcon } from "../play/combatMessage.ts";
-  import { COMBAT_LOG_WORDS, combatNames, combatNoticeText, combatText, type CombatContact } from "../play/combatText.ts";
+  import { COMBAT_LOG_WORDS, combatNames, combatNoticeText, combatText, warpAttemptText, type CombatContact } from "../play/combatText.ts";
   import { combatNoticeShown } from "../bridge/combatNotices.ts";
   import type { ActionMessage, CorporationGoal, CorporationGoals, DailyGoal, DungeonJob, EpicArcsRead, FleetMenuAction, FreelanceJob, FreelanceProject, SeparateMissionDetails, StationServiceRestriction } from "../app/flow.ts";
   import type { EpicArcView } from "../bridge/epicArcs.ts";
@@ -6943,6 +6943,13 @@
     const rackFit = () => commandFit(hudSource().fit, liveFeed.hello?.shipID);
     const fittedHere = (itemID: number) => rackFit()?.slots.some(slot => slot.module?.itemID === itemID);
     const sensorName = sensorSiteNames(ids => s.flow.scannerSiteNames(ids));
+    // Preserve arrival order across local effects, server notices and damage
+    // while a previous hit is still waiting for its weapon or pilot name.
+    let combatLogQueue = Promise.resolve();
+    function publishCombatNotice(line: { text: string; markup: string }) {
+      addGameLogLine(line.text, "combat", line.markup);
+      if (combatFlag("damageMessageShowInspaceNotifications")) v.combatMessage.add(line.markup, null, null, null);
+    }
     const v = new SpaceView(liveFeed, {
       gotoDirection: (x, y, z) => fixed() ? Promise.resolve() : act("beyonce", "CmdGotoDirection", [x, y, z]).then(() => undefined),
       steerDirection: (x, y, z) => fixed() ? Promise.resolve() : act("beyonce", "CmdSteerDirection", [x, y, z]).then(() => undefined),
@@ -7616,6 +7623,14 @@
       miningScanFacts: typeID => s.flow.miningScanFacts([typeID]),
       onMiningGridExit: () => s.flow.clearSurveyScan(),
       indicationWords: () => s.store.words.get().templates,
+      onWarpAttempt: attempt => {
+        const line = warpAttemptText(attempt, {
+          words: s.store.words.get().templates, fontSize: storeValue(combatFontSize), show: combatFlag,
+        });
+        if (line) combatLogQueue = combatLogQueue.then(() => {
+          if (!disposed && session === s) publishCombatNotice(line);
+        }).catch(() => {});
+      },
       collapseWarning: () => s.flow.collapseWarning.get(),
       onSystem: musicSystem,
       hasInfoPanels: true,
@@ -7886,10 +7901,6 @@
       if ((d.limits.droneBandwidth ?? 0) > 0 || (d.bay?.length ?? 0) > 0 || (d.inSpace?.length ?? 0) > 0) open("drones");
     }).catch(() => {});
     (window as unknown as { __play: unknown }).__play = { live: liveFeed, view: v, session: s, audio: uiAudioLog, appView: () => view };
-    // Damage numbers: each new entry of the damage log (the client's damage notifications) floats up in space.
-    // Keep the identity observed on grid and publish in arrival order even when
-    // a later hit's weapon name is available first.
-    let combatLogQueue = Promise.resolve();
     const stopCombatNotices = s.flow.onCombatNotice(notice => {
       if (!combatNoticeShown(notice.key, combatFlag)) return;
       const bracket = v.itemName(notice.counterpartID);
@@ -7900,8 +7911,7 @@
         const line = combatNoticeText(notice, bracket, {
           names: s.store.names.get().resolved, words: s.store.words.get().templates, fontSize: storeValue(combatFontSize),
         });
-        addGameLogLine(line.text, "combat", line.markup);
-        if (combatFlag("damageMessageShowInspaceNotifications")) v.combatMessage.add(line.markup, null, null, null);
+        publishCombatNotice(line);
       }).catch(() => {});
     });
     const logCombatLine = (d: DamageEvent, impact?: Promise<boolean>) => {

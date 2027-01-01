@@ -9,6 +9,7 @@ import { MountedEffects } from "../bridge/mountedEffects.ts";
 import { Tethers } from "../bridge/tether.ts";
 import { MissileFrames } from "./missileFrames.ts";
 import { CloakTransitions } from "../play/cloakTransition.ts";
+import { WarpAttempts } from "../play/warpAttempts.ts";
 import { Park, Ballpark, kindOf, marshalDecode, readFeedItem, applyToPark, type Ball, type FeedItem } from "virtual:destiny";
 
 interface ClockSample { simTime: number; simDilation?: number }
@@ -19,6 +20,7 @@ export class LivePark {
   readonly mountedEffects = new MountedEffects();
   readonly tethers = new Tethers();
   readonly cloaks = new CloakTransitions();
+  readonly warpAttempts = new WarpAttempts();
   readonly missileFrames = new MissileFrames(kindOf);
   park = this.createPark();
   /** The hull whose SetState, including replayed effects, has been applied. */
@@ -54,6 +56,7 @@ export class LivePark {
         this.tethers.reset();
         this.cloaks.reset();
         this.missileFrames.clear();
+        this.warpAttempts.clear();
         this.park = this.createPark();
         this.items = 0;
         this.resets++;
@@ -101,11 +104,13 @@ export class LivePark {
       this.tethers.reset();
       this.cloaks.reset();
       this.missileFrames.clear();
+      this.warpAttempts.clear();
     };
     park.onBallsRemoved = gone => this.missileFrames.removed(gone, park.ballpark.balls, performance.now());
     park.onEvent = (name, args) => {
       if (name === "OnSpecialFX") {
         this.moonDrills.onEffect(args);
+        this.warpAttempts.hear(park.ego, args);
         this.mountedEffects.hear(args, this.effectSimNow() ?? this.simNow());
         this.tethers.hear(args);
       }
@@ -126,6 +131,7 @@ export class LivePark {
     this.tethers.reset();
     this.cloaks.reset();
     this.missileFrames.clear();
+    this.warpAttempts.clear();
     this.readyHull.set(null);
   }
 

@@ -1,11 +1,13 @@
 import { formatTemplate, plainText } from "../bridge/clientWords.ts";
 import { COMBAT_NOTICE_WORDS, type CombatNotice } from "../bridge/combatNotices.ts";
+import { WARP_ATTEMPT_WORDS, type WarpAttempt } from "./warpAttempts.ts";
 import { nameKey, type NameKind, type NameRef, type NamesState, type WordsState } from "../store/names.ts";
 import type { DamageEvent } from "../store/types.ts";
 
 const KEYS = ["AttackHits", "AttackMiss", "AttackHitsR", "AttackMissR", "AttackHitsRD", "AttackMissRD", "AttackHitsBanked", "AttackMissBanked"];
 export const COMBAT_LOG_WORDS = [
   ...COMBAT_NOTICE_WORDS,
+  ...WARP_ATTEMPT_WORDS,
   ...KEYS.map(key => `dialog:${key}/body`),
   ...[1, 2, 3, 4, 5, 6].map(tier => `UI/Inflight/HitQuality${tier}`),
 ];
@@ -39,6 +41,32 @@ export interface CombatTextOptions {
   readonly show: (key: string) => boolean;
 }
 
+function logStyle(fontSize: number) {
+  return {
+    strongColor: "<color=0xff00ffff>", faintColor: "<color=0x77ffffff>",
+    fontMarkUpStart: `<font size=${Math.max(10, fontSize - 2)}>`, fontMarkUpEnd: "</font>",
+  };
+}
+
+function bracketName(caption: string): string {
+  return plainText(caption).replace(/[\r\n]+/g, " ").trim();
+}
+
+/** Show Tactical Notifications controls witnesses. A participant always
+ * gets the line in the Log, even with ordinary damage messages disabled. */
+export function warpAttemptText({ effect, role, attacker, defender }: WarpAttempt,
+  { words, fontSize, show }: Pick<CombatTextOptions, "words" | "fontSize" | "show">) {
+  if (role === "Other" && !show("notifyMessagesEnabled")) return null;
+  const from = bracketName(attacker), to = bracketName(defender);
+  if (!from || !to) return null;
+  const template = words[`dialog:On${effect}${role}/body`];
+  const kind = effect === "WarpScramble" ? "scramble" : "disruption";
+  const markup = template
+    ? formatTemplate(template, { attacker: from, defender: to, ...logStyle(fontSize) }, { nameOf: () => "" }).trim()
+    : `Warp ${kind} attempt from ${role === "Attacker" ? "you" : from} to ${role === "Defender" ? "you!" : to}`;
+  return { markup, text: plainText(markup).trim() };
+}
+
 /** tactical.OnCombatMessage uses the other ship's bracket caption. It
  * supplies the module as a typed substitution, independent of Show Weapon.
  * The delivered amount belongs inside the dialog and is never a damage hit. */
@@ -47,11 +75,10 @@ export function combatNoticeText(notice: CombatNotice, bracket: string | null,
   const { key, amount, moduleTypeID } = notice;
   const template = words[`dialog:${key}/body`];
   const nameOf = (kind: NameKind, id: number) => names[nameKey(kind, id)] || `Type ${id}`;
-  const specialObject = plainText(bracket ?? "").replace(/[\r\n]+/g, " ").trim() || "Some object";
+  const specialObject = bracketName(bracket ?? "") || "Some object";
   const markup = template ? formatTemplate(template, {
     type: moduleTypeID, specialObject, amount: amount ?? 0,
-    strongColor: "<color=0xff00ffff>", faintColor: "<color=0x77ffffff>",
-    fontMarkUpStart: `<font size=${Math.max(10, fontSize - 2)}>`, fontMarkUpEnd: "</font>",
+    ...logStyle(fontSize),
   }, { nameOf }).trim() : [nameOf("type", moduleTypeID), specialObject, amount].filter(part => part !== null).join(" · ");
   return { markup, text: plainText(markup).trim() };
 }
@@ -80,8 +107,7 @@ export function combatText(d: DamageEvent, contact: CombatContact, { names, word
       : "";
     const args = {
       source: objectName, target: objectName, owner, weapon: d.weaponTypeID ?? 0, extraNameText,
-      strongColor: "<color=0xff00ffff>", faintColor: "<color=0x77ffffff>",
-      fontMarkUpStart: `<font size=${Math.max(10, fontSize - 2)}>`, fontMarkUpEnd: "</font>",
+      ...logStyle(fontSize),
     };
     let markup = template ? formatTemplate(template, args, { nameOf }).trim() : "";
     if (!markup) {

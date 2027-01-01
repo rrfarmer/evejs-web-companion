@@ -47,6 +47,7 @@ import { activeTargetID, activeTargetName } from "./activeTarget.ts";
 import { WarpTunnel } from "./warpTunnel.ts";
 import { WormholeTransit, WORMHOLE_START_MS, WORMHOLE_MIDDLE_MS, WORMHOLE_CAMERA_RETURN_MS, WORMHOLE_STOP_MS } from "./wormholeTransit.ts";
 import { TurretFx, fxGuid, mountedGraphic } from "./turretFx.ts";
+import type { WarpAttempt } from "./warpAttempts.ts";
 import { MountedBeams } from "./mountedBeam.ts";
 import { impactOverlayOf, IMPACT_ANIMATIONS, type ImpactOverlay } from "../three/impactOverlay.ts";
 import { MissileFx } from "./missileFx.ts";
@@ -345,6 +346,7 @@ export interface SpaceViewOptions {
   miningScanFacts?: (typeID: number) => Promise<ReadonlyMap<number, MiningScanTypeFacts>>;
   onMiningGridExit?: () => void;
   indicationWords?: () => Readonly<Record<string, string | null | undefined>>;
+  onWarpAttempt?: (attempt: WarpAttempt) => void;
   collapseWarning?: () => { readonly seconds: number } | null;
   windowLayer?: { element: HTMLElement; raise(el: HTMLElement): void };
   /** Non-interactive flight messages stay legible over the side panels. */
@@ -7542,6 +7544,9 @@ export class SpaceView {
       this.sensorSounds.pointAt(null);
     }
     const gridReady = scanGridReady(this.live.hello, this.live.readyHull.get(), shipNow);
+    if (gridReady && shipNow !== null && this.options.onWarpAttempt) {
+      this.live.warpAttempts.flush(shipNow, id => this.itemName(id), this.options.onWarpAttempt);
+    }
     this.dscan?.syncGrid(gridReady, gridReset || systemChanged);
     const jumpHeader = this.temporaryIndication.takeJump(systemID, shipNow, gridReady && this.entryReady());
     if (jumpHeader) this.showTemporaryIndication(jumpHeader, "", false, CYNO_INDICATION_MS);
