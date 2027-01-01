@@ -140,8 +140,9 @@ import { SolarSystemMapWindow, MARKER_GROUPS, type MapScanResult } from "./solar
 import { Neocom, NEOCOM_POSITION_CHANGED, neocomSideOffset, type ChatRailEntry, type NeocomSkillState } from "./neocom.ts";
 import { bracketIcon, bracketLabelsLeft, hasBracketData, loadBrackets } from "./brackets.ts";
 import { BracketUpdates, bracketRow } from "./bracketRows.ts";
-import { sensorOrders, sensorWarpTarget, siteCorners, siteDisplay, visibleSensorLocations, type SensorLocation, type SensorMark } from "./sensorSites.ts";
+import { sensorOrders, sensorWarpTarget, siteCorners, visibleSensorLocations, type SensorLocation, type SensorMark } from "./sensorSites.ts";
 import { SensorSweep } from "./sensorSweep.ts";
+import { createSensorBracket, DepartingSites, showSensorBracket } from "./sensorBracket.ts";
 import { SensorSky } from "./sensorSky.ts";
 import { sensorAudio } from "./sensorAudio.ts";
 import { sensorPreferences, type SensorPreferences } from "./sensorPreferences.ts";
@@ -775,10 +776,13 @@ export class SpaceView {
   private autoTracking = false;
   private readonly brackets = document.createElement("div");
   private readonly sensors: SensorPreferences;
+  private readonly offSensorFilters: () => void;
   /** The sensor overlay's layer (uicore.layer.sensorSuite) and its site brackets by scan id. */
   private readonly sensorLayer = document.createElement("div");
   private readonly sensorEls = new Map<string, HTMLDivElement>();
   private readonly sensorData = new WeakMap<HTMLElement, SensorMark>();
+  private readonly departingSites = new DepartingSites();
+  private readonly reduceSensorMotion = matchMedia("(prefers-reduced-motion: reduce)");
   /** The tactical overlay's compass (its geometry by base radius and active range, its labels' places). */
   private tactical: { key: string; group: THREE.Group; ranges: TacticalRanges; labels: HTMLElement; places: { el: HTMLElement; at: THREE.Vector3 }[]; connectors: THREE.Mesh; velocity: THREE.Mesh; action: THREE.LineSegments; navBrackets: HTMLDivElement[]; maps: THREE.Texture[]; anchors: THREE.Mesh } | null = null;
   private readonly sensorSounds = sensorAudio();
@@ -1043,7 +1047,7 @@ export class SpaceView {
   private openOverlapTooltip(id: number | null, siteAnchor: HTMLElement | null = null): void {
     this.closeOverlapTooltip();
     const el = id !== null ? this.bracketEls.get(id) ?? null : siteAnchor;
-    if (!el?.isConnected || el.style.display === "none") return;
+    if (!el?.isConnected || el.style.display === "none" || (siteAnchor && !this.currentSite(siteAnchor))) return;
     const box = el.getBoundingClientRect();
     const entities = new Map((this.snapshot?.entities ?? []).map((e) => [e.itemID, e]));
     const self = id !== null ? entities.get(id) : undefined;
@@ -1846,6 +1850,17 @@ export class SpaceView {
     this.combatMessage = new CombatMessage(options.combatLayer ?? this.root, options.overviewPilotID ?? null);
     this.sensors = sensorPreferences(options.overviewPilotID);
     this.sensors.setSystem(live.hello?.solarSystemID ?? null);
+    // Release input during the settings change. A second toggle can arrive
+    // before the next render, especially during the first scene load.
+    this.offSensorFilters = this.sensors.subscribe(() => {
+      const hideAll = this.sensors.suppressed || (!this.sensors.enabled && !this.sensorSweep.running);
+      const fadeAt = this.sensors.suppressed || this.reduceSensorMotion.matches ? undefined
+        : (live.effectSimNow() ?? live.simNow()) - live.park.timeAdjusted;
+      for (const [id, el] of this.sensorEls) {
+        const site = this.sensorData.get(el);
+        if (hideAll || !site || !this.sensors.includes(site.kind)) this.retireSite(id, el, fadeAt);
+      }
+    });
     useHullTextureRenderer(this.renderer);
     this.root.className = "space";
     // Toggled3DViewWarning's words, asked for up front (they show the moment the key is pressed)
@@ -2584,6 +2599,7 @@ export class SpaceView {
     this.setCombatView(false);
     this.speedOrders.cancel();
     this.sensorSweep.reset();
+    this.departingSites.clear();
     this.sensorSky.dispose();
     this.sensorSounds.pointAt(null);
     this.moduleTargetOrders.clear();
@@ -2598,6 +2614,7 @@ export class SpaceView {
     this.selectedSize.disconnect();
     hideTooltipWithin(this.selectedWin.body);
     this.offHudTop?.();
+    this.offSensorFilters();
     this.stanceButtons?.dispose();
     this.neocom?.dispose();
     for (const panel of this.jumpBridgePanels.values()) panel.destroy();
@@ -5714,12 +5731,15 @@ export class SpaceView {
     if (this.snapshot?.entities.some((e) => e.itemID === itemID)) this.focusOn(itemID);
   }
 
-  private retireSite(id: string, el: HTMLElement): void {
+  private retireSite(id: string, el: HTMLElement, fadeAt?: number): void {
     if (this.trackedObjective === el) this.trackedObjective = null;
     if (el.classList.contains("overlap-lit")) this.closeOverlapTooltip();
     if (el.classList.contains("radial-marked")) this.radial.close();
     this.sensorEls.delete(id);
-    el.remove();
+    this.sensorSounds.retire(id);
+    const position = this.sensorData.get(el)?.position;
+    if (position && fadeAt !== undefined) this.departingSites.start(id, el, position, fadeAt);
+    else el.remove();
   }
 
   /**
@@ -5750,30 +5770,32 @@ export class SpaceView {
     const visibleSites = sites.filter(s => this.sensors.includes(s.kind));
     const ego = this.snapshot?.ship?.position ?? null;
     const direction = this.camera.getWorldDirection(new THREE.Vector3());
-    const sweep = this.sensorSweep.advance(simMs - this.live.park.timeAdjusted, ready,
+    const parkMs = simMs - this.live.park.timeAdjusted;
+    const sweep = this.sensorSweep.advance(parkMs, ready,
       on && !this.actions.controllingStructure?.(), ego, direction, visibleSites);
     const hideSky = this.snapshot?.ship?.mode === "WARP" || document.body.classList.contains("companion-ui-hidden");
     this.sensorSky.update(this.scene, ready && ego ? this.sensorSweep.sky(hideSky) : null);
+    const project = (el: HTMLElement, position: NonNullable<SensorMark["position"]>) => {
+      const rel = new THREE.Vector3(position[0] - origin.x, position[1] - origin.y, -(position[2] - origin.z));
+      const p = rel.clone().project(this.screenCam);
+      const onScreen = p.z < 1 && Math.abs(p.x) <= 1.05 && Math.abs(p.y) <= 1.05;
+      el.style.display = onScreen ? "" : "none";
+      if (!onScreen) return null;
+      el.style.transform = `translate(${((p.x + 1) / 2) * w}px, ${((1 - p.y) / 2) * h}px)`;
+      return rel;
+    };
+    const reduced = this.reduceSensorMotion.matches;
+    if (!ready || reduced) this.departingSites.clear();
+    else this.departingSites.update(parkMs, project);
     const seen = new Set<string>();
     for (const s of visibleSites) {
-      if (!on && !sweep) break;
+      if (!ready || (!on && !sweep)) break;
       if (!s.position) continue;
       seen.add(s.targetID);
       let el = this.sensorEls.get(s.targetID);
       if (!el) {
-        el = document.createElement("div");
-        el.className = "sensor-site";
-        const tex = (p: string) => clientTexture(p);
-        const corners = [[1, -1], [-1, -1], [-1, 1], [1, 1]].map(([x, y]) =>
-          `<span class="ss-outer" style="transform:translate(${x! * 11}px,${y! * 11}px)"></span>`).join("");
-        const spinners = s.kind === "signature"
-          ? `<img class="ss-spin ss-spin-in" src="${tex("res:/UI/Texture/classes/SensorSuite/CircleDots_Inner.png")}" alt=""><img class="ss-spin ss-spin-out" src="${tex("res:/UI/Texture/classes/SensorSuite/CircleDots_Outer.png")}" alt="">`
-          : "";
-        const inner = s.location?.kind === "structure" ? bracketIcon(s.location) : null;
-        el.innerHTML = `${spinners}<img class="ss-inner" src="${inner ?? tex(siteDisplay[s.kind].icon)}" alt="">${corners}<div class="ss-label"><div class="ss-code"><b></b><span></span></div><div class="ss-name"></div></div>`;
-        el.classList.add(s.kind);
-        el.style.setProperty("--site-color", siteDisplay[s.kind].color);
-        el.dataset.site = s.targetID;
+        this.departingSites.remove(s.targetID);
+        el = createSensorBracket(s, s.location?.kind === "structure" ? bracketIcon(s.location) : null);
         const id = s.targetID;
         const hoverSound = s.kind === "signature" ? "ui_scanner_state_signature" : s.kind === "anomaly" ? "ui_scanner_state_anomaly" : null;
         el.dataset.sound = hoverSound ?? "";
@@ -5802,24 +5824,16 @@ export class SpaceView {
         el.dataset.set = set;
         el.querySelectorAll<HTMLElement>(".ss-outer").forEach((o, n) => o.style.setProperty("--tex", `url(${clientTexture(`res:/UI/Texture/classes/SensorSuite/${set}_${n + 1}.png`)})`));
       }
-      // Personal, shared and mission markers stay usable while other sites
-      // fade in. Only the sweep's end enables those brackets.
-      const delay = sweep?.delays.get(s.targetID);
-      if (sweep && delay !== undefined) {
-        el.style.opacity = String(Math.max(0, Math.min(1, (sweep.elapsed - delay) / .25)));
-        el.style.pointerEvents = "none";
-      } else if (el.style.opacity !== "") { el.style.opacity = ""; el.style.pointerEvents = ""; }
-      const rel = new THREE.Vector3(s.position[0] - origin.x, s.position[1] - origin.y, -(s.position[2] - origin.z));
-      const p = rel.clone().project(this.screenCam);
-      const onScreen = p.z < 1 && Math.abs(p.x) <= 1.05 && Math.abs(p.y) <= 1.05;
-      el.style.display = onScreen ? "" : "none";
-      if (!onScreen) continue;
-      el.style.transform = `translate(${((p.x + 1) / 2) * w}px, ${((1 - p.y) / 2) * h}px)`;
+      showSensorBracket(el, !previous, sweep, reduced);
+      const rel = project(el, s.position);
+      if (!rel) continue;
       if (el.classList.contains("hover") || this.frameCount % 30 === 0) {
         (el.querySelector(".ss-code span") as HTMLElement).textContent = fmtDistance(rel.length(), 1);
       }
     }
-    for (const [id, el] of this.sensorEls) if (!seen.has(id)) this.retireSite(id, el);
+    for (const [id, el] of this.sensorEls) {
+      if (!seen.has(id)) this.retireSite(id, el, ready && !reduced ? parkMs : undefined);
+    }
     if (compass?.visible) {
       compass.update(now, on, ego, direction, visibleSites, sweep);
     }
@@ -5844,7 +5858,7 @@ export class SpaceView {
   /** Resolve again on activation. A sweep, a gate or a grid change can retire a visible bracket. */
   private currentSite(el: HTMLElement): SensorMark | null {
     const site = this.sensorData.get(el);
-    return site && this.sensorEls.get(site.targetID) === el ? site : null;
+    return site && el.style.pointerEvents !== "none" && this.sensorEls.get(site.targetID) === el ? site : null;
   }
 
   /** A site is a client-side ball. Hand its position or scan identity to the command,
@@ -7260,8 +7274,6 @@ export class SpaceView {
       // The HUD may have been created before the first park hello identified the system.
       if (!alternateCamerasAllowed(systemID) && this.flightCamera.mode !== "orbit") this.switchCamera("orbit");
       else this.refreshCameraButton();
-      // Codes can reappear after a gate. A held action still belongs to the old marker.
-      for (const [id, el] of this.sensorEls) this.retireSite(id, el);
       if (directionalScannerSuppressed(systemID)) {
         this.dscanKey = null;
         this.dscan?.close();
@@ -7272,6 +7284,9 @@ export class SpaceView {
       this.actions.anomalies?.();
     }
     if (gridReset || systemChanged) {
+      // Even a repeated code on the new grid must get its own input and reveal state.
+      this.departingSites.clear();
+      for (const [id, el] of this.sensorEls) this.retireSite(id, el);
       this.dscanKey = null;
       this.sensorSweep.reset();
       this.sensorSounds.pointAt(null);

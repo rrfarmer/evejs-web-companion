@@ -38,7 +38,10 @@ test("stationary hover shares a loop, switching sites releases it and leaving re
   audio.pointAt({ id: "XYZ-456", sound: "ui_scanner_state_anomaly" });
   assert.equal(active.signal?.aborted, true);
   assert.equal(starts[5]?.signal?.aborted, false);
-  audio.pointAt(null);
+  audio.retire(first.id);
+  assert.equal(starts[5]?.signal?.aborted, false);
+  audio.retire("XYZ-456");
+  assert.equal(starts[5]?.signal?.aborted, true);
   audio.pointAt(null);
   assert.equal(starts[5]?.signal?.aborted, true);
   assert.equal(starts.at(-1)?.name, "ui_scanner_mouseover_stop");

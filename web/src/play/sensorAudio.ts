@@ -23,6 +23,9 @@ export function sensorAudio(play = playUiEvent, stop = stopUiSound) {
         void play(name, undefined, { playStopCue: true });
       } else void play(name);
     },
+    retire(id: string) {
+      if (hover?.id === id) this.pointAt(null);
+    },
     pointAt(site: { id: string; sound: string } | null) {
       if (site?.id === hover?.id) return;
       if (hover) {

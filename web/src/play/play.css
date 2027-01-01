@@ -1403,6 +1403,13 @@ body.companion-ui-hidden .fly-space .space > *:not(canvas):not(.jump-flash) { vi
 .sensor-site .ss-spin-out { animation: ss-spin-rev 40s linear infinite; }
 @keyframes ss-spin { to { transform: rotate(360deg); } }
 @keyframes ss-spin-rev { to { transform: rotate(-360deg); } }
+.sensor-site .ss-pulse { position: absolute; left: 8px; top: 8px; width: 0; height: 0; pointer-events: none; }
+.sensor-site .ss-pulse img { left: 0; top: 0; opacity: 0; transform: translate(-50%, -50%); }
+.sensor-site.ss-detected .ss-inner { opacity: 0; }
+@media (prefers-reduced-motion: reduce) {
+  .sensor-site .ss-spin { animation: none; }
+  .sensor-site.ss-detected .ss-inner { opacity: .5; }
+}
 /* SensorOverlaySiteTooltipRow: its bracket's outer colour at 0.25 behind it, its inner icon at 16 px */
 .bracket-overlap .bo-row.bo-site, .bracket-overlap .bo-label.bo-site, .bracket-overlap .bo-dist.bo-site { position: relative; isolation: isolate; }
 /* the list not compact: icon | name (150 at most, faded at its end) | distance */
