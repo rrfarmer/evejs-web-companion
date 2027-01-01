@@ -114,6 +114,8 @@ import { ALERT_ANIMATION_MS, ALERT_DURATION_MS, CAPACITOR, CapsuleWarning, HULL,
 import { LocationBanner, DEPLETION_COLORS, DEPLETION_FORMATTED_LABEL, DEPLETION_LABELS, PLANET_TYPE_LABELS, beltOriginalCounts, depletionStatus, dungeonOriginalCounts, locationNameParts, RESOURCE_HARVESTING_ARCHETYPES } from "./locationBanner.ts";
 import { CYNO_INDICATION_MS, cynoHeader, shipIndication, shipStoppingText, warpProgress } from "../space/actionIndication.ts";
 import { flightCaption, maneuverIndication, TemporaryCaption, WarpArrival } from "./flightCaption.ts";
+import { ABYSS_POCKET_LABELS, EXPIRATION_INDICATION_MS } from "../bridge/abyssalKeys.ts";
+import { pocketWarningText } from "./pocketWarning.ts";
 import { ownJumpIndication, travelCaption, type TravelIndication } from "./travelIndication.ts";
 import { canScoopVessel, SCOOP_VESSEL_LABEL, STORE_VESSEL_LABEL, type StorageMenu, type StorageOffer } from "../app/shipStorage.ts";
 import type { FlightNow, ShipManeuver } from "../bridge/movementWrites.ts";
@@ -333,6 +335,7 @@ export interface SpaceViewOptions {
   miningScanFacts?: (typeID: number) => Promise<ReadonlyMap<number, MiningScanTypeFacts>>;
   onMiningGridExit?: () => void;
   indicationWords?: () => Readonly<Record<string, string | null | undefined>>;
+  collapseWarning?: () => { readonly seconds: number } | null;
   windowLayer?: { element: HTMLElement; raise(el: HTMLElement): void };
   /** Non-interactive flight messages stay legible over the side panels. */
   combatLayer?: HTMLElement;
@@ -1823,6 +1826,8 @@ export class SpaceView {
   /** IndicationMessageStandard.icon: the command's icon (Command.GetIcon), 32 x 32 left of the caption. */
   private readonly modeIcon = document.createElement("img");
   private readonly temporaryIndication = new TemporaryCaption();
+  private lastCollapseWarning: { readonly seconds: number } | null = null;
+  private withdrawCollapse: (() => boolean) | null = null;
   private travel: { notice: TravelIndication; logged: boolean; until: number } | null = null;
   private captionBlink: Animation | null = null;
   private readonly modeHeader = document.createElement("div");
@@ -1865,7 +1870,7 @@ export class SpaceView {
     this.root.className = "space";
     // Toggled3DViewWarning's words, asked for up front (they show the moment the key is pressed)
     this.actions.requestWords?.(["UI/Shared/ExteriorViewDisabled", "UI/Shared/PressToRestoreView", "UI/Commands/CmdGetLocationMenuForNavigation",
-      "UI/Commands/CmdGetLocationMenuForNavigationDesc", "UI/Commands/ClickTarget"]);
+      "UI/Commands/CmdGetLocationMenuForNavigationDesc", "UI/Commands/ClickTarget", ABYSS_POCKET_LABELS.collapseHeader, ABYSS_POCKET_LABELS.collapseSubject]);
     this.renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.root.appendChild(this.renderer.domElement);
@@ -2874,6 +2879,18 @@ export class SpaceView {
   }
 
   private updateIndication(snapshot: Snapshot | null, now: number): void {
+    const warning = this.options.collapseWarning?.() ?? null;
+    if (warning !== this.lastCollapseWarning) {
+      this.lastCollapseWarning = warning;
+      this.withdrawCollapse?.();
+      this.withdrawCollapse = null;
+      if (warning) {
+        const message = pocketWarningText(warning.seconds, this.options.indicationWords?.() ?? {});
+        this.locationBanner.clear();
+        this.captionBlink?.cancel();
+        this.withdrawCollapse = this.temporaryIndication.show(message, now, EXPIRATION_INDICATION_MS);
+      }
+    }
     const temporary = this.temporaryIndication.current(now);
     // A jump can complete while the shortcut or temporary caption is still up.
     // Record the named departure independently, once both location rows arrive.

@@ -702,6 +702,37 @@ test("fighter destination components with whole values go as reals like the figh
     [ids, "GOTO_POINT", [{ type: "real", value: 0 }, -12.5, { type: "real", value: 4625 }]]);
 });
 
+test("the held pocket timer follows one content ID across room changes and clears on finish or departure", async () => {
+  const hand = handTicked();
+  const built = build(IN_SPACE, hand.options);
+  const { bridgeSessionID } = await built.pilots.selectCharacter([PILOT, null, true], null, FIELDS);
+  const { session, pilots } = built;
+  const id = Buffer.from("pocket-e");
+  const end = 134008860000000000n;
+  const enter = index => session.notify("OnAbyssalLocationEntered", [{ type: "dict", entries: [
+    [Buffer.from("content_id"), id], [Buffer.from("location_id"), index],
+  ] }]);
+  const timer = () => pilots.pocketTimer(WHOSE, bridgeSessionID);
+  const room = () => pilots.pocketRoom(WHOSE, bridgeSessionID);
+  enter(1);
+  session.notify("OnAddExpiryDurationForAbyssalContent", [end]);
+  assert.deepEqual(timer(), { type: "long", value: String(end) });
+  assert.equal(pilots.pocketTimerType(WHOSE, bridgeSessionID), 11);
+  session.notify("OnAbyssalLocationExited");
+  enter(2);
+  assert.deepEqual(room().entries, [["content_id", "pocket-e"], ["location_id", 2]]);
+  session.notify("OnAbyssalContentFinished", [Buffer.from("old"), 11]);
+  assert.deepEqual(timer(), { type: "long", value: String(end) });
+  session.notify("OnAbyssalContentFinished", [id, 11]);
+  assert.equal(timer(), null);
+  assert.equal(room(), null);
+  session.notify("OnAddExpiryDurationForVoidSpaceContent", [end]);
+  assert.equal(pilots.pocketTimerType(WHOSE, bridgeSessionID), 16);
+  session.change({ solarsystemid2: [34000001, SYSTEM] });
+  assert.equal(timer(), null);
+  assert.equal(room(), null);
+});
+
 test("a pilot left in space is selected in space and given a ballpark as the client makes one", async () => {
   const hand = handTicked();
   const built = build(IN_SPACE, hand.options);

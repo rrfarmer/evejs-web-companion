@@ -3,12 +3,15 @@ import { crimewatchTimers, type CrimewatchReading } from "../space/crimewatch.ts
 import { engagementTimer } from "./engagementTimers.ts";
 import { jumpTimerViews, type JumpTimers } from "./jumpTimers.ts";
 import { protectionViews, type ProtectionTimers } from "./protectionTimers.ts";
+import type { PocketTimer } from "../bridge/pocketTimer.ts";
+import { pocketDial } from "./pocketWarning.ts";
 
 interface TimerSources {
   readonly reading: CrimewatchReading | null;
   readonly boosters: readonly ActiveBooster[] | null;
   readonly jumps: JumpTimers | null;
   readonly protection: ProtectionTimers;
+  readonly pocket?: PocketTimer | null;
   readonly shipID?: number | null;
 }
 
@@ -41,5 +44,9 @@ export function flightTimers(sources: TimerSources, nowMs: number, simNowMs?: nu
   if (booster) add(booster, wall);
   for (const v of jumpTimerViews(jumps, wall)) add(v, wall);
   for (const v of protectionViews(protection, shipID, sim)) add(v, sim);
+  if (sources.pocket && simNowMs !== undefined) {
+    const expiry = pocketDial(sources.pocket, simNowMs);
+    if (expiry) add(expiry, simNowMs);
+  }
   return { engagement, booster, views };
 }

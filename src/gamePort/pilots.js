@@ -57,6 +57,7 @@ const { remoteObjectReference } = require("./objectReference");
 const packets = require("./packets");
 const { connectTcp, gameEndpoint } = require("./tcp");
 const { longKeptToBridgeJson, notificationToBridgeJson, sessionChangeToBridgeJson, wireToBridgeJson } = require("./bridgeJson");
+const { pocketAfter, samePocketSpace } = require("../../web/src/bridge/pocketTimer.ts");
 const { noticeTargetMatches } = require("./publicGateway");
 const { NativeLocalChat } = require("./localChat");
 const { GAME_PORT_HANDLE_PREFIX } = require("../pilotTransport");
@@ -1411,13 +1412,8 @@ function createGamePortPilots({
   // the pilot's stream as it arrives, and with the next answer, which is what a reader with no stream has.
   // So the copy kept for the answer names the stream frame it also went out in (its cursor), and a reader
   // that has both can tell they are one.
-  // The Abyssal pocket's timer, as the client's abyss service is told it (abyssal_service.py
-  // OnAddExpiryDurationForAbyssalContent, 128 to 131): its end, kept for the pilot until OnAbyssalContentFinished or
-  // the session leaves Abyssal space (the session's change, below), so that a browser drawing the pilot afresh is
-  // answered it (pocketTimer). The client is told it once, at the pocket's entry, and keeps it.
-  // The pocket's room too (OnAbyssalLocationEntered's client_data, 75 to 93: its location_id is the room), kept until
-  // the session leaves Abyssal space, as the client keeps the objective chain it starts with it (OnSessionChanged,
-  // 195 to 207), for the Abyssal info panel of a browser drawing the pilot afresh (pocketRoom).
+  // Expiry and room notices are sent once. A browser rejoining this pilot
+  // reads the held game-port notices without asking the world to replay them.
   // The tales of the pilot's system as last told (incursionSvc.OnTaleData: (solarSystemID, {taleID: tale}), sent once
   // after each change of solar system), kept until OnTaleRemove names one of them or the session changes system, so a
   // browser drawing the pilot afresh is answered the incursion it is in (taleData).
@@ -1428,9 +1424,7 @@ function createGamePortPilots({
       const tales = entry.taleData[1] && Array.isArray(entry.taleData[1].entries) ? entry.taleData[1].entries : [];
       if (tales.some((pair) => Number(pair[0]) === removed)) entry.taleData = null;
     }
-    if (notification.method === "OnAddExpiryDurationForAbyssalContent") entry.pocketTimer = notification.args[0] ?? null;
-    else if (notification.method === "OnAbyssalContentFinished") entry.pocketTimer = null;
-    else if (notification.method === "OnAbyssalLocationEntered") entry.pocketRoom = notification.args[0] ?? null;
+    entry.pocket = pocketAfter(entry.pocket ?? null, notification.method, notification.args ?? []);
   }
 
   function record(entry, notification) {
@@ -2365,12 +2359,9 @@ function createGamePortPilots({
       keepDogmaWork(entry, entry.dogma.processSessionFreshness(changes, session.attributes.charid));
       // What the client's own services tell its object cache to forget on this change.
       forgetNamed(entry, namedOnSessionChange(changes, entry.session.attributes));
-      // Out of Abyssal space (idCheckers.IsAbyssalSpaceSystem: 32,000,000 to 32,999,999) the pocket's timer is no more.
-      // In another system the tales told of the old one are not this one's; its own come after the change.
-      if ("solarsystemid2" in changes) entry.taleData = null;
-      if ("solarsystemid2" in changes && !(Number(changes.solarsystemid2[1]) >= 32000000 && Number(changes.solarsystemid2[1]) <= 32999999)) {
-        entry.pocketTimer = null;
-        entry.pocketRoom = null;
+      if ("solarsystemid2" in changes) {
+        entry.taleData = null;
+        if (entry.pocket && !samePocketSpace(entry.pocket.timerType, Number(changes.solarsystemid2[1]))) entry.pocket = null;
       }
       // A new place, or a new ship: what dogma said of the old one is not about this one, and nor is what a container listed.
       if (LOCATION_ATTRIBUTES.some((name) => name in changes) || "shipid" in changes) {
@@ -7402,10 +7393,10 @@ function createGamePortPilots({
     /** A count scoped to the held pilot, so an older refusal cannot finish a new undock. */
     academyDeclines: (sessionFields, bridgeSessionID, reason) => held(bridgeSessionID, sessionFields).academyDeclines?.get(reason) ?? 0,
     wormholeJumpCancels: (sessionFields, bridgeSessionID) => held(bridgeSessionID, sessionFields).wormholeJumpCancels ?? 0,
-    /** The Abyssal pocket's timer as the pilot was last told it (keepPocketTimer): its end_time, as the notice had it, or null. */
-    pocketTimer: (sessionFields = {}, bridgeSessionID = undefined) => held(bridgeSessionID, sessionFields).pocketTimer ?? null,
-    /** The Abyssal pocket's room as the pilot was last told it (keepPocketTimer): OnAbyssalLocationEntered's client_data, or null. */
-    pocketRoom: (sessionFields = {}, bridgeSessionID = undefined) => held(bridgeSessionID, sessionFields).pocketRoom ?? null,
+    /** Reattach to the same pilot and content run after a browser refresh. */
+    pocketTimer: (sessionFields = {}, bridgeSessionID = undefined) => held(bridgeSessionID, sessionFields).pocket?.endTime ?? null,
+    pocketRoom: (sessionFields = {}, bridgeSessionID = undefined) => held(bridgeSessionID, sessionFields).pocket?.room ?? null,
+    pocketTimerType: (sessionFields = {}, bridgeSessionID = undefined) => held(bridgeSessionID, sessionFields).pocket?.timerType ?? null,
     /** The tales of the pilot's system as last told (keepPocketTimer): OnTaleData's arguments, or null. */
     taleData: (sessionFields = {}, bridgeSessionID = undefined) => held(bridgeSessionID, sessionFields).taleData ?? null,
     /** What the game server closed a character's last connection with ({ reasonCode, reason, at }), or null. */

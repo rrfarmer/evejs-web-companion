@@ -330,7 +330,9 @@ import { standingsAfter } from "../bridge/standingChanges.ts";
 import { decodeMissionTimes } from "../bridge/missionTime.ts";
 import { decodeJournalMissionDetails, type JournalMissionDetails } from "../bridge/journalMission.ts";
 import { decodeAgentLocationWrap } from "../bridge/agentHeader.ts";
-import { ABYSSAL_COLLAPSE_WARNING_SECONDS, ATTRIBUTE_DIFFICULTY_TIER, ATTRIBUTE_WEATHER_ID, DEFAULT_GAME_MODE_SETTING, EXPIRATION_INDICATION_MS, GAME_MODES, abyssalExpiryMs, abyssErrorsOfRefusal, activateEntranceGate, deployEntranceGate, type AbyssErrorEntry, type GameModeID } from "../bridge/abyssalKeys.ts";
+import { ATTRIBUTE_DIFFICULTY_TIER, ATTRIBUTE_WEATHER_ID, DEFAULT_GAME_MODE_SETTING, GAME_MODES, abyssErrorsOfRefusal, activateEntranceGate, deployEntranceGate, type AbyssErrorEntry, type GameModeID } from "../bridge/abyssalKeys.ts";
+import type { PocketTimer } from "../bridge/pocketTimer.ts";
+import { createPocketTimerFlow } from "./pocketTimerFlow.ts";
 import { DEFAULT_ACTIVE_RESULT_FILTERS, EMPTY_RESULTS_HISTORY, type CustomResultFilter, clearResults, decodeScanStopped, heldResult, injectResults, lastResults, registerResults, sitesAsProbeResults, type ResultFilterSettings, type ResultsHistory } from "../bridge/probeResults.ts";
 import { decodeObjectives } from "../bridge/missionObjectives.ts";
 import { decodeClientMission, pageObjectives, pageOnMissionChange, type ClientMission } from "../bridge/missionPage.ts";
@@ -4630,8 +4632,8 @@ export interface AppFlow {
    */
   readonly walletOverview: ReadableSignal<WalletOverviewRead>;
   loadWalletOverview(): Promise<void>;
-  /** The Abyssal pocket's timer (OnAddExpiryDurationForAbyssalContent): its end by the server's clock; null where none. */
-  readonly abyssalTimer: ReadableSignal<{ readonly endMs: number; readonly clockOffsetMs: number } | null>;
+  /** The active Abyssal or Void Space run's simulation deadline, shared with the Crimewatch strip. */
+  readonly abyssalTimer: ReadableSignal<PocketTimer | null>;
   /** The pocket's collapse warning the HUD shows for its eight seconds (_display_expiry_message); null where none. */
   readonly collapseWarning: ReadableSignal<{ readonly seconds: number } | null>;
   /** The Ship Restrictions window open (bridge/dungeonTracking.ts): its dungeon, its gate and their restrictions once read; null where closed. */
@@ -10234,16 +10236,8 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       observeChargeLoad(chargeLoad, receivedAtMs);
       return;
     }
-    // The Abyssal pocket's timer and its end (bridge/abyssalKeys.ts; abyssal_service.py 128 to 131 and 175 to 181).
-    if (method === "OnAddExpiryDurationForAbyssalContent") {
-      const endMs = abyssalExpiryMs(args[0]);
-      if (endMs !== null) abyssalExpiryNoticed(endMs);
-      return;
-    }
-    if (method === "OnAbyssalContentFinished") {
-      abyssalContentFinished();
-      return;
-    }
+    // Share the content and deadline checks with the bridge's reattachment cache.
+    if (method) pocketTimers.hear(method, args as readonly JsonValue[]);
     if (method === "OnDeathzoneStateUpdate") {
       const pilot = store.flight.get().status;
       if (!pilot?.inSpace) return;
@@ -10665,6 +10659,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
   }
 
   function stopLiveStream(): void {
+    pocketTimers.reset();
     academyTravelConversation.set(false);
     systemEffects.observe(null);
     rackRefreshes.clear();
@@ -15609,33 +15604,14 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       active: filter.active.filter((id) => id !== filterID),
     });
   }
-  // The Abyssal pocket's timer, to the server's clock, and the collapse's warning showing (bridge/abyssalKeys.ts): set
-  // by OnAddExpiryDurationForAbyssalContent, the warnings scheduled 300, 120 and 30 seconds before its end (one whose
-  // time is past at once, in that order, as the client's scheduler runs them), each shown for eight seconds; let go
-  // on OnAbyssalContentFinished.
-  const abyssalTimerSignal = createSignal<{ readonly endMs: number; readonly clockOffsetMs: number } | null>(null);
-  const collapseWarningSignal = createSignal<{ readonly seconds: number } | null>(null);
-  let collapseWarningTimers: ReturnType<typeof setTimeout>[] = [];
-  function clearCollapseWarnings(): void {
-    for (const timer of collapseWarningTimers) clearTimeout(timer);
-    collapseWarningTimers = [];
-  }
-  function abyssalExpiryNoticed(endMs: number): void {
-    clearCollapseWarnings();
-    abyssalTimerSignal.set({ endMs, clockOffsetMs: serverNow() - Date.now() });
-    for (const seconds of ABYSSAL_COLLAPSE_WARNING_SECONDS) {
-      collapseWarningTimers.push(setTimeout(() => {
-        collapseWarningSignal.set({ seconds });
-        collapseWarningTimers.push(setTimeout(() => {
-          if (collapseWarningSignal.get()?.seconds === seconds) collapseWarningSignal.set(null);
-        }, EXPIRATION_INDICATION_MS));
-      }, Math.max(0, endMs - seconds * 1000 - serverNow())));
-    }
-  }
-  /**
-   * The pocket's timer and room asked of the BFF (api.readPocketTimer), once for an Abyssal system, where the timer
-   * or the objective chain is not known.
-   */
+  const pocketTimers = createPocketTimerFlow({
+    read: () => api.readPocketTimer(callOptions),
+    serverNow, effectSimNow: options.effectSimNow,
+    restoreRoom: room => {
+      const entered = abyssalLocationEntered(room);
+      if (entered !== null && abyssChain === null) abyssRoomEntered(entered);
+    },
+  });
   let taleDataAskedFor: number | null = null;
   function askTaleData(solarSystemID: number | null): void {
     if (solarSystemID === null || taleDataAskedFor === solarSystemID) return;
@@ -15701,25 +15677,6 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       incursionChats.delete(taleID);
       incursionChatWaiting.delete(taleID);
     })();
-  }
-  let pocketTimerAskedFor: number | null = null;
-  function askPocketTimer(solarSystemID: number | null): void {
-    if (!isAbyssalSystem(solarSystemID) || (abyssalTimerSignal.get() !== null && abyssChain !== null) || pocketTimerAskedFor === solarSystemID) return;
-    pocketTimerAskedFor = solarSystemID;
-    void api.readPocketTimer(callOptions).then(({ endTime, room }) => {
-      const endMs = abyssalExpiryMs(endTime);
-      // One already run out is no timer (DeleteWhenFinished); one told meanwhile is the newer.
-      if (endMs !== null && endMs > serverNow() && abyssalTimerSignal.get() === null) abyssalExpiryNoticed(endMs);
-      const entered = abyssalLocationEntered(room);
-      if (entered !== null && abyssChain === null) abyssRoomEntered(entered);
-    }).catch(() => {
-      pocketTimerAskedFor = null;
-    });
-  }
-  function abyssalContentFinished(): void {
-    clearCollapseWarnings();
-    abyssalTimerSignal.set(null);
-    collapseWarningSignal.set(null);
   }
   // The client's market progression (playerprogression/marketprogressionnotifier.py, a TimedPlayerProgressionNotifier,
   // marketsvc.py 108 to 110): the pilot's escrow kept in the character's settings (settings.char.ui 'market_value',
@@ -33464,9 +33421,8 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       if (refresh.holds) void loadMiningHolds().catch(() => {});
       if (refresh.drones) void loadDrones().catch(() => {});
     }
-    // The pocket's timer where the page finds its pilot already in a pocket (a browser drawing it afresh): the
-    // client keeps it from the pocket's entry, so the BFF is asked what the pilot was last told, once for the system.
-    askPocketTimer(status.solarSystemID);
+    if (status.inSpace) pocketTimers.enterSystem(status.solarSystemID);
+    else pocketTimers.reset();
     // The incursion where the page finds its pilot already in a system (incursionSvc is told by OnTaleData once, after
     // the system is come to): in another system what was held is not this one's; the BFF is asked once for the system.
     if (flightSystemChanged) {
@@ -47906,8 +47862,8 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     corpWalletJournal: readonlySignal(corpWalletJournalSignal),
     loadCorpWalletJournal,
     walletOverview: readonlySignal(walletOverviewSignal),
-    abyssalTimer: readonlySignal(abyssalTimerSignal),
-    collapseWarning: readonlySignal(collapseWarningSignal),
+    abyssalTimer: pocketTimers.timer,
+    collapseWarning: pocketTimers.warning,
     shipRestrictions: readonlySignal(shipRestrictionsSignal),
     readDungeonShipRestrictions,
     openShipRestrictions,

@@ -7577,6 +7577,7 @@
       miningScanFacts: typeID => s.flow.miningScanFacts([typeID]),
       onMiningGridExit: () => s.flow.clearSurveyScan(),
       indicationWords: () => s.store.words.get().templates,
+      collapseWarning: () => s.flow.collapseWarning.get(),
       onSystem: musicSystem,
       hasInfoPanels: true,
       windowLayer: windowsEl ? windowLayer : undefined,

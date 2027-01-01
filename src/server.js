@@ -11810,7 +11810,8 @@ app.get("/api/bridge/pocket-timer", requireAuth, (req, res, next) => {
     }
     const fields = { userid: held.accountID };
     const room = typeof gamePortPilots.pocketRoom === "function" ? gamePortPilots.pocketRoom(fields, held.bridgeSessionID) : null;
-    res.json({ ok: true, known: true, endTime: gamePortPilots.pocketTimer(fields, held.bridgeSessionID), room });
+    const timerType = gamePortPilots.pocketTimerType?.(fields, held.bridgeSessionID) ?? null;
+    res.json({ ok: true, known: true, endTime: gamePortPilots.pocketTimer(fields, held.bridgeSessionID), room, timerType });
   } catch (error) {
     next(error);
   }

@@ -10,6 +10,7 @@
   // PlayActiveAnimation pulses the pointer and gauge 1 / 0.75 each second; in its last BLINK_BEFORE_DONE_TIME 5 s the
   // icon blinks (FlipFlop, 1 s, 5 loops) with its endingAudioEvent; a new or renewed timer plays its resetAudioEvent.
   import { flightTimers, type DisplayTimer } from "../play/flightTimers.ts";
+  import { POCKET_DIALS } from "../play/pocketWarning.ts";
   import { protectionNoticed, type ProtectionTimers } from "../play/protectionTimers.ts";
   import { jumpInterval, nextActivation } from "../play/jumpTimers.ts";
   import { timerCounter, ENGAGEMENT_DURATION_MS } from "../play/engagementTimers.ts";
@@ -34,6 +35,7 @@
   } = $props();
   const { flight, fitting, words } = $derived(store);
   const jumpTimers = $derived(flow.jumpTimers);
+  const pocket = $derived(flow.abyssalTimer);
   const boosters = $derived(flow.activeBoosters);
   const LABEL = "UI/Crimewatch/Timers/";
   const timerLabels = ["EngagementTooltipHintHeader", "JumpActivationTooltip", "JumpFatigueTooltip", "JumpFatigueNextActivation", "JumpFatigueNextActivationRange"];
@@ -72,6 +74,9 @@
     jumpActivation: { icon: "Crimewatch_JumpActivation", rgb: "241, 90, 36", maxMs: 1, start: "", end: "jump_activation_timer_end_play" },
     jumpFatigue: { icon: "Crimewatch_JumpFatigue", rgb: "0, 255, 255", maxMs: 1, start: "", end: "jump_fatigue_timer_end_play" },
     disapproval: { icon: "Crimewatch_Disapproval", rgb: YELLOW, maxMs: 300000, start: "crimewatch_weapons_timer_play", end: "crimewatch_weapons_timer_end_play", tipKey: "DisapprovalTimerTooltip", tip: "<b>Retribution Timer</b>\n<b>Cause:</b> Committed a retribution-level offense.\n<b>Consequence:</b> Capsuleers may freely engage in Zarzakh. Pirate groups will engage in Zarzakh." },
+    abyssal: { icon: "deadspace", rgb: RED, maxMs: POCKET_DIALS[11].maxMs, start: "", end: "", tipKey: "AbyssalContentExpiryTooltip", tip: "Abyssal Deadspace collapse" },
+    abyssalPvp: { icon: "deadspace", rgb: "138, 43, 226", maxMs: POCKET_DIALS[14].maxMs, start: "", end: "", tipKey: "AbyssalContentExpiryTooltip", tip: "Abyssal Deadspace collapse" },
+    voidSpace: { icon: "deadspace", rgb: RED, maxMs: POCKET_DIALS[16].maxMs, start: "", end: "", tipKey: "voidSpaceContentExpiryTooltip", tip: "Void Space collapse" },
   };
   const keyOf = (t: DisplayTimer): string => (t.kind === "criminal" && t.word === "Suspect" ? "suspect" : t.kind);
 
@@ -94,7 +99,7 @@
     }));
   });
   const { engagement, booster, views } = $derived(flightTimers({
-    reading: $flight.crimewatch, boosters: $boosters, jumps: $jumpTimers, protection, shipID: $flight.status?.shipID,
+    reading: $flight.crimewatch, boosters: $boosters, jumps: $jumpTimers, protection, pocket: $pocket, shipID: $flight.status?.shipID,
   }, now, effectSimNow?.()));
 
   // the slots in the order each timer first came

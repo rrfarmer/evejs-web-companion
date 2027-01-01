@@ -347,12 +347,13 @@ export async function savePilotRouteSettings(characterID: number, settings: Json
 }
 
 /**
- * GET /api/bridge/pocket-timer: the Abyssal pocket's timer as the pilot was last told it (the end_time of
+ * GET /api/bridge/pocket-timer: the pocket's timer as the pilot was last told it (the end_time of
  * OnAddExpiryDurationForAbyssalContent, as the wire carries it), or null; `known` false where nothing is kept.
  */
-export async function readPocketTimer(options: ApiOptions = {}): Promise<{ readonly known: boolean; readonly endTime: JsonValue | null; readonly room: JsonValue | null }> {
+export async function readPocketTimer(options: ApiOptions = {}): Promise<{ readonly known: boolean; readonly endTime: JsonValue | null; readonly room: JsonValue | null; readonly timerType: 11 | 14 | 16 | null }> {
   const data = await getJson("/api/bridge/pocket-timer", options);
-  return { known: data.known === true, endTime: (data.endTime ?? null) as JsonValue | null, room: (data.room ?? null) as JsonValue | null };
+  const timerType = data.timerType === 11 || data.timerType === 14 || data.timerType === 16 ? data.timerType : null;
+  return { timerType, known: data.known === true, endTime: (data.endTime ?? null) as JsonValue | null, room: (data.room ?? null) as JsonValue | null };
 }
 
 /** GET /api/bridge/tale-data: the tales of the pilot's system as it was last told them (OnTaleData's arguments), or null. */
