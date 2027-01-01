@@ -171,7 +171,7 @@ import { bloomFor, type Bloom } from "../three/bloom.ts";
 import { DynamicExposure } from "../three/exposure.ts";
 import { CombatMessage } from "./combatMessage.ts";
 import { bracketListCompact, bracketListDelay } from "./radialSettings.ts";
-import { RadialMenu, RADIAL_CSS, RADIAL_ICON, WARP_RANGES, holdToOpen, radialRanges, type RadialOption } from "./radialMenu.ts";
+import { RadialMenu, RADIAL_ICON, WARP_RANGES, holdToOpen, radialRanges, type RadialOption } from "./radialMenu.ts";
 import { ACTION, canBoardInSpace, droneRadialOptions, keepRestricted, lockAction, movementOffers, objectMenu, radialCommand, type ObjectMenu } from "./spaceRadialActions.ts";
 import { canBoardFlex } from "../bridge/flex.ts";
 import { isFlexStructure } from "../bridge/structureBrowserFilters.ts";
@@ -2190,12 +2190,6 @@ export class SpaceView {
       this.moduleLink.hover(moduleID, true);
     };
     // The radial menu: held or right-clicked on a bracket, an overview row or an object in space.
-    if (!document.getElementById("radial-css")) {
-      const style = document.createElement("style");
-      style.id = "radial-css";
-      style.textContent = RADIAL_CSS;
-      document.head.appendChild(style);
-    }
     this.radial.root.classList.add("space-only-window");
     this.layer.appendChild(this.radial.root);
     this.radial.root.style.zIndex = "100000";
@@ -2322,9 +2316,17 @@ export class SpaceView {
     const toggleMap = () => this.toggleSystemMap();
     addEventListener("companion:toggle-solar-system-map", toggleMap);
     this.unhold.push(() => removeEventListener("companion:toggle-solar-system-map", toggleMap));
-    // a window's entry for an object in space (the drones window's DroneInSpaceEntry: TryExpandActionMenu with its itemID)
-    // opens that object's own radial menu
-    const radialFor = (e: Event) => { const d = (e as CustomEvent<{ itemID: number; x: number; y: number; entry?: HTMLElement | null }>).detail; if (d) this.openRadial(d.itemID, d.x, d.y, 0, d.entry ?? null); };
+    // Entries for on-grid objects reuse the live menu. A destination outside
+    // this snapshot falls through to the route marker's map actions.
+    const radialFor = (e: Event) => {
+      const d = (e as CustomEvent<{ itemID: number; x: number; y: number; entry?: HTMLElement | null;
+        button?: number; broadcast?: boolean; onOpen?: (close: () => void) => void }>).detail;
+      if (!d || !this.snapshot?.entities.some(item => item.itemID === d.itemID)) return;
+      e.preventDefault();
+      if (d.broadcast) this.openBroadcastRadial(d.itemID, d.x, d.y, d.button ?? 0);
+      else this.openRadial(d.itemID, d.x, d.y, d.button ?? 0, d.entry ?? null);
+      d.onOpen?.(() => { if (d.entry && this.radialMarked?.from === d.entry) this.radial.close(); });
+    };
     addEventListener("companion:open-space-radial", radialFor);
     this.unhold.push(() => removeEventListener("companion:open-space-radial", radialFor));
     // and its context menu: DroneInSpaceEntry.GetMenu - the window's own entries (Move Drone) with CelestialMenu over the

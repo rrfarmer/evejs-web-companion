@@ -165,6 +165,13 @@ export class RadialMenu {
   private second = false;
 
   constructor() {
+    // The first menu can open at a station before a space view exists.
+    if (!document.getElementById("radial-css")) {
+      const style = document.createElement("style");
+      style.id = "radial-css";
+      style.textContent = RADIAL_CSS;
+      document.head.appendChild(style);
+    }
     this.root.className = "radial";
     this.root.style.display = "none";
     this.label.className = "radial-label";
@@ -229,6 +236,7 @@ export class RadialMenu {
     this.openedAt = performance.now();
     this.onClose = onClose ?? null;
     this.root.style.left = `${this.cx - SIZE / 2}px`;
+    this.label.style.setProperty("--menu-center-x", `${this.cx}px`);
     this.root.style.top = `${this.cy - SIZE / 2}px`;
     this.root.style.display = "";
     this.root.dataset.title = title;
@@ -430,7 +438,7 @@ export class RadialMenu {
 }
 
 /** The menu's look: the client's textures masked over its colours. */
-export const RADIAL_CSS = `
+const RADIAL_CSS = `
 .radial { position: fixed; width: ${SIZE}px; height: ${SIZE}px; z-index: 60; pointer-events: auto; user-select: none; }
 .radial-shadow { position: absolute; left: -18px; top: -18px; width: 256px; height: 256px; background: rgba(0,0,0,0.75);
   -webkit-mask: var(--tex) center / 100% 100% no-repeat; mask: var(--tex) center / 100% 100% no-repeat; pointer-events: none; }
@@ -451,7 +459,9 @@ export const RADIAL_CSS = `
 /* AddDisplayLabel: EveLabelLarge (16, 21 high) CENTERTOP at -18 over a ThreePartContainer (textShadow*, sides 24, black 0.5) its
    width plus the sides, its height + 2 */
 .radial-label, .radial-option-shadow { --shadow-mask: url(${TEX("textShadowLeft.png")}) left / 24px 100% no-repeat, url(${TEX("textShadowCenter.png")}) center / calc(100% - 48px) 100% no-repeat, url(${TEX("textShadowRight.png")}) right / 24px 100% no-repeat; }
-.radial-label { position: absolute; left: 50%; top: -18px; transform: translateX(-50%); white-space: nowrap; padding: 0 24px; height: 23px; box-sizing: border-box;
+.radial-label { position: absolute; left: 50%; top: -18px; white-space: nowrap; padding: 0 24px; height: 23px; box-sizing: border-box;
+  width: max-content; max-width: 100vw; overflow: hidden; text-overflow: ellipsis;
+  transform: translateX(clamp(calc(0px - var(--menu-center-x)), -50%, calc(100vw - var(--menu-center-x) - 100%)));
   font: 16px/21px "EVE Sans Neue", "Segoe UI", system-ui, sans-serif; color: #fff; pointer-events: none; isolation: isolate; }
 .radial-label::before { content: ""; position: absolute; inset: 0; z-index: -1; background: rgba(0,0,0,0.5); -webkit-mask: var(--shadow-mask); mask: var(--shadow-mask); }
 .radial-option-shadow { position: absolute; left: 50%; transform: translateX(-50%); background: rgba(0,0,0,0.5); -webkit-mask: var(--shadow-mask); mask: var(--shadow-mask); pointer-events: none; z-index: 3; }

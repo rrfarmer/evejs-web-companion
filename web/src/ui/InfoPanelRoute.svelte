@@ -20,6 +20,8 @@
   import type { HudRouteMarker } from "../app/hudRoute.ts";
   import type { BookmarkPlace } from "../bridge/locationsList.ts";
   import { ContextMenu } from "../play/contextMenu.ts";
+  import { holdToOpen, RadialMenu } from "../play/radialMenu.ts";
+  import { markerRadialOptions, markerRadialWords } from "./routeMarkerRadial.ts";
   import { hideLabelShortcutTooltip, hideTooltipWithin, showRouteTooltip, tooltipDue } from "../play/labelShortcutTooltip.ts";
   import { startLinkDrag } from "./linkFollowers.ts";
   import { locationObjectMenu, mapLocationMenu, mapLocationMenuWords } from "./mapLocationMenu.ts";
@@ -52,14 +54,19 @@
   let row: HTMLDivElement | undefined = $state();
   const context = new ContextMenu();
   onMount(() => {
-    flow.requestWords([...LABELS, ...ROUTE_MENU_WORD_LABELS, ...mapLocationMenuWords]);
+    flow.requestWords([...LABELS, ...ROUTE_MENU_WORD_LABELS, ...mapLocationMenuWords, ...markerRadialWords]);
     void flow.loadStarMap().then(m => { map = m; }, () => {});
   });
-  onDestroy(() => context.close());
+  onDestroy(() => { context.close(); closeRadials(); radial?.root.remove(); });
   $effect(() => {
     const owner = row;
     void $route;
-    return () => { context.close(); if (owner) hideTooltipWithin(owner); };
+    if (!owner) return;
+    const off = holdToOpen(owner, (_x, _y, e) => {
+      const button = (e.target as Element).closest<HTMLButtonElement>(".rt-marker");
+      return button && owner.contains(button) ? button : null;
+    }, openRadial, false);
+    return () => { off(); context.close(); closeRadials(); hideTooltipWithin(owner); };
   });
   const markers = $derived($route?.markers ?? []);
   const distance = $derived.by(() => {
@@ -85,7 +92,7 @@
     ? word("UI/Common/numberOfJumps", { numJumps }) || `${numJumps} ${numJumps === 1 ? "jump" : "jumps"}` : null;
   function hint(button: HTMLButtonElement, marker: HudRouteMarker) {
     tooltipDue(button, () => {
-      if (!button.getClientRects().length || !markers.includes(marker)) return;
+      if (held(button) || !button.getClientRects().length || !markers.includes(marker)) return;
       const t = trace(marker.solarSystemID);
       showRouteTooltip(button, {
         system: t.name,
@@ -103,26 +110,67 @@
     else showInfo({ kind: "mapLocation", typeID: 5, itemID: m.destinationID });
   }
   function save(place: BookmarkPlace) { homeStationID = null; bookmark = place; }
+  const isStation = (m: HudRouteMarker) => m.destinationID >= 60_000_000 && m.destinationID < 64_000_000;
+  function markerEntries(m: HudRouteMarker) {
+    const id = m.destinationID;
+    const here = store.flight.get().status?.solarSystemID ?? store.station.get().online?.solarSystemID;
+    const station = isStation(m);
+    return m.kind !== "station"
+      ? mapLocationMenu(store, flow, id, () => placeName(m), save, onShowSystem, onShowMapBrowser)
+      : m.typeID === null ? [] : locationObjectMenu(store, flow,
+        { id, typeID: m.typeID, name: placeName(m), station, structure: !station },
+        !!here && systems.get(here)?.[5] === 10000070, save, target => { bookmark = null; homeStationID = target; });
+  }
   function openMenu(event: MouseEvent | KeyboardEvent, m: HudRouteMarker) {
     event.preventDefault();
     event.stopPropagation();
     hideLabelShortcutTooltip();
     const button = event.currentTarget as HTMLButtonElement;
+    if (held(button)) return;
     const rect = button.getBoundingClientRect();
     const pointer = event instanceof MouseEvent && (event.clientX || event.clientY);
-    const id = m.destinationID;
-    const here = store.flight.get().status?.solarSystemID ?? store.station.get().online?.solarSystemID;
-    const station = id >= 60_000_000 && id < 64_000_000;
-    const entries = m.kind !== "station"
-      ? mapLocationMenu(store, flow, id, () => placeName(m), save, onShowSystem, onShowMapBrowser)
-      : m.typeID === null ? [] : locationObjectMenu(store, flow,
-        { id, typeID: m.typeID, name: placeName(m), station, structure: !station },
-        !!here && systems.get(here)?.[5] === 10000070, save, target => { bookmark = null; homeStationID = target; });
+    const entries = markerEntries(m);
     if (entries.length) context.open(pointer ? event.clientX : rect.left, pointer ? event.clientY : rect.bottom, entries, button);
+  }
+  let radial: RadialMenu | undefined;
+  let closeLocal: (() => void) | undefined;
+  function closeRadials() {
+    radial?.close();
+    closeLocal?.();
+    closeLocal = undefined;
+  }
+  function held(button: HTMLButtonElement) {
+    return button.classList.contains("radial-marked-entry");
+  }
+  function openRadial(button: HTMLButtonElement, x: number, y: number, key: number, broadcast = false) {
+    const m = markers[Number(button.dataset.routeIndex)];
+    if (!m?.typeID || !button.isConnected) return;
+    hideLabelShortcutTooltip();
+    context.close();
+    closeRadials();
+    // A station on grid has live docking, warp and camera actions.
+    if (m.kind === "station" && store.flight.get().status?.inSpace) {
+      const request = new CustomEvent("companion:open-space-radial", {
+        cancelable: true,
+        detail: { itemID: m.destinationID, x, y, button: key, entry: button, broadcast,
+          onOpen: (close: () => void) => { closeLocal = close; } },
+      });
+      if (!dispatchEvent(request)) return;
+    }
+    if (broadcast) return;
+    const kind = m.kind !== "station" ? "system" : isStation(m) ? "station" : "structure";
+    const options = markerRadialOptions(kind, () => markers.includes(m) ? markerEntries(m) : [], word);
+    if (!radial) {
+      radial = new RadialMenu();
+      radial.root.style.zIndex = "100000";
+      document.body.appendChild(radial.root);
+    }
+    button.classList.add("radial-marked-entry");
+    radial.open(x, y, placeName(m), options, key, () => button.classList.remove("radial-marked-entry"));
   }
   function drag(event: DragEvent, m: HudRouteMarker) {
     hideLabelShortcutTooltip();
-    if (!m.typeID) { event.preventDefault(); return; }
+    if (!m.typeID || held(event.currentTarget as HTMLButtonElement)) { event.preventDefault(); return; }
     const text = placeName(m);
     startLinkDrag(event, `showinfo:${m.typeID}//${m.destinationID}`, text);
     event.dataTransfer?.setData("text/plain", text);
@@ -168,13 +216,13 @@
         <div class="rt-markers" bind:this={row}>
           {#each markers as m, i (`${i}:${m.destinationID}`)}
             {@const sec = systems.get(m.solarSystemID)?.[8] ?? null}
-            <button type="button" class="rt-marker" aria-label={[placeName(m), jumpText(m.numJumps)].filter(Boolean).join(", ")}
+            <button type="button" class="rt-marker" data-route-index={i} aria-label={[placeName(m), jumpText(m.numJumps)].filter(Boolean).join(", ")}
               style:--marker={sec === null ? "#5a6168" : securityStatusColor(sec)}
-              style:mask-image={`url(${clientTexture(`res:/UI/Texture/classes/LocationInfo/${m.kind}Marker.png`)})`}
+              style:--marker-image={`url(${clientTexture(`res:/UI/Texture/classes/LocationInfo/${m.kind}Marker.png`)})`}
               aria-haspopup="menu" draggable={m.typeID !== null} ondragstart={e => drag(e, m)}
               onmouseenter={e => hint(e.currentTarget, m)} onmouseleave={hideLabelShortcutTooltip}
               onfocus={e => { if (e.currentTarget.matches(":focus-visible")) hint(e.currentTarget, m); }} onblur={hideLabelShortcutTooltip}
-              onclick={() => info(m)} oncontextmenu={e => openMenu(e, m)}
+              onclick={e => { if (!e.detail || !held(e.currentTarget)) info(m); }} oncontextmenu={e => openMenu(e, m)}
               onkeydown={e => { if (e.key === "ContextMenu" || (e.shiftKey && e.key === "F10")) openMenu(e, m); }}></button>
           {/each}
         </div>
@@ -226,9 +274,12 @@
   .rt-pointer { display: block; width: 10px; height: 10px; opacity: 0.3; }
   .rt-pointer.up { margin-top: 2px; }
   .rt-markers { display: flex; flex-wrap: wrap; gap: 2px; padding: 2px 0; }
-  .rt-marker { all: unset; cursor: pointer; width: 8px; height: 8px; background: var(--marker); mask-size: contain; -webkit-mask-size: contain; transition: filter 0.11s; }
+  .rt-marker { all: unset; cursor: pointer; position: relative; width: 8px; height: 8px; transition: filter 0.11s; }
+  .rt-marker::after { content: ""; position: absolute; inset: 0; background: var(--marker); mask: var(--marker-image) center / contain no-repeat; }
+  .rt-marker:global(.radial-marked-entry)::before { content: ""; position: absolute; inset: -1px -2px -2px -1px; background: rgb(128 128 128 / 0.8); }
   /* all: unset also resets the browser's default for draggable buttons. */
   .rt-marker[draggable="true"] { -webkit-user-drag: element; }
+  .rt-marker:global(.radial-marked-entry) { -webkit-user-drag: none; }
   .rt-marker:is(:hover, :focus-visible) { filter: brightness(1.5); }
   .evelink { all: unset; cursor: pointer; }
   .evelink:hover { text-decoration: underline; }

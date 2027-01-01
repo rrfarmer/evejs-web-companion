@@ -24,6 +24,7 @@ const tests = [
   "web/src/nav/stargateAccess.test.ts",
   "web/src/app/hudRoute.test.ts",
   "web/src/play/routeSky.test.ts",
+  "web/src/ui/routeMarkerRadial.test.ts",
   "web/src/ui/travelRouteSettings.test.ts",
   "web/src/ui/mapLocationDrawing.test.ts",
   "web/src/app/agentsListFlow.test.ts",

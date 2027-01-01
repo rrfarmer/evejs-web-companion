@@ -69,7 +69,7 @@
     readFittingPanels, readModuleFilters, sizeFittingWindow, type FittingBrowserTab, type FittingLeftPanel, type ModuleFilters,
   } from "./fittingPanels.ts";
   import { ContextMenu, type ContextEntry } from "../play/contextMenu.ts";
-  import { RADIAL_CSS, RadialMenu, type RadialOption } from "../play/radialMenu.ts";
+  import { RadialMenu, type RadialOption } from "../play/radialMenu.ts";
   import { clientTexture } from "./skillGroupIcons.ts";
   import { formatNumeric, type PyNumber } from "../bridge/pyNumbers.ts";
   import {
@@ -3140,12 +3140,6 @@
     if (!simulation || (event instanceof PointerEvent && event.button !== 0)) return;
     event.preventDefault();
     if (!rackMenu) {
-      if (!document.getElementById("radial-css")) {
-        const style = document.createElement("style");
-        style.id = "radial-css";
-        style.textContent = RADIAL_CSS;
-        document.head.appendChild(style);
-      }
       rackMenu = new RadialMenu();
       rackMenu.root.classList.add("no-title");
       rackMenu.root.style.zIndex = "100000";
