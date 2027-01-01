@@ -44123,7 +44123,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
   }
 
   /**
-   * Each name message's site name, by the same two sources and the same
+   * ThreeJS uses local messages. Other consumers can use the same sources and
    * memory as `namedScannerSites`: a string, `null` when neither source names
    * it, and no entry while it is still being read.
    *
@@ -44165,7 +44165,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       const text = plainText(templates[key] ?? "").trim();
       return text.length > 0 ? text : null;
     };
-    const unworded = ids
+    const unworded = options.gamePortStreamOnly ? [] : ids
       .filter((id) => clientText(id) === null && !serverSiteNames.has(id) && !serverSiteNamesAsking.has(id));
     if (unworded.length > 0 && Date.now() >= serverSiteNamesRetryAt) {
       for (const id of unworded) serverSiteNamesAsking.add(id);
@@ -44188,6 +44188,8 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       if (fromClient === undefined) continue;
       if (fromClient !== null) {
         out.set(id, fromClient);
+      } else if (options.gamePortStreamOnly) {
+        out.set(id, null);
       } else if (serverSiteNames.has(id)) {
         out.set(id, serverSiteNames.get(id) ?? null);
       }

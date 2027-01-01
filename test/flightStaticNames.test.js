@@ -71,3 +71,25 @@ test("staticData.resolveNames caps an oversized batch", withExport, () => {
   // At most the cap of distinct keys were resolved.
   assert.ok(Object.keys(result.names).length <= 500);
 });
+
+test("the flight service never opens the legacy scanner name packs", async (t) => {
+  const { once } = require("node:events");
+  const { createApp } = require("../src/server");
+  const pilot = { username: "pilot", accountID: 7, sessionID: "flight-test" };
+  const app = createApp({
+    eveStore: { getAccount: async () => pilot },
+    eveGatewayClient: {},
+    webAuth: { verifySessionToken: () => pilot, countConfiguredUsers: () => 1 },
+    get serverSiteNames() { throw new Error("the offline profile opened the pack reader"); },
+  });
+  const server = app.listen(0, "127.0.0.1");
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  await once(server, "listening");
+  const response = await fetch(`http://127.0.0.1:${server.address().port}/api/site-names`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ messageIDs: [456] }),
+  });
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), { ok: true, available: false, names: {} });
+});

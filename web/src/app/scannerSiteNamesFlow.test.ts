@@ -17,7 +17,7 @@ interface Recorded {
 function harness(
   clientMessages: Record<string, string | null>,
   packNames: Record<string, string | null>,
-  { clientAvailable = true, packsAvailable = true } = {},
+  { clientAvailable = true, packsAvailable = true, gamePortStreamOnly = false } = {},
 ) {
   const requests: Recorded[] = [];
   const fetch = (async (input: unknown, init?: { body?: unknown }) => {
@@ -46,9 +46,20 @@ function harness(
     }
     return { ok: true, status: 200, async json() { return answer; } };
   }) as unknown as typeof globalThis.fetch;
-  const flow = createAppFlow(createClientStore(), { fetch });
+  const flow = createAppFlow(createClientStore(), { fetch, gamePortStreamOnly });
   return { flow, requests };
 }
+
+test("the ThreeJS client uses only local message text even when a server pack could supply a missing name", async () => {
+  for (const clientAvailable of [true, false]) {
+    const { flow, requests } = harness({ "1001": "Glass Nebula" }, { "1002": "From another server" },
+      { clientAvailable, gamePortStreamOnly: true });
+    const names = await flow.scannerSiteNames([1001, 1002, 1001]);
+    assert.equal(names.get(1001) ?? null, clientAvailable ? "Glass Nebula" : null);
+    assert.equal(names.get(1002) ?? null, null);
+    assert.deepEqual(requests.map(r => r.path), ["/api/words"]);
+  }
+});
 
 test("an install with no client names its anomalies from the server's site packs", async () => {
   const { flow, requests } = harness({}, { "1001": "Sansha Den", "1002": "Drone Cluster" }, { clientAvailable: false });

@@ -5791,6 +5791,11 @@ export class SpaceView {
         this.sensorLayer.append(el);
         this.sensorEls.set(id, el);
       }
+      // UpdateScanData can arrive while the map covers a marker or the camera
+      // faces away. Keep its labels current without rewriting them each frame.
+      const previous = this.sensorData.get(el);
+      if (!previous || previous.code !== s.code) (el.querySelector(".ss-code b") as HTMLElement).textContent = s.code ?? s.targetID;
+      if (previous?.dungeonName !== s.dungeonName) (el.querySelector(".ss-name") as HTMLElement).textContent = s.dungeonName;
       this.sensorData.set(el, s);
       const set = siteCorners(s.kind, s.accurate);
       if (el.dataset.set !== set) {
@@ -5811,9 +5816,7 @@ export class SpaceView {
       if (!onScreen) continue;
       el.style.transform = `translate(${((p.x + 1) / 2) * w}px, ${((1 - p.y) / 2) * h}px)`;
       if (el.classList.contains("hover") || this.frameCount % 30 === 0) {
-        (el.querySelector(".ss-code b") as HTMLElement).textContent = s.code ?? s.targetID;
         (el.querySelector(".ss-code span") as HTMLElement).textContent = fmtDistance(rel.length(), 1);
-        (el.querySelector(".ss-name") as HTMLElement).textContent = s.dungeonName;
       }
     }
     for (const [id, el] of this.sensorEls) if (!seen.has(id)) this.retireSite(id, el);

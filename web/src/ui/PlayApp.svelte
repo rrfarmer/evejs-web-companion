@@ -260,7 +260,7 @@
   import { DSCAN_WORDS } from "../play/dscan.ts";
   import { LivePark } from "../three/livePark.ts";
   import { SpaceView, type Entity } from "../play/spaceView.ts";
-  import { sensorLocations } from "../play/sensorSites.ts";
+  import { sensorLocations, sensorSignatures, sensorSiteNames } from "../play/sensorSites.ts";
   import type { FlightMiningSurvey } from "../play/miningSurveyWave.ts";
   import MiningOverlayControl from "./MiningOverlayControl.svelte";
   import LegacyMoonDrill from "./LegacyMoonDrill.svelte";
@@ -4789,9 +4789,6 @@
     if (confirmed) view?.legacyHud?.blinkSafety(false);
   }
   /** The space menu's anomalies' dungeon names, by dungeonNameID, and the ones asked. */
-  const anomalyNames = new Map<number, string>();
-  const anomalyNamesAsked = new Set<number>();
-  /** The space menu's bookmarks (accessGroupBookmarkMgr's, read again when a menu opens after 10 s). */
   let menuBookmarks: ActiveBookmarks | null = null;
   let menuBookmarksAt = 0;
   /** Each bookmark's BookmarkMenu as the space menu last built it (the sensor overlay's bookmark brackets open it). */
@@ -6909,6 +6906,7 @@
     const rackChanged = watchRack();
     const rackFit = () => commandFit(hudSource().fit, liveFeed.hello?.shipID);
     const fittedHere = (itemID: number) => rackFit()?.slots.some(slot => slot.module?.itemID === itemID);
+    const sensorName = sensorSiteNames(ids => s.flow.scannerSiteNames(ids));
     const v = new SpaceView(liveFeed, {
       gotoDirection: (x, y, z) => fixed() ? Promise.resolve() : act("beyonce", "CmdGotoDirection", [x, y, z]).then(() => undefined),
       steerDirection: (x, y, z) => fixed() ? Promise.resolve() : act("beyonce", "CmdSteerDirection", [x, y, z]).then(() => undefined),
@@ -7049,8 +7047,7 @@
         const site = sc.scan.value.anomalies.find((a) => a.fields.instanceID === dungeon.instanceID);
         if (!site) return null;
         const nameID = typeof site.fields.dungeonNameID === "number" ? site.fields.dungeonNameID : null;
-        let name = nameID === null ? null : anomalyNames.get(nameID) ?? null;
-        if (nameID !== null && name === null) { name = (await s.flow.scannerSiteNames([nameID]).catch(() => new Map<number, string | null>())).get(nameID) ?? null; if (name !== null) anomalyNames.set(nameID, name); }
+        const name = nameID === null ? null : (await s.flow.scannerSiteNames([nameID])).get(nameID) ?? null;
         if (name === null) return null;
         // the title: cfg.evelocations.Get(session.solarsystemid).locationName
         let systemName = system === null ? "" : resolvedName(s.store.names.get().resolved, "system", system, "");
@@ -7194,26 +7191,11 @@
           if (!sc.loading) void s.flow.loadScanner().catch(() => {});
           return [];
         }
-        // the sites' dungeon names (GetDungeonName), asked once each as the scanner's list asks them
-        const missing: number[] = [];
-        const rows = sc.scan.value.anomalies.flatMap((a) => {
-          const nameID = typeof a.fields.dungeonNameID === "number" ? a.fields.dungeonNameID : null;
-          const name = nameID === null ? null : anomalyNames.get(nameID) ?? null;
-          if (nameID !== null && name === null && !anomalyNamesAsked.has(nameID)) { anomalyNamesAsked.add(nameID); missing.push(nameID); }
+        return sc.scan.value.anomalies.flatMap((a) => {
+          const name = sensorName(a.fields.dungeonNameID);
           const pos = a.position && a.position.length >= 3 ? [a.position[0]!, a.position[1]!, a.position[2]!] as const : null;
           return a.targetID ? [{ targetID: a.targetID, strength: typeof a.fields.scanStrengthAttribute === "number" ? a.fields.scanStrengthAttribute : 0, dungeonName: name ?? "", position: pos }] : [];
         });
-        for (const site of sc.scan.value.staticSites) {
-          const id = site.fields.dungeonNameID;
-          if (typeof id === "number" && !anomalyNames.has(id) && !anomalyNamesAsked.has(id)) {
-            anomalyNamesAsked.add(id);
-            missing.push(id);
-          }
-        }
-        // (one not answered let go 10 s on and asked again: a read made as the session starts can fail)
-        const release = (ids: readonly number[]) => { if (ids.length) setTimeout(() => { for (const id of ids) anomalyNamesAsked.delete(id); }, 10_000); };
-        if (missing.length) void s.flow.scannerSiteNames(missing).then((read) => { for (const [id, n] of read) if (n !== null) anomalyNames.set(id, n); release(missing.filter((id) => !anomalyNames.has(id))); }).catch(() => release(missing));
-        return rows;
       },
       sensorLocations: () => {
         const sc = s.store.scanner.get();
@@ -7223,7 +7205,7 @@
         return sensorLocations(sc.scan.value, s.flow.flightSensors.dockable(system),
           (id, type) => resolvedName(resolved, "evelocation", id, "")
             || resolvedName(resolved, "structure", id, "") || typeNames[String(type)]?.[0] || null,
-          id => anomalyNames.get(id) ?? null);
+          sensorName);
       },
       ignoreSite: (id, others) => others ? s.flow.ignoreOtherProbeResults([id]) : s.flow.ignoreProbeResults([id]),
       bookmarkSites: () => {
@@ -7259,14 +7241,7 @@
         const sc = s.store.scanner.get();
         const system = s.store.flight.get().status?.solarSystemID ?? null;
         if (system === null || sc.scan.status !== "ready" || sc.solarSystemID !== system) return [];
-        const results = sc.probeResults?.results ?? [];
-        return sc.scan.value.signatures.flatMap((g) => {
-          if (!g.targetID || !g.position || g.position.length < 3) return [];
-          const result = results.find(r => r.id === g.targetID);
-          const accurate = !!result && isAccurate(result);
-          const position = accurate && result.pos ? result.pos : [g.position[0]!, g.position[1]!, g.position[2]!] as const;
-          return [{ targetID: g.targetID, strength: 0, dungeonName: "", position, accurate }];
-        });
+        return sensorSignatures(sc.scan.value.signatures, system, sc.probeResults, sensorName);
       },
       warpToSite: (targetID, range) => s.flow.warpToProbeResult(targetID, range),
       // bookmarkUtil.GetACLBookmarkMenuForSystem (includeTopLevel): the bookmarks in the system (IsBookmarkAvailable:

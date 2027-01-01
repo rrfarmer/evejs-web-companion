@@ -20,7 +20,6 @@ const webAuth = require("./webAuth");
 const staticDataModule = require("./staticData");
 const { createClientAssets } = require("./clientData/clientAssets");
 const { createEffectiveCatalog } = require("./effectiveCatalog");
-const { createServerSiteNames } = require("./serverSiteNames");
 const { createClientWords } = require("./clientData/clientWords");
 const { readAchievementDefinitions, readCharacterTitleDefinitions, readPhasedFieldSystems, readSystemDesignations } = require("./clientData/achievementDefinitions");
 const { createClientTextures, blueprintRenders } = require("./clientData/clientTextures");
@@ -436,9 +435,9 @@ const clientWords = options.clientWords || createClientWords({
   language: config.clientLanguage,
   onError: (error) => console.warn(`[client-words] the client's localisation could not be read: ${error && error.message}`),
 });
-// Scanner site names from the server's own site packs, for an install with no
-// client to word them (src/serverSiteNames.js).
-const serverSiteNames = options.serverSiteNames || createServerSiteNames({
+// Only the older dashboard and its bots use server-side name packs. Keep
+// the pack reader out of the offline flight process.
+const serverSiteNames = config.localFlight ? null : options.serverSiteNames || require("./serverSiteNames").createServerSiteNames({
   eveRoot: config.eveRoot,
   onError: (error, file) => console.warn(`[site-names] ${file} could not be read: ${error && error.message}`),
 });
@@ -14315,6 +14314,7 @@ app.post("/api/words", requireAuth, (req, res) => {
 // client install). A message no pack names is null; `available` is false when
 // the server tree holds no anomaly pack. Bounded like /api/words.
 app.post("/api/site-names", requireAuth, async (req, res, next) => {
+  if (!serverSiteNames) return res.json({ ok: true, available: false, names: {} });
   const asked = Array.isArray(req.body && req.body.messageIDs) ? req.body.messageIDs : [];
   const messageIDs = asked.filter((id) => Number.isSafeInteger(id) && id > 0).slice(0, WORDS_LABEL_LIMIT);
   try {

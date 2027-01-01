@@ -1,5 +1,5 @@
 import type { ScanFullState, ScanSite } from "../bridge/boundSmallServices.ts";
-import { MIN_WARP_DISTANCE } from "../bridge/probeResults.ts";
+import { isPlace, MIN_WARP_DISTANCE, SCAN_GROUP, type ShownResult } from "../bridge/probeResults.ts";
 
 /** Column order of the legacy compass controls, independent of site discovery order. */
 export const siteKinds = ["anomaly", "landmark", "bookmark", "sharedBookmark", "signature", "structure", "mission"] as const;
@@ -44,6 +44,72 @@ export interface SensorLocation {
 function gameID(value: unknown): number | null {
   const n = typeof value === "string" && /^\d+$/.test(value) ? Number(value) : value;
   return typeof n === "number" && Number.isSafeInteger(n) && n > 0 ? n : null;
+}
+
+type NameRead = (ids: readonly number[]) => Promise<ReadonlyMap<number, string | null>>;
+
+/** Batch all categories drawn in one frame. A missing reply can be retried
+ * after ten seconds, while an explicit null is a completed local lookup. */
+export function sensorSiteNames(read: NameRead, now = Date.now) {
+  const names = new Map<number, string | null>();
+  const retry = new Map<number, number>();
+  const batch: number[] = [];
+
+  async function flush() {
+    const ids = batch.splice(0);
+    try {
+      const found = await read(ids);
+      for (const id of ids) if (found.has(id)) names.set(id, found.get(id) ?? null);
+    } catch { /* A scene can start before the session is ready. */ }
+    for (const id of ids) {
+      if (names.has(id)) retry.delete(id);
+      else retry.set(id, now() + 10_000);
+    }
+  }
+
+  return (value: unknown): string | null => {
+    const id = gameID(value);
+    if (id === null) return null;
+    if (names.has(id)) return names.get(id) ?? null;
+    if (now() >= (retry.get(id) ?? 0)) {
+      retry.set(id, Infinity);
+      if (!batch.length) queueMicrotask(() => void flush());
+      batch.push(id);
+    }
+    return null;
+  };
+}
+
+type SignatureResult = Pick<ShownResult, "id" | "scanGroupID" | "data" | "dungeonNameID" | "strengthAttributeID" | "certainty">;
+
+/** ProbeScannerController.UpdateProbeResultBrackets learns the name separately
+ * from the position. Only a perfect point moves the bracket and enables warp.
+ * The probe result's pos can be a contributing probe or a geometry centre. */
+export function sensorSignatures(
+  signatures: readonly ScanSite[], system: number,
+  probes: { solarSystemID: number; results: readonly SignatureResult[] } | null,
+  name: (messageID: number) => string | null,
+) {
+  const byID = new Map<string, SignatureResult>();
+  if (probes?.solarSystemID === system) {
+    for (const result of probes.results) {
+      if (result.scanGroupID === SCAN_GROUP.signatures && result.data !== null) byID.set(result.id, result);
+    }
+  }
+  return signatures.flatMap(site => {
+    if (!site.targetID) return [];
+    const result = byID.get(site.targetID);
+    const fix = result && result.certainty >= 1 && isPlace(result.data) && result.data.every(Number.isFinite)
+      ? result.data : null;
+    const p = fix ?? site.position;
+    if (!p || p.length < 3 || !p.every(Number.isFinite)) return [];
+    const nameID = gameID(result?.dungeonNameID);
+    return [{
+      targetID: site.targetID, strength: result?.strengthAttributeID ?? 0,
+      dungeonName: nameID ? name(nameID) ?? "" : "",
+      position: [p[0]!, p[1]!, p[2]!] as const, accurate: fix !== null,
+    }];
+  });
 }
 
 /** StaticSiteData uses the celestial ID directly. A structure also has a scan code.

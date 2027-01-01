@@ -346,7 +346,7 @@ export function sitesAsProbeResults(anomalies: readonly SiteForResults[], signat
       out.push({
         id: site.targetID, scanGroupID: anomaly ? SCAN_GROUP_ANOMALIES : SCAN_GROUP_SIGNATURES, groupID, typeID: groupID,
         strengthAttributeID: anomaly ? num(site.fields.scanStrengthAttribute) : null,
-        dungeonID: num(site.fields.dungeonID), dungeonNameID: num(site.fields.dungeonNameID), archetypeID: num(site.fields.archetypeID),
+        dungeonID: num(site.fields.dungeonID), dungeonNameID: anomaly ? num(site.fields.dungeonNameID) : null, archetypeID: num(site.fields.archetypeID),
         factionID: null, itemID: null, difficulty: null,
         certainty: anomaly ? 1 : 0,
         data: anomaly ? position : num(site.fields.deviation),
