@@ -169,7 +169,7 @@ export const LEGACY_CONTROL_STYLE = HUD_OPTIONS_STYLE + COMPASS_STYLE + SENSOR_F
 .ship-hud-root .legacy-buttons:not(.zoom) .zoom { display: none; }
 `;
 
-type Lines = readonly (string | TooltipValue)[];
+type Lines = readonly (string | { text: string; color: string } | TooltipValue)[];
 
 /** Controls arranged around ShipUI's 160 px gauges. The button group is anchored at its right edge. */
 export class LegacyHudControls {
@@ -400,14 +400,21 @@ export class LegacyHudControls {
     scan.classList.add("scanner");
     scan.setAttribute("aria-haspopup", "menu");
     scan.setAttribute("aria-expanded", "false");
+    scan.addEventListener("keydown", e => {
+      // Let Space activate the focused button on keyup before the desktop
+      // can redirect focus to chat. Ctrl+Space still stops the ship.
+      if (e.key === " " && !e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey) e.stopPropagation();
+    });
     scan.addEventListener("pointerdown", e => {
-      if (scan.disabled || e.button !== 0) return;
+      if (scan.disabled || !e.isPrimary || e.button !== 0) return;
       e.stopPropagation();
       this.menu.close();
-      this.scanner.open(scan, e.pointerId);
+      this.scanner.open(scan, e);
     });
-    this.tip(scan, () => this.word("Tooltips/Hud/Scanners") ?? "Scanners", "", () =>
-      scannerActions.map(a => ({ label: this.word(a.path) ?? a.name, value: shortcutOf(a.command), shortcut: true })));
+    this.tip(scan, () => this.word("Tooltips/Hud/Scanners") ?? "Scanners", "", () => [{
+      text: this.word("Tooltips/Hud/Scanners_description") ?? "Select a scanner or open the solar system map. Press and drag to choose a tool, or click to keep the menu open.",
+      color: "rgb(153,153,153)",
+    }], { wrap: true });
     this.autopilot = this.button(this.buttons, 28, 96, "Autopilot", icons + "44_32_12.png", () => this.onCommand("CmdToggleAutopilot"));
     this.autopilot.dataset.uiPointer = HUD_POINTERS.autopilot;
     this.tip(this.autopilot, () => this.autopilot.getAttribute("aria-pressed") === "true"
