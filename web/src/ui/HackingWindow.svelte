@@ -75,7 +75,7 @@
   const h = $derived(Math.max(300, Math.min(647, viewportHeight - 20)));
   const fieldWidth = $derived(Math.min(w - 12, (h - 144) * 898 / 501));
   let selection = $state<number | null>(null);
-  let inFlight = $state(false);
+  let quitting = $state(false);
   let failure = $state("");
   let hovered = $state<string | null>(null);
   let content = $state<HTMLElement | null>(null);
@@ -90,7 +90,7 @@
   const adjacent = (tile: HackTile) => hackNeighbours(tile.coord)
     .map(coord => $board?.tiles.get(hackCoordKey(coord)))
     .filter(peer => peer !== undefined);
-  const flippable = (tile: HackTile) => !tile.blocked && adjacent(tile).some(peer => !peer.hidden && !peer.blocked);
+  const flippable = (tile: HackTile) => !tile.blocked && adjacent(tile).some(peer => !peer.hidden && !peer.blocked && peer.type !== 3);
   const playable = (tile: HackTile) => !tile.blocked && (tile.hidden ? flippable(tile) : [2, 3, 5, 6].includes(tile.type));
   const edges = $derived(tiles.flatMap(tile => adjacent(tile).filter(peer =>
     peer.coord[1] > tile.coord[1] || (peer.coord[1] === tile.coord[1] && peer.coord[0] > tile.coord[0])).map(peer => {
@@ -108,7 +108,7 @@
     failure = "";
     hovered = null;
     flow.requestWords(wordsNeeded);
-    inFlight = false;
+    quitting = false;
     void playUiEvent("minigame_start");
     const style = untrack(() => $board?.style);
     if (style === 0 || style === 1) void playUiEvent(style === 0 ? "minigame_type_hack" : "minigame_type_arch");
@@ -124,30 +124,36 @@
   });
 
   async function send(action: HackAction) {
-    if (inFlight || !$board || $board.outcome) return;
+    if (quitting || !$board || $board.outcome) return;
     const active = $board.start;
-    inFlight = true;
+    if (action.type === "quit") quitting = true;
     failure = "";
     try {
       await flow.playHack(action);
     } catch (error) {
-      if ($board?.start === active) failure = error instanceof Error ? error.message : "The hacking action failed.";
-    } finally {
-      if ($board?.start === active) inFlight = false;
+      if ($board?.start === active && !$board.outcome) {
+        if (action.type === "quit") quitting = false;
+        failure = error instanceof Error ? error.message : "The hacking action failed.";
+      }
     }
   }
 
   function chooseUtility(index: number) {
     const slot = $board?.utilities[index];
-    if (!slot || slot.subtype < 0 || slot.inUse || inFlight || $board?.outcome) return;
-    if (slot.subtype === 0 || slot.subtype === 3) void send({ type: "virus", utility: index });
-    else selection = selection === index ? null : index;
+    if (!slot || slot.subtype < 0 || slot.inUse || quitting || $board?.outcome) return;
+    if (selection === index) selection = null;
+    else {
+      void playUiEvent("minigame_inventory_add");
+      if (slot.subtype === 0 || slot.subtype === 3) void send({ type: "virus", utility: index });
+      else selection = index;
+    }
   }
 
   function clickTile(tile: HackTile) {
-    if (inFlight) return;
+    if (quitting) return;
     const utility = selection;
     selection = null;
+    if (utility !== null && tile.type !== 2 && tile.type !== 3) void playUiEvent("minigame_error");
     void send({ type: "tile", coord: tile.coord, utility });
   }
 
@@ -189,8 +195,7 @@
               class:blocked={tile.blocked || (tile.hidden && !reachable)} class:combat={tile.type === 2 || tile.type === 3}
               data-coord={hackCoordKey(tile.coord)} data-node-type={tile.type} data-blocked={tile.blocked}
               style:left={fieldX(tile) + "%"} style:top={fieldY(tile) + "%"}
-              aria-label={tileName(tile)} aria-disabled={Boolean($board.outcome || inFlight || !playable(tile))}
-              disabled={Boolean($board.outcome || !playable(tile))}
+            disabled={Boolean($board.outcome || quitting || !playable(tile))}
               onpointerenter={() => (hovered = hackCoordKey(tile.coord))} onpointerleave={() => (hovered = null)}
               onfocus={() => (hovered = hackCoordKey(tile.coord))} onblur={() => (hovered = null)}
               onclick={() => clickTile(tile)}>
@@ -219,7 +224,7 @@
               {@const label = utilityHint(slot)}
               <button type="button" title={label} aria-label={label} aria-pressed={selection === index}
                 class:selected={selection === index} class:active={slot.inUse}
-                disabled={!utility || slot.inUse || Boolean($board.outcome)}
+                disabled={!utility || slot.inUse || quitting || Boolean($board.outcome)}
                 onclick={() => chooseUtility(index)}>
                 {#if utility}<img alt="" src={texture(utility[2])} />{/if}
                 {#if slot.inUse && slot.remaining !== null}<span>{slot.remaining}</span>{/if}

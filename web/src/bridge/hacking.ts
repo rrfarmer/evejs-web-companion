@@ -1,5 +1,5 @@
 // The pilot's board is a projection of OnHackingTurnComplete (hackingUISvc.py).
-import { isListValue, readDictEntry, readKeyVal, unwrapBool, unwrapReal, type JsonValue } from "./wire.ts";
+import { isListValue, readDictEntry, unwrapBool, unwrapReal, type JsonValue } from "./wire.ts";
 
 export type HackCoord = readonly [number, number];
 export interface HackTile {
@@ -35,7 +35,7 @@ export type HackAction =
   | { readonly type: "quit" };
 
 const event = {
-  lost: 0, won: 1, start: 2, virus: 3, killed: 4, style: 5,
+  lost: 0, won: 1, start: 2, virus: 3, killed: 4, style: 5, ack: 6,
   flipped: 100, tile: 101, blocked: 102, reachable: 103,
   pickedUp: 200, removed: 201, inUse: 202,
   cache: 300, attack: 301, kernel: 302, repair: 303, vector: 304,
@@ -62,9 +62,12 @@ export function hackNeighbours([x, y]: HackCoord): HackCoord[] {
     [x + offset, y + 1], [x + offset + 1, y + 1]];
 }
 
-/** Each turn is applied in server order; the native start marker follows tiles and inventory. */
+/** EveSharper sends dictionary rows. The start marker follows the tiles and virus. */
 export function applyHackTurn(previous: HackBoard | null, args: readonly unknown[]): HackBoard | null {
-  const events = list(args[0]).map(row => ({ id: readKeyVal(row, "eventID"), data: readKeyVal(row, "eventData") }));
+  const events = list(args[0]).map(row => ({
+    id: num(row, "eventID"), data: readDictEntry(row, "eventData"),
+  })).filter(row => row.id !== null && row.id !== event.ack);
+  if (!events.length) return previous;
   const start = events.find(row => row.id === event.start);
   if (!start && (!previous || previous.outcome)) return previous;
   const board = start ? {
@@ -98,15 +101,24 @@ export function applyHackTurn(previous: HackBoard | null, args: readonly unknown
     board.strength = num(data, "strength") ?? board.strength;
   }
   function updateObject(data: unknown, killed = false) {
-    if (num(data, "type") === 1 && coordOf(data) === null) updateVirus(data);
+    // A virus carries the sentinel coordinate (-1, -1) even in a combat result.
+    if (num(data, "type") === 1) updateVirus(data);
     else updateTile(data, killed);
   }
   function updateInventory(value: unknown) {
     if (!Array.isArray(value) && !isListValue(value)) return;
-    board.utilities = list(value).map(slot => ({
-      subtype: num(slot, "subtype") ?? -1, inUse: flag(slot, "isInUse") ?? false,
-      remaining: num(slot, "durationRemaining"), amount: num(slot, "info"), totalDuration: num(slot, "totalDuration"),
-    }));
+    board.utilities = list(value).map((slot, index) => {
+      const subtype = num(slot, "subtype") ?? -1;
+      const remaining = num(slot, "durationRemaining");
+      const prior = board.utilities[index];
+      const inUse = flag(slot, "inUse") ?? false;
+      // Picking up another utility sends the whole inventory, including ticking charges.
+      const duration = inUse && prior?.subtype === subtype ? prior.totalDuration : null;
+      return {
+        subtype, inUse, remaining, amount: num(slot, "info"),
+        totalDuration: num(slot, "totalDuration") ?? duration ?? remaining,
+      };
+    });
   }
   function updateCharge(data: unknown, change: Partial<HackUtility>) {
     const index = num(data, "index");
@@ -114,8 +126,10 @@ export function applyHackTurn(previous: HackBoard | null, args: readonly unknown
   }
   for (const { id, data } of events) {
     switch (id) {
-      case event.lost: board.outcome = "lost"; break;
-      case event.won: board.outcome = "won"; break;
+      case event.lost: case event.won:
+        updateVirus(data);
+        board.outcome = id === event.won ? "won" : "lost";
+        break;
       case event.style: board.style = num(data, "style") ?? board.style; break;
       case event.virus:
         updateVirus(data);
@@ -150,11 +164,36 @@ export function applyHackTurn(previous: HackBoard | null, args: readonly unknown
   return board;
 }
 
-export function hackCalls(action: HackAction): readonly (readonly [string, JsonValue[]])[] {
-  if (action.type === "quit") return [["QuitHackingAttempt", []]];
-  if (action.type === "virus") return [["UsedUtilityElementOnVirus", [action.utility]]];
+/** OnTileClicked spends one move, including when a utility is selected. */
+export function hackCall(action: HackAction): readonly [string, JsonValue[]] {
+  if (action.type === "quit") return ["QuitHackingAttempt", []];
+  if (action.type === "virus") return ["UsedUtilityElementOnVirus", [action.utility]];
   const coord: JsonValue = { type: "tuple", items: [...action.coord] };
-  const click: readonly [string, JsonValue[]] = ["ClickedOnTile", [coord]];
-  // OnTileClicked also submits the trailing click when a targeted utility was selected.
-  return action.utility === null ? [click] : [["UsedUtilityElement", [action.utility, coord]], click];
+  return action.utility === null ? ["ClickedOnTile", [coord]] : ["UsedUtilityElement", [action.utility, coord]];
+}
+
+/** Accept clicks while the last answer is on its way. The game port names no
+ * attempt in a move, so check again when it reaches the front of both queues. */
+export function hackPlayer(
+  read: () => HackBoard | null,
+  send: (method: string, args: JsonValue[], assertCurrent: () => void) => Promise<unknown>,
+) {
+  let tail = Promise.resolve();
+  return (action: HackAction): Promise<void> => {
+    const board = read();
+    if (!board || board.outcome) return Promise.resolve();
+    const current = () => {
+      const live = read();
+      return live?.start === board.start && !live.outcome;
+    };
+    const move = tail.then(async () => {
+      if (!current()) return;
+      const [method, args] = hackCall(action);
+      await send(method, args, () => {
+        if (!current()) throw new Error("This hacking attempt has ended.");
+      });
+    });
+    tail = move.catch(() => {});
+    return move;
+  };
 }

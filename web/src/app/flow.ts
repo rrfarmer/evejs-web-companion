@@ -1175,7 +1175,7 @@ import {
   type ObjectiveChainData,
 } from "../bridge/abyssObjectives.ts";
 import { activateStep } from "../bridge/spaceActivate.ts";
-import { applyHackTurn, hackCalls, type HackBoard, type HackAction } from "../bridge/hacking.ts";
+import { applyHackTurn, hackPlayer, type HackBoard, type HackAction } from "../bridge/hacking.ts";
 import { SHIP_RESTRICTION_REFUSALS, decodeShipRestrictions, dungeonEntered, dungeonValuesChanged, enterDungeonRoom, exitDungeon, readCurrentDungeon, type CurrentDungeon, type ShipRestrictions } from "../bridge/dungeonTracking.ts";
 import { observatoryConversationPhase, observatoryObjectiveRemovalDelay } from "../bridge/observatoryConversation.ts";
 import {
@@ -9291,6 +9291,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     if (method === "OnHackingTurnComplete") {
       const previous = hackBoard.get();
       const board = applyHackTurn(previous, args);
+      if (board === previous) return;
       if (board?.start !== previous?.start && board?.start.moduleTypeID) {
         requestNames([{ kind: "type", id: board.start.moduleTypeID }]);
       }
@@ -22528,15 +22529,8 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
   const disapprovedSignal = createSignal<ReadonlySet<number>>(new Set());
   const shipScans = createSignal<readonly ShipScanWindow[]>([]);
 
-  async function playHack(action: HackAction): Promise<void> {
-    const board = hackBoard.get();
-    if (!board || board.outcome) return;
-    for (const [method, args] of hackCalls(action)) {
-      const current = hackBoard.get();
-      if (current?.start !== board.start || current.outcome) break;
-      await bridgeDo("hackingMgr", method, args);
-    }
-  }
+  const playHack = hackPlayer(() => hackBoard.get(),
+    (method, args, current) => fencedDo(current)("hackingMgr", method, args));
 
   function clearHack(board: HackBoard): void {
     if (hackBoard.get()?.start === board.start) hackBoard.set(null);
