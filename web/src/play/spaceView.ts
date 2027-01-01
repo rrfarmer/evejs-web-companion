@@ -161,6 +161,7 @@ import { squadronOnGrid } from "./legacyFighters.ts";
 import type { FighterPanel, FighterTube } from "../bridge/fighterControls.ts";
 import { StanceButtons } from "./stanceButtons.ts";
 import { alternateCamerasAllowed, cameraChoices, FlightCamera, flightWheelDelta, TRACK_COMMAND, type CameraMode } from "./flightCamera.ts";
+import { RegisteredCamera } from "./registeredCamera.ts";
 import { cameraMultiplier } from "./cameraSettings.ts";
 import { DistanceZoom, orbitAngle } from "./flightCameraMotion.ts";
 import { FlightCameraDrag } from "./flightCameraDrag.ts";
@@ -779,6 +780,8 @@ export class SpaceView {
   }
   private readonly controls: OrbitControls;
   private readonly flightCamera = new FlightCamera();
+  private readonly registeredCamera: RegisteredCamera;
+  private restoreCamera = true;
   private readonly distanceZoom = new DistanceZoom();
   private readonly cameraDrag = new FlightCameraDrag();
   private readonly attitude = new PovInstrument();
@@ -1860,6 +1863,7 @@ export class SpaceView {
 
   /** `onNeocom`: what a Neocom button opens; the app's play mode opens its own windows (PlayApp.svelte). */
   constructor(private readonly live: LivePark, private actions: SpaceActions, private readonly where: { system: string; security: number | null }, private readonly options: SpaceViewOptions = {}) {
+    this.registeredCamera = new RegisteredCamera(options.overviewPilotID);
     this.combatMessage = new CombatMessage(options.combatLayer ?? this.root, options.overviewPilotID ?? null);
     this.sensors = sensorPreferences(options.overviewPilotID);
     this.sensors.setSystem(live.hello?.solarSystemID ?? null);
@@ -2121,7 +2125,10 @@ export class SpaceView {
     };
     this.controls.addEventListener("start", beginCameraDrag);
     if (options.recordCameraTask) this.trackCameraTasks(options.recordCameraTask);
-    void options.entryWarpHistory?.then(hasWarped => { this.entryWarped = hasWarped ?? true; });
+    void options.entryWarpHistory?.then(
+      hasWarped => { this.entryWarped = hasWarped ?? true; },
+      () => { this.entryWarped = true; },
+    );
     const makeOverview = (instanceID: number) => new Overview({
       instanceID,
       filtersChanged: () => { if (instanceID === 0) this.dscan?.overviewFiltersChanged(); },
@@ -3442,9 +3449,13 @@ export class SpaceView {
   }
 
   private refreshCameraButton(): void {
+    const system = this.live.hello?.solarSystemID ?? this.seenSystem;
+    const selected = this.restoreCamera
+      ? this.registeredCamera.current(system, this.actions.controllingStructure?.())
+      : this.flightCamera.mode;
     this.shipHud.tacticalOverlay.camera = this.gateJump?.returned === false ? "jump" : this.flightCamera.mode;
     if (this.shipHud instanceof ShipHud) {
-      this.shipHud.cameraChanged(this.flightCamera.mode, this.autoTracking, this.live.hello?.solarSystemID ?? this.seenSystem);
+      this.shipHud.cameraChanged(selected, this.autoTracking, system);
       return;
     }
     const active = cameraChoices.find(choice => choice.mode === this.flightCamera.mode)!;
@@ -3478,9 +3489,16 @@ export class SpaceView {
     ]);
   }
 
-  private switchCamera(mode: CameraMode): void {
+  private switchCamera(mode: CameraMode, reason: "select" | "temporary" | "restore" = "select"): void {
     if (this.gateJump && !this.gateJump.returned) return;
-    if (mode !== "orbit" && !alternateCamerasAllowed(this.live.hello?.solarSystemID ?? null)) return;
+    const system = this.live.hello?.solarSystemID ?? this.seenSystem;
+    if (mode !== "orbit" && !alternateCamerasAllowed(system)) return;
+    this.restoreCamera = reason === "temporary";
+    if (!this.restoreCamera && !this.actions.controllingStructure?.()) this.registeredCamera.activate(mode, system);
+    if (reason === "restore" && mode === this.flightCamera.mode) {
+      this.refreshCameraButton();
+      return;
+    }
     this.endExplosionCamera();
     this.stopEntryCamera();
     if (mode === "tactical" && this.flightCamera.mode === "tactical") {
@@ -3970,7 +3988,7 @@ export class SpaceView {
   }
 
   private beginExplosionCamera(entity: Entity, start: Promise<number | null>): void {
-    if (this.flightCamera.mode !== "orbit") this.switchCamera("orbit");
+    if (this.flightCamera.mode !== "orbit") this.switchCamera("orbit", "temporary");
     this.stopEntryCamera();
     this.distanceZoom.cancel();
     this.undockCam = null;
@@ -4160,7 +4178,7 @@ export class SpaceView {
   }
 
   private beginJumpCamera(wormholeEndpoint?: number): void {
-    if (this.flightCamera.mode !== "orbit") this.switchCamera("orbit");
+    if (this.flightCamera.mode !== "orbit") this.switchCamera("orbit", "temporary");
     this.endExplosionCamera();
     this.stopEntryCamera();
     this.distanceZoom.cancel();
@@ -7336,9 +7354,10 @@ export class SpaceView {
     if (systemChanged) {
       this.primedSystem = systemID;
       this.sensors.setSystem(systemID);
-      // The HUD may have been created before the first park hello identified the system.
-      if (!alternateCamerasAllowed(systemID) && this.flightCamera.mode !== "orbit") this.switchCamera("orbit");
-      else this.refreshCameraButton();
+      // A restricted destination can correct the saved camera. Activate
+      // after the tunnel or entry camera releases the scene.
+      this.restoreCamera = true;
+      this.refreshCameraButton();
       if (directionalScannerSuppressed(systemID)) {
         this.dscanKey = null;
         this.dscan?.close();
@@ -7607,6 +7626,10 @@ export class SpaceView {
       }
       this.stepUndockCamera();
       this.stepEntryCamera(now, systemID, snap);
+      if (this.restoreCamera && systemID !== null && ego && this.controls.enabled && !this.entryCam && !this.undockCam &&
+          (!this.options.entryWarpHistory || this.entryConsumed)) {
+        this.switchCamera(this.registeredCamera.current(systemID, this.actions.controllingStructure?.()), "restore");
+      }
       // Keep the eye and target together as the looked-at ball moves.
       if (this.lookAt !== null && !seen.has(this.lookAt)) this.lookAt = null;
       const looked = this.lookAt === null ? null : this.marks.get(this.lookAt);
