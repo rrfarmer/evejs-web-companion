@@ -23,6 +23,7 @@ import { LivePark } from "../three/livePark.ts";
 import { assetsWaiting, requestAsset } from "../three/assetRequests.ts";
 import { BallFacings, type FacingBall, type FacingPark } from "../three/ballFacing.ts";
 import { typeModel, setThrust, setShipSpeed, setControllerVariable, sendControllerEvent, setActivationStrength, setDirtLevel, dirtLevelFromTime, warpLightingFor } from "../three/hullModel.ts";
+import { orientSpaceModel, setStaticRotation } from "./spaceModelPlacement";
 import { useHullTextureRenderer } from "../three/hullAlbedo";
 import type { WarpHullLighting } from "../three/warpHullLighting.ts";
 import { shiftGpuParticles } from "../three/gpuParticles.ts";
@@ -8494,7 +8495,7 @@ export class SpaceView {
     void typeModel(e.typeID, skinMaterialSetID, e.isSelf).then((model) => {
       if (!model && state.standIn) state.standIn.visible = true;
       if (!model || this.stopped || state.request !== request || this.marks.get(e.itemID) !== holder) return;
-      if (!holder.userData.useAuthoredBounds) model.rotation.y = Math.PI;
+      orientSpaceModel(model, e.kind, holder.userData.useAuthoredBounds);
       const previous = holder.userData.model as THREE.Object3D | undefined;
       if (previous) {
         releaseCloak(holder);
@@ -8554,11 +8555,7 @@ export class SpaceView {
   /** Turn a ship's holder as the client turns its ball (ballFacing.ts); a fixed thing stands as its dungeon set it. */
   private orient(holder: THREE.Object3D, e: Entity): void {
     if (!["ship", "drone", "fighter"].includes(e.kind)) {
-      if (e.dunRotation) {
-        // SetStaticRotation mirrors the world Z axis on entry to the browser scene.
-        const [yaw, pitch, roll] = e.dunRotation;
-        holder.rotation.set(THREE.MathUtils.degToRad(-pitch), THREE.MathUtils.degToRad(-yaw), THREE.MathUtils.degToRad(roll), "YXZ");
-      }
+      setStaticRotation(holder, e.dunRotation);
       return;
     }
     const ballpark = this.live.park.ballpark;
