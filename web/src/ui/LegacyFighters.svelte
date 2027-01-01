@@ -18,7 +18,7 @@
   import { hideLabelShortcutTooltip, showLabelShortcutTooltip, tooltipDue } from "../play/labelShortcutTooltip.ts";
   import { shortcutOf } from "../play/shortcutKeys.ts";
   import { activeTargetName } from "../play/activeTarget.ts";
-  import { INV_ITEMS_DRAG_TYPE } from "./droneGroups.ts";
+  import { allowFighterDrop, dropOnTube } from "./fighterTubeDrop.ts";
   import { clientTexture } from "./skillGroupIcons.ts";
   import { showInfo } from "./showInfo.ts";
   import { typeIconUrl } from "./typeIcons.ts";
@@ -338,23 +338,6 @@
     menuTube = { shipID: host, tube, onGrid: !!ordinary, locked };
     menu.open(event.clientX || at.left, event.clientY || at.top, entries);
   }
-
-  function allow(event: DragEvent, tube: FighterTube) {
-    if (locked || !["EMPTY", "READY"].includes(tube.task) || !event.dataTransfer?.types.includes(INV_ITEMS_DRAG_TYPE)) return;
-    event.preventDefault();
-    event.dataTransfer.dropEffect = "move";
-  }
-  function drop(event: DragEvent, tube: FighterTube) {
-    event.preventDefault();
-    event.stopPropagation();
-    if (locked) return;
-    let rows: unknown;
-    try { rows = JSON.parse(event.dataTransfer?.getData(INV_ITEMS_DRAG_TYPE) || "[]"); } catch { return; }
-    if (!Array.isArray(rows) || rows.length !== 1) return;
-    const row = rows[0];
-    const stack = $panel.stock?.find(s => s.itemID === row?.itemID && s.typeID === row?.typeID);
-    if (stack) void controls.load(tube.flag, stack.itemID);
-  }
 </script>
 
 <div class="fighter-layer" bind:clientWidth={width} bind:clientHeight={height}>
@@ -405,7 +388,7 @@
             aria-label={"Tube " + (i + 1) + ", " + name} aria-describedby={"squad-hint-" + tube.flag}
             onmouseenter={e => squadronTip(e, tube, i, hint)} onmouseleave={() => { hideLabelShortcutTooltip(); hud?.clearModuleTip(true); }}
             oncontextmenu={e => tubeMenu(e, tube)} onclick={e => select(e, tube)}
-            ondragover={e => allow(e, tube)} ondrop={e => drop(e, tube)}>
+            ondragover={e => allowFighterDrop(e, tube, locked)} ondrop={e => dropOnTube(e, tube, controls)}>
             <span hidden id={"squad-hint-" + tube.flag}>{hint.join(" · ")}</span>
             <span class="face">
               {#if squad}

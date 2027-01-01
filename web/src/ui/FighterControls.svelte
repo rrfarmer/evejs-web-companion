@@ -20,6 +20,7 @@
   import { hudSettingNow } from "../store/hudSettings.ts";
   import { fighterRackPlan } from "../play/legacyFighters.ts";
   import LegacyFighters from "./LegacyFighters.svelte";
+  import { allowFighterDrop, dropOnTube } from "./fighterTubeDrop.ts";
 
   let { flow, store, onBay, legacy = false }: { flow: AppFlow; store: ClientStore; onBay: () => void; legacy?: boolean } = $props();
   const controls = $derived(flow.fighters);
@@ -212,7 +213,8 @@
     {@const squad = t.squadron}
     {@const maxSize = squad ? sizes[squad.typeID]?.[MAX_SIZE] : null}
     {@const picked = squad && $panel.selected.has(squad.itemID)}
-    <div class="tube" class:picked={!!picked} data-tube={t.flag} data-task={t.task}>
+    <div class="tube" role="group" aria-label={"Tube " + (i + 1)} class:picked={!!picked} data-tube={t.flag} data-task={t.task}
+        ondragover={e => allowFighterDrop(e, t, locked)} ondrop={e => dropOnTube(e, t, controls)}>
       <button class="name" type="button" title={squad ? "Toggle squadron selection" : "Choose a stack above to load this tube"}
         aria-label={"Tube " + (i + 1) + (squad ? ", " + typeName(squad.typeID) : "")} aria-pressed={!!picked}
         disabled={!squad || !!$panel.error} onclick={() => controls.toggle(t.flag)}>

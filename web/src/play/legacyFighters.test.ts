@@ -3,6 +3,41 @@ import assert from "node:assert/strict";
 import type { FighterPanel } from "../bridge/fighterControls.ts";
 import { slotKey, type AbilityState } from "../bridge/fighterAbilities.ts";
 import { fighterDistance, watchFighterMotion, fighterDashes, fighterReading, fighterGeometry, fighterRackPlan, fighterPosition, sameTube, squadronOnGrid, tubeProgress } from "./legacyFighters.ts";
+import { fighterDropItem } from "../ui/fighterTubeDrop.ts";
+import { INV_FROM_DRAG_TYPE, INV_ITEMS_DRAG_TYPE } from "../ui/droneGroups.ts";
+
+const shipID = 1990000520;
+const stock = [{ itemID: shipID + 1, typeID: 23059, quantity: 4 }, { itemID: shipID + 8, typeID: 23059, quantity: 6 }] as const;
+const fighterBay = { kind: "shipBay", bay: "fighter" };
+function drag(from: unknown, items: unknown) {
+  return { getData: (type: string) => {
+    if (type === INV_FROM_DRAG_TYPE) return JSON.stringify(from);
+    if (type === INV_ITEMS_DRAG_TYPE) return JSON.stringify(items);
+    return "";
+  } };
+}
+
+test("a tube uses the first selected bay stack and never substitutes a later row", () => {
+  const panel = { shipID, stock, structure: false };
+  assert.equal(fighterDropItem(panel, drag(fighterBay, [...stock].reverse())), stock[1].itemID);
+  for (const first of [null, { ...stock[0], itemID: 8 }, { ...stock[0], typeID: 40346 }, { itemID: String(stock[0].itemID), typeID: 23059 }]) {
+    assert.equal(fighterDropItem(panel, drag(fighterBay, [first, stock[1]])), null);
+  }
+  assert.equal(fighterDropItem({ ...panel, stock: null }, drag(fighterBay, stock)), null);
+  assert.equal(fighterDropItem(panel, drag(fighterBay, [])), null);
+  assert.equal(fighterDropItem(panel, { getData: () => "{" }), null);
+});
+
+test("carrier and structure tubes accept inventory only from the controlled fighter bay", () => {
+  const panel = { shipID, stock, structure: true };
+  const bay = { kind: "structureBay", structureID: shipID, flag: 158 };
+  assert.equal(fighterDropItem(panel, drag(bay, stock)), stock[0].itemID);
+  assert.equal(fighterDropItem({ ...panel, structure: false }, drag(bay, stock)), null);
+  for (const from of [fighterBay, { ...bay, flag: 5 }, { ...bay, structureID: shipID + 2 }, null]) {
+    assert.equal(fighterDropItem(panel, drag(from, stock)), null);
+  }
+  assert.equal(fighterDropItem({ ...panel, structure: false }, drag({ ...fighterBay, bay: "drone" }, stock)), null);
+});
 
 test("the loading ring follows simulation time and can resume in the middle of refuelling", () => {
   const period = [1000, 6000] as const;

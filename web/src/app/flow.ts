@@ -7015,8 +7015,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       .find(b => b.key === "fighter")?.items ?? null,
     refusal: error => {
       const message = flightRefusalWords(error);
-      sayRefusalDialog(error, message);
-      return message;
+      return sayRefusalDialog(error, message) ? null : message;
     },
   });
 

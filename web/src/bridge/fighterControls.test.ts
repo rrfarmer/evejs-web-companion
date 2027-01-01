@@ -266,6 +266,52 @@ test("loading names bay item then flag, unloading requires a ready tube and dock
   ]);
 });
 
+test("EveSharper decides whether a ready tube can take a stack and its named refusal stands alone", async () => {
+  for (const [typeID, reason] of [[40346, "CannotLoadFighterTubeDifferentTypeAlreadyLoaded"],
+    [firbolg, "CannotLoadFighterTubeSquadronIsFull"]] as const) {
+    const calls: unknown[] = [], messages: unknown[] = [];
+    const { ctrl, reads } = make({
+      bay: async () => [{ itemID: id + 100, typeID, quantity: 4 }],
+      act: async (s, m, a) => { calls.push([s, m, a]); throw reason; },
+      refusal: cause => { messages.push(cause); return null; },
+    });
+    await ctrl.attach(ship, 4, true);
+    const before = ctrl.state.get();
+    await ctrl.load(159, id + 100);
+    assert.deepEqual(calls, [["fighterMgr", "LoadFightersToTube", [id + 100, 159]]]);
+    assert.deepEqual(messages, [reason]);
+    assert.equal(reads(), 2);
+    assert.deepEqual(ctrl.state.get(), before);
+  }
+});
+
+test("unexpected tube failures still warn in the tray", async () => {
+  for (const thrown of [true, false]) {
+    const { ctrl } = make({ act: async () => { if (thrown) throw new Error("offline"); return false; } });
+    await ctrl.attach(ship, 4, true);
+    await ctrl.load(161, id + 100);
+    assert.match(ctrl.state.get().warning ?? "", thrown ? /Order failed/ : /Could not load/);
+    assert.equal(ctrl.state.get().tubes[2]?.task, "EMPTY");
+  }
+});
+
+test("a delayed tube error belongs to the previous carrier", async () => {
+  const messages: unknown[] = [];
+  let fail!: (error: Error) => void;
+  const { ctrl } = make({
+    act: () => new Promise((_, reject) => { fail = reject; }),
+    refusal: cause => { messages.push(cause); return null; },
+  });
+  await ctrl.attach(ship, 4, true);
+  const loading = ctrl.load(159, id + 100);
+  assert.equal(ctrl.state.get().busy, true);
+  await ctrl.attach(ship + 1, 0, true);
+  fail(new Error("FighterTubeCommandThrottled"));
+  await loading;
+  assert.deepEqual(messages, []);
+  assert.equal(ctrl.state.get().warning, null);
+});
+
 test("all and selected commands filter by task and preserve native list, tube and item semantics", async () => {
   const { ctrl, writes } = make();
   await ctrl.attach(ship, 4, true);

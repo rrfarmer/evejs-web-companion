@@ -47,7 +47,8 @@ export interface FighterPorts {
   readonly bay: (shipID: number) => Promise<readonly FighterStock[] | null>;
   readonly slots?: (typeIDs: readonly number[]) => Promise<FighterSlots>;
   readonly dialog: (key: string, values: JsonValue, fallback: string) => void;
-  readonly refusal: (cause: unknown) => string;
+  /** A named user error is shown in its own dialog and needs no tray warning. */
+  readonly refusal: (cause: unknown) => string | null;
 }
 
 export const fighterCommands = [
@@ -452,7 +453,10 @@ export class FighterControls {
       if (check) check(answer);
       else if (answer !== true) this.update({ warning: refused });
     } catch (e) {
-      if (own === this.generation) this.update({ warning: this.ports.refusal(e) || refused });
+      if (own === this.generation) {
+        const warning = this.ports.refusal(e);
+        this.update({ warning: warning === null ? null : warning || refused });
+      }
     } finally {
       if (own === this.generation) {
         this.update({ busy: false });
@@ -466,7 +470,7 @@ export class FighterControls {
     const t = s.tubes.find(t => t.flag === flag);
     const stack = s.stock?.find(item => item.itemID === id);
     if (!t || !stack || !positive(id) || t.task !== "EMPTY" && t.task !== "READY") return;
-    if (t.squadron && t.squadron.typeID !== stack.typeID) return;
+    // EveSharper reports type, class and squadron limits as named user errors.
     await this.order("LoadFightersToTube", [id, flag], "Could not load that stack. Check the squadron size and the hull’s class limits.");
   }
 
