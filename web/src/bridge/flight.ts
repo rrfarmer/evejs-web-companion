@@ -12,6 +12,7 @@
 
 import { unwrapLong, type JsonValue } from "./wire.ts";
 import { decodeSessionChange } from "./sessionTimer.ts";
+import { pseudoSecurity } from "./systemSecurity.ts";
 import type {
   FlightStatus,
   FlightTransition,
@@ -119,8 +120,19 @@ export function decodeFlightStatus(raw: JsonValue | undefined): FlightStatus {
     }
   }
   const sessionChange = decodeSessionChange(flight.sessionChange);
+  const modifiedSecurity: [number, number][] = [];
+  if (Array.isArray(flight.modifiedSecurity)) {
+    for (const row of flight.modifiedSecurity) {
+      if (!Array.isArray(row) || row.length !== 2) continue;
+      const [id, level] = row;
+      if (typeof id === "number" && Number.isSafeInteger(id) && id > 0 && typeof level === "number" && Number.isFinite(level)) {
+        modifiedSecurity.push([id, pseudoSecurity(level)]);
+      }
+    }
+  }
   return {
     ...(sessionChange && { sessionChange }),
+    ...(modifiedSecurity.length > 0 && { modifiedSecurity }),
     inSpace,
     // Trust the gateway's explicit `docked`, but fall back to a sound
     // derivation (out of space and at a station/structure) if it is absent.

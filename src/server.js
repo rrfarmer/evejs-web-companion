@@ -19877,7 +19877,7 @@ app.get(/^\/client-res\/(ui\/fonts\/evesansneue-[a-z]+\.otf)$/, (req, res) => {
   });
 });
 
-app.get(/^\/client-res\/(ui\/fonts\/factions\/[a-z]+\/[a-z0-9_-]+\.ttf)$/, (req, res) => {
+app.get(/^\/client-res\/(ui\/fonts\/(?:iconography|factions\/[a-z]+\/[a-z0-9_-]+)\.ttf)$/, (req, res) => {
   const file = clientTextures.fileFor(`res:/${req.params[0]}`);
   if (!file) { res.status(404).end(); return; }
   res.set("Cache-Control", "public, max-age=2592000, immutable");

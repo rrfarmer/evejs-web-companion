@@ -508,6 +508,35 @@ test("it is a transport: the pilot's nine functions, all of them", () => {
 
 // ── select ───────────────────────────────────────────────────────────────────
 
+test("securityMgr's indexed rows and live notices share one character's modified security levels", async () => {
+  const row = (id, value, key = id) => [key, { type: "packedrow", columns: [["solarSystemID", 3], ["security", 5], ["modifiedSecurity", 5]],
+    values: [id, 0.82, value] }];
+  const result = { type: "objectex2", header: [[{ type: "token", value: "carbon.common.script.sys.crowset.CIndexedRowset" }]],
+    list: [], dict: [row(30002187, 0.24), row(30003491n, 0.02), row(30000142, 0), row(30000143, -0.3), row(30000143, 1, 30000144),
+      row(30000145, NaN), row(30000146, "0.2"), [30000147, null]] };
+  const { pilots, session, handle } = await selected({ answers: { "securityMgr.get_modified_systems": result } });
+  const read = async () => (await pilots.readFlightStatus(handle, FIELDS)).flight.modifiedSecurity;
+  assert.deepEqual(await read(), [[30002187, 0.24], [30003491, 0.05], [30000142, 0], [30000143, -0.3]]);
+  session.notify("OnSecurityModified", [30002187n, 0.1, 0.35]);
+  session.notify("OnSecurityModified", [30000148, -0.63, 0.004]);
+  session.notify("OnSecurityModified", [30003491, 0, Infinity]);
+  assert.deepEqual(await read(), [[30002187, 0.35], [30003491, 0.05], [30000142, 0], [30000143, -0.3], [30000148, 0.05]]);
+  assert.equal(session.calls.filter(c => c.service === "securityMgr" && c.method === "get_modified_systems").length, 1);
+  const other = await selected();
+  assert.equal((await other.pilots.readFlightStatus(other.handle, FIELDS)).flight.modifiedSecurity, undefined);
+});
+
+test("a security change delivered during selection takes precedence over the older startup row", async () => {
+  const built = build({ answers: { "securityMgr.get_modified_systems": () => {
+    built.session.notify("OnSecurityModified", [30002187, -0.3, 0.42]);
+    return { type: "objectex2", header: [[{ type: "token", value: "carbon.common.script.sys.crowset.CIndexedRowset" }]],
+      list: [], dict: [[30002187, { type: "packedrow", fields: { solarSystemID: 30002187, modifiedSecurity: 0.72 } }]] };
+  } } });
+  const { bridgeSessionID } = await built.pilots.selectCharacter([PILOT, null, true], null, FIELDS);
+  const { flight } = await built.pilots.readFlightStatus(bridgeSessionID, FIELDS);
+  assert.deepEqual(flight.modifiedSecurity, [[30002187, 0.42]]);
+});
+
 test("select logs in as the account and makes the retail client's three calls, in order", async () => {
   const { session, outcome, pilots } = await selected();
   assert.deepEqual(session.logins, [["test", ""]]);

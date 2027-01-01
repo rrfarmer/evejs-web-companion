@@ -11,8 +11,7 @@
 //                    level it works with; that is the same class as the system's own, since what is
 //                    raised to 0.05 was above nought and stays below 0.45
 //
-// A server can also change a system's level for a time (security/client/securitySvc.py
-// modified_security_levels). That is not done here: these are the levels the systems were made with.
+// See app/liveSecurity.ts for the security service's character-scoped overrides.
 
 export const SECURITY_CLASS = Object.freeze({ zero: 0, low: 1, high: 2, safe: 3 } as const);
 export type SecurityClass = (typeof SECURITY_CLASS)[keyof typeof SECURITY_CLASS];
@@ -52,8 +51,13 @@ export const SECURITY_STATUS_COLORS: readonly (readonly [number, number, number]
 
 /** A system's colour as the client draws it for a level, 0..1 each. */
 export function securityStatusRgb(level: number): readonly [number, number, number] {
-  const rounded = Number(level.toFixed(1));
-  const index = Math.min(SECURITY_STATUS_COLORS.length - 1, Math.trunc(Math.max(rounded, 0) * 10));
+  return rawSecurityRgb(Number(level.toFixed(1)));
+}
+
+/** get_security_status_color takes the low tenth directly. The sky uses
+ * raw map security, while the HUD formats its security number first. */
+export function rawSecurityRgb(level: number): readonly [number, number, number] {
+  const index = Math.min(SECURITY_STATUS_COLORS.length - 1, Math.trunc(Math.max(level, 0) * 10));
   return SECURITY_STATUS_COLORS[index] ?? SECURITY_STATUS_COLORS[0]!;
 }
 

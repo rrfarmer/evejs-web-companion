@@ -18,6 +18,7 @@
   import type { ClientStore } from "../store/clientStore.ts";
   import type { AppFlow } from "../app/flow.ts";
   import type { HudRouteMarker } from "../app/hudRoute.ts";
+  import { securityModifier, securityModifierWords } from "../app/liveSecurity.ts";
   import type { BookmarkPlace } from "../bridge/locationsList.ts";
   import { ContextMenu } from "../play/contextMenu.ts";
   import { holdToOpen, RadialMenu } from "../play/radialMenu.ts";
@@ -44,6 +45,8 @@
   const names = store.names;
   // svelte-ignore state_referenced_locally
   const route = flow.hudRoute;
+  // svelte-ignore state_referenced_locally
+  const modified = flow.modifiedSecurity;
   const R = "UI/Neocom/Autopilot/", Q = "UI/Market/MarketQuote/";
   const LABELS = ["UI/InfoWindow/TabNames/Route", "UI/Inflight/NoDestination", R + "CurrentDestination", R + "NextSystemInRoute",
     "UI/Common/numberOfJumps", Q + "NumberOfJumps", Q + "UnknownNumberOfJumps", Q + "MinimumPossibleNumberOfJumps"];
@@ -54,7 +57,7 @@
   let row: HTMLDivElement | undefined = $state();
   const context = new ContextMenu();
   onMount(() => {
-    flow.requestWords([...LABELS, ...ROUTE_MENU_WORD_LABELS, ...mapLocationMenuWords, ...markerRadialWords]);
+    flow.requestWords([...LABELS, ...securityModifierWords, ...ROUTE_MENU_WORD_LABELS, ...mapLocationMenuWords, ...markerRadialWords]);
     void flow.loadStarMap().then(m => { map = m; }, () => {});
   });
   onDestroy(() => { context.close(); closeRadials(); radial?.root.remove(); });
@@ -84,7 +87,8 @@
     const c = s ? map?.constellations?.find(x => x[0] === s[6]) ?? null : null;
     const r = s ? map?.regions?.find(x => x[0] === s[5]) ?? null : null;
     const name = s?.[7] ?? resolvedName($names.resolved, "system", id, String(id));
-    return { systemID: id, name, security: s?.[8] ?? null, constellation: c, region: r };
+    const security = s?.[8] ?? null;
+    return { systemID: id, name, security, modifier: securityModifier(security, $modified.get(id), word), constellation: c, region: r };
   }
   const placeName = (m: HudRouteMarker) => m.name || (m.kind === "station"
     ? resolvedName($names.resolved, "station", m.destinationID, String(m.destinationID)) : trace(m.solarSystemID).name);
@@ -97,7 +101,7 @@
       showRouteTooltip(button, {
         system: t.name,
         security: t.security === null ? "" : shownSecurity(t.security).toFixed(1),
-        color: t.security === null ? "" : securityStatusColor(t.security),
+        color: t.security === null ? "" : securityStatusColor(shownSecurity(t.security)), modifier: t.modifier,
         parents: [t.constellation?.[4], t.region?.[4]].filter((v): v is string => !!v),
         destination: marker.kind === "station" ? placeName(marker) : null,
         jumps: jumpText(marker.numJumps),
@@ -181,7 +185,7 @@
   {@const t = trace(id)}
   <div class="rt-trace">
     {#if t.systemID}<button type="button" class="evelink rt-system" title={hint} onclick={() => showInfo({ kind: "mapLocation", typeID: 5, itemID: t.systemID! })}>{t.name}</button>{/if}
-    {#if t.security !== null}<span style:color={securityStatusColor(t.security)}>{shownSecurity(t.security).toFixed(1)}</span>{/if}
+    {#if t.security !== null}<span style:color={securityStatusColor(shownSecurity(t.security))}>{shownSecurity(t.security).toFixed(1)}{#if t.modifier}<span class="security-modifier" style:color={t.modifier.color} role="img" aria-label={t.modifier.hint} title={t.modifier.hint}>{t.modifier.glyph}</span>{/if}</span>{/if}
     {#if t.constellation}<span class="rt-small">&lt; <button type="button" class="evelink" onclick={() => showInfo({ kind: "mapLocation", typeID: 4, itemID: t.constellation![0] })}>{t.constellation[4]}</button></span>{/if}
     {#if t.region}<span class="rt-small">&lt; <button type="button" class="evelink" onclick={() => showInfo({ kind: "mapLocation", typeID: 3, itemID: t.region![0] })}>{t.region[4]}</button></span>{/if}
   </div>
@@ -215,9 +219,9 @@
         <img class="rt-pointer" alt="" src={clientTexture("res:/UI/Texture/classes/LocationInfo/pointerDown.png")} />
         <div class="rt-markers" bind:this={row}>
           {#each markers as m, i (`${i}:${m.destinationID}`)}
-            {@const sec = systems.get(m.solarSystemID)?.[8] ?? null}
+            {@const sec = $modified.get(m.solarSystemID) ?? systems.get(m.solarSystemID)?.[8] ?? null}
             <button type="button" class="rt-marker" data-route-index={i} aria-label={[placeName(m), jumpText(m.numJumps)].filter(Boolean).join(", ")}
-              style:--marker={sec === null ? "#5a6168" : securityStatusColor(sec)}
+              style:--marker={sec === null ? "#5a6168" : securityStatusColor(shownSecurity(sec))}
               style:--marker-image={`url(${clientTexture(`res:/UI/Texture/classes/LocationInfo/${m.kind}Marker.png`)})`}
               aria-haspopup="menu" draggable={m.typeID !== null} ondragstart={e => drag(e, m)}
               onmouseenter={e => hint(e.currentTarget, m)} onmouseleave={hideLabelShortcutTooltip}

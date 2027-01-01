@@ -1355,9 +1355,10 @@ whose security is other than the map's. `Initialize` (39 to 43) asks
 above nought and under 0.05 as 0.05 (18 to 21); it runs as the session first has a solar system (`OnSessionChanged`,
 45 to 48), once. `OnSecurityModified(solar_system_id, modifier_amount, new_security)` sets a system's level from
 then (50 to 54). Tranquility answers a `CIndexedRowset` keyed on `solarSystemID`, its rows of
-(`solarSystemID` I4, `security` R8, `modifiedSecurity` R8), with none in the recordings. The game port asks it so
-since `1c682e45` and keeps the answer and the notices' levels; an answer's rows are not read yet. (The character
-selection screen's `map.GetSecurityModifiedSystems` is another read, asked before a character is chosen.)
+(`solarSystemID` I4, `security` R8, `modifiedSecurity` R8). The game port keeps the effective values in the
+pilot’s flight status. Newer notices take precedence over delayed login data. The HUD prints the base rating
+and a [modifier glyph](../web/src/app/liveSecurity.ts) and colors the route markers with the effective value.
+The character selection screen’s `map.GetSecurityModifiedSystems` is a separate read before choosing a pilot.
 The character settings service (`eve/client/script/ui/services/characterSettingsSvc.py`) keeps the settings the
 client stores at the server for the character, each under a key: `_GetSettings` (31 to 34) asks
 `session.ConnectToRemoteService('charMgr').GetCharacterSettings()` with nothing while it has none and keeps what

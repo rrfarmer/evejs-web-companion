@@ -2094,12 +2094,7 @@ function createGamePortPilots({
       bountyOutput: undefined,
       bountyOutputLetGo: 0,
       bountyOutputWork: Promise.resolve(),
-      /**
-       * securitySvc.modified_security_levels: what the server answered of the solar systems whose security is other
-       * than the map's, as it came (undefined while it was not asked), and each system's level as the server has
-       * said it since.
-       */
-      modifiedSystems: undefined,
+      /** securitySvc.modified_security_levels, scoped to this character selection. */
       modifiedSecurity: new Map(),
       /** characterSettingsSvc._settings: the character's settings as the server answered them, undefined while they were not asked; and their askings, one after another. */
       characterSettings: undefined,
@@ -2291,7 +2286,7 @@ function createGamePortPilots({
       // securitySvc.OnSecurityModified(solar_system_id, modifier_amount, new_security) (50 to 54): that system's
       // level is the new one from now, as the service keeps it.
       if (notification.method === "OnSecurityModified" && Array.isArray(notification.args) && notification.args.length === 3
-        && positive(notification.args[0]) !== null && typeof notification.args[2] === "number") {
+        && positive(notification.args[0]) !== null && Number.isFinite(notification.args[2])) {
         entry.modifiedSecurity.set(positive(notification.args[0]), pseudoSecurity(notification.args[2]));
       }
       // home_station (163, 168): the home station changed, or was moved from its structure. What is kept is let go.
@@ -3754,16 +3749,24 @@ function createGamePortPilots({
    * by the service's name with nothing: the solar systems whose security is other than the map's, each by its ID
    * with a row of (solarSystemID, security, modifiedSecurity). The service keeps each one's modified level and asks
    * once, as its session first has a solar system (OnSessionChanged, 45 to 48), which is the choosing of a
-   * character; from then on the server's OnSecurityModified says a system's level (50 to 54). Tranquility's
-   * recordings of a login each have the one call, answered an indexed rowset with no rows. The answer is kept as
-   * it came. Its rows are not read into the levels kept: no answer on record has a row to read one from. No page
+   * character. A newer OnSecurityModified notice can arrive before the indexed rows.
+   * Only seed systems without an announced level.
    * reads either yet.
    */
   async function modifiedSystemsAsked(entry) {
     const form = shape(SECURITY_MGR, MODIFIED_SYSTEMS, [], null, contextFor(entry));
     ledger.note(SECURITY_MGR, MODIFIED_SYSTEMS, form);
-    entry.modifiedSystems = await byName(entry.session, SECURITY_MGR, MODIFIED_SYSTEMS, form);
-    return entry.modifiedSystems;
+    const rows = await byName(entry.session, SECURITY_MGR, MODIFIED_SYSTEMS, form);
+    if (rows?.type !== "objectex2" || rows.header?.[0]?.[0]?.value !== "carbon.common.script.sys.crowset.CIndexedRowset"
+      || !Array.isArray(rows.dict)) return;
+    for (const pair of rows.dict) {
+      if (!Array.isArray(pair) || pair[1]?.type !== "packedrow") continue;
+      const fields = rowFields(pair[1]);
+      const id = positive(pair[0]);
+      if (id !== null && id === positive(fields?.solarSystemID) && Number.isFinite(fields.modifiedSecurity) && !entry.modifiedSecurity.has(id)) {
+        entry.modifiedSecurity.set(id, pseudoSecurity(fields.modifiedSecurity));
+      }
+    }
   }
 
   /**
@@ -5531,6 +5534,7 @@ function createGamePortPilots({
     return {
       flight: {
         ...(sessionChange && { sessionChange }),
+        ...(entry.modifiedSecurity.size && { modifiedSecurity: [...entry.modifiedSecurity] }),
         inSpace: place.inSpace,
         docked: !place.inSpace && Boolean(place.stationID || place.structureID),
         solarSystemID: place.solarSystemID,

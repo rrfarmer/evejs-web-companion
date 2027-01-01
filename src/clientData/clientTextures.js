@@ -29,7 +29,7 @@ const PORTRAIT_BACKDROP = /^res:\/ui\/texture\/charactercreation\/(?:background|
 const PORTRAIT_LIGHT = /^res:\/graphics\/character\/global\/paperdollsettings\/light(?:settings|colors)\/[a-z]+\.black$/;
 // The new HUD's own art (hud/common/hudConst: res:/UI/HUD/background.png, medallion_bg.png, capacitor_00.png, ...).
 const HUD_PATH = /^res:\/ui\/hud\/[a-z0-9_]+\.png$/;
-const FACTION_FONT_PATH = /^res:\/ui\/fonts\/factions\/[a-z]+\/[a-z0-9_-]+\.ttf$/;
+const UI_TTF_PATH = /^res:\/ui\/fonts\/(?:iconography|factions\/[a-z]+\/[a-z0-9_-]+)\.ttf$/;
 // carbonui.fontconst.EVEFONTFAMILY: the client's UI typeface, EVE Sans Neue and its condensed and expanded cuts
 const UI_FONT_PATH = /^res:\/ui\/fonts\/evesansneue-[a-z]+\.otf$/;
 // eveLoadingWheel.LoadingWheel: its looped videos by width
@@ -64,7 +64,7 @@ function createClientTextures({ clientRoot = null, readFile = fs.readFileSync } 
     if (!(TEXTURE_PATH.test(asked) || MISSION_ART_PATH.test(asked) || PORTRAIT_BACKDROP.test(asked) || skinTone || complexion || hairColor ||
       PORTRAIT_LIGHT.test(asked) || isPortraitApparelType(asked) || isPortraitPreviewHairType(asked) || isPortraitEyeResource(asked) || isPortraitMakeupResource(asked) ||
         isPortraitAugmentationType(asked) || isPortraitSleeveType(asked) || isPortraitHeadScarType(asked) || isPortraitTuckMetadata(asked) ||
-        HUD_PATH.test(asked) || RENDER_PATH.test(asked) || HOLO_PATH.test(asked) || FACTION_FONT_PATH.test(asked) ||
+        HUD_PATH.test(asked) || RENDER_PATH.test(asked) || HOLO_PATH.test(asked) || UI_TTF_PATH.test(asked) ||
         UI_FONT_PATH.test(asked) || LOADING_WHEEL_PATH.test(asked) || SHIP_PATTERN_MASK.test(asked) || asked === PLANET_RESOURCE_PATTERN) ||
         asked.includes("..")) return null;
     if (index === null) index = readResourceIndex(readFile(path.join(clientRoot, "tq", "resfileindex.txt"), "utf8"));

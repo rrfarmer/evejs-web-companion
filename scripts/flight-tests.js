@@ -25,6 +25,8 @@ const tests = [
   "web/src/app/hudRoute.test.ts",
   "web/src/play/routeSky.test.ts",
   "web/src/ui/routeMarkerRadial.test.ts",
+  "web/src/app/liveSecurity.test.ts",
+  "web/src/bridge/systemSecurity.test.ts",
   "web/src/ui/travelRouteSettings.test.ts",
   "web/src/ui/mapLocationDrawing.test.ts",
   "web/src/app/agentsListFlow.test.ts",

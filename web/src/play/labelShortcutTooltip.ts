@@ -3,6 +3,7 @@
 // FrameWithPointer background_04 frame at 0.75, 16 px in, as the HUD's command tooltips (newShipHud.ts).
 import { clientTexture } from "./window.ts";
 import { genericTooltipDelay, tooltipWait } from "./radialSettings.ts";
+import type { SecurityModifier } from "../app/liveSecurity.ts";
 
 let tip: HTMLDivElement | null = null;
 let tipAnchor: HTMLElement | null = null;
@@ -593,7 +594,7 @@ export function showGenericHint(anchor: HTMLElement, html: string): void {
  * structure names and place the frame above the marker near its left edge. */
 export function showRouteTooltip(anchor: HTMLElement, location: {
   system: string; security: string; color: string; parents: string[];
-  destination: string | null; jumps: string | null;
+  destination: string | null; jumps: string | null; modifier?: SecurityModifier | null;
 }) {
   showLabelShortcutTooltip(anchor, "", "", [], "bottom");
   const grid = tip?.querySelector<HTMLElement>(":scope > .lst-grid");
@@ -615,6 +616,16 @@ export function showRouteTooltip(anchor: HTMLElement, location: {
     sec.textContent = " " + location.security;
     sec.style.color = location.color;
     trace.append(sec);
+    if (location.modifier) {
+      const change = document.createElement("span");
+      change.className = "security-modifier";
+      change.style.color = location.modifier.color;
+      change.textContent = location.modifier.glyph;
+      change.setAttribute("role", "img");
+      change.setAttribute("aria-label", location.modifier.hint);
+      trace.append(change);
+      line(location.modifier.hint);
+    }
   }
   for (const place of location.parents) trace.append(" < " + place);
   if (location.destination) line(location.destination);

@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import type { StarMapData } from "../app/api.ts";
-import { securityStatusRgb } from "../bridge/systemSecurity.ts";
+import { rawSecurityRgb } from "../bridge/systemSecurity.ts";
 import { LINE_FS } from "../three/curveLine.ts";
 import { loadDds } from "../three/ddsTexture.ts";
 import { routeVisualization } from "./routeVisualization.ts";
@@ -24,7 +24,7 @@ export function routeGeometry(chart: Chart, route: readonly number[]): THREE.Buf
     if (!Number.isFinite(dir.lengthSq()) || !dir.lengthSq()) return null;
     return {
       ray: dir.normalize().multiplyScalar(1000),
-      colour: [...securityStatusRgb(star[8] ?? 0), 0.25 * (1 - index / systems.length)],
+      colour: [...rawSecurityRgb(star[8] ?? 0), 0.25 * (1 - index / systems.length)],
     };
   });
   const start: number[] = [], end: number[] = [], colourA: number[] = [], colourB: number[] = [];

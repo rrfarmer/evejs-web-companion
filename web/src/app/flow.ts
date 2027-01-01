@@ -336,6 +336,7 @@ import { createPocketTimerFlow } from "./pocketTimerFlow.ts";
 import { createGateLockFlow, GATE_LOCK_API, type GateLock } from "./gateLockFlow.ts";
 import { gateAllowed, gatesForRoute } from "../nav/stargateAccess.ts";
 import { createHudRoute, type HudRoute } from "./hudRoute.ts";
+import { createLiveSecurity } from "./liveSecurity.ts";
 import { createManualGateJump, type GateVisit } from "./manualGateJump.ts";
 import { DEFAULT_ACTIVE_RESULT_FILTERS, EMPTY_RESULTS_HISTORY, type CustomResultFilter, clearResults, decodeScanStopped, heldResult, injectResults, lastResults, registerResults, sitesAsProbeResults, type ResultFilterSettings, type ResultsHistory } from "../bridge/probeResults.ts";
 import { decodeObjectives } from "../bridge/missionObjectives.ts";
@@ -4646,6 +4647,7 @@ export interface AppFlow {
   readonly abyssalTimer: ReadableSignal<PocketTimer | null>;
   /** Current system's permitted exit and wall deadline, when the gateway reports a lock. */
   readonly gateLock: ReadableSignal<GateLock | null>;
+  readonly modifiedSecurity: ReadableSignal<ReadonlyMap<number, number>>;
   /** The pocket's collapse warning the HUD shows for its eight seconds (_display_expiry_message); null where none. */
   readonly collapseWarning: ReadableSignal<{ readonly seconds: number } | null>;
   /** The Ship Restrictions window open (bridge/dungeonTracking.ts): its dungeon, its gate and their restrictions once read; null where closed. */
@@ -8861,6 +8863,10 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       if (record.reason === "cursor_not_replayable") {
         if (options.gamePortStreamOnly) {
           gateLocks.reset();
+            securityLevels.resync();
+            void api.getFlightStatus(callOptions).then(reply => {
+              securityLevels.seed(decodeFlightStatus(reply.flight).modifiedSecurity);
+            }).catch(() => {});
           gateLocks.enterSystem(store.flight.get().status?.solarSystemID ?? null);
         }
         void loadChat(store.chat.get().activeChannel);
@@ -9161,6 +9167,10 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     receivedAtMs: number,
     insideMultiEvent = false,
   ): void {
+    if (method === "OnSecurityModified" && args.length === 3) {
+      securityLevels.notice(wholeNumberOf(args[0]), args[2]);
+      return;
+    }
     if (method === "OnDockingAccepted") {
       const itemID = wholeNumberOf(args[0]);
       const now = store.flight.get().status;
@@ -10681,6 +10691,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
   function stopLiveStream(): void {
     pocketTimers.reset();
     gateLocks.reset();
+    securityLevels.reset();
     academyTravelConversation.set(false);
     systemEffects.observe(null);
     rackRefreshes.clear();
@@ -15633,6 +15644,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       if (entered !== null && abyssChain === null) abyssRoomEntered(entered);
     },
   });
+  const securityLevels = createLiveSecurity();
   const gateLocks = createGateLockFlow({
     read: request => api.publicGatewayRequest(request, {}, callOptions),
     serverNow,
@@ -33429,6 +33441,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
   // not block on a panel refresh). Name resolution is always fire-and-forget.
   function observeFlightStatus(status: FlightStatus): Promise<void> {
     flexControl.observe(status);
+    securityLevels.seed(status.modifiedSecurity);
     const previous = store.flight.get().status;
     const previousSystemID = previous?.solarSystemID ?? null;
     const seatChange = changedDockedControl(previous, status);
@@ -47978,6 +47991,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     walletOverview: readonlySignal(walletOverviewSignal),
     abyssalTimer: pocketTimers.timer,
     gateLock: gateLocks.lock,
+    modifiedSecurity: securityLevels.levels,
     collapseWarning: pocketTimers.warning,
     shipRestrictions: readonlySignal(shipRestrictionsSignal),
     readDungeonShipRestrictions,

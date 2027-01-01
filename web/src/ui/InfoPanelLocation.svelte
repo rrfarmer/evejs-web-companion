@@ -22,7 +22,8 @@
   import type { ClientStore } from "../store/clientStore.ts";
   import type { AppFlow } from "../app/flow.ts";
   import type { StarMapData } from "../app/api.ts";
-  import { plainText } from "../bridge/clientWords.ts";
+  import { formatTemplate, plainText } from "../bridge/clientWords.ts";
+  import { securityModifier, securityModifierWords } from "../app/liveSecurity.ts";
   import { securityStatusColor, shownSecurity } from "../bridge/systemSecurity.ts";
   import { resolvedName } from "../store/names.ts";
   import { clientTexture } from "../play/window.ts";
@@ -43,11 +44,13 @@
   const station = store.station;
   // svelte-ignore state_referenced_locally
   const space = store.space;
+  // svelte-ignore state_referenced_locally
+  const modified = flow.modifiedSecurity;
   const LABELS = ["UI/Neocom/SystemInfo", "UI/Neocom/ListItemsInSystem", "UI/Map/StarMap/SecurityStatus", "UI/Neocom/Nearest", "UI/Generic/CurrentStation", "UI/Neocom/Unclaimable"];
   const word = (label: string, own: string) => plainText($words.templates[label] ?? "") || own;
   let map = $state<StarMapData | null>(null);
   onMount(() => {
-    flow.requestWords([...LABELS, ...systemSurroundingsWords, ...mapLocationMenuWords]);
+    flow.requestWords([...LABELS, ...securityModifierWords, ...systemSurroundingsWords, ...mapLocationMenuWords]);
     void flow.loadStarMap().then((m) => { map = m; }, () => {});
   });
   const surroundingsMenu = new ContextMenu();
@@ -77,7 +80,11 @@
   const system = $derived(map && systemID ? map.systems.find((s) => s[0] === systemID) ?? null : null);
   const constellation = $derived(map && system ? map.constellations?.find((c) => c[0] === system[6]) ?? null : null);
   const region = $derived(map && system ? map.regions?.find((r) => r[0] === system[5]) ?? null : null);
-  const security = $derived(system && typeof system[8] === "number" ? system[8] : null);
+  const baseSecurity = $derived(system?.[8] ?? null);
+  const override = $derived(systemID ? $modified.get(systemID) : undefined);
+  const security = $derived(override ?? baseSecurity);
+  const modifier = $derived(securityModifier(baseSecurity, override,
+    (key, args) => plainText(formatTemplate($words.templates[key] ?? "", args))));
   const isWormhole = $derived(systemID !== null && systemID >= 31_000_000 && systemID < 32_000_000);
   const isPochven = $derived(system !== null && system[5] === 10000070);
   // get_range_icon_by_security_status
@@ -120,7 +127,7 @@
       const esc = (t: string) => t.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
       const description = texts ? esc(texts[1]).replace("{1.0}", `<span style="color:${securityStatusColor(security)}">1.0</span>`).split("\n").join("<br>") : "";
       // UI/SecurityStatus/ShowOnMap with its map link (UI/SecurityStatus/LinkText) - drawn as a link, not yet a working one
-      showSecurityStatusTooltip(el, texts ? texts[0] : "", description, `Show <span style="font-weight:700;color:#d98d00">security rules</span> on map.`);
+      showSecurityStatusTooltip(el, texts ? texts[0] : "", modifier ? esc(modifier.hint) + "<br><br>" + description : description, `Show <span style="font-weight:700;color:#d98d00">security rules</span> on map.`);
     });
   }
   function secTipOff(): void {
@@ -166,7 +173,7 @@
   let regionEl = $state<HTMLElement | undefined>();
   let rows = $state({ constTop: true, regionTop: true });
   $effect(() => {
-    void systemID; void security; void constellation; void region;
+    void systemID; void security; void modifier; void constellation; void region;
     const measure = () => {
       if (!sysEl) return;
       const w = (e: HTMLElement | undefined) => (e ? e.getBoundingClientRect().width : 0);
@@ -202,7 +209,9 @@
         <button type="button" class="evelink loc-system" bind:this={sysEl} onclick={() => showInfo({ kind: "mapLocation", typeID: 5, itemID: systemID })}>{system?.[7] ?? resolvedName($names.resolved, "system", systemID, "")}</button>
         <!-- sec_status_cont: the number and the range icon, its LoadTooltipPanel the security panel -->
         <span class="loc-sec-cont" role="note" onmouseenter={secTipOn} onmouseleave={secTipOff}>
-          {#if security !== null}<span class="loc-sec" bind:this={secEl} style:color={securityStatusColor(security)}>{shownSecurity(security).toFixed(1)}</span>{/if}
+          {#if baseSecurity !== null}
+            <span class="loc-sec" bind:this={secEl} style:color={securityStatusColor(shownSecurity(baseSecurity))}>{shownSecurity(baseSecurity).toFixed(1)}{#if modifier}<span class="security-modifier" role="img" aria-label={modifier.hint} style:color={modifier.color}>{modifier.glyph}</span>{/if}</span>
+          {/if}
           {#if rangeIcon}<img class="loc-range" alt="" src={clientTexture(`res:/UI/Texture/${rangeIcon}`)} />{/if}
         </span>
         {#if !rows.constTop}<span class="loc-break"></span>{/if}
