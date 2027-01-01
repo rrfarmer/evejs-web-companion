@@ -1,5 +1,6 @@
 import { MathUtils, Spherical, Vector3 } from "three";
 import { initialOrbitDistance, validCameraPosition } from "./spaceCameraPose.ts";
+import { dynamicFov } from "./cameraZoomLimits.ts";
 
 export const ENTRY_CAMERA_DURATION_MS = 15_000;
 const ENTRY_CAMERA_RANGE = 700_000; // BaseSpaceCamera.minZoom
@@ -69,5 +70,5 @@ export function spaceEntryCamera(
 
 /** BaseSpaceCamera.GetDynamicFovByDistance, converted to Three's vertical FOV. */
 export function entryCameraFov(distance: number): number {
-  return MathUtils.radToDeg(0.55 + MathUtils.clamp(distance / ENTRY_CAMERA_RANGE, 0, 1) ** 0.35 * (1.1 - 0.55));
+  return MathUtils.radToDeg(dynamicFov(distance, ENTRY_CAMERA_RANGE));
 }

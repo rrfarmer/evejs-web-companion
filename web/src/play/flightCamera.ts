@@ -1,6 +1,7 @@
 import { MathUtils, PerspectiveCamera, Quaternion, Vector3 } from "three";
 import type { OrbitControls } from "three/addons/controls/OrbitControls.js";
-import { lockedOrbit } from "./cameraZoomLimits.ts";
+import { lockedOrbit, orbitFov } from "./cameraZoomLimits.ts";
+import { cameraIDForSystem } from "./registeredCamera.ts";
 import { setCameraDistance, setCameraPose } from "./spaceCameraPose.ts";
 import { FLIGHT_KEYS } from "./flightSteering.ts";
 import { approachCamera, povZoomProgress } from "./flightCameraMotion.ts";
@@ -79,6 +80,8 @@ export class FlightCamera {
   private povTransition: { initial: number; target: number; elapsed: number } | null = null;
   private fovTarget: number | null = null;
   private orbitFovBeforeZoom: number | null = null;
+  private manualOrbitFov = false;
+  private readonly expandedOrbitFov = new Set<ReturnType<typeof cameraIDForSystem>>();
   private yaw = 0;
   private pitch = 0;
   private yawTarget = 0;
@@ -106,6 +109,7 @@ export class FlightCamera {
     this.orbitTracking.reset();
     this.orbitFraming.reset();
     this.mode = next;
+    this.manualOrbitFov = false;
     this.povTransition = null;
     this.wheel = 0;
     this.zoom = this.yaw = this.pitch = 0;
@@ -153,11 +157,27 @@ export class FlightCamera {
     return delta;
   }
 
+  /** Call on the unshifted pose, before transit.render. Leaving Orbit
+   * releases the manual lens even when its previous value is restored. */
+  aimOrbitFov(camera: PerspectiveCamera, controls: Pick<Controls, "target" | "maxDistance">, system: number | null) {
+    if (this.mode !== "orbit" || this.manualOrbitFov) return;
+    const distance = camera.position.distanceTo(controls.target);
+    if (!Number.isFinite(distance) || !(controls.maxDistance > 0)) return;
+    this.orbitFovBeforeZoom = null;
+    const id = cameraIDForSystem("orbit", system);
+    const target = orbitFov(distance, controls.maxDistance, id, this.expandedOrbitFov.has(id));
+    this.fovTarget = Math.abs(target - MathUtils.degToRad(camera.fov)) < 1e-10 ? null : target;
+  }
+
   /** Holding Alt changes the field of view at a fixed eye position. Queue fast
    * wheel events against the pending angle, even between rendered frames. */
-  zoomFov(camera: PerspectiveCamera, delta: number) {
+  zoomFov(camera: PerspectiveCamera, delta: number, system: number | null = null) {
     if (this.mode === "pov" || !Number.isFinite(delta) || !delta) return;
-    if (this.mode === "orbit") this.orbitFovBeforeZoom ??= MathUtils.degToRad(camera.fov);
+    if (this.mode === "orbit") {
+      this.orbitFovBeforeZoom ??= MathUtils.degToRad(camera.fov);
+      this.manualOrbitFov = true;
+      this.expandedOrbitFov.add(cameraIDForSystem("orbit", system));
+    }
     const prior = this.fovTarget ?? MathUtils.degToRad(camera.fov);
     this.fovTarget = MathUtils.clamp(prior + 0.0005 * delta, 0.3, this.mode === "orbit" ? 1.3 : 1);
   }
@@ -166,6 +186,7 @@ export class FlightCamera {
     if (this.mode !== "orbit" || this.orbitFovBeforeZoom === null) return;
     this.fovTarget = this.orbitFovBeforeZoom;
     this.orbitFovBeforeZoom = null;
+    this.manualOrbitFov = false;
   }
 
   /** TacticalCamera.LookAt clears even a partially applied Alt-wheel change. */

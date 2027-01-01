@@ -15,6 +15,81 @@ function setup() {
   return { camera, controls, flight: new FlightCamera() };
 }
 
+test("dynamic Orbit uses the unshifted range, inertia and each location's minimum", () => {
+  const { camera, controls, flight } = setup();
+  const select = (system: number, range: number, distance: number) => {
+    controls.maxDistance = range;
+    controls.target.set(22100, -41200, 100000);
+    camera.position.copy(controls.target).add(new Vector3(0, 0, distance));
+    flight.aimOrbitFov(camera, controls, system);
+  };
+  select(30002187, 800000, 500);
+  flight.stepFov(camera, .05);
+  assert.ok(Math.abs(camera.fov - (60 + MathUtils.radToDeg(.8)) / 2) < 1e-9);
+  flight.stepFov(camera, .1);
+  assert.equal(camera.fov, MathUtils.radToDeg(.8));
+  select(30100000, 120000, 500);
+  flight.stepFov(camera, .1);
+  assert.equal(camera.fov, MathUtils.radToDeg(.9));
+  select(32000000, 30000, 500);
+  flight.stepFov(camera, .1);
+  assert.equal(camera.fov, MathUtils.radToDeg(1));
+  select(30002187, 800000, 400000);
+  flight.stepFov(camera, .1);
+  assert.equal(camera.fov, MathUtils.radToDeg(.55 + .55 * .5 ** .35));
+  select(30002187, 800000, 900000);
+  flight.stepFov(camera, .1);
+  assert.equal(camera.fov, MathUtils.radToDeg(1.1));
+  assert.equal(camera.position.distanceTo(controls.target), 900000);
+});
+
+test("Alt-wheel holds the manual angle and leaves only that camera's limits expanded", () => {
+  const { camera, controls, flight } = setup();
+  controls.maxDistance = 800000;
+  const auto = (system = 30002187) => {
+    flight.aimOrbitFov(camera, controls, system);
+    flight.stepFov(camera, .1);
+  };
+  auto();
+  flight.zoomFov(camera, 400, 30002187);
+  auto();
+  assert.ok(Math.abs(camera.fov - MathUtils.radToDeg(1)) < 1e-9);
+  camera.position.z = 300;
+  auto();
+  assert.ok(Math.abs(camera.fov - MathUtils.radToDeg(1)) < 1e-9);
+  flight.resetOrbitFov();
+  auto();
+  const released = MathUtils.radToDeg(.55 + .55 * (300 / 800000) ** .35);
+  assert.equal(camera.fov, released);
+  controls.maxDistance = 120000;
+  auto(30100000);
+  assert.equal(camera.fov, MathUtils.radToDeg(.9));
+  controls.maxDistance = 800000;
+  auto(30000142);
+  assert.equal(camera.fov, released);
+});
+
+test("dynamic Orbit leaves other lenses alone and resumes after a camera change", () => {
+  const { camera, controls, flight } = setup();
+  controls.maxDistance = 800000;
+  const auto = () => {
+    flight.aimOrbitFov(camera, controls, 30002187);
+    flight.stepFov(camera, .1);
+  };
+  for (const mode of ["tactical", "pov"] as const) {
+    flight.zoomFov(camera, -2000, 30002187);
+    auto();
+    assert.equal(camera.fov, MathUtils.radToDeg(.3));
+    flight.change(mode, camera, controls);
+    auto();
+    assert.equal(camera.fov, MathUtils.radToDeg(1));
+    flight.change("orbit", camera, controls);
+    auto();
+    const expected = .55 + .55 * (camera.position.distanceTo(controls.target) / 800000) ** .35;
+    assert.ok(Math.abs(camera.fov - MathUtils.radToDeg(expected)) < 1e-9);
+  }
+});
+
 test("flight cameras respect system restrictions and the actual key bindings", () => {
   for (const system of [null, 32000000, 32999999, 34000000, 34999999, 36000000, 36999999, 30100000])
     assert.equal(alternateCamerasAllowed(system), false);

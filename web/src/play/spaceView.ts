@@ -775,7 +775,7 @@ export class SpaceView {
    */
   private exposure = new DynamicExposure();
   private readonly scene = new THREE.Scene();
-  private readonly camera = new THREE.PerspectiveCamera(60, 1, 1, 1e13);
+  private readonly camera = new THREE.PerspectiveCamera(THREE.MathUtils.radToDeg(1), 1, 1, 1e13);
   /** The camera as the mirrored canvas shows it: the same place and view, its screen x mirrored (HANDEDNESS). */
   private readonly mirrorCam = new THREE.PerspectiveCamera();
   private get screenCam(): THREE.PerspectiveCamera {
@@ -4895,7 +4895,7 @@ export class SpaceView {
     this.stopEntryCamera();
     if (fieldOfView) {
       this.distanceZoom.cancel();
-      this.flightCamera.zoomFov(this.camera, delta);
+      this.flightCamera.zoomFov(this.camera, delta, this.live.hello?.solarSystemID ?? this.seenSystem);
     } else if (gesture && free) {
       if (this.snapshot?.ship?.mode === "WARP") return;
       this.distanceZoom.cancel();
@@ -8126,12 +8126,14 @@ export class SpaceView {
     if (this.controls.enabled && !this.entryCam) {
       this.controls.dampingFactor = Math.min(1, 5 * inertia * dt);
       this.flightCamera.stepLook(dt, inertia);
-      this.flightCamera.stepFov(this.camera, dt, inertia);
       if (this.distanceZoom.active) {
         const focus = this.zoomFocus();
         if (focus) this.distanceZoom.step(this.camera, focus, dt, inertia);
         else this.distanceZoom.cancel();
       }
+      if (ego && settings.dynamicCameraMovement && !this.gateJump && !this.undockCam && !this.explosionCam)
+        this.flightCamera.aimOrbitFov(this.camera, this.controls, systemID);
+      this.flightCamera.stepFov(this.camera, dt, inertia);
     }
     if (this.flightCamera.mode === "pov" && ego) {
       const holder = this.marks.get(ego.itemID);

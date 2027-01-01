@@ -16,6 +16,21 @@ export function lockedOrbit(system: number | null): boolean {
   return cameraIDForSystem("orbit", system) !== "shiporbit";
 }
 
+/** BaseSpaceCamera.GetDynamicFovByDistance uses the full distance to
+ * the focus, before the tracking, speed and transition offsets. Radians. */
+export function dynamicFov(distance: number, range: number): number {
+  const proportion = Math.min(1, Math.max(0, distance / range));
+  return .55 + .55 * proportion ** .35;
+}
+
+/** Each registered Orbit camera has its own lower bound. FovZoom sets a
+ * wider range on that instance, which persists after DisableManualFov.
+ * The dynamic curve never reaches any of the upper bounds. */
+export function orbitFov(distance: number, range: number, id: ReturnType<typeof cameraIDForSystem>, expanded: boolean): number {
+  const min = expanded ? .3 : id === "shiporbitabyssalspace" ? 1 : id === "shiporbithazard" ? .9 : .8;
+  return Math.max(min, dynamicFov(distance, range));
+}
+
 /** GetZoomProportion raised back to the ninth power. Both framing and
  * camera changes use this linear fraction, including the close limit. */
 export function orbitZoomFraction(distance: number, near: number, far: number) {
