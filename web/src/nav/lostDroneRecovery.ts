@@ -1,6 +1,5 @@
-// Login recovery for one nearby lost flight. Discovery is a fresh BFF scene
-// projection; EveJS CmdReconnectToDrones remains the final ownership, scene,
-// bandwidth and active-flight authority.
+// Login recovery confirms each nearby drone against the live grid before recall.
+import { MAX_DRONE_RECONNECTS } from "../bridge/boundEntityWrites.ts";
 import { confirmControlledDronesHome } from "./controlledDroneStop.ts";
 
 /** How many times, and how far apart, the first look at nearby drones is made while it cannot be read: 30 s in all. */
@@ -64,6 +63,7 @@ export async function recoverLostDroneFlight(deps: {
   whyUnreadable?(): string | null;
   reconnect(ids: readonly number[]): Promise<void>;
   recall(ids: readonly number[]): Promise<void>;
+  isRecallRefusal?(error: unknown): boolean;
   sleep(ms: number): Promise<void>;
   /** IDs retained only across Retry within this browser session. */
   pendingIDs: Set<number>;
@@ -94,8 +94,8 @@ export async function recoverLostDroneFlight(deps: {
     throw new DroneRecoveryUnreadable(`Nearby drone control state could not be read${why ? ` (${why})` : ""}.`);
   }
   const candidates = first.filter(drone => drone.reconnectCandidate);
-  if (new Set([...deps.pendingIDs, ...candidates.map(drone => drone.itemID)]).size > 10) {
-    throw new Error("More than 10 owned lost drones are nearby; recover them manually.");
+  if (new Set([...deps.pendingIDs, ...candidates.map(drone => drone.itemID)]).size > MAX_DRONE_RECONNECTS) {
+    throw new Error(`More than ${MAX_DRONE_RECONNECTS} lost drones are nearby. Recover them manually.`);
   }
   for (const drone of candidates) deps.pendingIDs.add(drone.itemID);
   if (deps.pendingIDs.size === 0) {
@@ -114,9 +114,7 @@ export async function recoverLostDroneFlight(deps: {
   for (const drone of notControlled) deps.confirmedIDs.delete(drone.itemID);
   if (notControlled.length > 0) await deps.reconnect(notControlled.map(drone => drone.itemID));
 
-  // CmdReconnectToDrones can silently skip individual IDs (including when
-  // bandwidth or private-scene scope refuses them). Confirm every ID from a
-  // fresh authoritative read before any recall order.
+  // A reconnect reply groups failures by message. Only the grid confirms individual IDs.
   let confirmed: readonly RecoveryDrone[] | null = null;
   for (let attempt = 0; attempt < 3; attempt++) {
     confirmed = await deps.read();
@@ -143,6 +141,7 @@ export async function recoverLostDroneFlight(deps: {
       return drones.filter(drone => deps.pendingIDs.has(drone.itemID));
     },
     recall: deps.recall,
+    isRecallRefusal: deps.isRecallRefusal,
     sleep: deps.sleep,
     now: Date.now,
     deadlineMs: Date.now() + 3 * 60_000,

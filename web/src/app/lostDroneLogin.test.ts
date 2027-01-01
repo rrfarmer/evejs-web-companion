@@ -4,6 +4,7 @@ import { createAppFlow } from "./flow.ts";
 import { createClientStore } from "../store/clientStore.ts";
 
 function browserPilot(config: { docked?: boolean; drones?: unknown; reconnectFails?: boolean;
+  refusal?: { command: string; result: unknown };
   holdDroneRead?: Promise<void>; unreadableReads?: number; recallInert?: boolean;
   /** The BFF's proof refuses every plain "ready"; and how many "leave them behind" it refuses first. */
   refuseReady?: boolean; refuseLeaveBehind?: number; leftBehind?: number | null;
@@ -37,6 +38,9 @@ function browserPilot(config: { docked?: boolean; drones?: unknown; reconnectFai
         return answer({ ok: true, activeShipID: 50, inSpace: null, bay: [], shipInfo: null, errors: { inSpace: "SPACE_SNAPSHOT_UNREADABLE" } });
       }
       return answer({ ok: true, activeShipID: 50, inSpace: drones, bay: [], shipInfo: null, errors: {} });
+    }
+    if (config.refusal && path === "entity." + config.refusal.command) {
+      return answer({ ok: true, service: "entity", method: config.refusal.command, result: config.refusal.result, notifications: [] });
     }
     if (path === "entity.CmdReconnectToDrones") {
       if (config.reconnectFails) return answer({ ok: false, error: "CALL_REFUSED", message: "Reconnect refused" }, 409);
@@ -164,6 +168,26 @@ test("a recovery that could not look tries again by itself, says why, and opens 
   assert.equal(flow.droneRecovery.get().phase, "ready");
   assert.doesNotThrow(() => flow.requireAutomationReady());
   assert.equal(paths.filter(path => path === "/api/bridge/drone-recovery/ready").length, 1);
+});
+
+test("login stops at an in-band EveSharper refusal without a second order or an unconfirmed recall", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const values = { type: "dict", entries: [["targetTypeName", [4, 2454]]] };
+  for (const command of ["CmdReconnectToDrones", "CmdReturnBay"]) {
+    const key = "EntityNotYoursToCommand";
+    const reply = command === "CmdReconnectToDrones" ? [[key, values]] : [[lost.itemID, [key, values]]];
+    const pilot = browserPilot({ drones: [lost], refusal: { command, result: { type: "dict", entries: reply } } });
+    await pilot.flow.selectCharacter(42);
+    const finish = async () => { for (let i = 0; i < 16; i++) await new Promise(resolve => setImmediate(resolve)); };
+    await finish();
+    t.mock.timers.tick(8000);
+    await finish();
+    assert.equal(pilot.flow.droneRecovery.get().phase, "blocked");
+    assert.deepEqual(pilot.flow.dialogsSaid.get().map(d => [d.dialog, d.values]), [[key, values]]);
+    assert.equal(pilot.paths.filter(path => path === "entity.CmdReconnectToDrones").length, 1);
+    assert.equal(pilot.paths.filter(path => path === "entity.CmdReturnBay").length, command === "CmdReturnBay" ? 1 : 0);
+    assert.equal(pilot.readyBodies.length, 0);
+  }
 });
 
 test("a refusal that is a finding is not tried again, and 60 s on the drones are left so the ship can be flown", async (t) => {

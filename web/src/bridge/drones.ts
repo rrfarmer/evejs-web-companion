@@ -277,6 +277,26 @@ export function decodeDroneOrderErrors(raw: JsonValue | undefined): readonly Dro
   return out;
 }
 
+export type DroneReconnectError = Pick<DroneOrderError, "key" | "values">;
+
+/** _ReconnectToDroneCandidates gets one entry per distinct UserError, keyed by name.
+ * Ordinary orders use drone IDs instead. A reconnect result cannot identify the failed drones. */
+export function decodeDroneReconnectErrors(raw: JsonValue | undefined): readonly DroneReconnectError[] {
+  const entries = asObject(raw).entries;
+  if (!Array.isArray(entries)) return [];
+  const out: DroneReconnectError[] = [];
+  const seen = new Set<string>();
+  for (const pair of entries) {
+    if (!Array.isArray(pair) || pair.length !== 2) continue;
+    const [key, values] = pair;
+    if (typeof key !== "string" || !/^[A-Za-z][A-Za-z0-9_]*$/.test(key) || seen.has(key)) continue;
+    if (asObject(values).type !== "dict" || !Array.isArray(asObject(values).entries)) continue;
+    seen.add(key);
+    out.push({ key, values });
+  }
+  return out;
+}
+
 export interface DroneEngageOutcome {
   readonly status: "accepted" | "refused" | "uncertain";
   readonly acceptedDroneIDs: readonly number[];

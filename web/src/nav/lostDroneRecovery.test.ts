@@ -142,8 +142,13 @@ test("a recovered drone that disconnects during return is not a confirmed empty 
   assert.deepEqual([...h.pendingIDs], [1]);
 });
 
-test("more than ten owned lost drones is an anomaly, not a batch reconnect", async () => {
-  const h = harness({ drones: Array.from({ length: 11 }, (_, index) => lost(index + 1)) });
-  await assert.rejects(h.run(), /More than 10/);
+test("login can check 25 distinct candidates together and avoids a truncated request beyond that", async () => {
+  const drones = Array.from({ length: 25 }, (_, index) => lost(index + 1));
+  const batch = harness({ drones });
+  await batch.run();
+  assert.deepEqual(batch.calls.filter(call => call.startsWith("reconnect")), ["reconnect:" + drones.map(d => d.itemID).join(",")]);
+  assert.equal(batch.pendingIDs.size, 0);
+  const h = harness({ drones: [...drones, lost(26)] });
+  await assert.rejects(h.run(), /More than 25/);
   assert.equal(h.calls.some(call => call.startsWith("reconnect")), false);
 });

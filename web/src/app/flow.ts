@@ -519,6 +519,8 @@ import {
   decodeDroneBay,
   decodeDroneEngageOutcome,
   decodeDroneOrderErrors,
+  decodeDroneReconnectErrors,
+  type DroneReconnectError,
   decodeDroneLimits,
   decodeDroneOrderRefusals,
   decodeDronesInSpace,
@@ -1369,6 +1371,7 @@ import {
   engageWithDrones,
   launchDrones as launchDronesCall,
   mineWithDrones as mineWithDronesCall,
+  MAX_DRONE_RECONNECTS,
   reconnectToDrones as reconnectToDronesCall,
   returnDronesHome,
   abandonDrones as abandonDronesCall,
@@ -8598,6 +8601,10 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     }
   }
 
+  function recoveryRefused(error: unknown): boolean {
+    return failureCode(error) === "CALL_REFUSED" && !isSessionChangeSettling(error);
+  }
+
   function retryDroneRecovery(): Promise<void> {
     if (!pilotRecoveryEnabled || recoverySignal.get().phase === "ready") return Promise.resolve();
     if (recoveryTask !== null) return recoveryTask;
@@ -8641,8 +8648,23 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
             return drones;
           },
           whyUnreadable: () => unreadableWhy,
-          reconnect: async ids => { current(); await reconnectToDronesCall(bridgeDo, ids); current(); },
-          recall: async ids => { current(); await returnDronesToBay(bridgeDo, ids); current(); },
+          reconnect: async ids => {
+            current();
+            const result = await reconnectToDronesCall(bridgeDo, ids);
+            current();
+            if (sayReconnectErrors(decodeDroneReconnectErrors(result))) {
+              throw new BridgeCallError("CALL_REFUSED", "Some lost drones could not reconnect. Check your drone controls before retrying.", 200);
+            }
+          },
+          isRecallRefusal: recoveryRefused,
+          recall: async ids => {
+            current();
+            const result = await returnDronesToBay(bridgeDo, ids);
+            current();
+            if (sayMultipleCallError(ids, decodeDroneOrderErrors(result), "MultiDroneCmdResult", "Drone recall refused.")) {
+              throw new BridgeCallError("CALL_REFUSED", "Some reconnected drones could not return to the bay.", 200);
+            }
+          },
           sleep: async ms => { await new Promise(resolve => setTimeout(resolve, ms)); current(); },
           pendingIDs: recoveryIDs,
           confirmedIDs: confirmedRecoveryIDs,
@@ -8668,7 +8690,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
             if (live() && recoverySignal.get().phase === "blocked") void retryDroneRecovery();
           }, UNREADABLE_RETRY_MS);
           if (typeof timer === "object" && "unref" in timer) timer.unref();
-        } else if (failureCode(error) !== "CALL_REFUSED" || isSessionChangeSettling(error)) {
+        } else if (!recoveryRefused(error)) {
           // A refused reconnect or recall stays blocked until the existing
           // leave-behind deadline. Retry transient reads and session changes.
           const delay = Math.min(30_000, 2_000 * 2 ** Math.min(4, recoveryRetries++));
@@ -9634,6 +9656,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       const said = remoteDialogOf(args);
       if (said !== null) {
         if (method === FORCED_DECLOAK) notificationCue.set("ui_forced_decloak_play");
+        if (said.dialog === "DronesDroppedBecauseOfBandwidthModification") scheduleDroneRefresh();
         sayDialog(said.dialog, said.values, said.fallback, said.fallbackType);
       }
       return;
@@ -10313,8 +10336,10 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     }
     // MultiFitWnd.OnItemChange and OnMultipleItemChange (530 to 557): a ship fitted counted while the window fits, and
     // the window's reckoning made again (at most twice a second) while it does not.
-    // Activity updates can arrive separately from the regular grid tick.
-    if (method === "OnDroneActivityChange") scheduleDroneRefresh();
+    // A standalone control or activity notice can arrive between grid ticks.
+    if (method === "OnDroneActivityChange" || method === "OnDroneStateChange" || method === "OnDroneControlLost") {
+      scheduleDroneRefresh();
+    }
     if (method === "OnItemsChanged" || method === "OnItemChange") multiFitItemsChanged(method, args);
     if (method === "OnItemsChanged" || method === "OnItemChange") {
       // (The mission tracker's OnItemsChanged, which the client's inventory cache raises for both.)
@@ -36471,6 +36496,29 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     }));
   }
 
+  // droneFunctions._ReconnectToDroneCandidates presents distinct messages five seconds apart.
+  function sayReconnectErrors(errors: readonly DroneReconnectError[]): boolean {
+    if (!errors.length) return false;
+    const generation = droneReads.session;
+    const login = recoveryGeneration;
+    const pilot = store.station.get().online?.characterID;
+    const ship = store.flight.get().status?.shipID;
+    function show(index: number) {
+      if (generation !== droneReads.session || login !== recoveryGeneration ||
+          pilot !== store.station.get().online?.characterID ||
+          (ship && ship !== store.flight.get().status?.shipID)) return;
+      const { key, values } = errors[index]!;
+      const text = readDictEntry(values, "notify");
+      sayDialog(key, values, typeof text === "string" ? text : "Could not reconnect to all the requested drones.", "notify");
+      if (index + 1 < errors.length) {
+        const timer = setTimeout(() => show(index + 1), 5000);
+        if (typeof timer === "object" && "unref" in timer) timer.unref();
+      }
+    }
+    show(0);
+    return true;
+  }
+
   function sayMultipleCallError(droneIDs: readonly number[], errors: readonly { readonly droneID: number; readonly key: string; readonly values: JsonValue | null }[], messageName: string, fallback: string): boolean {
     if (!errors.length) return false;
     if (droneIDs.length === 1) {
@@ -36497,6 +36545,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       readonly read: api.DronesResult | null;
       readonly launched: JsonValue;
       readonly result: JsonValue;
+      readonly reconnectErrors?: readonly DroneReconnectError[];
     }>,
     verify: (
       inSpace: readonly DroneInSpace[] | null,
@@ -36544,7 +36593,8 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     // droneFunctions.HandleMultipleCallError: nothing where every drone took the order; one drone ordered - its own
     // error; several - the first error, unless two kinds of error came back, then messageName with succeeded / failed /
     // total. Raised as a UserError, so it is put up as the client puts one up, and not listed in the window as well.
-    const said = multi ? sayMultipleCallError(multi.droneIDs, decodeDroneOrderErrors(result.result), multi.messageName, reports[0]?.text ?? `${label} refused.`) : false;
+    const said = result.reconnectErrors ? sayReconnectErrors(result.reconnectErrors)
+      : multi ? sayMultipleCallError(multi.droneIDs, decodeDroneOrderErrors(result.result), multi.messageName, reports[0]?.text ?? `${label} refused.`) : false;
     store.apply({ type: "drones/order-reports", reports: said ? [] : reports });
     // A named UserError can have parameters without any CustomNotify text.
     const complaint = said ? null : verify(inSpace, decodeDronesInSpace(result.launched), reports);
@@ -36840,40 +36890,29 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     await bridgeDo("dogmaIM", "ChangeDroneSettings", [{ type: "dict", entries }]);
   }
 
-  /**
-   * Take control of orphaned drones (entity.CmdReconnectToDrones).
-   *
-   * Success is the drone becoming CONTROLLED, which the re-read answers
-   * directly — not its presence in space, which was never in doubt.
-   */
   async function reconnectDrones(droneIDs: readonly number[]): Promise<void> {
+    const ids = [...new Set(droneIDs)].slice(0, MAX_DRONE_RECONNECTS);
+    if (!ids.length) return;
     await runDroneAction(
       "Reconnect",
-      // The page's own call (bridge/boundEntityWrites.ts), and then the drones as they are read again. What the
-      // server says of each drone it would not take is the call's own answer.
       async () => {
-        const result = await reconnectToDronesCall(bridgeDo, droneIDs);
-        const refused = new Set(decodeDroneOrderRefusals(result).map((refusal) => refusal.droneID));
-        const awaited = droneIDs.filter((id) => !refused.has(id));
-        const read = await readDroneUpdate((rows) => awaited.some((id) =>
-          !rows.some((drone) => drone.itemID === id && drone.controlled)), options.reconnectWaitMs);
-        return { read, launched: null, result };
+        const result = await reconnectToDronesCall(bridgeDo, ids);
+        const reconnectErrors = decodeDroneReconnectErrors(result);
+        // One message may cover multiple drones. Wait for possible successes on a mixed reply.
+        const read = await readDroneUpdate((rows) => {
+          const missing = ids.filter(id => !rows.some(drone => drone.itemID === id && drone.controlled));
+          return missing.length > reconnectErrors.length;
+        }, options.reconnectWaitMs);
+        return { read, launched: null, result, reconnectErrors };
       },
       (inSpace, _launched, reports) => {
-        if (inSpace === null) {
-          return "The reconnect was accepted, but space could not be re-read.";
-        }
-        const controlled = new Set(inSpace.filter((drone) => drone.controlled).map((drone) => drone.itemID));
-        const stillLoose = droneIDs.filter((id) => !controlled.has(id));
-        if (stillLoose.length === 0 || reports.length > 0) {
-          // Either it worked, or the server already explained itself per drone
-          // and those sentences are on screen — adding "gave no reason" beside
-          // them would be a lie.
-          return null;
-        }
-        return stillLoose.length === droneIDs.length
+        if (inSpace === null) return "The reconnect was accepted, but space could not be re-read.";
+        const controlled = new Set(inSpace.filter(drone => drone.controlled).map(drone => drone.itemID));
+        const stillLoose = ids.filter(id => !controlled.has(id));
+        if (!stillLoose.length || reports.length) return null;
+        return stillLoose.length === ids.length
           ? "The server accepted that and none of them answered, and gave no reason."
-          : `${stillLoose.length} of ${droneIDs.length} did not answer, and the server gave no reason.`;
+          : `${stillLoose.length} of ${ids.length} did not answer, and the server gave no reason.`;
       },
     );
   }

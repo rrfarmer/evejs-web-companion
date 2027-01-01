@@ -12,6 +12,23 @@
 import { canMyShipOrderDrone } from "../space/overview.ts";
 import { droneRoleForGroup } from "../nav/droneRoles.ts";
 import type { DroneInSpace, SpaceEntity } from "../store/types.ts";
+import { MAX_DRONE_RECONNECTS } from "../bridge/boundEntityWrites.ts";
+
+/** droneFunctions.ReconnectToDrones walks the current grid in order and skips drones with state. */
+export function lostDroneIDs(
+  rows: readonly Pick<SpaceEntity, "itemID" | "ownerID" | "categoryID" | "controllerID" | "droneActivity" | "isMoribund">[],
+  pilotID: number,
+): readonly number[] {
+  const ids = new Set<number>();
+  if (!(pilotID > 0)) return [];
+  for (const row of rows) {
+    if (row.categoryID !== 18 || row.ownerID !== pilotID || row.isMoribund || row.itemID <= 0 ||
+        row.controllerID != null || row.droneActivity != null) continue;
+    ids.add(row.itemID);
+    if (ids.size === MAX_DRONE_RECONNECTS) break;
+  }
+  return [...ids];
+}
 
 /**
  * The ids a group order may be sent with.

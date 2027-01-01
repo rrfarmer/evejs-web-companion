@@ -166,7 +166,7 @@ function itemsChangedFrame(sequence: number, method = "OnItemsChanged", args: un
 function makeWorld() {
   const state = {
     activeShipID: DRONE_BOAT, droneReads: 0, blockRead: null as Promise<void> | null,
-    bayLoaded: false, cargoLoaded: false, writes: [] as unknown[],
+    lost: false, bayLoaded: false, cargoLoaded: false, writes: [] as unknown[],
   };
   const dronesAt = (locationID: number, flagID: number) => ({
     type: "packedrow",
@@ -197,7 +197,7 @@ function makeWorld() {
         ok: true,
         activeShipID: DRONE_BOAT,
         bay: state.bayLoaded ? [{ itemID: 101, typeID: HOBGOBLIN_TYPE, quantity: 5 }] : [],
-        inSpace: [],
+        inSpace: state.lost ? [{ itemID: 102, typeID: HOBGOBLIN_TYPE, controlled: false, reconnectCandidate: true }] : [],
         shipInfo: null,
         errors: {},
       };
@@ -307,6 +307,25 @@ test("the flight effects and inventory notifications share one drone refresh", a
   await settle();
   assert.equal(state.droneReads - before, 1);
   assert.equal(store.drones.get().bay?.[0]?.itemID, 101);
+});
+
+test("a bandwidth loss refreshes the flight once and displays the remote message on the strip", async () => {
+  const { flow, source, state, store } = await onlineFlow();
+  await flow.loadDrones();
+  const before = state.droneReads;
+  state.lost = true;
+  const name = "DronesDroppedBecauseOfBandwidthModification";
+  source.emit(itemsChangedFrame(1, "OnRemoteMessage", [name, { type: "dict", entries: [] }]));
+  source.emit(itemsChangedFrame(2, "OnDroneStateChange", [102, null, null, 0, HOBGOBLIN_TYPE, null, null]));
+  await settle();
+  assert.equal(state.droneReads - before, 1);
+  assert.equal(store.drones.get().inSpace?.[0]?.orphaned, true);
+  assert.deepEqual(flow.dialogsSaid.get().map(d => [d.dialog, d.fallbackType]), [[name, "notify"]]);
+  state.lost = false;
+  source.emit(itemsChangedFrame(3, "OnDroneStateChange", [102, CHARACTER_ID, DRONE_BOAT, 0, HOBGOBLIN_TYPE, CHARACTER_ID, null]));
+  await settle();
+  assert.equal(state.droneReads - before, 2);
+  assert.deepEqual(store.drones.get().inSpace, []);
 });
 
 test("a refresh after a drone notice covers it and a later notice still gets through", async () => {

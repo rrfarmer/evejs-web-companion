@@ -10,6 +10,8 @@ export interface ControlledDroneStopDeps {
   /** null means the authoritative in-space state could not be read. */
   read(): Promise<readonly ControlledDroneStopRow[] | null>;
   recall(ids: readonly number[]): Promise<void>;
+  /** Login recovery can distinguish a final order refusal from a transient transport failure. */
+  isRecallRefusal?(error: unknown): boolean;
   sleep(ms: number): Promise<void>;
   now(): number;
   deadlineMs: number;
@@ -54,6 +56,7 @@ export async function confirmControlledDronesHome(deps: ControlledDroneStopDeps)
           await deps.recall(toRecall.map((row) => row.itemID));
           for (const row of toRecall) ordered.add(row.itemID);
         } catch (error) {
+          if (deps.isRecallRefusal?.(error)) throw error;
           lastFailure = error;
         }
       }

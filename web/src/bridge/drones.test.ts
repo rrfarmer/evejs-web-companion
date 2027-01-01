@@ -14,6 +14,7 @@ import {
   decodeDroneEngageOutcome,
   decodeDroneLimits,
   decodeDroneOrderRefusals,
+  decodeDroneReconnectErrors,
   decodeDronesInSpace,
   droneActivityLabel,
   droneIsBusy,
@@ -21,6 +22,15 @@ import {
 import { describeRefusal, isPlainPlayerLanguage, UNKNOWN_REFUSAL_TEXT } from "./refusals.ts";
 import type { DroneOrderRefusal } from "./drones.ts";
 import type { JsonValue } from "./wire.ts";
+
+test("reconnect errors are distinct named dictionaries, separate from ordinary drone-ID results", () => {
+  const values = { type: "dict", entries: [["targetTypeName", [4, 2454]]] };
+  const entries = [["EntityNotYoursToCommand", values], [77, ["FakeItemNotFound", values]], ["77", values],
+    ["EntityNotYoursToCommand", values], ["Bad", null], ["", values], ["Bad", [1, 2]]];
+  assert.deepEqual(decodeDroneReconnectErrors({ type: "dict", entries }), [{ key: "EntityNotYoursToCommand", values }]);
+  const empty: (JsonValue | undefined)[] = [undefined, null, [], {}, { type: "dict", entries: [] }];
+  for (const raw of empty) assert.deepEqual(decodeDroneReconnectErrors(raw), []);
+});
 
 /**
  * A dogmaIM.ShipGetInfo result carrying an attribute map, in the exact shape

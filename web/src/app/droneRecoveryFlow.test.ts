@@ -202,6 +202,68 @@ test("reconnect waits for the next grid tick without resending the order", async
   assert.equal(bff.requests.filter(r => r.path === "/api/bridge/drones").length, 2, "stop reading as soon as control is confirmed");
 });
 
+test("reconnect reports each distinct EveSharper error five seconds apart, without a false silent refusal", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const values = { type: "dict", entries: [["targetTypeName", [4, 2454]], ["distance", 60000]] };
+  const budget = { type: "dict", entries: [["droneName", [4, 2454]], ["droneBandwidthUsed", 5], ["bandwidthLeft", 0]] };
+  const entries = [["EntityDistantCommand", values], ["MaxBandwidthExceeded2", budget]];
+  const bff = makeFakeBff({ inSpaceAfter: [droneRow(DRONE_ID, false), droneRow(OTHER_DRONE_ID, false)],
+    result: { type: "dict", entries } });
+  const store = flying();
+  const flow = createAppFlow(store, { fetch: bff.fetch });
+  await flow.reconnectDrones([DRONE_ID, OTHER_DRONE_ID]);
+  const messages = () => flow.dialogsSaid.get().map(d => [d.dialog, d.values]);
+  assert.deepEqual(messages(), entries.slice(0, 1));
+  t.mock.timers.tick(4999);
+  assert.equal(messages().length, 1);
+  t.mock.timers.tick(1);
+  assert.deepEqual(messages(), entries);
+  assert.equal(bff.requests.filter(r => r.path === "/api/bridge/drones").length, 1);
+  assert.equal(store.drones.get().silentDecline, null);
+  assert.deepEqual(store.drones.get().orderReports, []);
+});
+
+test("a partial reconnect confirms the drone that regained control and preserves the named refusal", async () => {
+  const store = flying();
+  const rows = [droneRow(DRONE_ID, false), droneRow(OTHER_DRONE_ID, false)];
+  const values = { type: "dict", entries: [["item", 2454], ["limit", 5]] };
+  const bff = makeFakeBff({ firstRead: rows, inSpaceAfter: [droneRow(DRONE_ID, true), rows[1]],
+    result: { type: "dict", entries: [["NoDroneManagementAbilitiesLeft", values]] } });
+  const flow = createAppFlow(store, { fetch: bff.fetch });
+  await flow.reconnectDrones([DRONE_ID, OTHER_DRONE_ID, DRONE_ID]);
+  assert.deepEqual(bff.requests.map(r => r.body.method ?? r.path), ["CmdReconnectToDrones", "/api/bridge/drones", "/api/bridge/drones"]);
+  assert.deepEqual(bff.requests[0]!.body.args, [[DRONE_ID, OTHER_DRONE_ID]]);
+  assert.deepEqual(flow.dialogsSaid.get().map(d => [d.dialog, d.values]), [["NoDroneManagementAbilitiesLeft", values]]);
+  assert.deepEqual(store.drones.get().inSpace?.map(d => d.controlled), [true, false]);
+  assert.equal(store.drones.get().silentDecline, null);
+});
+
+test("leaving the ship cancels deferred reconnect notices", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const store = flying();
+  const empty = { type: "dict", entries: [] };
+  const bff = makeFakeBff({ inSpaceAfter: [], result: { type: "dict",
+    entries: [["FakeItemNotFound", empty], ["ShipInWarp", empty]] } });
+  const flow = createAppFlow(store, { fetch: bff.fetch });
+  await flow.reconnectDrones([DRONE_ID, OTHER_DRONE_ID]);
+  store.apply({ type: "flight/status", status: { ...store.flight.get().status!, shipID: 90 } });
+  t.mock.timers.tick(5000);
+  assert.deepEqual(flow.dialogsSaid.get().map(d => d.dialog), ["FakeItemNotFound"]);
+});
+
+test("reconnect verifies only the first 25 distinct candidates it actually sent", async () => {
+  const store = flying();
+  const ids = Array.from({ length: 27 }, (_, i) => DRONE_ID + i);
+  const first = ids.slice(0, 25);
+  const bff = makeFakeBff({ inSpaceAfter: first.map(id => droneRow(id, true)) });
+  const flow = createAppFlow(store, { fetch: bff.fetch, reconnectWaitMs: 0 });
+  await flow.reconnectDrones([]);
+  assert.equal(bff.requests.length, 0);
+  await flow.reconnectDrones(ids);
+  assert.deepEqual(bff.requests[0]!.body.args, [first]);
+  assert.equal(store.drones.get().silentDecline, null);
+});
+
 test("a drone that disappears during reconnect is never reported as controlled", async () => {
   const store = createClientStore();
   const bff = makeFakeBff({ inSpaceAfter: [] });

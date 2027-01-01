@@ -231,7 +231,7 @@
   import { achievementRequest } from "./achievementRequests.ts";
   import { locationSearchRequests } from "./locationSearchRequests.ts";
   import { notify } from "./notices.ts";
-  import { miningDroneIDs, orderableDroneIDs, salvageDroneIDs } from "./droneFlight.ts";
+  import { lostDroneIDs, miningDroneIDs, orderableDroneIDs, salvageDroneIDs } from "./droneFlight.ts";
   import { playUiEvent, uiAudioLog } from "../play/uiAudio.ts";
   import { nameKey } from "../store/names.ts";
   import { sendMusicEvent, securitySwitch, combatSwitch } from "../play/music.ts";
@@ -5633,11 +5633,12 @@
         return true;
       }
       const inSpace = s.store.drones.get().inSpace;
-      // CmdReconnectToDrones (droneFunctions.ReconnectToDrones): the pilot's drones in the ballpark michelle keeps no state
-      // for (owned, controlled by nobody), at most MAX_DRONE_RECONNECTS (25); CustomNotify UI/Messages/ReconnectFoundDrones
-      // before asking, ReconnectFoundNoDrones where there are none
       if (cmd === "CmdReconnectToDrones") {
-        const lost = (inSpace ?? []).filter((d) => d.orphaned === true).map((d) => d.itemID).slice(0, 25);
+        const status = s.store.flight.get().status;
+        if (!snap?.inSpace || !snap.ship || snap.stateValid === false || s.store.space.get().error ||
+            !status?.inSpace || status.shipID !== snap.ship.itemID || status.solarSystemID !== snap.solarSystemID ||
+            status.structureID || !characterID) return true;
+        const lost = lostDroneIDs(snap.entities, characterID);
         const notice = lost.length ? word("UI/Messages/ReconnectFoundDrones", {}, "Found drones to reconnect to") : word("UI/Messages/ReconnectFoundNoDrones", {}, "Found no drones to reconnect to");
         s.flow.sayDialog("CustomNotify", { type: "dict", entries: [["notify", notice]] }, notice);
         if (lost.length) void s.flow.reconnectDrones(lost).catch(say("Drones"));

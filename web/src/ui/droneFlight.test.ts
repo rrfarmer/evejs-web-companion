@@ -9,7 +9,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { miningDroneIDs, salvageDroneIDs } from "./droneFlight.ts";
+import { lostDroneIDs, miningDroneIDs, salvageDroneIDs } from "./droneFlight.ts";
 import type { DroneInSpace } from "../store/types.ts";
 
 const drone = (itemID: number, typeID: number | null): DroneInSpace => ({
@@ -18,6 +18,16 @@ const drone = (itemID: number, typeID: number | null): DroneInSpace => ({
 const [SALVAGER, HOBGOBLIN, MINER] = [32787, 2456, 10246];
 const GROUPS: Record<number, string> = { [SALVAGER]: "Salvage Drone", [HOBGOBLIN]: "Combat Drone", [MINER]: "Mining Drone" };
 const groupOf = (typeID: number): string | null => GROUPS[typeID] ?? null;
+
+test("Reconnect To Lost Drones checks grid ownership, state and the 25-drone limit", () => {
+  const lost = { itemID: 50, categoryID: 18, ownerID: 4, controllerID: null, droneActivity: null };
+  const more = Array.from({ length: 27 }, (_, i) => ({ ...lost, itemID: 60 + i }));
+  const rows = [lost, { ...lost, itemID: 51, ownerID: 5 }, { ...lost, itemID: 52, ownerID: null },
+    { ...lost, itemID: 53, controllerID: 95 }, { ...lost, itemID: 54, droneActivity: "idle" },
+    { ...lost, itemID: 55, isMoribund: true }, { ...lost, itemID: 56, categoryID: 6 }, lost, ...more];
+  assert.deepEqual(lostDroneIDs(rows, 4), [50, ...more.slice(0, 24).map(row => row.itemID)]);
+  assert.deepEqual(lostDroneIDs(rows, 0), []);
+});
 
 test("the salvage order is for the salvage drones among those the ship may order, and no others", () => {
   const out = [drone(11, SALVAGER), drone(12, HOBGOBLIN), drone(13, SALVAGER), drone(14, MINER)];
