@@ -5218,6 +5218,7 @@
         const target = requestedMapLocation;
         if (starMap === m && target?.zoom) m.selectLocation(target.id);
       });
+      const stopSecurity = s.flow.modifiedSecurity.subscribe(levels => m.setModifiedSecurity(levels));
       const stop = s.flow.hudRoute.subscribe(route => {
         if (starMap === m) m.setRoute(route?.systems ?? []);
       });
@@ -5228,7 +5229,7 @@
       const stopInventory = s.store.inventory.subscribe(updateJumpRange);
       if (!s.store.fitting.get().shipAttributes) void s.flow.loadFitting().catch(() => {});
       if (requestedMapMode !== "empire") filters.setMode(requestedMapMode, mapInFront, requestedSecurityLevel);
-      m.root.addEventListener("star-map-closed", () => { stop(); stopFit(); stopFlight(); stopInventory(); filters.dispose(); }, { once: true });
+      m.root.addEventListener("star-map-closed", () => { stop(); stopSecurity(); stopFit(); stopFlight(); stopInventory(); filters.dispose(); }, { once: true });
     }).catch((e) => {
       notify({ kind: "danger", title: "Map", detail: e instanceof Error ? e.message : String(e) });
     });
@@ -8178,7 +8179,7 @@
   {/if}
 
   <!-- The info panels (InfoPanelContainer) at the top of the left side, beside the Neocom, under the windows. -->
-  <ErrorBoundary name="Info panels"><PlayInfoPanels bounds={infoBounds} store={session.store} flow={session.flow} onShowSystem={showSystemOnMap} onShowMapBrowser={showSystemInMapBrowser} showAgents={() => open("agents")} openRouteWindow={() => open("routeWindow")} /></ErrorBoundary>
+  <ErrorBoundary name="Info panels"><PlayInfoPanels bounds={infoBounds} store={session.store} flow={session.flow} onSecurityMap={level => toggleStarMap(true, "security", level)} onShowSystem={showSystemOnMap} onShowMapBrowser={showSystemInMapBrowser} showAgents={() => open("agents")} openRouteWindow={() => open("routeWindow")} /></ErrorBoundary>
 
   <!-- The app's windows over space or the station, in front of the 3D view and under nothing else. -->
   <div class="fly-fade" bind:this={fadeEl}></div>

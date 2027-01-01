@@ -29,10 +29,12 @@
   import { SEARCH_RESULT_WORD_LABELS } from "./LocationSearchResults.svelte";
   import { tooltipDue, showLabelShortcutTooltip, hideLabelShortcutTooltip } from "../play/labelShortcutTooltip.ts";
   import { fitInfoPanels } from "../play/actionPanelDefaults.ts";
-  let { bounds, store, flow, showAgents, openRouteWindow, onShowSystem, onShowMapBrowser }: {
+  import type { OpenSecurityMap } from "../play/securityRules.ts";
+  let { bounds, store, flow, showAgents, openRouteWindow, onShowSystem, onShowMapBrowser, onSecurityMap }: {
     bounds?: { left: number; top: number; width: number; height: number } | null;
     store: ClientStore; flow: AppFlow; showAgents?: () => void; openRouteWindow?: () => void;
     onShowSystem?: (id: number) => void; onShowMapBrowser?: (id: number) => void;
+    onSecurityMap: OpenSecurityMap;
   } = $props();
   // svelte-ignore state_referenced_locally
   const words = store.words;
@@ -264,7 +266,7 @@
       </div>
     </section>
   {/if}
-  <div class:hidden={hidden[1]} class="ip-wrap" data-panel="1" style:order={panelOrder(1)}><InfoPanelLocation {store} {flow} compact={compactMode(1)} onToggle={() => toggleMode(1)} /></div>
+  <div class:hidden={hidden[1]} class="ip-wrap" data-panel="1" style:order={panelOrder(1)}><InfoPanelLocation {onSecurityMap} {store} {flow} compact={compactMode(1)} onToggle={() => toggleMode(1)} /></div>
   <div class:hidden={hidden[2]} class="ip-wrap" data-panel="2" style:order={panelOrder(2)}><InfoPanelRoute {store} {flow} compact={compactMode(2)} onToggle={() => toggleMode(2)} {openRouteWindow} {onShowSystem} {onShowMapBrowser} /></div>
   <div class:hidden={hidden[4]} class="ip-wrap" data-panel="4" style:order={panelOrder(4)}><InfoPanelIncursions {store} {flow} compact={compactMode(4)} onToggle={() => toggleMode(4)} onAvailable={(on) => setAvailable(4, on)} /></div>
   <div class:hidden={hidden[5]} class="ip-wrap" data-panel="5" style:order={panelOrder(5)}><InfoPanelFactionalWarfare {store} {flow} compact={compactMode(5)} onToggle={() => toggleMode(5)} onAvailable={(on) => setAvailable(5, on)} /></div>

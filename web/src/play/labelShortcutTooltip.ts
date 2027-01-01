@@ -639,25 +639,72 @@ export function showRouteTooltip(anchor: HTMLElement, location: {
  * UI/SecurityStatus/ShowOnMap with its link (cell padding 0, 16, 16, 16) - in the panel at cell padding 5;
  * _security_status_tooltip_pointer POINT_TOP_1: the panel under its anchor, the pointer near the panel's left.
  */
-export function showSecurityStatusTooltip(anchor: HTMLElement, tagline: string, descriptionHtml: string, mapHtml: string): void {
+export function showSecurityStatusTooltip(anchor: HTMLElement, content: {
+  tagline: string; description: string; color: string; map: { before: string; link: string; after: string };
+  open: () => void;
+}): void {
   showLabelShortcutTooltip(anchor, "", "", [], "top");
   if (!tip) return;
   const grid = tip.querySelector<HTMLElement>(":scope > .lst-grid");
   if (!grid) return;
   grid.replaceChildren();
-  Object.assign(grid.style, { gridTemplateColumns: "320px", rowGap: "0", columnGap: "0" });
+  Object.assign(grid.style, {
+    gridTemplateColumns: "min(320px, calc(100vw - 20px))", gap: "0", pointerEvents: "auto",
+    backgroundColor: "rgb(4 8 12 / 60%)", backdropFilter: "blur(6px)", textAlign: "left",
+    maxHeight: "calc(100vh - 32px)", overflowY: "auto",
+  });
   tip.style.padding = "5px";
-  const cell = (html: string, padding: string, extra: Partial<CSSStyleDeclaration> = {}) => {
+  const cell = (padding: string) => {
     const d = document.createElement("div");
-    d.innerHTML = html;
-    Object.assign(d.style, { padding, whiteSpace: "normal", ...extra });
+    Object.assign(d.style, { padding, whiteSpace: "pre-line" });
     grid.append(d);
+    return d;
   };
-  const esc = (t: string) => t.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
-  cell(esc(tagline), "16px 16px 0 16px", { fontWeight: "bold", color: "rgba(255,255,255,1)" });
-  cell(descriptionHtml, "16px");
-  cell(mapHtml, "0 16px 16px 16px");
+  const title = cell("16px 16px 0");
+  title.textContent = content.tagline;
+  Object.assign(title.style, { fontWeight: "bold", color: "white" });
+  const body = cell("16px");
+  const parts = content.description.split("{1.0}");
+  body.append(parts[0] ?? "");
+  if (parts.length > 1) {
+    const value = document.createElement("span");
+    value.style.color = content.color;
+    value.textContent = "1.0";
+    body.append(value, parts.slice(1).join("1.0"));
+  }
+  const map = cell("0 16px 16px");
+  const link = document.createElement("button");
+  link.type = "button";
+  link.tabIndex = -1; // The rating itself is the keyboard target for the same action.
+  link.className = "security-map-link";
+  link.textContent = content.map.link;
+  Object.assign(link.style, {
+    border: "none", padding: "0", margin: "0", background: "transparent", color: "#ffb137",
+    font: "inherit", fontWeight: "bold", cursor: "pointer",
+  });
+  link.onmouseenter = () => { link.style.textDecoration = "underline"; };
+  link.onmouseleave = () => { link.style.textDecoration = ""; };
+  link.onclick = () => { if (tipAnchor === anchor && anchor.isConnected) content.open(); };
+  map.append(content.map.before, link, content.map.after);
+  grid.dataset.securityPanel = "1";
+  grid.onmouseleave = () => leaveSecurityTooltip(anchor);
+  grid.addEventListener("focusout", () => leaveSecurityTooltip(anchor));
   placeTip(tip, anchor, POINT.TOP_1);
+}
+
+/** Leave time to cross the gap between the number and the link. A timer for
+ * a retired grid must never close another control's tooltip. */
+export function leaveSecurityTooltip(anchor: HTMLElement): void {
+  const grid = tip?.querySelector<HTMLElement>(":scope > [data-security-panel]");
+  if (!grid || tipAnchor !== anchor) {
+    cancelTooltipDue(anchor);
+    return;
+  }
+  setTimeout(() => {
+    if (!grid.isConnected || tipAnchor !== anchor || grid.matches(":hover, :focus-within") ||
+      anchor.matches(":hover, :focus-visible")) return;
+    closeVisibleTooltip();
+  }, 250);
 }
 
 /**
@@ -666,6 +713,13 @@ export function showSecurityStatusTooltip(anchor: HTMLElement, tagline: string, 
  * along a row of buttons swaps their panels at once. show runs then, while the anchor is still in the page.
  */
 let dueTimer: ReturnType<typeof setTimeout> | null = null;
+let dueAnchor: HTMLElement | null = null;
+function cancelTooltipDue(anchor: HTMLElement) {
+  if (dueTimer === null || dueAnchor !== anchor) return;
+  clearTimeout(dueTimer);
+  dueTimer = null;
+  dueAnchor = null;
+}
 /** The close running (its serial), if any. */
 let closing: number | null = null;
 let closeSerial = 0;
@@ -674,7 +728,8 @@ export function tooltipDue(anchor: HTMLElement, show: () => void, delay?: number
   if (dueTimer !== null) clearTimeout(dueTimer);
   const open = !!tip && tip.isConnected && tip.style.display !== "none";
   const wait = panelDelay(open, delay);
-  dueTimer = setTimeout(() => { dueTimer = null; if (anchor.isConnected) show(); }, wait);
+  dueAnchor = anchor;
+  dueTimer = setTimeout(() => { dueTimer = null; dueAnchor = null; if (anchor.isConnected) show(); }, wait);
 }
 
 /** A panel can supply its own initial wait and still use the shared cooldown. */
@@ -705,17 +760,22 @@ export function foldPanelAway(el: HTMLElement, done: () => void): void {
 
 /** Replacing an action row removes hovered nodes without dispatching mouseleave.
  * An unrelated tooltip (or a pending hover elsewhere) still belongs to its owner. */
-export function hideTooltipWithin(container: HTMLElement): void {
-  if (tipAnchor && container.contains(tipAnchor)) closeVisibleTooltip();
+export function hideTooltipWithin(container: HTMLElement): boolean {
+  let dismissed = false;
+  if (dueAnchor && container.contains(dueAnchor)) { cancelTooltipDue(dueAnchor); dismissed = true; }
+  if (tipAnchor && container.contains(tipAnchor)) { closeVisibleTooltip(); dismissed = true; }
+  return dismissed;
 }
 
 export function hideLabelShortcutTooltip(): void {
-  if (dueTimer !== null) { clearTimeout(dueTimer); dueTimer = null; }
+  if (dueTimer !== null) { clearTimeout(dueTimer); dueTimer = null; dueAnchor = null; }
   closeVisibleTooltip();
 }
 
 function closeVisibleTooltip(): void {
   tipAnchor = null;
+  const links = tip?.querySelector<HTMLElement>(":scope > [data-security-panel]");
+  if (links) links.style.pointerEvents = "none";
   if (!tip || tip.style.display === "none" || closing !== null) return;
   panelClosedAt = performance.now();
   // FadeOutPanelAndClose (FADEOUT_FAST 0.1 s): faded out over half the time while scaled to nothing about the pointer's

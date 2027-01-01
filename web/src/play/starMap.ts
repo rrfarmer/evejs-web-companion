@@ -109,9 +109,10 @@ import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { loadDds } from "../three/ddsTexture.ts";
 import { LINE_FS } from "../three/curveLine.ts";
 import { logDepth } from "../three/logDepth.ts";
-import { securityStatusColor, securityStatusRgb, shownSecurity } from "../bridge/systemSecurity.ts";
+import { securityStatusColor, shownSecurity } from "../bridge/systemSecurity.ts";
 import { HEATMAP_MODES, SCALAR_COLOR_LISTS, starColour, sunColor, SCALAR_MAP_COLOR_MODES, heatmapRows, incursionRows, scalarRows, visitedRows, type StarMapActivity, type StarMapColorMode } from "../bridge/starMapFilters.ts";
-import { securityLevelColors, type SecurityLevel } from "../bridge/starMapFilters.ts";
+import { type SecurityLevel } from "../bridge/starMapFilters.ts";
+import { mapSecurityColour } from "./securityRules.ts";
 import type { HeatmapUserSettings } from "../bridge/starMapFilters.ts";
 import { activityClusterCentroid, groupActivityPins, mapZoomValue, type ActivityCluster, type ActivityPin } from "./starMapActivityGroups.ts";
 
@@ -367,6 +368,9 @@ export class StarMap {
   /** The route's lines, by index: the system it runs from. */
   private routeLines = new Map<number, number>();
   private security = new Map<number, number>();
+  private modifiedSecurity: ReadonlyMap<number, number> = new Map();
+  // Line endpoints reuse the active filter colors instead of searching every system for each vertex.
+  private readonly securityColours = new Map<number, readonly [number, number, number]>();
   /** How many lines the route holds (for checks). */
   get routeLength(): number { return this.routeLines.size; }
   /** The pilot's system (the my-location marker), the active (selected) item and the hovered system. */
@@ -987,10 +991,12 @@ export class StarMap {
     this.bubbleUniforms.hasHeat.value = texture ? 1 : 0;
   }
 
-  /** COLORCURVE_SECURITY sampled at the system's shown security (round_security_status), as BaseMapFilterScalar does. */
-  private securityColour(systemID: number): [number, number, number] {
-    const [r, g, b] = securityStatusRgb(shownSecurity(this.security.get(systemID) ?? 0));
-    return [r, g, b];
+  /** The map stays open during travel and can receive OnSecurityModified.
+   * Other filters keep their activity and only need the route repainted. */
+  setModifiedSecurity(modified: ReadonlyMap<number, number>): void {
+    this.modifiedSecurity = modified;
+    if (this.colorMode === "security") this.setColorMode("security");
+    else for (const index of this.routeLines.keys()) this.writeLine(index);
   }
 
   /** mapFilterConst BASE5_COLORRANGE[regionID % 5], as MapFilterRegion colors a region's systems. */
@@ -1028,11 +1034,6 @@ export class StarMap {
     this.securityLevel = level;
     if (this.colorMode === "security") this.setColorMode("security");
   }
-  /** MapFilterSecurityStatus: whether the selected level colors the system (its rounded security, IsTriglavianSystem). */
-  private securityColored(systemID: number): boolean {
-    const row = this.data?.systems.find((each) => each[0] === systemID);
-    return securityLevelColors(this.securityLevel, shownSecurity(this.security.get(systemID) ?? 0), row?.[4] ?? 0);
-  }
 
   setColorMode(mode: StarMapColorMode, rows: readonly StarMapActivity[] = [], homeSystemID: number | null = null): void {
     if (!this.data || !this.starColors || !this.starSizes) return;
@@ -1050,16 +1051,18 @@ export class StarMap {
       : [...this.activity.values()].some((row) => row.entry) ? new Map([...this.activity.values()].flatMap((row) =>
         row.entry ? [[row.systemID, { size: row.entry.size, rgb: [row.entry.rgb[0], row.entry.rgb[1], row.entry.rgb[2]] as [number, number, number] }] as const] : []))
       : SCALAR_MAP_COLOR_MODES.has(mode) ? scalarRows([...this.activity.values()], SCALAR_COLOR_LISTS[mode]) : null;
+    this.securityColours.clear();
     this.data.systems.forEach(([id, , , , factionID, , , , , sunTypeID], i) => {
       // MapFilterSecurityStatus: COLORCURVE_SECURITY at the rounded security, every system affected (ALL_SEC);
       // MapFilterRegion: BASE5_COLORRANGE by the region, every system affected; MapFilterActualColor: the sun's color,
       // every known system affected (BaseMapFilter.GetStarSizeAffected, STAR_SIZE_STANDARD)
       const sun = mode === "starcolor" ? sunColor(factionID, sunTypeID) : null;
       // MapFilterSecurityStatus._ConstructDataBySolarSystemID: only the systems the selected level colors are entries
-      const securityShown = mode === "security" && securityLevelColors(this.securityLevel, shownSecurity(this.security.get(id) ?? 0), factionID);
-      const [r, g, b] = mode === "empire" ? starColour(factionID) : mode === "security" ? (securityShown ? this.securityColour(id) : NEUTRAL)
+      const tint = mode === "security" ? mapSecurityColour(id, this.security.get(id), this.modifiedSecurity, this.securityLevel, factionID) : null;
+      if (tint) this.securityColours.set(id, tint);
+      const [r, g, b] = mode === "empire" ? starColour(factionID) : mode === "security" ? (tint ?? NEUTRAL)
         : mode === "region" ? this.regionColour(id) : mode === "starcolor" ? (sun ?? NEUTRAL) : this.activityColor(id);
-      const affected = mode === "empire" ? factionID !== 0 : mode === "security" ? securityShown : mode === "region" || mode === "starcolor" ? true : this.activity.has(id);
+      const affected = mode === "empire" ? factionID !== 0 : mode === "security" ? tint !== null : mode === "region" || mode === "starcolor" ? true : this.activity.has(id);
       colors.setXYZ(i, r, g, b);
       const heat = this.heat?.get(id);
       // BaseMapFilterHeatmap.GetStarSizeAffected: STAR_SIZE_AFFECTED x the entry's size factor
@@ -1217,7 +1220,7 @@ export class StarMap {
     const from = this.routeLines.get(i);
     const dir = this.lineAttrs!.dir.array as Float32Array, anim = this.lineAttrs!.anim.array as Float32Array, ovl = this.lineAttrs!.ovl.array as Float32Array;
     const col = this.lineColours!.array as Float32Array;
-    const secRgb = (id: number) => securityStatusRgb(this.security.get(id) ?? 0);
+    const secRgb = (id: number) => mapSecurityColour(id, this.security.get(id), this.modifiedSecurity) ?? NEUTRAL;
     const length = this.positions.get(a)!.distanceTo(this.positions.get(b)!);
     const scale = from !== undefined ? length / AUTOPILOT_LINE_TICKSIZE : look.scale;
     const speed = from !== undefined ? AUTOPILOT_LINE_ANIM_SPEED / scale * (from === a ? -1 : 1) : 0;
@@ -1228,7 +1231,7 @@ export class StarMap {
       const end = k === 2 || k === 4 || k === 5 ? 1 : 0;
       const id = end ? b : a;
       const rgb = from !== undefined ? secRgb(id) : this.colorMode === "empire" ? look.rgb
-        : this.colorMode === "security" ? (this.securityColored(id) ? this.securityColour(id) : NEUTRAL) : this.colorMode === "region" ? this.regionColour(id)
+        : this.colorMode === "security" ? (this.securityColours.get(id) ?? NEUTRAL) : this.colorMode === "region" ? this.regionColour(id)
         : this.colorMode === "starcolor" ? this.sunColour(id)
         : this.activityColor(id, true);
       col[v * 4] = rgb[0]!; col[v * 4 + 1] = rgb[1]!; col[v * 4 + 2] = rgb[2]!;

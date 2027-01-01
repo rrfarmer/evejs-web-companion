@@ -1,4 +1,5 @@
 import { securityStatusRgb } from "../bridge/systemSecurity.ts";
+import { securityMapText } from "./securityRules.ts";
 import type { SafetyLevel, SafetyLockReason } from "../space/crimewatch.ts";
 import type { TooltipWord } from "./moduleTooltip.ts";
 import { HUD_TINTS } from "./hudColors.ts";
@@ -49,9 +50,5 @@ export function safetyPosition(anchor: Pick<DOMRect, "left" | "width" | "top" | 
 export function starterMapText(say: (key: string, own: string) => string) {
   const prefix = "UI/SecurityStatus/";
   const message = say(prefix + "StarterSecSafetyMessage", "Safety is locked to full in this system. {link}");
-  const map = say(prefix + "ShowOnMap", "Show {link} on map.");
-  const link = say(prefix + "LinkText", "security rules");
-  const text = message.includes("{link}") ? message.replace("{link}", map) : message + " " + map;
-  const [before, after] = text.split("{link}");
-  return after === undefined ? { before: message.replace("{link}", ""), link: map, after: "" } : { before, link, after };
+  return securityMapText(say, message);
 }

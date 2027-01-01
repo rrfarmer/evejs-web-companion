@@ -32,8 +32,9 @@
   import BookmarkWindow from "./BookmarkWindow.svelte";
   import HomeStationPanel from "./HomeStationPanel.svelte";
   import { locationInfoSetting, locationInfoSettingsChanged } from "./locationInfoSettings.ts";
-  import { hideLabelShortcutTooltip, showSecurityStatusTooltip, tooltipDue } from "../play/labelShortcutTooltip.ts";
-  let { store, flow, compact, onToggle }: { store: ClientStore; flow: AppFlow; compact: boolean; onToggle: () => void } = $props();
+  import { hideLabelShortcutTooltip, hideTooltipWithin, leaveSecurityTooltip, showSecurityStatusTooltip, tooltipDue } from "../play/labelShortcutTooltip.ts";
+  import { rangeIconPath, securityRangeOf, securityRuleText, securityRulesWords, securityMapText, type OpenSecurityMap } from "../play/securityRules.ts";
+  let { store, flow, compact, onToggle, onSecurityMap }: { store: ClientStore; flow: AppFlow; compact: boolean; onToggle: () => void; onSecurityMap: OpenSecurityMap } = $props();
   // svelte-ignore state_referenced_locally
   const words = store.words;
   // svelte-ignore state_referenced_locally
@@ -50,7 +51,7 @@
   const word = (label: string, own: string) => plainText($words.templates[label] ?? "") || own;
   let map = $state<StarMapData | null>(null);
   onMount(() => {
-    flow.requestWords([...LABELS, ...securityModifierWords, ...systemSurroundingsWords, ...mapLocationMenuWords]);
+    flow.requestWords([...LABELS, ...securityRulesWords, ...securityModifierWords, ...systemSurroundingsWords, ...mapLocationMenuWords]);
     void flow.loadStarMap().then((m) => { map = m; }, () => {});
   });
   const surroundingsMenu = new ContextMenu();
@@ -87,52 +88,35 @@
     (key, args) => plainText(formatTemplate($words.templates[key] ?? "", args))));
   const isWormhole = $derived(systemID !== null && systemID >= 31_000_000 && systemID < 32_000_000);
   const isPochven = $derived(system !== null && system[5] === 10000070);
-  // get_range_icon_by_security_status
-  const rangeIcon = $derived.by(() => {
-    if (isPochven) return "eveicon/faction_logos/triglavian_logo_16px.png";
-    if (isWormhole) return "eveicon/category_icons/wormholes_16px.png";
-    if (security === null) return null;
-    if (security >= 1.0 && security <= 1.0) return "eveicon/faction_logos/concord_logo_16px.png";
-    if (security >= 0.45 && security <= 0.94999) return "eveicon/category_icons/high_sec_16px.png";
-    if (security >= 0.0001 && security <= 0.44999) return "eveicon/category_icons/low_sec_16px.png";
-    if (security >= -1.0 && security <= 0.0) return "eveicon/category_icons/null_sec_16px.png";
-    return null;
-  });
-  // security.client.const get_range_id_by_security_status / RANGE_TAGLINE / RANGE_DESCRIPTION (3698585's words, read from
-  // the live client through gridcheck), shown in _security_status_tooltip_panel after the generic delay (250 ms)
-  const SECURITY_TEXTS: Record<string, readonly [string, string]> = {
-    safe: ["-Safe from others. Responsible for yourself.", "Elevated Security protocols apply in this system in addition to normal {1.0} security status restrictions.\n\nCONCORD prohibits disabling of ship safety, prohibiting all violence between capsuleers. \n\nBe aware that protocols do not apply to illegal hostile operators, and reckless engagement may still result in the destruction of your ship."],
-    high: ["-Punished, not prevented", "Controlled space with strong CONCORD enforcement. Illegal aggression triggers a rapid CONCORD response that destroys the offender, but attacks can still occur before punishment arrives. War declarations, suspect mechanics, and suicide strikes are part of life here."],
-    low: ["-Limited law enforcement, real risk.", "Empire space with reduced law enforcement. CONCORD does not respond to aggression, though sentry guns guard gates and stations. Pilots can attack more freely, and piracy, faction warfare, and small-scale conflict are common."],
-    null: ["-Claim it, defend it.", "No CONCORD presence and no automatic law enforcement. Player alliances claim sovereignty, build infrastructure, and defend territory through force. Bubbles, unrestricted combat, and large-scale wars define daily life."],
-    wormhole: ["-Hidden threats, hidden treasures.", "Uncharted systems with no local channel, no CONCORD, and no Capsuleer sovereignty. Rich resources but unknown threats."],
-    pochven: ["- Prove fitness through adaptation. ", "A sealed Triglavian region with no CONCORD presence and restricted access. Local communications are altered, standings influence survival, and environmental effects shape combat. A volatile space of shifting control, ambush warfare, and high-risk opportunity."],
-  };
-  const securityRange = $derived.by((): string | null => {
-    if (isPochven) return "pochven";
-    if (isWormhole) return "wormhole";
-    if (security === null) return null;
-    if (security >= 1.0 && security <= 1.0) return "safe";
-    if (security >= 0.45 && security <= 0.94999) return "high";
-    if (security >= 0.0001 && security <= 0.44999) return "low";
-    if (security >= -1.0 && security <= 0.0) return "null";
-    return null;
-  });
-  function secTipOn(ev: MouseEvent): void {
-    const el = ev.currentTarget as HTMLElement;
-    // tooltipHandler: the generic delay, the renew time while a panel shows or just closed
-    tooltipDue(el, () => {
-      const texts = securityRange ? SECURITY_TEXTS[securityRange] : null;
-      if (!el.isConnected || security === null) return;
-      const esc = (t: string) => t.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
-      const description = texts ? esc(texts[1]).replace("{1.0}", `<span style="color:${securityStatusColor(security)}">1.0</span>`).split("\n").join("<br>") : "";
-      // UI/SecurityStatus/ShowOnMap with its map link (UI/SecurityStatus/LinkText) - drawn as a link, not yet a working one
-      showSecurityStatusTooltip(el, texts ? texts[0] : "", modifier ? esc(modifier.hint) + "<br><br>" + description : description, `Show <span style="font-weight:700;color:#d98d00">security rules</span> on map.`);
+  const range = $derived(securityRangeOf(security, isPochven, isWormhole));
+  const rangeIcon = $derived(rangeIconPath(range));
+  let securityAnchor = $state<HTMLButtonElement | null>(null);
+  function showSecurityMap() {
+    hideLabelShortcutTooltip();
+    onSecurityMap(range ?? "all_sec");
+  }
+  function secTipOn(event: MouseEvent | FocusEvent) {
+    const anchor = event.currentTarget as HTMLElement;
+    if (event.type === "focus" && !anchor.matches(":focus-visible")) return;
+    tooltipDue(anchor, () => {
+      if (security === null || !anchor.isConnected) return;
+      const { tagline, body } = securityRuleText(range, (label, fallback) => $words.templates[label] || fallback);
+      showSecurityStatusTooltip(anchor, {
+        tagline, description: modifier ? modifier.hint + "\n\n" + body : body, color: securityStatusColor(security),
+        map: securityMapText(word), open: showSecurityMap,
+      });
     });
   }
-  function secTipOff(): void {
-    hideLabelShortcutTooltip();
+  function secTipOff(event: MouseEvent | FocusEvent) {
+    leaveSecurityTooltip(event.currentTarget as HTMLElement);
   }
+  $effect(() => {
+    const anchor = securityAnchor;
+    void systemID;
+    void security;
+    void range;
+    return () => { if (anchor) hideTooltipWithin(anchor); };
+  });
   const factionID = $derived(system && system[4] ? system[4] : null);
   // SYSTEM_INFO_SHOW_NEAREST_SETTING / SYSTEM_INFO_SHOW_SOVEREIGNTY (ListSurroundingsBtn's checkboxes): the station or
   // nearest line and the sovereignty container shown only while on (UpdateNearestOrStationLocationInfo,
@@ -208,12 +192,15 @@
       {:else if systemID}
         <button type="button" class="evelink loc-system" bind:this={sysEl} onclick={() => showInfo({ kind: "mapLocation", typeID: 5, itemID: systemID })}>{system?.[7] ?? resolvedName($names.resolved, "system", systemID, "")}</button>
         <!-- sec_status_cont: the number and the range icon, its LoadTooltipPanel the security panel -->
-        <span class="loc-sec-cont" role="note" onmouseenter={secTipOn} onmouseleave={secTipOff}>
+        <button type="button" class="loc-sec-cont" bind:this={securityAnchor}
+          aria-label={word("UI/Map/StarMap/SecurityStatus", "Security Status") + " " + (security === null ? "" : shownSecurity(security).toFixed(1)) + " · " + securityMapText(word).link}
+          onclick={showSecurityMap} onmouseenter={secTipOn} onmouseleave={secTipOff} onfocus={secTipOn} onblur={secTipOff}
+          onkeydown={event => { if (event.key === "Escape" && hideTooltipWithin(event.currentTarget)) event.preventDefault(); }}>
           {#if baseSecurity !== null}
             <span class="loc-sec" bind:this={secEl} style:color={securityStatusColor(shownSecurity(baseSecurity))}>{shownSecurity(baseSecurity).toFixed(1)}{#if modifier}<span class="security-modifier" role="img" aria-label={modifier.hint} style:color={modifier.color}>{modifier.glyph}</span>{/if}</span>
           {/if}
           {#if rangeIcon}<img class="loc-range" alt="" src={clientTexture(`res:/UI/Texture/${rangeIcon}`)} />{/if}
-        </span>
+        </button>
         {#if !rows.constTop}<span class="loc-break"></span>{/if}
         {#if constellation && !isWormhole}<span class="loc-trace" bind:this={constEl}>&lt; <button type="button" class="evelink" onclick={() => showInfo({ kind: "mapLocation", typeID: 4, itemID: constellation[0] })}>{constellation[4]}</button></span>{/if}
         {#if rows.constTop && !rows.regionTop}<span class="loc-break"></span>{/if}
@@ -269,7 +256,8 @@
   .loc-sec { font: 19px/23px "EVE Sans Neue Condensed", "EVE Sans Neue", sans-serif; padding-left: 2px; }
   /* headerLabelSecStatus then headerLabelSecStatusIcon beside it (g283: the system name to 131, the status at 137, its
      icon at 163) */
-  .loc-sec-cont { display: inline-flex; align-items: center; gap: 4px; flex: none; }
+  .loc-sec-cont { display: inline-flex; align-items: center; gap: 4px; flex: none; padding: 0; border: 0; background: none; color: inherit; cursor: pointer; }
+  .loc-sec-cont:focus-visible { outline: 1px solid #7cdcf4; outline-offset: 2px; }
   .loc-range { width: 16px; height: 16px; align-self: center; }
   .loc-trace { padding-left: 2px; height: 23px; font: 12px/23px "EVE Sans Neue Condensed", "EVE Sans Neue", sans-serif; color: rgb(255 255 255 / 0.9); }
   .ip-main { padding-left: 56px; }
