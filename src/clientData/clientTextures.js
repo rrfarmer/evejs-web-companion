@@ -32,8 +32,8 @@ const HUD_PATH = /^res:\/ui\/hud\/[a-z0-9_]+\.png$/;
 const UI_TTF_PATH = /^res:\/ui\/fonts\/(?:iconography|factions\/[a-z]+\/[a-z0-9_-]+)\.ttf$/;
 // carbonui.fontconst.EVEFONTFAMILY: the client's UI typeface, EVE Sans Neue and its condensed and expanded cuts
 const UI_FONT_PATH = /^res:\/ui\/fonts\/evesansneue-[a-z]+\.otf$/;
-// eveLoadingWheel.LoadingWheel: its looped videos by width
-const LOADING_WHEEL_PATH = /^res:\/video\/loading\/loading_(16|32|64)\.webm$/;
+// The local loading wheels and the one non-looping film on Exordium departure.
+const UI_VIDEO_PATH = /^res:\/video\/(?:loading\/loading_(16|32|64)|dialogs\/starterspace\/exit_dialog_opening)\.webm$/;
 // A graphic's pictures the client renders ahead (eveGraphicIDs iconFolder: res:/dx9/model/.../icons/<graphicID>_64.png),
 // which evePhotosvc.GetRenderPath loads for a renderable type: a drone's, a ship's, a structure's. The blueprint and
 // the copy of one have a finished picture of their own beside it (<graphicID>_64_BP.png, _64_BPC.png).
@@ -65,7 +65,7 @@ function createClientTextures({ clientRoot = null, readFile = fs.readFileSync } 
       PORTRAIT_LIGHT.test(asked) || isPortraitApparelType(asked) || isPortraitPreviewHairType(asked) || isPortraitEyeResource(asked) || isPortraitMakeupResource(asked) ||
         isPortraitAugmentationType(asked) || isPortraitSleeveType(asked) || isPortraitHeadScarType(asked) || isPortraitTuckMetadata(asked) ||
         HUD_PATH.test(asked) || RENDER_PATH.test(asked) || HOLO_PATH.test(asked) || UI_TTF_PATH.test(asked) ||
-        UI_FONT_PATH.test(asked) || LOADING_WHEEL_PATH.test(asked) || SHIP_PATTERN_MASK.test(asked) || asked === PLANET_RESOURCE_PATTERN) ||
+        UI_FONT_PATH.test(asked) || UI_VIDEO_PATH.test(asked) || SHIP_PATTERN_MASK.test(asked) || asked === PLANET_RESOURCE_PATTERN) ||
         asked.includes("..")) return null;
     if (index === null) index = readResourceIndex(readFile(path.join(clientRoot, "tq", "resfileindex.txt"), "utf8"));
     const relative = index.get(asked);

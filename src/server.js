@@ -15296,6 +15296,7 @@ app.get("/api/client-data/career-agents", requireAuth, async (req, res, next) =>
     res.json({
       ok: true, available: true,
       schools: Object.fromEntries(Object.entries(schools).filter(([k]) => /^\d+$/.test(k)).map(([k, s]) => [k, (Array.isArray(s && s.careerAgents) ? s.careerAgents : []).map(Number)])),
+      starterSchools: Object.keys(schools).filter(key => /^\d+$/.test(key) && schools[key]?.is_starter_space_school).map(Number),
       divisions: Object.fromEntries([25, 26, 27, 28, 29].map((id) => [id, { nameID: num(divisions[id] && divisions[id].nameID), descriptionID: num(divisions[id] && divisions[id].descriptionID) }])),
       plans: Object.fromEntries([34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47].map((id) => [id, num(plans && plans[String(id)] && plans[String(id)].nameID)])),
     });
@@ -19856,8 +19857,8 @@ app.get(/^\/client-res\/(dx9\/texture\/ui\/resdistpattern1\.dds|texture\/project
   });
 });
 
-// eveLoadingWheel.LoadingWheel's videos (res:/Video/loading/loading_16 / _32 / _64.webm, by its width), looped.
-app.get(/^\/client-res\/(video\/loading\/loading_(?:16|32|64)\.webm)$/, (req, res) => {
+// Only local loading wheels and the Exordium exit prompt use UI video.
+app.get(/^\/client-res\/(video\/(?:loading\/loading_(?:16|32|64)|dialogs\/starterspace\/exit_dialog_opening)\.webm)$/, (req, res) => {
   const file = clientTextures.fileFor(`res:/${req.params[0]}`);
   if (!file) { res.status(404).end(); return; }
   res.set("Cache-Control", "public, max-age=2592000, immutable");

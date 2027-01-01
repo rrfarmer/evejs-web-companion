@@ -339,6 +339,7 @@ import { createHudRoute, type HudRoute } from "./hudRoute.ts";
 import { createLiveSecurity } from "./liveSecurity.ts";
 import { createManualGateJump, type GateVisit } from "./manualGateJump.ts";
 import { createGateWarnings, invasionSystems } from "./gateWarnings.ts";
+import { createStarterTravel, entryFlag, EXIT_SEEN, FLAGGED_LABEL } from "./starterTravel.ts";
 import { DEFAULT_ACTIVE_RESULT_FILTERS, EMPTY_RESULTS_HISTORY, type CustomResultFilter, clearResults, decodeScanStopped, heldResult, injectResults, lastResults, registerResults, sitesAsProbeResults, type ResultFilterSettings, type ResultsHistory } from "../bridge/probeResults.ts";
 import { decodeObjectives } from "../bridge/missionObjectives.ts";
 import { decodeClientMission, pageObjectives, pageOnMissionChange, type ClientMission } from "../bridge/missionPage.ts";
@@ -2195,6 +2196,8 @@ export interface SaidDialog {
   readonly suppressAnswer?: "yes" | "ok";
   /** A custom message box's body (messageboxCustom.CUSTOM_MESSAGE_BOXES), as label markup, in place of the dialog's. */
   readonly bodyMarkup?: string;
+  /** Exordium's first departure from a starter school uses a separate full-screen choice. */
+  readonly starterExit?: { readonly atWar: boolean };
   /** The Upwell lobby's Pilot In Control window, with the incumbent's public identity. */
   readonly pilotInControl?: ReturnType<typeof characterAffiliationOf> & { readonly id: number; readonly name: string };
 }
@@ -16526,9 +16529,9 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
   // prompt_player_fsd_dialog(..., uiconst.YESNO): the dialog put up with Yes and No, and the client waiting on the
   // answer; true on Yes. With uiconst.OKCANCEL (answers "okcancel"): OK and Cancel, true on OK.
   const dialogAnswers = new Map<number, (yes: boolean) => void>();
-  function askDialog(dialog: string, values: JsonValue | null, fallback: string, answers: NonNullable<SaidDialog["answers"]> = "yesno", prompt: Pick<SaidDialog, "defaultAnswer" | "suppressAnswer" | "bodyMarkup" | "pilotInControl"> = {}): Promise<boolean> {
+  function askDialog(dialog: string, values: JsonValue | null, fallback: string, answers: NonNullable<SaidDialog["answers"]> = "yesno", prompt: Pick<SaidDialog, "defaultAnswer" | "suppressAnswer" | "bodyMarkup" | "pilotInControl" | "starterExit"> = {}): Promise<boolean> {
     // Each offer and self-destruct prompt applies only to the ship and session that raised it.
-    const alwaysAsk = prompt.pilotInControl || dialog === "JumpCloneInstallationOffered" ||
+    const alwaysAsk = prompt.starterExit || prompt.pilotInControl || dialog === "JumpCloneInstallationOffered" ||
       dialog === "InsureShipAlreadyInsured" || dialog === "ConfirmSelfDestruct" || dialog === "ConfirmSelfDestructCapsule" || dialog === "ConfirmAbortSelfDestruct";
     const kept = alwaysAsk ? null : dialogAnswerKept(dialog);
     // A question's kept answer: Yes, or OK where the question is OK and Cancel (suppress=uiconst.ID_OK).
@@ -23206,6 +23209,39 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     graph: loadRouteGraph,
     modified: id => securityLevels.levels.get().get(id),
     invasions,
+    starter: createStarterTravel({
+      flagged: () => entryFlag(onlineCharacterID(), store.flight.get().crimewatch?.states),
+      notify: () => {
+        const pilot = onlineCharacterID(), generation = sessionCloseGeneration;
+        void wordsNow([FLAGGED_LABEL]).catch(() => {}).then(() => {
+          if (!pilot || pilot !== onlineCharacterID() || generation !== sessionCloseGeneration || sessionClosing) return;
+          const notify = templateWords(FLAGGED_LABEL, {}, "You cannot enter Exordium with a suspect or criminal flag.");
+          sayDialog("CustomNotify", { type: "dict", entries: [["notify", notify]] }, notify, "notify");
+        });
+      },
+      academyShip: async () => {
+        const id = store.flight.get().status?.shipTypeID;
+        if (!id) return false;
+        const lists = await api.loadTypeListsHolding([id], [ACADEMY_TYPE_LIST_ID], callOptions).catch(() => null);
+        return lists?.[id]?.includes(ACADEMY_TYPE_LIST_ID) ?? false;
+      },
+      starterSchool: async () => {
+        const pilot = onlineCharacterID();
+        if (!pilot) return false;
+        const [data, info] = await Promise.all([
+          careerAgentDataHeld ?? api.loadCareerAgentData(callOptions).catch(() => null),
+          bridgeAsk("charMgr", "GetPublicInfo", [pilot]).catch(() => null),
+        ]);
+        careerAgentDataHeld ??= data;
+        const schoolID = Number(unwrapLong(readKeyVal(info, "schoolID") ?? null) ?? 0);
+        return data?.starterSchools.includes(schoolID) ?? false;
+      },
+      atWarOrInMilitia: () => playerAtWarOrInFW().catch(() => false),
+      seen: () => charUiSetting(EXIT_SEEN) === "1",
+      markSeen: () => setCharUiSetting(EXIT_SEEN, "1"),
+      confirm: panel => askDialog("ConfirmLeaveStarterSpace", null, "Leave the elevated-security area of Exordium?",
+        panel ? "yesno" : "okcancel", panel ? { starterExit: panel } : {}),
+    }),
     criminal: () => {
       const pilot = onlineCharacterID();
       return !!pilot && !!store.flight.get().crimewatch?.states.criminals.members.some(id => Number(id) === pilot);
@@ -23317,7 +23353,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     const current = callOptions.captureRequestGuard!();
     const before = await api.getFlightStatus(callOptions);
     current();
-    await order(async () => { current(); return decodeFlightStatus(before.flight); });
+    await flightSensors.duringOrder(() => order(async () => { current(); return decodeFlightStatus(before.flight); }));
     current();
     try {
       const after = await api.getFlightStatus(callOptions);

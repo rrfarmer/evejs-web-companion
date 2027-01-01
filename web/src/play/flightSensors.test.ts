@@ -99,3 +99,41 @@ test("a delayed registration cannot act on a later visit, even when the pilot re
   await waiting[1]!();
   assert.equal(registered, 1);
 });
+
+test("the destination can appear during a gate order, but its tracker waits until the order completes", async () => {
+  const calls: string[] = [];
+  const sensors = createFlightSensors(async () => null, async (service, method) => {
+    calls.push(service + "." + method);
+    return null;
+  });
+  const done = await sensors.duringOrder(async () => {
+    sensors.enter(system);
+    sensors.enter(system);
+    assert.deepEqual(calls, []);
+    return sensors.duringOrder(async () => {
+      sensors.enter(null);
+      sensors.enter(system + 1);
+      assert.deepEqual(calls, []);
+      return true;
+    });
+  });
+  assert.equal(done, true);
+  assert.deepEqual(calls, ["scanMgr.SignalTrackerRegister"]);
+  await sensors.duringOrder(async () => sensors.enter(system + 1));
+  assert.equal(calls.length, 1);
+});
+
+test("docking cancels pending sensor work, and a refusal cannot stall the next visit", async () => {
+  let calls = 0;
+  const sensors = createFlightSensors(async () => null, async () => { ++calls; return null; });
+  await sensors.duringOrder(async () => {
+    sensors.enter(system);
+    sensors.enter(null);
+  });
+  assert.equal(calls, 0);
+  await assert.rejects(sensors.duringOrder(async () => {
+    throw new Error("stargate refused");
+  }), /stargate refused/);
+  sensors.enter(system);
+  assert.equal(calls, 1);
+});

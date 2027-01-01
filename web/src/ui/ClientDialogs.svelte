@@ -69,6 +69,7 @@
   import { CONTENTS_LABELS, RACK_EFFECTS, type FittingContentsGroup } from "../bridge/fittingContents.ts";
   import type { ViewFittingTypeMark } from "../app/flow.ts";
   import { clientTexture } from "./skillGroupIcons.ts";
+  import StarterSpaceExit, { EXIT_WORDS } from "./StarterSpaceExit.svelte";
   import { showInfo } from "./showInfo.ts";
   import { findInPersonalAssets } from "./assetsSearch.ts";
   import { findInContracts } from "./contractsSearch.ts";
@@ -770,6 +771,7 @@
       ...wordsLabels(parts, client), ...$said.map(typeKey), ...$said.map(audioKey), ...$said.map((one) => suppressKey(one.dialog)), ...Object.keys(OWN_TITLES), ...NUMERIC_WORD_LABELS,
       ...Object.keys(ANSWER_WORDS), "UI/Common/Buttons/Close", DO_NOT_SHOW_AGAIN_LABEL, DO_NOT_ASK_AGAIN_LABEL,
       ...($said.some(one => one.pilotInControl) ? ["UI/Station/PilotInControl", "UI/Commands/TakeStructureControl", "UI/Generic/Cancel"] : []),
+      ...($said.some(one => one.starterExit) ? EXIT_WORDS : []),
     ]);
     const refs = wordsNameRefs(parts, client);
     if (refs.length > 0) {
@@ -784,7 +786,7 @@
   /** How each is put up: not yet (its type not read), a box, the strip, or not at all. */
   type Shown = { readonly said: SaidDialog; readonly kind: "pending" | "box" | "strip" | "none"; readonly type: string | null };
   const shown = $derived<readonly Shown[]>($said.map((one) => {
-    if (one.pilotInControl) return { said: one, kind: "box", type: null };
+    if (one.pilotInControl || one.starterExit) return { said: one, kind: "box", type: null };
     const key = typeKey(one);
     if (!(key in $words.templates) && one.fallbackType === undefined) {
       return { said: one, kind: "pending", type: null };
@@ -1966,7 +1968,13 @@
   </div>
 {/if}
 
-{#if box !== null}
+{#if box?.said.starterExit}
+  {#if inFront}
+    {#key box.said.n}
+      <StarterSpaceExit atWar={box.said.starterExit.atWar} word={wordOf} answer={yes => answerBox(yes ? "yes" : "cancel")} />
+    {/key}
+  {/if}
+{:else if box !== null}
   <div class="client-dialog-shade" class:modal={inFront}>
     <div class="client-dialog" role="alertdialog" aria-modal={inFront} aria-label={box.title} data-dialog={box.said.dialog} data-in-front={inFront}>
       {#if !inFront && pilotName !== null}

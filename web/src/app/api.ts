@@ -6027,9 +6027,21 @@ export async function loadNpcDivisionNames(options: ApiOptions = {}): Promise<Re
   return Object.fromEntries(Object.entries(data.names as Record<string, unknown>).flatMap(([id, nameID]) => Number.isSafeInteger(Number(nameID)) ? [[id, Number(nameID)]] : []));
 }
 
-export async function loadCareerAgentData(options: ApiOptions = {}): Promise<{ readonly schools: Readonly<Record<string, readonly number[]>>; readonly divisions: Readonly<Record<string, { readonly nameID: number | null; readonly descriptionID: number | null }>>; readonly plans: Readonly<Record<string, number | null>> } | null> {
+export async function loadCareerAgentData(options: ApiOptions = {}): Promise<{
+  readonly starterSchools: readonly number[];
+  readonly schools: Readonly<Record<string, readonly number[]>>;
+  readonly divisions: Readonly<Record<string, { readonly nameID: number | null; readonly descriptionID: number | null }>>;
+  readonly plans: Readonly<Record<string, number | null>>;
+} | null> {
   const data = await getJson("/api/client-data/career-agents", options);
-  return data.available ? { schools: data.schools as Record<string, number[]>, divisions: data.divisions as Record<string, { nameID: number | null; descriptionID: number | null }>, plans: (data.plans ?? {}) as Record<string, number | null> } : null;
+  if (!data.available) return null;
+  return {
+    starterSchools: Array.isArray(data.starterSchools)
+      ? data.starterSchools.filter((id): id is number => typeof id === "number" && Number.isSafeInteger(id)) : [],
+    schools: data.schools as Record<string, number[]>,
+    divisions: data.divisions as Record<string, { nameID: number | null; descriptionID: number | null }>,
+    plans: (data.plans ?? {}) as Record<string, number | null>,
+  };
 }
 
 /** GET /api/client-data/colony-systems: the null-sec systems ([starID, regionID, planetIDs]) and the richness eveicons. */

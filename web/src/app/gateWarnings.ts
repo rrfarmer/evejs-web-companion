@@ -1,6 +1,7 @@
 import { pseudoSecurity, rawSecurityRgb, securityClass, SECURITY_CLASS, shownSecurity } from "../bridge/systemSecurity.ts";
 import type { JsonValue } from "../bridge/wire.ts";
 import type { SystemGraph } from "../nav/routeSolver.ts";
+import type { createStarterTravel } from "./starterTravel.ts";
 
 type MapMethod = "GetTriglavianMinorVictorySystems" | "GetEdencomFortressSystems" | "GetEdencomMinorVictorySystems";
 
@@ -31,7 +32,8 @@ export function invasionSystems(read: (method: MapMethod) => Promise<readonly nu
 const fields = (values: Record<string, JsonValue>): JsonValue => ({ type: "dict", entries: Object.entries(values) });
 
 interface WarningOptions {
-  readonly graph: () => Promise<Pick<SystemGraph, "security">>;
+  readonly graph: () => Promise<Pick<SystemGraph, "security" | "parentOf">>;
+  readonly starter?: ReturnType<typeof createStarterTravel>;
   readonly modified: (id: number) => number | undefined;
   readonly invasions: Pick<ReturnType<typeof invasionSystems>, "edencom" | "triglavian">;
   readonly criminal: () => boolean;
@@ -45,16 +47,17 @@ interface WarningOptions {
 export function createGateWarnings(options: WarningOptions) {
   let asking = false;
   return async function approve(origin: number, destination: number, current: () => boolean): Promise<boolean> {
-    if (asking || !current()) return false;
+    const allowed = () => current() && options.starter?.canEnter(destination) !== false;
+    if (asking || !allowed()) return false;
     asking = true;
     try {
       const graph = await options.graph();
-      if (!current()) return false;
+      if (!allowed()) return false;
       const from = graph.security(origin), to = graph.security(destination);
       const level = () => options.modified(destination) ?? (to === null ? null : pseudoSecurity(to));
       const ss = level();
       const valid = () => {
-        if (!current()) return false;
+        if (!allowed()) return false;
         if (level() === ss) return true;
         options.changed();
         return false;
@@ -88,7 +91,8 @@ export function createGateWarnings(options: WarningOptions) {
         if (!await options.ask("JumpCriminalConfirm", fields({}),
           "You are flagged as a criminal. Jump into high security space anyway?", "yesno") || !valid()) return false;
       }
-      return true;
+      if (options.starter && !await options.starter.leave(graph, origin, destination, valid)) return false;
+      return valid();
     } finally {
       asking = false;
     }

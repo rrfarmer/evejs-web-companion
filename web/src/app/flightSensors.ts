@@ -31,20 +31,44 @@ export function createFlightSensors(
     if (key) refreshAccess();
     else { ++generation; dockable = null; retryAccess = false; }
   };
+  // A gate's destination notification can arrive before the flight order
+  // has finished changing the session. Only the newest visit needs a tracker.
+  let orders = 0;
+  let pending = false;
+  function register(entered: number) {
+    void whenFree(() => {
+      if (visit !== entered || system === null) return Promise.resolve(null);
+      if (orders) {
+        pending = true;
+        return Promise.resolve(null);
+      }
+      return act("scanMgr", "SignalTrackerRegister", []);
+    }).catch(() => { /* GetFullState still supplies the local sites. */ });
+  }
+
   return {
+    async duringOrder<T>(run: () => Promise<T>): Promise<T> {
+      ++orders;
+      try {
+        return await run();
+      } finally {
+        if (--orders === 0 && pending) {
+          pending = false;
+          register(visit);
+        }
+      }
+    },
     enter(next: number | null, cached?: ScanFullState) {
       if (system === next) return;
       system = next;
       ++generation;
       const entered = ++visit;
+      pending = false;
       dockable = null;
       requested = "";
       retryAccess = false;
       if (next !== null) {
-        // An undock or gate change may still be settling when its session notice arrives.
-        // Even a return to this same system belongs to a different subscription.
-        void whenFree(() => entered === visit ? act("scanMgr", "SignalTrackerRegister", []) : Promise.resolve(null))
-          .catch(() => { /* GetFullState still supplies the local sites. */ });
+        register(entered);
         if (cached) sites(next, cached);
       }
     },

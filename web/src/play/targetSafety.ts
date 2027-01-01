@@ -3,7 +3,7 @@ import { HUD_TINTS } from "./hudColors.ts";
 import type { DogmaEffectFacts } from "../bridge/dogma/location.ts";
 import type { ModuleTooltipRow, TooltipWord } from "./moduleTooltip.ts";
 import { isCharacterOwner, isNpcCorporation } from "../bridge/ownerInfo.ts";
-import { securityClass, SECURITY_CLASS } from "../bridge/systemSecurity.ts";
+import { securityClass, SECURITY_CLASS, starterSystem } from "../bridge/systemSecurity.ts";
 import { atWarCanFight, combatEnemy, type OverviewRelationships } from "./overviewFilters.ts";
 
 // crimewatch.const.targetGroupsWithSuspectPenaltyInHighSec and targetGroupsWithNoPenalties.
@@ -76,10 +76,6 @@ export function moduleSafety(effect: SafetyEffect | null, input: TargetSafetyInp
   if (!effect.isOffensive || effect.rangeAttributeID == null) return null;
   if (starterSystem(systemID)) return "starter";
   return safety && security != null && securityClass(security) !== SECURITY_CLASS.zero ? "criminal" : null;
-}
-
-function starterSystem(id: number | null): boolean {
-  return id !== null && id >= 30100032 && id <= 30100084;
 }
 
 /** fightersSvc.ActivateAbilitySlotsOnTarget and crimewatchSvc.CanAttackFreely.

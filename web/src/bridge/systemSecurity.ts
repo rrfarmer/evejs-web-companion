@@ -16,6 +16,11 @@
 export const SECURITY_CLASS = Object.freeze({ zero: 0, low: 1, high: 2, safe: 3 } as const);
 export type SecurityClass = (typeof SECURITY_CLASS)[keyof typeof SECURITY_CLASS];
 
+/** systemExclusions.IsStarterSystem. The security class alone cannot identify Exordium. */
+export function starterSystem(id: number | null): boolean {
+  return id !== null && id >= 30100032 && id <= 30100084;
+}
+
 /** The level the client works with for a system of this security. */
 export function pseudoSecurity(security: number): number {
   return security > 0 && security < 0.05 ? 0.05 : security;

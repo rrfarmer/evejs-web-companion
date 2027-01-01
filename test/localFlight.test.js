@@ -10,7 +10,7 @@ const { createPublicGateway, eveProtoSchema, publicGatewayUrl } = require("../sr
 const { gameEndpoint } = require("../src/gamePort/tcp");
 const { pilotTransportSetting } = require("../src/pilotTransport");
 const { createFlightTables } = require("../src/clientData/flightTables");
-const { blueprintRenders } = require("../src/clientData/clientTextures");
+const { blueprintRenders, createClientTextures } = require("../src/clientData/clientTextures");
 const { overviewFilters, compressionPairs } = require("../scripts/flight-assets");
 
 test("inventory compression includes only pairs present in the local export, sorted by source", () => {
@@ -88,8 +88,22 @@ test("flight page and image relay only allow local origins", () => {
     assert.ok(policy.includes("default-src 'self'"));
     assert.ok(policy.includes("connect-src 'self' blob: data: ws://127.0.0.1:" + port));
     assert.ok(policy.includes("form-action 'self'"));
+    assert.ok(policy.includes("media-src 'self' blob:"));
     assert.equal(headers["X-DNS-Prefetch-Control"], "off");
   }
+});
+
+test("flight UI video is limited to the loading wheels and the local starter-space opening", () => {
+  const path = require("node:path");
+  const allowed = ["loading/loading_16", "loading/loading_32", "loading/loading_64", "dialogs/starterspace/exit_dialog_opening"];
+  const denied = ["loading/loading_48", "dialogs/starterspace/other", "dialogs/exit_dialog_opening", "other/trailer"];
+  const resources = [...allowed, ...denied].map(name => "res:/video/" + name + ".webm");
+  const clientRoot = path.resolve("example");
+  const textures = createClientTextures({ clientRoot,
+    readFile: () => resources.map((name, i) => name + ",01/local" + i).join("\n"),
+  });
+  resources.forEach((res, i) => assert.equal(textures.fileFor(res),
+    i < allowed.length ? path.join(clientRoot, "ResFiles", "01", "local" + i) : null));
 });
 
 test("local flight reads trade lists, applies category, group and item exceptions in order, and keeps unknowns distinct", t => {
