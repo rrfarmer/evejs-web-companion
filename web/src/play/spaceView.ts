@@ -1848,6 +1848,7 @@ export class SpaceView {
   constructor(private readonly live: LivePark, private actions: SpaceActions, private readonly where: { system: string; security: number | null }, private readonly options: SpaceViewOptions = {}) {
     this.combatMessage = new CombatMessage(options.combatLayer ?? this.root, options.overviewPilotID ?? null);
     this.sensors = sensorPreferences(options.overviewPilotID);
+    this.sensors.setSystem(live.hello?.solarSystemID ?? null);
     useHullTextureRenderer(this.renderer);
     this.root.className = "space";
     // Toggled3DViewWarning's words, asked for up front (they show the moment the key is pressed)
@@ -4705,8 +4706,7 @@ export class SpaceView {
   }
 
   private toggleSensorOverlay(): void {
-    this.sensors.toggleOverlay();
-    void playUiEvent("ui_scanner_stop");
+    if (this.sensors.toggleOverlay()) void playUiEvent("ui_scanner_stop");
   }
 
   /**
@@ -7288,6 +7288,7 @@ export class SpaceView {
     const systemChanged = systemID !== null && systemID !== this.primedSystem;
     if (systemChanged) {
       this.primedSystem = systemID;
+      this.sensors.setSystem(systemID);
       // The HUD may have been created before the first park hello identified the system.
       if (!alternateCamerasAllowed(systemID) && this.flightCamera.mode !== "orbit") this.switchCamera("orbit");
       else this.refreshCameraButton();

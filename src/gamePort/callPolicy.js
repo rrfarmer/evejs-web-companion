@@ -228,7 +228,7 @@ const services = {
   repairSvc: ["GetRepairQuotes"],
   reprocessingSvc: ["GetQuotes", "MachoBindObject", "Reprocess"],
   scanMgr: [
-    "ConeScan", "DestroyProbe", "GetFullState", "GetScanTargetID", "GetSystemScanMgr", "ReconnectToLostProbes",
+    "ConeScan", "DestroyProbe", "GetFullState", "GetSystemScanMgr", "ReconnectToLostProbes",
     "RecoverProbes", "RequestScans", "SetActivityState", "SetProbeDestination", "SetProbeRangeStep",
     "SignalTrackerRegister",
   ],

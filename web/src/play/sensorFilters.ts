@@ -91,7 +91,7 @@ export function bindSensorFilters(
 
   function open() {
     cancel();
-    if (panel || !anchor.checkVisibility({ visibilityProperty: true })) return;
+    if (settings.suppressed || panel || !anchor.checkVisibility({ visibilityProperty: true })) return;
     hideLabelShortcutTooltip();
     const box = document.createElement("div");
     panel = box;
@@ -186,6 +186,12 @@ export function bindSensorFilters(
     clearOpen = () => { unsubscribe(); active.abort(); observer.disconnect(); };
   }
 
+  function availability() {
+    anchor.hidden = settings.suppressed;
+    if (settings.suppressed) close();
+  }
+  availability();
+  const offAvailability = settings.subscribe(availability);
   anchor.tabIndex = 0;
   anchor.setAttribute("role", "button");
   anchor.setAttribute("aria-haspopup", "dialog");
@@ -211,5 +217,5 @@ export function bindSensorFilters(
   window.addEventListener("resize", close, listen);
   const offDisplay = hudSetting("showSensorOverlay").subscribe(on => { if (!on) close(); });
   const offAlign = hudSetting("shipuialigntop").subscribe(close);
-  return { close, dispose: () => { close(); offDisplay(); offAlign(); life.abort(); } };
+  return { close, dispose: () => { close(); offAvailability(); offDisplay(); offAlign(); life.abort(); } };
 }

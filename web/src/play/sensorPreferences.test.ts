@@ -32,3 +32,36 @@ test("unavailable browser storage keeps filters and command changes live until t
   assert.deepEqual(states, [[false, true], [false, false]]);
   assert.equal(settings.includes("mission"), true);
 });
+
+test("the system can suppress the overlay without rewriting the pilot's saved filters or toggle", () => {
+  const saved = new Map<string, string>();
+  const settings = sensorPreferences(42, { getItem: k => saved.get(k) ?? null, setItem: (k, v) => saved.set(k, v) });
+  settings.toggle("mission");
+  const changes: boolean[][] = [];
+  settings.subscribe(() => changes.push([settings.suppressed, settings.enabled]));
+  settings.setSystem(30_002_187);
+  for (const id of [30_100_000, 32_000_001, 34_000_001, 36_000_001]) {
+    settings.setSystem(id);
+    assert.equal(settings.suppressed, true);
+    assert.equal(settings.enabled, false);
+    assert.equal(settings.toggleOverlay(), false);
+    settings.toggle("mission");
+    assert.equal(settings.includes("mission"), false);
+  }
+  settings.setSystem(31_000_001);
+  assert.deepEqual(changes, [[true, false], [false, true]]);
+  assert.deepEqual([...saved], [["companion.ui.sensorSite.mission.42", "0"]]);
+  assert.equal(settings.enabled, true);
+});
+
+test("return to normal space honors a previously disabled overlay", () => {
+  const settings = sensorPreferences(9, null);
+  assert.equal(settings.toggleOverlay(), true);
+  settings.setSystem(30_100_000);
+  assert.equal(settings.toggleOverlay(), false);
+  settings.setSystem(30_002_187);
+  assert.equal(settings.suppressed, false);
+  assert.equal(settings.enabled, false);
+  assert.equal(settings.toggleOverlay(), true);
+  assert.equal(settings.enabled, true);
+});

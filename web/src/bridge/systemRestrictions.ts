@@ -18,6 +18,11 @@ export function probeScannerSuppressed(id: number | null): boolean {
   return id === ZARZAKH;
 }
 
+/** is_sensor_overlay_suppressed combines the system's probe restriction with empty space. */
+export function sensorOverlaySuppressed(id: number | null): boolean {
+  return probeScannerSuppressed(id) || isEmptySystem(id);
+}
+
 export function directionalScannerSuppressed(id: number | null): boolean {
   return isEmptySystem(id) || id === ZARZAKH;
 }

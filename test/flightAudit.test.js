@@ -70,6 +70,14 @@ test("a pilot gets an independent, explicit policy, without implicit transport c
   assert.equal(pilotCallSet().has("shipStanceMgr.SetShipStance"), true);
 });
 
+test("the sensor tracker supplies site IDs without exposing its internal allocator to a pilot", () => {
+  const calls = pilotCallSet();
+  for (const name of ["SignalTrackerRegister", "GetSystemScanMgr", "GetFullState", "RequestScans", "ConeScan"]) {
+    assert.equal(calls.has("scanMgr." + name), true, name);
+  }
+  assert.equal(calls.has("scanMgr.GetScanTargetID"), false);
+});
+
 test("the game port excludes local client helpers and old transport aliases", () => {
   const calls = pilotCallSet();
   for (const name of [
