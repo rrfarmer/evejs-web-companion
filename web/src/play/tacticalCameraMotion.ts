@@ -1,8 +1,7 @@
 import { MathUtils, Vector3, type PerspectiveCamera } from "three";
 import { setCameraPose, translateCameraPose, validCameraPosition } from "./spaceCameraPose.ts";
 import { LOOK_AT_RANGE } from "./cameraFocus.ts";
-
-const PIVOT = 100; // TacticalCamera.SetAtPosToFixedDistance
+import { TACTICAL_PIVOT, TacticalTracking } from "./tacticalTracking.ts";
 
 type Controls = { target: Vector3; minDistance: number };
 export type ZoomCursor = { x: number; y: number; width: number; height: number };
@@ -21,6 +20,7 @@ export function cursorVector({ x, y, width, height }: ZoomCursor, fov: number): 
  * origin still moves with the pilot. Keep the reference, eye and rotation
  * point in the same frame as the other objects on the grid. */
 export class TacticalCameraMotion {
+  readonly tracking = new TacticalTracking();
   private readonly cursor = new Vector3();
   private readonly pending = new Vector3();
   private previousNear: number | null = null;
@@ -42,11 +42,11 @@ export class TacticalCameraMotion {
     const eye = camera.position;
     const forward = controls.target.clone().sub(eye);
     if (!forward.lengthSq() || !validCameraPosition(forward)) return false;
-    const pivot = eye.clone().addScaledVector(forward.normalize(), PIVOT);
+    const pivot = eye.clone().addScaledVector(forward.normalize(), TACTICAL_PIVOT);
     this.cursor.copy(controls.target);
     if (!setCameraPose(eye, controls.target, eye, pivot)) return false;
     this.previousNear = controls.minDistance;
-    controls.minDistance = Math.min(PIVOT, controls.minDistance);
+    controls.minDistance = Math.min(TACTICAL_PIVOT, controls.minDistance);
     return true;
   }
 
@@ -67,6 +67,7 @@ export class TacticalCameraMotion {
   requestFocus(): void { this.returning = this.detached; }
 
   reset(controls: Controls): void {
+    this.tracking.reset();
     if (this.previousNear !== null) controls.minDistance = this.previousNear;
     this.previousNear = null;
     this.returning = false;

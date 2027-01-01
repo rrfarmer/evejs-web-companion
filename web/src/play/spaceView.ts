@@ -797,7 +797,7 @@ export class SpaceView {
   private readonly sensorEls = new Map<string, HTMLDivElement>();
   private readonly sensorData = new WeakMap<HTMLElement, SensorMark>();
   private readonly departingSites = new DepartingSites();
-  private readonly reduceSensorMotion = matchMedia("(prefers-reduced-motion: reduce)");
+  private readonly reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
   /** The tactical overlay's compass (its geometry by base radius and active range, its labels' places). */
   private tactical: { key: string; group: THREE.Group; ranges: TacticalRanges; labels: HTMLElement; places: { el: HTMLElement; at: THREE.Vector3 }[]; connectors: THREE.Mesh; velocity: THREE.Mesh; action: THREE.LineSegments; navBrackets: HTMLDivElement[]; maps: THREE.Texture[]; anchors: THREE.Mesh } | null = null;
   private readonly sensorSounds = sensorAudio();
@@ -1590,8 +1590,8 @@ export class SpaceView {
         const jump = ownJumpIndication(guids, ship, ownShip, start, Number(args[4]), route);
         if (jump) this.beginTravel(jump);
       }
-      if (start && (this.lookAt !== null || this.flightCamera.tactical.detached) && (ship === ownShip || ship === this.lookAt) && guids.includes("effects.Warping")) {
-        this.refocusForWarp();
+      if (start && (ship === ownShip || (this.lookAt !== null && ship === this.lookAt)) && guids.includes("effects.Warping")) {
+        this.refocusForWarp(true);
       }
       if (!this.gateJump && start && ship === ownShip && target > 0 && guids.includes("effects.JumpOutWormhole")) {
         this.beginJumpCamera(target);
@@ -1873,7 +1873,7 @@ export class SpaceView {
     // before the next render, especially during the first scene load.
     this.offSensorFilters = this.sensors.subscribe(() => {
       const hideAll = this.sensors.suppressed || (!this.sensors.enabled && !this.sensorSweep.running);
-      const fadeAt = this.sensors.suppressed || this.reduceSensorMotion.matches ? undefined
+      const fadeAt = this.sensors.suppressed || this.reducedMotion.matches ? undefined
         : (live.effectSimNow() ?? live.simNow()) - live.park.timeAdjusted;
       for (const [id, el] of this.sensorEls) {
         const site = this.sensorData.get(el);
@@ -3436,7 +3436,10 @@ export class SpaceView {
   private toggleAutoTracking(): void {
     this.autoTracking = !this.autoTracking;
     try { localStorage.setItem(this.trackingKey(), String(this.autoTracking)); } catch { /* session setting only */ }
-    if (!this.autoTracking) this.trackedObjective = null;
+    if (!this.autoTracking) {
+      if (this.flightCamera.mode === "tactical" && this.trackedObjective !== null) this.distanceZoom.cancel();
+      this.trackedObjective = null;
+    }
     this.refreshCameraButton();
     this.toast("Automatic camera tracking " + (this.autoTracking ? "on" : "off"));
   }
@@ -3533,6 +3536,10 @@ export class SpaceView {
     this.undockCam = null;
     const attached = this.flightCamera.tactical.detached ? null : this.lookAt ?? this.snapshot?.ship?.itemID;
     if (target === attached) target = null;
+    if (this.flightCamera.mode === "tactical") {
+      if (target === this.trackedObjective) target = null;
+      this.distanceZoom.cancel();
+    }
     if (this.flightCamera.mode === "orbit" && target !== null && this.trackedObjective === null) {
       this.distanceZoom.startTracking(this.camera, this.controls);
     }
@@ -4007,15 +4014,16 @@ export class SpaceView {
     this.endExplosionCamera();
     this.stopEntryCamera();
     this.undockCam = null;
+    this.distanceZoom.cancel();
     this.trackedObjective = null;
     this.flightCamera.resetOrbitFov();
     this.flightCamera.requestTacticalFocus();
     this.lookAt = id;
   }
 
-  private refocusForWarp(): void {
-    this.trackedObjective = null;
-    this.focusOn(null);
+  private refocusForWarp(starting: boolean): void {
+    const tracking = this.flightCamera.mode === "tactical" && this.trackedObjective !== null;
+    if (this.lookAt !== null || this.flightCamera.tactical.detached || (starting && tracking)) this.focusOn(null);
   }
 
   private beginExplosionCamera(entity: Entity, start: Promise<number | null>): void {
@@ -4186,17 +4194,43 @@ export class SpaceView {
     setCameraPose(this.camera.position, this.controls.target, eye, this.controls.target);
   }
 
+  private zoomRadius(id?: number, fallbackRadius?: number): number | null {
+    const mark = id == null ? null : this.marks.get(id);
+    const ship = this.snapshot?.ship;
+    const ball = fallbackRadius ?? mark?.userData.radius ?? (id === ship?.itemID ? ship?.radius : null);
+    if (typeof ball !== "number" || !Number.isFinite(ball) || ball < 0) return null;
+    const model = mark?.userData.model as THREE.Object3D | undefined;
+    return focusRadius(ball, model?.userData.boundingSphere?.[3] ?? model?.userData.radius);
+  }
+
+  /** Tactical zoom follows a nearby tracked ball. A planet, moon or remote
+   * interest only supplies a bearing, so a wheel or HUD step has no effect. */
+  private zoomFocus() {
+    const id = this.trackedObjective;
+    if (this.flightCamera.mode !== "tactical" || id === null) return this.controls;
+    if (typeof id !== "number") {
+      const site = this.currentSite(id)?.position, ship = this.snapshot?.ship?.position;
+      return ship && site && Math.hypot(site[0] - ship.x, site[1] - ship.y, site[2] - ship.z) <= LOOK_AT_RANGE
+        ? this.controls : null;
+    }
+    const target = this.snapshot?.entities.find(e => e.itemID === id);
+    const action = lookAtAction("tactical", this.snapshot?.ship, target, null);
+    if (action === "ignore" || action === "track") return null;
+    const radius = this.zoomRadius(id);
+    if (radius === null) return this.controls;
+    const { minDistance, maxDistance } = this.controls;
+    return {
+      target: this.controls.target, maxDistance,
+      minDistance: closestCameraDistance(radius, this.camera.near, this.camera.aspect, maxDistance, minDistance),
+    };
+  }
+
   /** Recalculate without resetting zoom when the model finishes loading,
    * the viewport changes or a camera resumes in a different system. */
   private updateZoomLimits(fallbackRadius?: number): number | null {
     if (this.flightCamera.mode === "pov" || this.flightCamera.tactical.detached || this.entryCam) return null;
-    const ship = this.snapshot?.ship;
-    const id = this.lookAt ?? ship?.itemID;
-    const mark = id == null ? null : this.marks.get(id);
-    const ball = fallbackRadius ?? mark?.userData.radius ?? (id === ship?.itemID ? ship?.radius : null);
-    if (typeof ball !== "number" || !Number.isFinite(ball) || ball < 0) return null;
-    const model = mark?.userData.model as THREE.Object3D | undefined;
-    const radius = focusRadius(ball, model?.userData.boundingSphere?.[3] ?? model?.userData.radius);
+    const radius = this.zoomRadius(this.lookAt ?? this.snapshot?.ship?.itemID, fallbackRadius);
+    if (radius === null) return null;
     const system = this.live.hello?.solarSystemID ?? this.seenSystem;
     const farthest = cameraRange(system, this.flightCamera.mode);
     this.controls.minDistance = closestCameraDistance(radius, this.camera.near, this.camera.aspect, farthest, this.controls.minDistance);
@@ -4785,7 +4819,7 @@ export class SpaceView {
   private readonly typeOfID = new Map<number, number>();
 
   private zoomFirstPerson(delta: number, wheel: boolean): void {
-    const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const reduce = this.reducedMotion.matches;
     const moved = wheel ? this.flightCamera.wheelPOV(this.camera, delta, reduce)
       : this.flightCamera.zoomPOV(this.camera, delta, reduce);
     if (moved) void playUiEvent("ship_interior_cam_zoom_play");
@@ -4794,7 +4828,7 @@ export class SpaceView {
   private zoomSpace(delta: number, fieldOfView: boolean, gesture?: "drag" | WheelEvent): void {
     this.undockCam = null;
     const free = this.flightCamera.tactical.detached && this.trackedObjective === null;
-    this.trackedObjective = null;
+    if (this.flightCamera.mode !== "tactical") this.trackedObjective = null;
     this.stopEntryCamera();
     if (fieldOfView) {
       this.distanceZoom.cancel();
@@ -4811,7 +4845,8 @@ export class SpaceView {
       }
     } else {
       if (gfx().dynamicCameraMovement) this.flightCamera.resetOrbitFov();
-      this.distanceZoom.add(this.camera, this.controls, .0005 * delta);
+      const focus = this.zoomFocus();
+      if (focus) this.distanceZoom.add(this.camera, focus, .0005 * delta);
     }
   }
 
@@ -5905,7 +5940,7 @@ export class SpaceView {
       el.style.transform = `translate(${((p.x + 1) / 2) * w}px, ${((1 - p.y) / 2) * h}px)`;
       return rel;
     };
-    const reduced = this.reduceSensorMotion.matches;
+    const reduced = this.reducedMotion.matches;
     if (!ready || reduced) this.departingSites.clear();
     else this.departingSites.update(parkMs, project);
     const seen = new Set<string>();
@@ -7356,7 +7391,7 @@ export class SpaceView {
     this.lastFrameAt = now;
     this.steerFrame(ego);
     const inMiningWarp = ego?.mode === "WARP";
-    if (inMiningWarp && (this.lookAt !== null || this.flightCamera.tactical.detached)) this.refocusForWarp();
+    if (inMiningWarp) this.refocusForWarp(!this.warpArrival.inWarp);
     const miningShipChanged = this.lastMiningShip !== null && ego != null && this.lastMiningShip !== ego.itemID;
     if (ego) this.lastMiningShip = ego.itemID;
     const gridReset = this.live.resets !== this.seenResets;
@@ -7692,17 +7727,26 @@ export class SpaceView {
         const size = looked?.userData.radius ?? (this.lookAt === null ? ego?.radius : undefined);
         if (typeof size === "number") this.frameShip(size, this.flightCamera.mode === "tactical", focusDistance);
       }
+      let interest = null;
       if (this.trackedObjective !== null) {
         const target = this.trackedObjective;
         const mark = typeof target === "number" && seen.has(target) ? this.marks.get(target) : null;
         const site = typeof target === "number" ? null : this.currentSite(target)?.position;
-        const point = site ? new THREE.Vector3(site[0] - origin.x, site[1] - origin.y, origin.z - site[2]) : mark?.position.clone();
-        if (point) {
-          const direction = point.sub(this.controls.target);
-          if (direction.lengthSq() > 0) this.aimSpaceCamera(direction);
-        } else {
+        const point = site ? new THREE.Vector3(site[0] - origin.x, site[1] - origin.y, origin.z - site[2]) : mark?.position;
+        if (!point) {
           this.trackedObjective = null;
+          this.distanceZoom.cancel();
+        } else if (this.flightCamera.mode === "tactical") {
+          interest = { id: target, position: point };
+        } else {
+          const direction = point.clone().sub(this.controls.target);
+          if (direction.lengthSq() > 0) this.aimSpaceCamera(direction);
         }
+      }
+      if (refocus) tactical.tracking.reset();
+      if (interest || tactical.tracking.active) {
+        tactical.tracking.step(this.camera.position, this.controls.target, tactical.detached ? null : want,
+          interest, bracketSimNow ?? now, inertia, this.reducedMotion.matches);
       }
     }
     const collapseTime = this.live.effectSimNow() ?? now;
@@ -8012,7 +8056,11 @@ export class SpaceView {
       this.controls.dampingFactor = Math.min(1, 5 * inertia * dt);
       this.flightCamera.stepLook(dt, inertia);
       this.flightCamera.stepFov(this.camera, dt, inertia);
-      this.distanceZoom.step(this.camera, this.controls, dt, inertia);
+      if (this.distanceZoom.active) {
+        const focus = this.zoomFocus();
+        if (focus) this.distanceZoom.step(this.camera, focus, dt, inertia);
+        else this.distanceZoom.cancel();
+      }
     }
     if (this.flightCamera.mode === "pov" && ego) {
       const holder = this.marks.get(ego.itemID);
@@ -8021,7 +8069,12 @@ export class SpaceView {
         const size = model?.userData.boundingSphere?.[3] ?? model?.userData.radius;
         this.flightCamera.updatePOV(this.camera, this.controls, holder, Number.isFinite(size) && size > 0 ? size : ego.radius * 1.2);
       }
-    } else if (this.controls.enabled) this.controls.update();
+    } else if (this.controls.enabled) {
+      // OrbitControls would pull a distant sight line back to its zoom limit
+      // by moving the eye. The tactical position animator owns that position.
+      if (this.flightCamera.tactical.tracking.active) this.camera.lookAt(this.controls.target);
+      else this.controls.update();
+    }
     // the shake: the point looked at moved across the view for this frame (the controls look at their target again next)
     const shakeSim = bracketSimNow ?? now;
     this.shake.updateWarp(settings.cameraShakeEnabled && ego?.mode === "WARP", egoSpeed, ego?.maxVelocity ?? 0, shakeSim);
