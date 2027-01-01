@@ -224,6 +224,7 @@
   import { activeHoldCommand, holdAccess, hudBayReadings, type HoldTarget } from "../play/activeHolds.ts";
   import { dropOnShipCargo, dropOnStructureAmmo } from "../play/cargoDrop.ts";
   import { rackUnload } from "../play/rackUnload.ts";
+  import { dropGaugeData } from "./fighterGaugeDrag.ts";
   import { isModularShip } from "../bridge/fittingLoad.ts";
   import { stanceCommands } from "../bridge/shipStance.ts";
   import { UNDOCK_STEPS, waitForDeparture } from "../play/undock.ts";
@@ -7490,6 +7491,8 @@
       safetyLockReason: () => hudSafetyLocks.reason,
       dropOnCargo: (data, shift) => {
         const flight = s.store.flight.get().status;
+        if (flight?.shipID && !structureControlPending && !disposed && session === s &&
+            flight.shipID === s.flow.fighters.state.get().shipID && dropGaugeData(data, s.flow.fighters, "bay")) return;
         if (flight?.docked && flight.structureID && fixed()) {
           const id = flight.structureID, pilot = s.store.station.get().online?.characterID;
           const seated = () => {
@@ -7497,8 +7500,11 @@
             return !disposed && session === s && !structureControlPending && !!pilot &&
               s.store.station.get().online?.characterID === pilot && !!now?.docked && now.shipID === id && now.structureID === id;
           };
-          void dropOnStructureAmmo(s.flow, id, seated, data.getData(INV_ITEMS_DRAG_TYPE),
-            data.getData(INV_FROM_DRAG_TYPE), shift).catch(error => {
+          const rack = rackUnload.take(data, id);
+          const moving = rack
+            ? s.flow.dropRackOnInventory(rack, { kind: "cargo" }, seated)
+            : dropOnStructureAmmo(s.flow, id, seated, data.getData(INV_ITEMS_DRAG_TYPE), data.getData(INV_FROM_DRAG_TYPE), shift);
+          void moving.catch(error => {
             if (seated()) notify({ kind: "info", title: dockedViewWord("UI/Ship/AmmoHold", "Ammo Hold"),
               detail: error instanceof Error ? error.message : String(error) });
           });

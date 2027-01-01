@@ -8260,13 +8260,32 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     await refreshOpenPlaces();
   }
 
+  async function unloadRackCharge(moduleID: number, stillHere: () => boolean = () => true) {
+    const flagID = flagOfModule(moduleID);
+    if (flagID === null) throw new Error("That module is not in a slot of the ship.");
+    const current = hullSession(), session = ammoSession(), structureID = controlledRack();
+    const ownerID = structureID === null ? null : (await loadStructureCargo(structureID)).ownerID;
+    // An open menu or a charge drag can outlive a shot, reload, or change of gunner.
+    const gun = slotWithFlag(flagID)?.module;
+    if (!current() || !stillHere() || gun?.itemID !== moduleID || !gun.charge?.quantity || moduleReloading(moduleID)) return;
+    const target = rackDestination(session.shipID, session.characterID, store.flight.get().status?.shipGroupID ?? null, ownerID);
+    await unloadChargeInSlot(flagID, target.destination);
+    if (current() && structureID === null) {
+      await loadInventory().catch(() => {});
+      if (target.ammoHold) await loadMiningHolds().catch(() => {});
+    }
+  }
+
   async function dropRackOnInventory(source: RackUnload, place: InventoryPlace, stillHere = () => true) {
     const status = store.flight.get().status;
-    if (!status?.inSpace || status.shipID !== source.shipID || controlledRack() !== null) return;
+    if (!status || status.shipID !== source.shipID) return;
+    const structureID = controlledRack();
+    if (structureID === null ? !status.inSpace : place.kind !== "cargo" || !source.charge) return;
     if (place.kind !== "cargo" && place.kind !== "shipBay" && place.kind !== "container") return;
     if (place.kind === "container" && (place.sharedBay || place.itemID <= 0 || place.itemID === source.shipID)) return;
     const sameHull = hullSession();
-    const current = () => sameHull() && stillHere() && controlledRack() === null &&
+    const current = () => sameHull() && stillHere() && controlledRack() === structureID &&
+      (structureID === null || releasingStructureID !== structureID) &&
       store.flight.get().status?.solarSystemID === status.solarSystemID && store.fitting.get().activeShipID === source.shipID &&
       slotWithFlag(source.flag)?.present !== false && sameRackItem(source, rackButtonModule(source.flag));
     if (!current()) return;
@@ -8279,6 +8298,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       sayDialog("CannotUnfitItem", { type: "dict", entries: [["itemList", [29, { type: "list", items: [typeID] }]]] }, "This fitted item cannot be removed.");
       return;
     }
+    if (structureID !== null) return unloadRackCharge(source.moduleID, current);
     if (source.charge) await moveChargeToPlace(source.moduleID, place, current);
     else await moveFittedToPlace(source.moduleID, place, current);
     if (sameHull()) await loadMiningHolds();
@@ -46050,22 +46070,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       setCharModuleSetting("autorepeat", moduleID, on ? 1000 : 0);
     },
 
-    async unloadRackCharge(moduleID) {
-      const slot = store.fitting.get().slots.find((each) => each.module?.itemID === moduleID) ?? null;
-      const flagID = slot === null ? null : slotFlagOf(slot.family, slot.index);
-      if (flagID === null) throw new Error("That module is not in a slot of the ship.");
-      const current = hullSession(), session = ammoSession(), structureID = controlledRack();
-      const ownerID = structureID === null ? null : (await loadStructureCargo(structureID)).ownerID;
-      // The pilot can leave a menu open across a shot or the start of a reload.
-      const gun = slotWithFlag(flagID)?.module;
-      if (!current() || gun?.itemID !== moduleID || !gun.charge?.quantity || moduleReloading(moduleID)) return;
-      const target = rackDestination(session.shipID, session.characterID, store.flight.get().status?.shipGroupID ?? null, ownerID);
-      await unloadChargeInSlot(flagID, target.destination);
-      if (current() && structureID === null) {
-        await loadInventory().catch(() => {});
-        if (target.ammoHold) await loadMiningHolds().catch(() => {});
-      }
-    },
+    unloadRackCharge,
 
     async rackAmmoMenu(moduleID, context) {
       const slot = store.fitting.get().slots.find((each) => each.module?.itemID === moduleID) ?? null;

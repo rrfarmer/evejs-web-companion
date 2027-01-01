@@ -162,22 +162,33 @@ async function dockedFlow(responder: Parameters<typeof makeFakeFetch>[0], statio
 const inventoryCalls = (requests: readonly Recorded[]) =>
   requests.filter((r) => r.path === "/api/bridge/call" && r.body.service === "invbroker").map((r) => r.body);
 
-async function rackFlow(groupID = 28, loaded = false, forbidden = false) {
-  const flight = { inSpace: true, docked: false, solarSystemID: 30000142, stationID: null, structureID: null,
-    shipID: 9001, shipMode: null, shipSpeedFraction: null, shipTypeID: 651, shipGroupID: groupID, shipIsCapsule: false };
+async function rackFlow(groupID = 28, loaded = false, forbidden = false, structure?: { ownerID: number; onRead?: () => void }) {
+  const flight = { inSpace: !structure, docked: !!structure, solarSystemID: 30000142, stationID: null, structureID: structure ? 9001 : null,
+    shipID: 9001, shipMode: null, shipSpeedFraction: null, shipTypeID: structure ? 35832 : 651, shipGroupID: groupID, shipIsCapsule: false };
   const ammo = [{ itemID: 111, typeID: 185, groupID: 83, categoryID: 8, quantity: 50 },
     { itemID: 112, typeID: 185, groupID: 83, categoryID: 8, quantity: 15 },
     { itemID: 113, typeID: 178, groupID: 83, categoryID: 8, quantity: 10 }];
   const hardware = { itemID: 114, typeID: 484, groupID: 55, categoryID: 7, quantity: 1 };
   const fuel = { itemID: 115, typeID: 16273, groupID: 423, categoryID: 4, quantity: 250 };
   const { flow, store, requests } = await dockedFlow(respondOk((path, _, body) => {
+    if (structure) {
+      if (path === "/api/bridge/flight/status") return { status: 200, body: { ok: true, flight } };
+      if (body.method === "GetSelfInvItem") {
+        structure.onRead?.();
+        return { status: 200, body: { ok: true, service: body.service, method: body.method,
+          result: packedRow({ itemID: 9001, typeID: 35832, ownerID: structure.ownerID }), notifications: [] } };
+      }
+      if (body.method === "List") return { status: 200, body: {
+        ok: true, service: body.service, method: body.method, result: { type: "list", items: [] }, notifications: [],
+      } };
+    }
     if (path.startsWith("/api/client-data/dogma-types")) return { status: 200, body: { ok: true, available: true, types: {
       484: { groupID: 55, categoryID: 7, effects: [12], attributes: [[604, 83], [128, 1], [38, 1]], requiredSkills: [] },
       185: { groupID: 83, categoryID: 8, effects: [], attributes: [[128, 1], [161, .01]], requiredSkills: [] },
     } } };
     if (path.startsWith("/api/types/type-lists?")) return { status: 200, body: { ok: true, lists: { 185: [], 484: forbidden ? [338] : [] } } };
     if (path === "/api/bridge/fitting") return { status: 200, body: fittingPanel({
-      stationID: null, slots: { type: "list", items: [packedRow({ ...hardware, itemID: 5001, flagID: 27 }),
+      stationID: null, shipInfo: shipInfo(structure ? { 2055: 250000 } : {}), slots: { type: "list", items: [packedRow({ ...hardware, itemID: 5001, flagID: 27 }),
         ...(loaded ? [packedRow({ ...ammo[0], itemID: 6010, flagID: 27, locationID: 9001 })] : [])] },
     }) };
     if (path.startsWith("/api/bridge/ship/9001/bays?keys=")) {
@@ -362,6 +373,51 @@ test("loaded missiles arm targeting, a stale button does nothing and orbital amm
 
 const fromRack = { shipID: 9001, moduleID: 5001, moduleTypeID: 484, flag: 27, charge: null };
 const withAmmo = { ...fromRack, charge: { itemID: 6010, typeID: 185 } };
+
+test("a structure charge drop unloads to the owning corporation even for a guest gunner", async () => {
+  const { flow, writes } = await rackFlow(1657, true, false, { ownerID: 98000444 });
+  await flow.dropRackOnInventory(withAmmo, { kind: "cargo" });
+  assert.deepEqual(writes().map(r => [r.method, r.args]), [
+    ["UnloadAmmo", [9001, 5001, [9001, 98000444, 5], null]],
+  ]);
+});
+
+test("a structure weapon cannot be removed by drag or unloaded into a side hold or container", async () => {
+  const structure = { ownerID: 98000444 };
+  const empty = await rackFlow(1657, false, false, structure);
+  await empty.flow.dropRackOnInventory(fromRack, { kind: "cargo" });
+  assert.deepEqual(empty.writes(), []);
+  const { flow, writes } = await rackFlow(1657, true, false, structure);
+  await flow.dropRackOnInventory(withAmmo, { kind: "shipBay", bay: "ammo" });
+  await flow.dropRackOnInventory(withAmmo, { kind: "container", itemID: 9010 });
+  await flow.dropRackOnInventory(withAmmo, { kind: "hangar" });
+  await flow.dropRackOnInventory({ ...withAmmo, flag: 28 }, { kind: "cargo" });
+  assert.deepEqual(writes(), []);
+});
+
+test("a different charge or a closed Ammo Hold during the owner read retires the original drag", async () => {
+  for (const reason of ["charge", "closed", "reload"]) {
+    let open = true, read = false;
+    const { flow, store, writes } = await rackFlow(1657, true, false, { ownerID: 98000444, onRead: () => {
+      read = true;
+      if (reason === "closed") { open = false; return; }
+      if (reason === "reload") {
+        store.apply({ type: "fitting/reload-started", moduleIDs: [5001], chargeTypeID: 185, durationMs: 10000, atMs: Date.now() });
+        return;
+      }
+      const fit = store.fitting.get();
+      store.apply({ type: "fitting/loaded", activeShipID: fit.activeShipID, resources: fit.resources!, stats: fit.stats!,
+        slotsError: null, resourcesError: null, slots: fit.slots.map(slot => {
+          const gun = slot.module;
+          return gun?.itemID === 5001 && gun.charge
+            ? { ...slot, module: { ...gun, charge: { ...gun.charge, itemID: 6011 } } } : slot;
+        }) });
+    } });
+    await flow.dropRackOnInventory(withAmmo, { kind: "cargo" }, () => open);
+    assert.equal(read, true);
+    assert.deepEqual(writes(), []);
+  }
+});
 
 test("a fitted ammunition drop addresses the selected hold and keeps its module fitted", async () => {
   const { flow, writes } = await rackFlow(1972, true);

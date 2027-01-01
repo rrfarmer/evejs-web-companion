@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import type { FighterTube } from "../bridge/fighterControls.ts";
+import type { FighterControls, FighterTube } from "../bridge/fighterControls.ts";
+import { dropGauge, dropGaugeData, endGaugeDrag, startGaugeDrag } from "../ui/fighterGaugeDrag.ts";
 import { fighterTypesKey, fighterDragSource, fighterDragOrder, squadronSlots, fighterMenuOrder } from "./fighterBay.ts";
 
 const full = { tubeFlagID: 159, itemID: 1990000522, typeID: 23059, squadronSize: 6 };
@@ -70,4 +71,47 @@ test("a held portrait cannot outlive control, assignment or readiness", () => {
     assert.equal(fighterDragOrder(next, held, "bay"), null);
     assert.equal(fighterDragOrder(next, held, { zone: "space", flag: 159 }), null);
   }
+});
+
+function gaugeDrag() {
+  const values = new Map<string, string>();
+  const data = {
+    get types() { return [...values.keys()]; },
+    setData(key: string, value: string) { values.set(key, value); },
+    getData(key: string) { return values.get(key) ?? ""; },
+  };
+  const event = { dataTransfer: data, preventDefault() {}, stopPropagation() {} } as unknown as DragEvent;
+  const unloaded: number[] = [];
+  const panel = { ...roster };
+  const controls = {
+    state: { get: () => panel },
+    unload: (flag: number) => unloaded.push(flag),
+  } as unknown as FighterControls;
+  startGaugeDrag(event, controls, ready);
+  return { data, event, panel, controls, unloaded };
+}
+
+test("the legacy cargo button and an inventory consume the same ready portrait at most once", () => {
+  const a = gaugeDrag(), b = gaugeDrag();
+  assert.equal(dropGaugeData(a.data, a.controls, "bay"), true);
+  assert.equal(dropGauge(a.event, a.controls, "bay"), true);
+  assert.deepEqual(a.unloaded, [159]);
+  assert.equal(dropGauge(b.event, b.controls, "bay"), true);
+  assert.equal(dropGaugeData(b.data, b.controls, "bay"), true);
+  assert.deepEqual(b.unloaded, [159]);
+});
+
+test("a missing, altered, canceled or outdated fighter drag cannot send an unload", () => {
+  const canceled = gaugeDrag(), changed = gaugeDrag(), stale = gaugeDrag();
+  endGaugeDrag(canceled.controls);
+  changed.data.setData(changed.data.types[0]!, "{}");
+  stale.panel.busy = true;
+  for (const { controls, data, unloaded } of [canceled, changed, stale]) {
+    assert.equal(dropGaugeData({ types: [], getData: () => "" }, controls, "bay"), false);
+    assert.equal(dropGaugeData(data, controls, "bay"), true);
+    assert.deepEqual(unloaded, []);
+  }
+  stale.panel.busy = false;
+  dropGaugeData(stale.data, stale.controls, "bay");
+  assert.deepEqual(stale.unloaded, []);
 });

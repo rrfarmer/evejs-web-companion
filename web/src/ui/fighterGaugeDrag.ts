@@ -24,12 +24,15 @@ export function allowGaugeDrop(event: DragEvent, controls: FighterControls, targ
   event.dataTransfer.dropEffect = "move";
   return true;
 }
-
 export function dropGauge(event: DragEvent, controls: FighterControls, target: GaugeTarget): boolean {
-  const data = event.dataTransfer;
-  if (!data?.types.includes(GAUGE)) return false;
+  if (!event.dataTransfer || !dropGaugeData(event.dataTransfer, controls, target)) return false;
   event.preventDefault();
   event.stopPropagation();
+  return true;
+}
+
+export function dropGaugeData(data: Pick<DataTransfer, "types" | "getData">, controls: FighterControls, target: GaugeTarget): boolean {
+  if (!data.types.includes(GAUGE)) return false;
   const source = drags.get(controls);
   drags.delete(controls);
   if (!source || data.getData(GAUGE) !== JSON.stringify(source)) return true;

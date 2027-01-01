@@ -12,6 +12,7 @@
   import { INV_ITEMS_DRAG_TYPE, INV_FROM_DRAG_TYPE } from "./droneGroups.ts";
   import FighterBayTubes from "./FighterBayTubes.svelte";
   import { allowGaugeDrop, dropGauge } from "./fighterGaugeDrag.ts";
+  import { rackUnload } from "../play/rackUnload.ts";
   import { typeIconUrl } from "./typeIcons.ts";
   import { clientTexture } from "./skillGroupIcons.ts";
   import { showInfo } from "./showInfo.ts";
@@ -133,8 +134,10 @@
   }
 
   function allow(event: DragEvent, place: StructurePlace) {
-    if (!busy && place === 158 && allowGaugeDrop(event, flow.fighters, "bay")) return;
-    if (busy || !event.dataTransfer?.types.includes(INV_ITEMS_DRAG_TYPE)) return;
+    if (busy) return;
+    if (allowGaugeDrop(event, flow.fighters, "bay")) return;
+    const rack = place === 5 && rackUnload.preview(event.dataTransfer, structureID);
+    if (!event.dataTransfer || (!(rack && rack.source.charge) && !event.dataTransfer.types.includes(INV_ITEMS_DRAG_TYPE))) return;
     event.preventDefault();
     event.dataTransfer.dropEffect = "move";
   }
@@ -143,7 +146,16 @@
     event.preventDefault();
     event.stopPropagation();
     if (busy || !cargo) return;
-    if (to === 158 && dropGauge(event, flow.fighters, "bay")) return;
+    if (dropGauge(event, flow.fighters, "bay")) return;
+    const rack = to === 5 && rackUnload.take(event.dataTransfer, structureID);
+    if (rack) {
+      const here = () => !disposed && selectedBay === 5 && structureID === rack.shipID;
+      error = "";
+      void flow.dropRackOnInventory(rack, { kind: "cargo" }, here).catch(e => {
+        if (here()) error = e instanceof Error ? e.message : "Could not unload the charge.";
+      });
+      return;
+    }
     try {
       const items = JSON.parse(event.dataTransfer?.getData(INV_ITEMS_DRAG_TYPE) || "[]");
       const source = JSON.parse(event.dataTransfer?.getData(INV_FROM_DRAG_TYPE) || "null");

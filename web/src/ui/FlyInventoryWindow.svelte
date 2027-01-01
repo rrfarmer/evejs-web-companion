@@ -1126,8 +1126,13 @@
     }
     return key === "cargo" || shipBays.some(b => b.key === key) ? placeOf(key) : null;
   }
+  // BaseInvContainer.AddFightersFromTube returns a ready squadron to the fighter bay
+  // regardless of which inventory accepted the drop.
+  function acceptsDrops(key: string) {
+    return key !== "safety" && !key.startsWith("wrap:") && key !== "corpDeliveries" && key !== "capsuleerDeliveries";
+  }
   const dragOver = (key: string) => (e: DragEvent) => {
-    if (key === "fighter" && allowGaugeDrop(e, flow.fighters, "bay")) { dropKey = key; return; }
+    if (acceptsDrops(key) && allowGaugeDrop(e, flow.fighters, "bay")) { dropKey = key; return; }
     const drag = windowDrag.preview(e.dataTransfer);
     const rack = rackUnload.preview(e.dataTransfer, ship?.itemID);
     if ((drag && drag.from !== key) || (rack && rackDestination(key))) { e.preventDefault(); dropKey = key; }
@@ -1146,7 +1151,7 @@
   }));
   const areaKey = $derived(containerMode ? "container" : current);
   function areaDragOver(e: DragEvent): void {
-    if (areaKey === "fighter" && allowGaugeDrop(e, flow.fighters, "bay")) return;
+    if (acceptsDrops(areaKey) && allowGaugeDrop(e, flow.fighters, "bay")) return;
     const dragging = windowDrag.preview(e.dataTransfer);
     const rack = rackUnload.preview(e.dataTransfer, ship?.itemID);
     const incoming = dragging && dragging.from !== areaKey ? dragging : rack && rackDestination(areaKey) ? rack : null;
@@ -1594,7 +1599,7 @@
   }
   async function dropOn(key: string, e: DragEvent): Promise<void> {
     dropKey = null;
-    if (key === "fighter" && dropGauge(e, flow.fighters, "bay")) return;
+    if (acceptsDrops(key) && dropGauge(e, flow.fighters, "bay")) return;
     const rack = rackUnload.take(e.dataTransfer, ship?.itemID);
     if (rack) {
       e.preventDefault();
@@ -1615,7 +1620,7 @@
     e.preventDefault();
     // (AssetSafetyDeliveries.acceptsDrops False; a wrap takes nothing in - invControllers._AddItem refuses an add to it)
     // (the corporation's deliveries take no drops: acceptsDrops False, oneWay)
-    if (key === "safety" || d.from === "safety" || key.startsWith("wrap:") || key === "corpDeliveries" || key === "capsuleerDeliveries") return;
+    if (!acceptsDrops(key) || d.from === "safety") return;
     const source = d.source, destination = placeOf(key);
     // A maintenance bay has explicit vessel actions, never a cargo drop.
     if ([source, destination].some(p => p.kind === "container" && p.sharedBay && p.sharedBay.kind !== "fleet")) return;
