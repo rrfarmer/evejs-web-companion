@@ -12,6 +12,7 @@ import {
 } from "./labelShortcutTooltip.ts";
 import { moduleTooltipDelay } from "./radialSettings.ts";
 import { alternateCamerasAllowed, CAMERA_WORDS, cameraChoices, cameraHints, TRACK_COMMAND, type CameraMode } from "./flightCamera.ts";
+import { lockedOrbit } from "./cameraZoomLimits.ts";
 import { TacticalOverlayPreference } from "./tacticalOverlayPreference.ts";
 import { shortcutOf } from "./shortcutKeys.ts";
 import { gaugeSpeedFraction, healthReadout } from "./legacyHudLayout.ts";
@@ -552,9 +553,10 @@ export class LegacyHudControls {
     this.scannerButton.disabled = scannerButtonDisabled(system);
     if (this.scannerButton.disabled) this.scanner.close();
     const alternates = alternateCamerasAllowed(system);
+    const locked = this.tacticalOverlay.camera === "jump" || lockedOrbit(system);
     for (const [id, button] of this.cameras) {
       button.setAttribute("aria-pressed", String(id === mode));
-      button.disabled = this.tacticalOverlay.camera === "jump" || (!alternates && id !== "orbit");
+      button.disabled = locked || (!alternates && id !== "orbit");
     }
     const orbit = this.cameraButton;
     const previous = orbit.dataset.tracking;

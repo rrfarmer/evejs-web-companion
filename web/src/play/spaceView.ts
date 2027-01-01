@@ -162,6 +162,7 @@ import type { FighterPanel, FighterTube } from "../bridge/fighterControls.ts";
 import { StanceButtons } from "./stanceButtons.ts";
 import { alternateCamerasAllowed, cameraChoices, FlightCamera, flightWheelDelta, TRACK_COMMAND, type CameraMode } from "./flightCamera.ts";
 import { RegisteredCamera } from "./registeredCamera.ts";
+import { cameraRange, closestCameraDistance, focusRadius, lockedOrbit } from "./cameraZoomLimits.ts";
 import { cameraMultiplier } from "./cameraSettings.ts";
 import { DistanceZoom, orbitAngle } from "./flightCameraMotion.ts";
 import { FlightCameraDrag } from "./flightCameraDrag.ts";
@@ -3025,6 +3026,7 @@ export class SpaceView {
 
   private resize(): void {
     this.updateCameraCenter();
+    this.updateZoomLimits();
     this.renderer.setSize(innerWidth, innerHeight);
     this.bloom?.setSize(innerWidth, innerHeight);
   }
@@ -3474,13 +3476,14 @@ export class SpaceView {
 
   private showCameras(): void {
     const rect = this.cameraButton.getBoundingClientRect();
-    const other = alternateCamerasAllowed(this.live.hello?.solarSystemID ?? null);
+    const system = this.live.hello?.solarSystemID ?? this.seenSystem;
+    const other = alternateCamerasAllowed(system);
     const label = (text: string, cmd: string) => text + (shortcutOf(cmd) ? "   (" + shortcutOf(cmd) + ")" : "");
     this.contextMenu.open(rect.right, rect.top, [
       ...cameraChoices.map(choice => ({
         label: label(choice.name, choice.command),
         checked: this.flightCamera.mode === choice.mode,
-        disabled: choice.mode !== "orbit" && !other ? "Camera unavailable in this system" : null,
+        disabled: lockedOrbit(system) || (choice.mode !== "orbit" && !other) ? "Camera unavailable in this system" : null,
         run: () => this.switchCamera(choice.mode),
       })),
       null,
@@ -3492,10 +3495,12 @@ export class SpaceView {
   private switchCamera(mode: CameraMode, reason: "select" | "temporary" | "restore" = "select"): void {
     if (this.gateJump && !this.gateJump.returned) return;
     const system = this.live.hello?.solarSystemID ?? this.seenSystem;
+    if (reason === "select" && lockedOrbit(system)) return;
     if (mode !== "orbit" && !alternateCamerasAllowed(system)) return;
     this.restoreCamera = reason === "temporary";
     if (!this.restoreCamera && !this.actions.controllingStructure?.()) this.registeredCamera.activate(mode, system);
     if (reason === "restore" && mode === this.flightCamera.mode) {
+      this.updateZoomLimits();
       this.refreshCameraButton();
       return;
     }
@@ -3515,6 +3520,7 @@ export class SpaceView {
     this.lookAt = this.framedLook = null;
     this.cameraDrag.stop();
     this.flightCamera.change(mode, this.camera, this.controls);
+    this.updateZoomLimits();
     this.attitude.root.hidden = mode !== "pov";
     this.refreshCameraButton();
   }
@@ -4126,12 +4132,6 @@ export class SpaceView {
   }
 
   /**
-   * The client's ship orbit camera limits (shipOrbitCamera.py, cameraUtil.py): no nearer than GetBallMaxZoom, (radius
-   * + near clip) * 1.5 (* an aspect-ratio factor, taken as 1) + 2; no further than its minZoom, 800 km; and on first
-   * looking at the ship, GetInitialLookAtDistance: the root of a * x^2 + b * x + c, a = 1 / 800000^0.95,
-   * b = FOV_MIN / 2 (0.55 / 2), c = -max(radius, nearest).
-   */
-  /**
    * The client's undock camera (ui/camera/undockCamera.py, with its dynamic camera movement on): the eye on the ship's
    * way out, twice its radius ahead, looking back at it as it comes out of the station; then over 30 s it swings a
    * sixth of a turn round and a tenth of a half turn further down, and draws back (zoom 0.48 to 0.65 over the first
@@ -4161,20 +4161,34 @@ export class SpaceView {
     setCameraPose(this.camera.position, this.controls.target, eye, this.controls.target);
   }
 
-  private frameShip(radius: number, keepZoom = false, focusDistance?: number): void {
-    if (!Number.isFinite(radius) || radius < 0) return;
+  /** Recalculate without resetting zoom when the model finishes loading,
+   * the viewport changes or a camera resumes in a different system. */
+  private updateZoomLimits(fallbackRadius?: number): number | null {
+    if (this.flightCamera.mode === "pov" || this.flightCamera.tactical.detached || this.entryCam) return null;
+    const ship = this.snapshot?.ship;
+    const id = this.lookAt ?? ship?.itemID;
+    const mark = id == null ? null : this.marks.get(id);
+    const ball = fallbackRadius ?? mark?.userData.radius ?? (id === ship?.itemID ? ship?.radius : null);
+    if (typeof ball !== "number" || !Number.isFinite(ball) || ball < 0) return null;
+    const model = mark?.userData.model as THREE.Object3D | undefined;
+    const radius = focusRadius(ball, model?.userData.boundingSphere?.[3] ?? model?.userData.radius);
+    const system = this.live.hello?.solarSystemID ?? this.seenSystem;
+    const farthest = cameraRange(system, this.flightCamera.mode);
+    this.controls.minDistance = closestCameraDistance(radius, this.camera.near, this.camera.aspect, farthest, this.controls.minDistance);
+    this.controls.maxDistance = farthest;
+    return radius;
+  }
+
+  private frameShip(ball: number, keepZoom = false, focusDistance?: number): void {
+    const radius = this.updateZoomLimits(ball);
+    if (radius === null) return;
     this.distanceZoom.cancel();
-    // the farthest the camera goes: 800 km, or ten times what it looks at where that is larger (a planet looked at)
-    const farthest = Math.max(800000, radius * 10);
-    const nearest = (radius + this.camera.near) * 1.5 + 2;
+    const { minDistance: nearest, maxDistance: farthest } = this.controls;
     const dir = this.camera.position.clone().sub(this.controls.target);
     const validDirection = validCameraPosition(dir) && dir.lengthSq() !== 0;
-    const initial = keepZoom && validDirection ? THREE.MathUtils.clamp(focusDistance ?? dir.length(), nearest, farthest) : initialOrbitDistance(radius, nearest, farthest);
+    const initial = keepZoom && validDirection ? focusDistance ?? dir.length() : initialOrbitDistance(radius, nearest, farthest);
     if (!validDirection) dir.set(-0.5, 0.25, 0.83);
-    if (setCameraDistance(this.camera.position, this.controls.target, dir, initial)) {
-      this.controls.minDistance = nearest;
-      this.controls.maxDistance = farthest;
-    }
+    setCameraDistance(this.camera.position, this.controls.target, dir, THREE.MathUtils.clamp(initial, nearest, farthest));
   }
 
   private beginJumpCamera(wormholeEndpoint?: number): void {
@@ -7641,15 +7655,10 @@ export class SpaceView {
         : this.flightCamera.pivotShift(want, this.controls.target, refocus);
       const focused = shift.lengthSq() === 0
         || translateCameraPose(this.camera.position, this.controls.target, shift);
-      // Authored landmarks can have a much smaller collision ball than their visual model.
       if (focused && refocus) {
         this.framedLook = this.lookAt;
-        const model = looked?.userData.model as THREE.Object3D | undefined;
-        const visualRadius = looked?.userData.useAuthoredBounds
-          ? (model?.userData.boundingSphere as number[] | null | undefined)?.[3] ?? (model?.userData.radius as number | undefined)
-          : undefined;
-        const size = visualRadius ?? (this.lookAt !== null ? snap?.entities.find((e) => e.itemID === this.lookAt)?.radius ?? null : ego?.radius ?? null);
-        if (size !== null && this.flightCamera.mode !== "pov") this.frameShip(size, this.flightCamera.mode === "tactical", focusDistance);
+        const size = looked?.userData.radius ?? (this.lookAt === null ? ego?.radius : undefined);
+        if (typeof size === "number") this.frameShip(size, this.flightCamera.mode === "tactical", focusDistance);
       }
       if (this.trackedObjective !== null) {
         const target = this.trackedObjective;
@@ -8351,6 +8360,7 @@ export class SpaceView {
       holder.userData.spaceObject = true;
       holder.userData.model = model;
       if (holder.userData.useAuthoredBounds && this.lookAt === e.itemID) this.framedLook = null;
+      else if (e.itemID === (this.lookAt ?? this.snapshot?.ship?.itemID)) this.updateZoomLimits();
       if (e.kind === "drone") { holder.userData.playerDrone = true; model.visible = gfx().droneModelsEnabled; }
       if (e.kind === "ship" || e.kind === "drone") {
         delete holder.userData.turretSignature;

@@ -1,0 +1,32 @@
+import { cameraIDForSystem } from "./registeredCamera.ts";
+import type { CameraMode } from "./flightCamera.ts";
+
+/** The regular orbit uses 800 km. The two location-specific cameras are
+ * locked, and TacticalCamera inherits the 700 km BaseSpaceCamera range. */
+export function cameraRange(system: number | null, mode: CameraMode): number {
+  switch (cameraIDForSystem(mode, system)) {
+    case "shiporbitabyssalspace": return 30_000;
+    case "shiporbithazard": return 120_000;
+    case "tactical": return 700_000;
+    default: return 800_000;
+  }
+}
+
+export function lockedOrbit(system: number | null): boolean {
+  return cameraIDForSystem("orbit", system) !== "shiporbit";
+}
+
+/** cameraUtil.GetBallRadius prefers the loaded model over its Destiny
+ * collision ball. Use the fallback until its bounding sphere is known. */
+export function focusRadius(ball: number, model?: number | null): number {
+  return model != null && Number.isFinite(model) && model > 0 ? model : ball * 1.1;
+}
+
+/** GetBallMaxZoom, GetARZoomMultiplier and BaseCamera.SetMaxZoom.
+ * A model larger than the viewing range can't replace the current near
+ * limit. A restricted system must also discard a stale larger limit. */
+export function closestCameraDistance(radius: number, near: number, aspect: number, farthest: number, previous: number): number {
+  const proposed = (radius + near) * 1.5 * Math.max(1, aspect / 1.6) + 2;
+  if (Number.isFinite(proposed) && proposed > 0 && proposed < farthest) return proposed;
+  return previous > 0 && previous < farthest ? previous : Math.min(30, farthest / 2);
+}

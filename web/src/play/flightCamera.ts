@@ -1,6 +1,6 @@
 import { MathUtils, PerspectiveCamera, Quaternion, Vector3 } from "three";
 import type { OrbitControls } from "three/addons/controls/OrbitControls.js";
-import { isEmptySystem, ZARZAKH } from "../bridge/systemRestrictions.ts";
+import { lockedOrbit } from "./cameraZoomLimits.ts";
 import { setCameraDistance, setCameraPose } from "./spaceCameraPose.ts";
 import { FLIGHT_KEYS } from "./flightSteering.ts";
 import { approachCamera, povZoomProgress } from "./flightCameraMotion.ts";
@@ -39,7 +39,7 @@ export function cameraHints(mode: CameraMode, word: (key: string) => string | nu
 
 // eveuniverse.solar_systems suppresses tactical and POV in empty and hazard systems.
 export function alternateCamerasAllowed(system: number | null): boolean {
-  return system !== null && system !== ZARZAKH && !isEmptySystem(system);
+  return system !== null && !lockedOrbit(system);
 }
 
 /** GetZoomDz uses signed wheel units. One standard notch is 120 units. */
