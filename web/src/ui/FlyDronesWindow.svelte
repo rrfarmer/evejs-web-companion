@@ -11,6 +11,7 @@
   import { playUiEvent } from "../play/uiAudio.ts";
   // SE_BaseClassCore.OnMouseEnter: PlaySound(sound_hover = uiconst.SOUND_ENTRY_HOVER, ui_button_soft2_play) as an entry lights; an
   // InvItem not while the left button is down
+  import { droneRowHover } from "../play/droneWindow.ts";
   const hoverSound = (e: MouseEvent) => { if (!(e.buttons & 1)) void playUiEvent("ui_button_soft2_play"); };
   import { droneSettings, droneSettingsFor, droneViewIcons, droneViewModeFor, droneWindowCompact, droneWarpWarning, droneWarpWarningFor, setDroneSetting } from "./droneSettings.ts";
   import { shortcutOf } from "../play/shortcutKeys.ts";
@@ -328,7 +329,27 @@
    * ship, else the thing's name) - then for a mining drone AddMiningDroneInfo (its miningAmount and duration with the
    * pilot's skills applied, flow.droneAttribute) and AddDroneBandwidthUsed (the attribute's icon, its name and value).
    */
-  let tip = $state<{ typeID: number; name: string; state: string | null; color: string | null; targetID: number | null; anchor: DOMRect } | null>(null);
+  let tip = $state.raw<{ typeID: number; spaceID: number | null; anchor: HTMLElement } | null>(null);
+  const tipDrone = $derived.by(() => {
+    const id = tip?.spaceID;
+    return id ? spaceRows.find(d => d.itemIDs[0] === id) : undefined;
+  });
+  const tipName = $derived(tip ? typeName(tip.typeID, "") : "");
+  const tipActivity = $derived(tipDrone?.unavailable ?? tipDrone?.activity);
+  const tipTargetID = $derived(tipDrone?.targetID);
+  const entryHover = droneRowHover<HTMLElement>({
+    highlight: id => flightView?.()?.hoverObject(id),
+    unhighlight: id => { if (spaceHovered === id) flightView?.()?.hoverObject(null); },
+    delay: () => panelDelay(tip !== null),
+    show: showDroneTip,
+    hide: () => { if (tip) notePanelClosed(); tip = null; },
+  });
+  const tipOff = entryHover.dismiss;
+  function watchDroneRow(node: HTMLElement) {
+    const leave = () => entryHover.leave(node);
+    node.addEventListener("mouseleave", leave);
+    return { destroy() { node.removeEventListener("mouseleave", leave); leave(); } };
+  }
   // DroneEntry.GetTooltipPointer is POINT_RIGHT_2 (read through gridcheck): the panel to the row's left, falling back
   // by pointerPanel.UpdatePanelPosition where the desktop's edge cuts it
   let tipEl = $state<HTMLDivElement | null>(null);
@@ -336,13 +357,22 @@
     const el = tipEl, anchor = tip?.anchor;
     if (!el || !anchor) return;
     // (placed again as its lines come in: the panel is centred on its pointer)
-    const place = () => placePointerPanel(el, anchor, "RIGHT_2");
+    const place = () => {
+      if (!anchor.isConnected || !anchor.matches(":hover")) return entryHover.leave(anchor);
+      placePointerPanel(el, anchor.getBoundingClientRect(), "RIGHT_2");
+    };
     place();
     const seen = new ResizeObserver(place);
     seen.observe(el);
-    return () => seen.disconnect();
+    seen.observe(anchor);
+    window.addEventListener("scroll", place, true);
+    window.addEventListener("resize", place);
+    return () => {
+      seen.disconnect();
+      window.removeEventListener("scroll", place, true);
+      window.removeEventListener("resize", place);
+    };
   });
-  let tipTimer: ReturnType<typeof setTimeout> | null = null;
   const bandwidth = new Map<number, number | null>();
   const groupOfType = new Map<number, number | null>();
   const tipWord = (label: string, args: Readonly<Record<string, unknown>>): string | null => {
@@ -351,41 +381,38 @@
   };
   flow.requestWords([...MODULE_TOOLTIP_LABELS, "UI/Generic/Unknown"]);
   let bandwidthVersion = $state(0);
-  function tipFor(typeID: number, state: string | null, color: string | null, targetID: number | null, e: MouseEvent): void {
-    if (tipTimer) clearTimeout(tipTimer);
-    const el = e.currentTarget as HTMLElement;
-    // DroneEntry's DroneTooltipWrapper has no GetTooltipDelay: the generic delay, the renew time while one shows or just closed
-    const wait = panelDelay(tip !== null);
-    tipTimer = setTimeout(() => {
-      const r = el.getBoundingClientRect();
-      const t = targetID ? snapshot?.entities.find((x) => x.itemID === targetID) ?? null : null;
-      if (t?.typeID) flow.requestNames([{ kind: "type", id: t.typeID }]);
-      if (t?.characterID) flow.requestNames([{ kind: "owner", id: t.characterID }]);
-      tip = { typeID, name: typeName(typeID, ""), state, color, targetID, anchor: r };
-      // the mining row's attributes may wait on a reckoning of the ship: read again shortly
-      if (flow.droneTooltipFigures(typeID) === null) setTimeout(() => bandwidthVersion++, 1500);
-      if (!bandwidth.has(typeID)) {
-        bandwidth.set(typeID, null);
-        void flow.typeDogmaFacts(typeID).then((f) => { bandwidth.set(typeID, f?.attributes.find((a) => a[0] === 1272)?.[1] ?? null); groupOfType.set(typeID, f?.groupID ?? null); bandwidthVersion++; }).catch(() => {});
-      }
-      if (!attributeLooks.size) {
-        void flow.attributeDisplay(DRONE_TOOLTIP_ATTRIBUTES).then((m) => {
-          const looks = new Map<number, { icon: string | null; nameID: number | null }>();
-          for (const id of DRONE_TOOLTIP_ATTRIBUTES) {
-            const d = m?.get(id);
-            looks.set(id, { icon: d?.iconFile ? `/client-res/${d.iconFile.replace(/^res:\//i, "").toLowerCase()}` : null, nameID: d?.displayNameID ?? null });
-          }
-          flow.requestWords([...looks.values()].flatMap((l) => (l.nameID ? [`#${l.nameID}`] : [])));
-          attributeLooks = looks;
-        }).catch(() => {});
-      }
-    }, wait);
+  function showDroneTip(anchor: HTMLElement, typeID: number, spaceID: number | null): void {
+    tip = { typeID, spaceID, anchor };
+    // the mining row's attributes may wait on a reckoning of the ship: read again shortly
+    if (flow.droneTooltipFigures(typeID) === null) setTimeout(() => bandwidthVersion++, 1500);
+    if (!bandwidth.has(typeID)) {
+      bandwidth.set(typeID, null);
+      void flow.typeDogmaFacts(typeID).then((f) => { bandwidth.set(typeID, f?.attributes.find((a) => a[0] === 1272)?.[1] ?? null); groupOfType.set(typeID, f?.groupID ?? null); bandwidthVersion++; }).catch(() => {});
+    }
+    if (!attributeLooks.size) {
+      void flow.attributeDisplay(DRONE_TOOLTIP_ATTRIBUTES).then((m) => {
+        const looks = new Map<number, { icon: string | null; nameID: number | null }>();
+        for (const id of DRONE_TOOLTIP_ATTRIBUTES) {
+          const d = m?.get(id);
+          looks.set(id, { icon: d?.iconFile ? `/client-res/${d.iconFile.replace(/^res:\//i, "").toLowerCase()}` : null, nameID: d?.displayNameID ?? null });
+        }
+        flow.requestWords([...looks.values()].flatMap((l) => (l.nameID ? [`#${l.nameID}`] : [])));
+        attributeLooks = looks;
+      }).catch(() => {});
+    }
   }
-  function tipOff(): void { if (tipTimer) clearTimeout(tipTimer); tipTimer = null; if (tip !== null) notePanelClosed(); tip = null; }
+  // Resolve the target again when the drone changes orders under the pointer.
+  const tipEntity = $derived(tipTargetID ? snapshot?.entities.find(x => x.itemID === tipTargetID) : undefined);
+  const tipTargetType = $derived(tipEntity?.typeID);
+  const tipTargetPilot = $derived(tipEntity?.characterID);
+  $effect(() => {
+    if (tipTargetType) flow.requestNames([{ kind: "type", id: tipTargetType }]);
+    if (tipTargetPilot) flow.requestNames([{ kind: "owner", id: tipTargetPilot }]);
+  });
   /** GetDroneStateDescription's target: the pilot's name for a ship, else the thing's (GetSlimItemName), Unknown where neither. */
   const tipTarget = $derived.by(() => {
-    if (!tip?.targetID) return null;
-    const t = snapshot?.entities.find((x) => x.itemID === tip!.targetID) ?? null;
+    if (!tipTargetID) return null;
+    const t = tipEntity;
     if (!t) return headerWord("UI/Generic/Unknown", "Unknown");
     return (t.characterID ? resolvedName($names.resolved, "owner", t.characterID, "") : "") || t.name || typeName(t.typeID, "") || headerWord("UI/Generic/Unknown", "Unknown");
   });
@@ -1019,7 +1046,7 @@
 
 {#snippet bayEntry(row: (typeof bayRows)[number], sub: boolean)}
   <div class="row" class:sub class:selected={selected.bay.includes(row.itemID)} role="listitem" draggable="true" data-bay-item={row.itemID}
-    onmouseenter={(e) => { hoverSound(e); tipFor(row.typeID, null, null, null, e); }} onmouseleave={tipOff}
+    use:watchDroneRow onmouseenter={(e) => { hoverSound(e); entryHover.enter(e.currentTarget, row.typeID, null); }}
     onclick={(e) => clickEntry("bay", row.itemID, e)} ondragstart={(e) => dragStart("bay", row.itemID, row.typeID, e)}
     ondblclick={() => run(() => flow.launchDrones(row.itemIDs))}
     oncontextmenu={(e) => { const ids = pickedFor("bay", row.itemID, row.typeID, true); openMenu(e, bayRowMenu(ids, row.typeID)); }}>
@@ -1037,8 +1064,7 @@
 
 {#snippet spaceEntry(row: (typeof spaceRows)[number], sub: boolean)}
   <div class="row inspace" data-space-item={row.itemIDs[0]} class:list={!$viewIcons} class:compact={$windowCompact} class:sub class:lost={row.unavailable !== null} class:selected={selected.space.includes(row.itemIDs[0]!)} class:hilite={spaceHovered !== null && spaceHovered === row.itemIDs[0]} role="listitem" title={row.unavailable ?? undefined} draggable="true"
-    onmouseenter={(e) => { hoverSound(e); flightView?.()?.hoverObject(row.itemIDs[0]!); if (row.typeID !== null) tipFor(row.typeID, row.unavailable ?? row.activity, row.color, row.targetID, e); }}
-    onmouseleave={() => { flightView?.()?.hoverObject(null); tipOff(); }}
+    use:watchDroneRow onmouseenter={(e) => { hoverSound(e); entryHover.enter(e.currentTarget, row.typeID, row.itemIDs[0]!); }}
     onclick={(e) => clickEntry("space", row.itemIDs[0]!, e)} ondragstart={(e) => dragStart("space", row.itemIDs[0]!, row.typeID, e)}
     oncontextmenu={(e) => {
       // GroupMenu takes the selected of the clicked one's drone group, the drone menu every selected one
@@ -1140,7 +1166,7 @@
   <div class="group bay" class:closed={!bayOpen} class:drop={dropOn === "bay"} role="list" tabindex="-1" onkeydown={(e) => listKey("bay", e)} ondragover={dragOver("bay")} ondragleave={() => (dropOn = null)} ondrop={(e) => drop("bay", null, e)}>
     <div class="sec" data-drone-head="bay" role="button" tabindex="-1" onclick={() => { if (headHeld) { headHeld = false; return; } bayOpen = !bayOpen; if (!bayOpen && !spaceOpen) spaceOpen = true; }} onkeydown={() => {}}
       oncontextmenu={(e) => openMenuIfAny(e, headerMenu(bayItemsMenu(bayRows.flatMap((r) => r.itemIDs.map((itemID) => ({ itemID, typeID: r.typeID }))), false, true)))}>
-      <span class="caret" style:mask-image={`url("${bayOpen ? CARET.open : CARET.closed}")`} style:-webkit-mask-image={`url("${bayOpen ? CARET.open : CARET.closed}")`}></span><span class="lbl">{headerWord(HEADER_WORDS.bay, "Drones in Bay")} ({bayCount})</span>
+      <span class="caret" style:mask-image={`url("${bayOpen ? CARET.open : CARET.closed}")`} style:-webkit-mask-image={`url("${bayOpen ? CARET.open : CARET.closed}")`}></span><span class="lbl"><span>{headerWord(HEADER_WORDS.bay, "Drones in Bay")}</span> ({bayCount})</span>
       <span class="commands">
         <!-- DroneGroupHeaderInBay's launch button: LoadLaunchDronesTooltipPanel (Launch Drones and its shortcut) with no favourite
              group, else its hint alone -->
@@ -1172,7 +1198,7 @@
     <div class="sec" data-drone-head="space" role="button" tabindex="-1" onclick={() => { if (headHeld) { headHeld = false; return; } spaceOpen = !spaceOpen; if (!spaceOpen && !bayOpen) bayOpen = true; }} onkeydown={() => {}}
       onmouseenter={(e) => { const el = e.currentTarget as HTMLElement; tooltipDue(el, () => void showSpaceHeadTip(el)); }} onmouseleave={() => { spaceHeadTipAt = null; hideLabelShortcutTooltip(); }}
       oncontextmenu={(e) => openMenuIfAny(e, headerMenu(allDroneIDs.length ? spaceEntries(allDroneIDs, false) : []))}>
-      <span class="caret" style:mask-image={`url("${spaceOpen ? CARET.open : CARET.closed}")`} style:-webkit-mask-image={`url("${spaceOpen ? CARET.open : CARET.closed}")`}></span><span class="lbl">{headerWord(HEADER_WORDS.space, "Drones in Space")} ({maxActive === null ? outCount : `${outCount}/${maxActive}`})</span>
+      <span class="caret" style:mask-image={`url("${spaceOpen ? CARET.open : CARET.closed}")`} style:-webkit-mask-image={`url("${spaceOpen ? CARET.open : CARET.closed}")`}></span><span class="lbl"><span>{headerWord(HEADER_WORDS.space, "Drones in Space")}</span> ({maxActive === null ? outCount : `${outCount}/${maxActive}`})</span>
       <span class="commands">
         <span class="settings-host">
           <!-- DroneGroupHeaderInSpace's settings: a ButtonIcon with no hint (read through gridcheck), its GetSettingsMenu's
@@ -1231,8 +1257,8 @@
   <div class="drone-tip" bind:this={tipEl}>
     <div class="tip-frame"></div>
     <div class="tip-grid">
-      <span class="tip-icon tip-type"><TypeIcon typeID={tip.typeID} name={tip.name} size="sm" /></span>
-      <span class="tip-text"><b>{tip.name}</b>{#if tip.state}<br><span style:color={tip.color}>{tip.state}</span>{#if tipTarget}&nbsp;{tipTarget}{/if}{/if}</span>
+      <span class="tip-icon tip-type"><TypeIcon typeID={tip.typeID} name={tipName} size="sm" /></span>
+      <span class="tip-text"><b>{tipName}</b>{#if tipActivity}<br><span style:color={tipDrone?.color}>{tipActivity}</span>{#if tipTarget}&nbsp;{tipTarget}{/if}{/if}</span>
       {#each tipRows as row, i (i)}
         <span class="tip-icon" class:tip-header={row.header}>{#if row.icon}<img src={row.icon} alt="" />{/if}</span>
         {#if row.values}
@@ -1320,11 +1346,13 @@
   .group:not(.bay) > .sec { margin: 4px 0 2px; }
   .sec .commands { margin-left: auto; margin-right: 4px; }
   .caret { flex: none; width: 16px; height: 16px; margin-right: 4px; background: #fff; mask-size: 16px 16px; -webkit-mask-size: 16px 16px; mask-repeat: no-repeat; -webkit-mask-repeat: no-repeat; }
-  .sec .commands { opacity: 0; visibility: hidden; transition: opacity .1s, visibility .1s; }
-  .sec:hover .commands { opacity: 1; visibility: visible; }
+  .sec .commands { flex: none; opacity: 0; visibility: hidden; transition: opacity .1s, visibility .1s; }
+  .sec:not(:hover, :has(:focus-visible)) .commands { width: 0; overflow: hidden; }
+  .sec:is(:hover, :has(:focus-visible)) .commands { opacity: 1; visibility: visible; }
   /* NoDroneInBayEntry (read through gridcheck): a 24 px entry, its TextBody 8 in and 3 down on an 18 px line */
   .none { margin: 0; box-sizing: border-box; height: 24px; padding: 3px 8px; line-height: 18px; color: rgba(255, 255, 255, 0.5); }
-  .lbl { font-size: 14px; color: rgba(255, 255, 255, 0.9); }
+  .lbl { display: flex; align-items: center; gap: 4px; min-width: 0; white-space: nowrap; font-size: 14px; color: rgba(255, 255, 255, 0.9); }
+  .lbl > span { overflow: hidden; text-overflow: ellipsis; }
   .commands, .row-buttons { display: flex; gap: 2px; }
   /* DroneEntry.buttonCont: hidden, faded in (0.1 s) while the mouse is over the entry; left of the gauges */
   /* its padRight 4 the only space between it and the gauges (the row's 8 gap less 4; an in-space row's 4 gap as is) */
