@@ -2,6 +2,20 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { GaugeMotion } from "./legacyGaugeMotion.ts";
 
+test("the readout samples with the gauges even when only the absolute amount changed", () => {
+  const hp = new GaugeMotion("health");
+  hp.step(.7358, 25, 17);
+  assert.equal(hp.sampled, true);
+  hp.step(.7361, 524, 17);
+  assert.equal(hp.sampled, false);
+  assert.equal(hp.step(.7361, 525, 17), false);
+  assert.equal(hp.sampled, true);
+  hp.step(.7361, 526, 17);
+  assert.equal(hp.sampled, false);
+  hp.step(.7361, 527, 18);
+  assert.equal(hp.sampled, true);
+});
+
 test("health masks follow whole percentages while a needle keeps fractional heat", () => {
   const hp = new GaugeMotion("health"), heat = new GaugeMotion("heat");
   hp.step(.7362, 0, 17);

@@ -2,7 +2,7 @@ import { get } from "svelte/store";
 import { combatMovingMode } from "../ui/combatSettings.ts";
 import { hudSetting, hudSettingNow, setHudSetting, type HudSettingName } from "../store/hudSettings.ts";
 import { drawModuleTooltip, followLegacyEffects } from "./moduleTooltipPanel.ts";
-import { GAUGE_LABELS, gaugeReadings } from "./gaugeReadings.ts";
+import { GAUGE_LABELS, HEALTH_POOLS, gaugeReadings, healthReadout } from "./gaugeReadings.ts";
 import { fullSpeedHint, LEGACY_SPEED_WORDS, speedReading, SPEED_HINT } from "./legacySpeed.ts";
 import { GaugeTooltip } from "./gaugeTooltip.ts";
 import { ContextMenu, type ContextEntry } from "./contextMenu.ts";
@@ -15,7 +15,7 @@ import { alternateCamerasAllowed, CAMERA_WORDS, cameraChoices, cameraHints, TRAC
 import { lockedOrbit } from "./cameraZoomLimits.ts";
 import { TacticalOverlayPreference } from "./tacticalOverlayPreference.ts";
 import { shortcutOf } from "./shortcutKeys.ts";
-import { gaugeSpeedFraction, healthReadout, utilityPosition, type UtilityButton } from "./legacyHudLayout.ts";
+import { gaugeSpeedFraction, utilityPosition, type UtilityButton } from "./legacyHudLayout.ts";
 import { LegacyHudPosition } from "./legacyHudPosition.ts";
 import { HUD_POINTERS } from "./legacyHudPointers.ts";
 import type { HudHold, HudModule, ShipHudState } from "./shipHud.ts";
@@ -35,7 +35,6 @@ import { HUD_OPTIONS_STYLE, type HudOption, toggleHudOptions } from "./legacyHud
 
 const ship = "/client-res/ui/texture/classes/shipui/";
 const icons = "/client-res/ui/texture/icons/";
-const pools = ["Shield", "Armor", "Structure"] as const;
 const H = "UI/Inflight/HUDOptions/";
 const ABOVE_FULLSCREEN = "/Carbon/UI/Controls/Window/AlwaysAboveFullScreenViews";
 export const LEGACY_HUD_WORDS = [
@@ -145,10 +144,19 @@ export const LEGACY_CONTROL_STYLE = HUD_OPTIONS_STYLE + COMPASS_STYLE + SENSOR_F
 .ship-hud-root .legacy-buttons .legacy-button[aria-pressed="true"]::before { content: ""; opacity: .6; }
 .ship-hud-root .legacy-button :is(.load,.cargo-blink,.tracking-blink) { opacity: 0; }
 .ship-hud-root .legacy-button :is(.cargo-blink,.tracking-blink) { background: #fff; mix-blend-mode: plus-lighter; }
-.ship-hud-root .health-readout { position: absolute; top: 22px; right: 755px; left: calc(606px - var(--hud-left-room, 600px)); min-width: max-content; max-width: 200px; margin-left: auto; font-size: var(--eve-small, 12px); line-height: 15px;
-  text-align: right; color: #efefef; font-family: var(--font-small); white-space: nowrap; }
-.ship-hud-root .health-readout > div::after { content: ""; display: inline-block; vertical-align: middle;
-  width: clamp(0px, var(--hud-left-room, 600px) - 210px, 55px); height: 1px; background: #a6b5bc80; margin-left: 4px; }
+/* HudReadout ends 122 px left of the dial center. At the left drag limit
+   reserve room for the longest number, shortening only the leaders. */
+.ship-hud-root .health-readout {
+  position: absolute; top: 22px; left: max(278px, 606px - var(--hud-left-room, 600px)); right: 722px;
+  min-width: max-content; pointer-events: none;
+  text-align: right; color: #efefef; font: var(--eve-small, 12px)/14px var(--font-small); white-space: nowrap;
+}
+.ship-hud-root .health-readout > div { position: relative; padding-right: 2px; }
+.ship-hud-root .health-readout > div::after {
+  position: absolute; content: ""; left: 100%; top: 6px; height: 1px;
+  width: clamp(0px, var(--hud-left-room, 600px) + 2px - 100%, 130px);
+  background: linear-gradient(#ffffff26, #ffffff26), rgb(10% 10% 10% / .5);
+}
 .ship-hud-root .legacy-speed { cursor: pointer; clip-path: polygon(7% 72%,93% 72%,93% 100%,7% 100%); pointer-events: auto; }
 .ship-hud-root button.legacy-throttle { position: absolute; width: 12px; height: 12px; min-width: 0; min-height: 0;
   border: 0; padding: 0; background: transparent center / contain no-repeat; }
@@ -221,6 +229,7 @@ export class LegacyHudControls {
   private autopilot!: HTMLButtonElement;
   private cargo!: HTMLButtonElement;
   private lastReadout = "";
+  private readoutMode: boolean | null = null;
   private lastShip: number | null = null;
   private holds: readonly HudHold[] = [];
   private trackingKey: string | null = null;
@@ -490,8 +499,9 @@ export class LegacyHudControls {
     this.tip(gear, () => this.word("UI/Inflight/Options") ?? "HUD options");
     this.readout.className = "health-readout";
     this.readout.dataset.uiPointer = HUD_POINTERS.readout;
-    for (const name of pools) {
+    for (const { name } of HEALTH_POOLS) {
       const value = document.createElement("div");
+      value.dataset.name = name.toLowerCase();
       value.setAttribute("aria-label", name);
       this.readout.append(value);
     }
@@ -504,6 +514,7 @@ export class LegacyHudControls {
       hudSetting("viewTactical_camTactical").subscribe(() => this.syncTacticalButton()),
       hudSetting("showReadout").subscribe(on => {
         this.readout.hidden = !on;
+        this.readoutMode = null;
         this.buttons.classList.toggle("with-readout", on);
       }),
       hudSetting("showModuleTooltips").subscribe(on => { if (!on) this.clearModuleTip(); }),
@@ -645,7 +656,7 @@ export class LegacyHudControls {
       : this.word(H + "ReleaseControl") ?? "Release Control";
   }
 
-  protected updateControls(state: ShipHudState): void {
+  protected updateControls(state: ShipHudState, now: number, healthSampled: boolean): void {
     this.state = state;
     const fixed = !!state.controllingStructure;
     if (fixed) {
@@ -666,13 +677,16 @@ export class LegacyHudControls {
       }
     }
     if (this.gaugeTip.active) {
-      this.gaugeTip.update(performance.now(), kind => kind === "speed"
+      this.gaugeTip.update(now, kind => kind === "speed"
         ? speedReading(state, this.speedPortionAtPointer, this.wordWith)
         : gaugeReadings(kind, state, (label, args) => this.wordWith?.(label, args) ?? null, this.healthFacts),
         hudSettingNow("shipuialigntop"));
     }
     if (this.readout.hidden) return;
-    const rows = healthReadout(state, hudSettingNow("readoutType"));
+    const percent = hudSettingNow("readoutType");
+    if (!healthSampled && this.readoutMode === percent) return;
+    this.readoutMode = percent;
+    const rows = healthReadout(state, percent, this.wordWith);
     const text = rows.join("|");
     if (text === this.lastReadout) return;
     this.lastReadout = text;

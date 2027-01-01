@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { DEFAULT_SLOT_ORDER, HUD_SETTING_DEFAULTS } from "../store/hudSettings.ts";
-import { utilityPosition, gaugeSpeedFraction, healthReadout, hudOptionsPosition, groupDragRole, legacyHudInsets, legacySlots, rackCommand, rackCounts } from "./legacyHudLayout.ts";
+import { utilityPosition, gaugeSpeedFraction, hudOptionsPosition, groupDragRole, legacyHudInsets, legacySlots, rackCommand, rackCounts } from "./legacyHudLayout.ts";
 
 test("camera, action and zoom buttons keep their right anchors as the HUD tray expands", () => {
   const buttons = ["tactical", "orbit", "pov", "cargo", "overlay", "scanner", "autopilot", "zoomIn", "zoomOut"] as const;
@@ -55,13 +55,6 @@ test("legacy speed clicks use the needle angle, including stop and full-speed sn
   assert.equal(gaugeSpeedFraction(0, 100), .5);
   assert.ok(Math.abs(gaugeSpeedFraction(Math.tan(Math.PI / 8), 1) - .75) < 1e-12);
   assert.equal(gaugeSpeedFraction(0, 0), .5);
-});
-
-test("the legacy readout distinguishes empty health from an unknown measurement", () => {
-  const ship = { shieldRatio: .375, shieldMax: 2000, armorRatio: 0, armorMax: 800, hullRatio: null,
-    speed: 0, maxSpeed: null, capacitorRatio: null, capacitorMax: null };
-  assert.deepEqual(healthReadout(ship, false), ["750 / 2,000", "0 / 800", "—"]);
-  assert.deepEqual(healthReadout(ship, true), ["38%", "0%", "—"]);
 });
 
 test("reordered racks preserve physical flags and hide unavailable slots, passives and empties independently", () => {

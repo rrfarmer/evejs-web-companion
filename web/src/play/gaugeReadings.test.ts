@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { gaugeReadings } from "./gaugeReadings.ts";
+import { GAUGE_LABELS, gaugeReadings, healthReadout } from "./gaugeReadings.ts";
 import type { ShipHudState } from "./shipHud.ts";
 
 const state: ShipHudState = {
@@ -8,6 +8,33 @@ const state: ShipHudState = {
   shieldMax: 5600, armorMax: 2878, hullMax: 1720, speed: 0, maxSpeed: 100,
   heatLow: .01, heatMed: .25, heatHi: .8,
 };
+
+test("the legacy readout distinguishes empty health from an unknown measurement", () => {
+  const ship = { shieldRatio: .375, shieldMax: 2000, armorRatio: 0, armorMax: 800, hullRatio: null,
+    speed: 0, maxSpeed: null, capacitorRatio: null, capacitorMax: null };
+  assert.deepEqual(healthReadout(ship, false), ["750 / 2,000", "0 / 800", "—"]);
+  assert.deepEqual(healthReadout(ship, true), ["38%", "0%", "—"]);
+});
+
+test("the readout sends precise HP and whole percentages to the installed labels", () => {
+  const ship = { ...state, shieldMax: 2001.5, shieldRatio: .375, armorRatio: 0, hullRatio: null };
+  const label = (path: string, args: Readonly<Record<string, number>>) => {
+    assert.ok(GAUGE_LABELS.includes(path));
+    if (path === "UI/Inflight/GaugeAbsolute") return args.left + " of " + args.total;
+    assert.equal(path, "UI/Common/Formatting/Percentage");
+    return args.percentage + " pct";
+  };
+  assert.deepEqual(healthReadout(ship, false, label), ["750.5625 of 2001.5", "0 of 2878", "—"]);
+  assert.deepEqual(healthReadout(ship, true, label), ["38 pct", "0 pct", "—"]);
+});
+
+test("unavailable labels, bad capacities and out-of-range damage still keep the pools separate", () => {
+  const ship = { ...state, shieldRatio: 1.01, armorRatio: -.25, hullRatio: NaN };
+  assert.deepEqual(healthReadout(ship, false, () => null), ["5,600 / 5,600", "0 / 2,878", "—"]);
+  for (const shieldMax of [null, Infinity, NaN, 0, -1]) {
+    assert.deepEqual(healthReadout({ ...state, shieldMax }, false), ["75%", "1,439 / 2,878", "215 / 1,720"]);
+  }
+});
 
 test("health labels receive whole percentages while the HP amount keeps the original precision", () => {
   const reading = gaugeReadings("health", { ...state, shieldMax: 10000, shieldRatio: .7362 },

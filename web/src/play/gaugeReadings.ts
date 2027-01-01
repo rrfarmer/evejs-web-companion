@@ -1,10 +1,16 @@
 import type { ShipHudState } from "./shipHud.ts";
 
-const POOLS = ["Shield", "Armor", "Structure"] as const;
-const ICONS = ["1_64_13", "1_64_9", "2_64_12"] as const;
+export const HEALTH_POOLS = [
+  { name: "Shield", icon: "1_64_13", portion: "shieldRatio", capacity: "shieldMax" },
+  { name: "Armor", icon: "1_64_9", portion: "armorRatio", capacity: "armorMax" },
+  { name: "Structure", icon: "2_64_12", portion: "hullRatio", capacity: "hullMax" },
+] as const;
+const PERCENTAGE = "UI/Common/Formatting/Percentage";
+const ABSOLUTE = "UI/Inflight/GaugeAbsolute";
 export const GAUGE_LABELS = [
-  ...[...POOLS, "Capacitor", "HeatStatus", "HeatStatusLow", "HeatStatusMedium", "HeatStatusHigh"].map(name => "Tooltips/Hud/" + name),
-  "UI/Common/Formatting/Percentage",
+  ...[...HEALTH_POOLS.map(pool => pool.name), "Capacitor", "HeatStatus", "HeatStatusLow", "HeatStatusMedium", "HeatStatusHigh"]
+    .map(name => "Tooltips/Hud/" + name),
+  PERCENTAGE, ABSOLUTE,
 ];
 export type GaugeKind = "health" | "heat" | "capacitor";
 type Label = (path: string, args: Readonly<Record<string, number>>) => string | null;
@@ -12,6 +18,24 @@ type Fact = { readonly hp: number; readonly max: number };
 const fraction = (value: number | null | undefined) => value != null && Number.isFinite(value)
   ? Math.min(1, Math.max(0, value)) : null;
 const units = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
+
+/** ActiveShipController rounds each HP portion to hundredths. Hit points
+ * still use the unrounded measurement, including when the label rounds to 100%. */
+export const healthPercent = (ratio: number) => Math.round(ratio * 100);
+
+export function healthReadout(state: ShipHudState, percent: boolean, label?: Label | null) {
+  return HEALTH_POOLS.map(({ portion, capacity }) => {
+    const ratio = fraction(state[portion]);
+    if (ratio === null) return "—";
+    const total = state[capacity];
+    if (!percent && total != null && total > 0 && Number.isFinite(total)) {
+      const left = ratio * total;
+      return label?.(ABSOLUTE, { left, total }) ?? units.format(left) + " / " + units.format(total);
+    }
+    const percentage = healthPercent(ratio);
+    return label?.(PERCENTAGE, { percentage }) ?? units.format(percentage) + "%";
+  });
+}
 
 /** The legacy gauges use three independent pools. Damage ratios come from the live
  * ball, full values from the fitted hull. Missing readings are not full pools. */
@@ -21,8 +45,8 @@ export function gaugeReadings(
 ) {
   const percentage = (ratio: number | null) => {
     if (ratio === null) return "—";
-    const percentage = kind === "health" ? Math.round(ratio * 100) : ratio * 100;
-    return label("UI/Common/Formatting/Percentage", { percentage }) ?? units.format(percentage) + "%";
+    const percentage = kind === "health" ? healthPercent(ratio) : ratio * 100;
+    return label(PERCENTAGE, { percentage }) ?? units.format(percentage) + "%";
   };
   if (kind === "heat") {
     const values = [state.heatLow, state.heatMed, state.heatHi];
@@ -41,8 +65,6 @@ export function gaugeReadings(
   if (kind === "capacitor") {
     return { title: "", heat: [], pools: [pool("Capacitor", "1_64_1", state.capacitorRatio, state.capacitorMax)] };
   }
-  const maxima = [state.shieldMax, state.armorMax, state.hullMax];
-  const ratios = [state.shieldRatio, state.armorRatio, state.hullRatio];
-  return { title: "", heat: [], pools: POOLS.map((key, i) =>
-    pool(key, ICONS[i]!, ratios[i] ?? null, maxima[i] ?? facts(i)?.max)) };
+  return { title: "", heat: [], pools: HEALTH_POOLS.map(({ name, icon, portion, capacity }, i) =>
+    pool(name, icon, state[portion], state[capacity] ?? facts(i)?.max)) };
 }

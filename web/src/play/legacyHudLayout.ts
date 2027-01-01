@@ -1,6 +1,6 @@
 import { FIGHTER_TRAY_HEIGHT } from "./legacyFighters.ts";
 import { DEFAULT_SLOT_ORDER } from "../store/hudSettings.ts";
-import type { HudModule, ShipHudState } from "./shipHud.ts";
+import type { HudModule } from "./shipHud.ts";
 import { GROUPABLE_GROUP_IDS } from "../bridge/fitModule.ts";
 import type { FittingSlot } from "../store/types.ts";
 
@@ -48,17 +48,6 @@ export function gaugeSpeedFraction(x: number, y: number): number {
   if (!x || !y) return .5;
   const fraction = .5 + Math.atan(x / y) * 2 / Math.PI;
   return fraction < .05 ? 0 : fraction > .95 ? 1 : fraction;
-}
-
-export function healthReadout(s: ShipHudState, percent: boolean): string[] {
-  const max = [s.shieldMax, s.armorMax, s.hullMax];
-  return [s.shieldRatio, s.armorRatio, s.hullRatio].map((value, i) => {
-    if (value == null || !Number.isFinite(value)) return "—";
-    const ratio = Math.max(0, Math.min(1, value)), total = max[i];
-    return !percent && total != null && total > 0
-      ? `${Math.round(ratio * total).toLocaleString("en-US")} / ${Math.round(total).toLocaleString("en-US")}`
-      : `${Math.round(ratio * 100)}%`;
-  });
 }
 
 export type RackCounts = Readonly<Record<HudModule["family"], number>> & { readonly vacant?: readonly number[] };

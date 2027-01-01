@@ -606,16 +606,16 @@ export class ShipHud extends LegacyHudControls {
       this.capDirty = true;
       this.lastCapRead = -Infinity;
     }
-    this.updateControls(s);
     const now = performance.now();
-    this.updateRackMotion(s, now);
-    if (this.speedControl.hidden !== !!s.controllingStructure) this.speedControl.hidden = !!s.controllingStructure;
-    if (!s.controllingStructure) this.setSpeed(s.speed, s.maxSpeed, s.warping === true);
-
     const ship = s.shipID ?? null;
     this.gauges[0]!.morph.step(s.shieldRatio, now, ship);
     this.gauges[1]!.morph.step(s.armorRatio, now, ship);
     this.gauges[2]!.morph.step(s.hullRatio, now, ship);
+    this.updateControls(s, now, this.gauges[0]!.morph.sampled);
+    this.updateRackMotion(s, now);
+    if (this.speedControl.hidden !== !!s.controllingStructure) this.speedControl.hidden = !!s.controllingStructure;
+    if (!s.controllingStructure) this.setSpeed(s.speed, s.maxSpeed, s.warping === true);
+
     if (this.gauges.some(g => g.drawn !== g.morph.shown)) this.drawGauges();
 
     // CapacitorContainer.UpdateThread: every 500 ms
