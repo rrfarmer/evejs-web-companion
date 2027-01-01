@@ -4439,6 +4439,11 @@ export async function getShipTreeCatalogue(options: ApiOptions = {}): Promise<Sh
   return (data.shipTree ?? null) as unknown as ShipTreeCatalogue | null;
 }
 
+/** The notification carries an ID. All dialogue and effects are read from installed data. */
+export async function getGuidedConversation(id: number, options: ApiOptions = {}): Promise<unknown> {
+  return (await getJson(`/api/client-data/conversations/${id}`, options)).lines;
+}
+
 export interface ObservatoryTransmission {
   readonly id: number;
   readonly textID: number;

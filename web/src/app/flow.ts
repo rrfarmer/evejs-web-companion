@@ -67,6 +67,7 @@ import { iceHoldFraction, iceMiningType, scriptMinesScannerSites, siteMiningFitR
 import { fittedTravelPropulsion, travelPropulsionActivation } from "../nav/travelAssist.ts";
 import { DroneRecoveryShipGone, DroneRecoveryUnreadable, readRecoveryDrones, recoverLostDroneFlight, type DroneRecoveryState } from "../nav/lostDroneRecovery.ts";
 import { createSignal, readonlySignal, type ReadableSignal } from "../store/signals.ts";
+import { createGuidance, type ConversationControls } from "./guidedConversation.ts";
 import { buildSlots, decodeChargeFits, decodeResources, decodeShipAttributes, planFittingApply, resourcesOf, slotFlagOf } from "../bridge/fitting.ts";
 import { moduleAttributeChanges, decodeItemAttributeChanges, locationAttributeChanges, multiEventShipEffects, multiEventDamageMessages, PRECURSOR_SPOOL } from "../bridge/shipAttributeNotifications.ts";
 import { FittedAttributeChanges } from "../bridge/fittedAttributeChanges.ts";
@@ -5657,6 +5658,7 @@ export interface AppFlow {
    */
   readonly logonSkillsTrained: ReadableSignal<{ readonly n: number; readonly args: readonly unknown[] } | null>;
   readonly academyTravelConversation: ReadableSignal<boolean>;
+  readonly guidance: ConversationControls;
   readonly observatoryConversation: ReadableSignal<api.ObservatoryTransmission | null>;
   closeObservatoryConversation(): void;
   closeAcademyTravelConversation(): void;
@@ -7158,6 +7160,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     "OnSeasonsFsdDataChanged",
   ]);
   const academyTravelConversation = createSignal(false);
+  const guidance = createGuidance(id => api.getGuidedConversation(id, callOptions), onlineCharacterID, requestWords);
   let academyBorrowPending = false;
   const academyShipState = async () => academyStateOf(await bridgeAsk("academy_ship", "get_academy_ship_state", []));
   async function academyAvailability(stationID: number, solarSystemID: number): Promise<"hidden" | "locked" | "available"> {
@@ -9175,6 +9178,10 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     receivedAtMs: number,
     insideMultiEvent = false,
   ): void {
+    if (method === "OnStartConversation") {
+      if (args.length === 2) void guidance.start(wholeNumberOf(args[0]), args[1]);
+      return;
+    }
     if (method === "OnSecurityModified" && args.length === 3) {
       securityLevels.notice(wholeNumberOf(args[0]), args[2]);
       return;
@@ -10705,6 +10712,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     securityLevels.reset();
     invasions.reset();
     academyTravelConversation.set(false);
+    guidance.controls.close();
     systemEffects.observe(null);
     rackRefreshes.clear();
     fittedAttributes.clear();
@@ -44660,6 +44668,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     academyChanged: readonlySignal(academyChangedSignal),
     logonSkillsTrained: readonlySignal(logonSkillsTrainedSignal),
     academyTravelConversation: readonlySignal(academyTravelConversation),
+    guidance: guidance.controls,
     closeAcademyTravelConversation: () => academyTravelConversation.set(false),
     observatoryConversation: readonlySignal(observatoryConversation),
     closeObservatoryConversation: () => observatoryConversation.set(null),

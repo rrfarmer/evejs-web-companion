@@ -8752,7 +8752,7 @@
       word={(label, own) => { const t = $hudWordStore?.templates[label]; return typeof t === "string" && t !== "" ? plainText(t) : own; }}
       onAbort={abortSafeLogoff} onQuitChange={(q) => session?.flow.setSafeLogoffQuit(q)} />
   {/if}
-  <ErrorBoundary name="Client dialogs"><ClientDialogs bind:this={clientDialogs} {session} combat={view?.combatMessage ?? null} inFront={true} showRepairShop={false} windowHost={windowsEl ? infoHost : null} onOpenIndustry={() => open("industry")} /></ErrorBoundary>
+  <ErrorBoundary name="Client dialogs"><ClientDialogs bind:this={clientDialogs} {session} legacyHud={view?.legacyHud ?? null} combat={view?.combatMessage ?? null} inFront={true} showRepairShop={false} windowHost={windowsEl ? infoHost : null} onOpenIndustry={() => open("industry")} /></ErrorBoundary>
   {#key session.id}
     <ErrorBoundary name="Chat invitations"><ChatInvitations {session} inFront={true} /></ErrorBoundary>
     <ErrorBoundary name="Abyssal trace"><AbyssJumpHost {session} inFront={true} /></ErrorBoundary>

@@ -9,6 +9,8 @@ const tests = [
   "web/src/play/*.test.ts",
   "web/src/three/*.test.ts",
   "web/src/bridge/hacking.test.ts",
+  "test/guidedConversation.test.js",
+  "web/src/app/guidedConversation.test.ts",
   "web/src/ui/tabModel.test.ts",
   "web/src/ui/flightScanResult.test.ts",
   "web/src/ui/dockPanelStates.test.ts",

@@ -260,7 +260,12 @@ async function start(name: string, sounds: { sound: string; gain: number }[], vo
     sourceGains.set(source, gain);
     source.connect(gain).connect(out(ctx, sounds[n]!.sound));
     set.add(source);
-    source.onended = () => { set.delete(source); };
+    const abortVoice = () => { source.stop(); };
+    if (voice) signal?.addEventListener("abort", abortVoice, { once: true });
+    source.onended = () => {
+      set.delete(source);
+      if (voice) signal?.removeEventListener("abort", abortVoice);
+    };
     ended?.push(new Promise<void>(resolve => source.addEventListener("ended", () => resolve(), { once: true })));
     source.start();
     entry.played = true;
@@ -472,7 +477,7 @@ export function stopUiSound(name: string, fadeMs = 0): void {
 
 /** SendUIEvent: the event's sounds played once, now (the first call after a user gesture starts the audio). */
 export async function playUiEvent(name: string, signal?: AbortSignal,
-  options: { playStopCue?: boolean; fadeOutMs?: number; voice?: boolean } = {}): Promise<void> {
+  options: { playStopCue?: boolean; fadeOutMs?: number; voice?: boolean; onVoiceEnded?: () => void } = {}): Promise<void> {
   if (signal?.aborted) return;
   // Most stop events just release the play's sources. Warp preparation also has a separate authored stop cue.
   const stop = /^(.*)_stop$/i.exec(name);
@@ -495,6 +500,7 @@ export async function playUiEvent(name: string, signal?: AbortSignal,
     const volume = settings.audioEnabled ? settings.masterVolume * (voice ? settings.evevoiceGain : settings.uiGain) : 0;
     if (!sounds.length || volume <= 0) return;
     await start(name, sounds, volume, ctx => ctx.destination, entry, undefined, signal, voice);
+    if (voice && entry.played && !signal?.aborted) options.onVoiceEnded?.();
   };
   if (!voice) return play();
   if (audioOn && sounds.length) await flightVoices.enqueue(name, play, signal);

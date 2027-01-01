@@ -40,6 +40,8 @@
   import type { Session } from "../app/sessions.ts";
   import AcademyTravelConversation from "./AcademyTravelConversation.svelte";
   import ObservatoryConversation from "./ObservatoryConversation.svelte";
+  import GuidedConversation from "./GuidedConversation.svelte";
+  import type { ShipHud } from "../play/shipHud.ts";
   import ExpeditionTransmission from "./ExpeditionTransmission.svelte";
   import type { MultiBuyAsk, MultiBuyRow, SaidDialog } from "../app/flow.ts";
   import type { QuestionWords } from "../store/types.ts";
@@ -88,11 +90,13 @@
   import type { InfoWindowHost } from "./infoWindowHost.ts";
   import { allianceLogoUrl, portraitUrl, portraitDefaultPath } from "./ownerImages.ts";
 
-  let { session, inFront, windowHost, onOpenIndustry, showRepairShop = true, combat = null }: {
+  let { session, inFront, windowHost, onOpenIndustry, showRepairShop = true, combat = null, legacyHud = null }: {
     session: Session; inFront: boolean; windowHost: InfoWindowHost | null; onOpenIndustry: () => void; showRepairShop?: boolean;
     combat?: CombatMessage | null;
+    legacyHud?: ShipHud | null;
   } = $props();
   const academyTravel = $derived(session.flow.academyTravelConversation);
+  const guided = $derived(session.flow.guidance.active);
   const observatoryConversation = $derived(session.flow.observatoryConversation);
   const expeditionTransmission = $derived(session.flow.expeditionTransmission);
   // svelte-ignore state_referenced_locally
@@ -1182,6 +1186,10 @@
 
 {#if $academyTravel && inFront}
   <AcademyTravelConversation {session} />
+{:else if $guided && inFront}
+  {#key $guided.id}
+    <GuidedConversation {session} {legacyHud} dialogue={$guided} />
+  {/key}
 {:else if $observatoryConversation && inFront}
   {#key $observatoryConversation.id}
     <ObservatoryConversation {session} conversation={$observatoryConversation} />

@@ -49,6 +49,7 @@ import { groupDragRole, legacySlots, rackCommand, withinModuleRange, type RackCo
 import { onShortcutsChanged, shortcutOf } from "./shortcutKeys.ts";
 import { HEAT_LABELS, heatOrder, heatTextureIndex, rackHeatControl, slotHeatState } from "./legacyHeat.ts";
 import { GaugeMotion } from "./legacyGaugeMotion.ts";
+import { guidedGauges, highlightHealthGauge } from "./legacyGaugeHighlight.ts";
 import { playUiEvent } from "./uiAudio.ts";
 import { DEFAULT_SLOT_ORDER, hudSettingNow } from "../store/hudSettings.ts";
 import { hideLabelShortcutTooltip } from "./labelShortcutTooltip.ts";
@@ -555,9 +556,22 @@ export class ShipHud extends LegacyHudControls {
     this.setSpeed(0, null);
   }
 
+  private readonly gaugeGuides = new Set<() => void>();
+
+  guideGauges(effects: readonly string[]): () => void {
+    const stops = guidedGauges(effects).map(i =>
+      highlightHealthGauge(this.gauges[i]!.ctx.canvas, i, TEX.gauge[i]!));
+    const clear = () => {
+      if (this.gaugeGuides.delete(clear)) for (const stop of stops) stop();
+    };
+    this.gaugeGuides.add(clear);
+    return clear;
+  }
+
   dispose(): void {
     this.endReorder();
     this.activations.clear();
+    for (const clear of this.gaugeGuides) clear();
     this.retiringRack?.remove();
     this.unbindShortcuts();
     this.shortcutSizes.disconnect();

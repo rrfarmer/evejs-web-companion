@@ -43,6 +43,7 @@ const { portraitPreviewModifiers, portraitPreviewMorphs, previewSculptRows, port
 const { createMultibuyImport } = require("./clientData/importMultibuy");
 const { createSkillplanImport } = require("./clientData/importSkillplan");
 const { createClientBuiltData, readJumpBridgeAttributes, readNpcAttackFlags } = require("./clientData/clientBuiltData");
+const { readGuidedConversation, conversationPresentation } = require("./clientData/guidedConversation");
 const { createPreparedClientData, findPreparedClientData } = require("./clientData/preparedClientData");
 const {
   DUNGEON_OBJECTIVE_GRAPHS, DUNGEON_ARRIVAL_OBJECTIVE_GRAPH, POCHVEN_WORMHOLE_OBJECTIVE_GRAPH, WINTER_NEXUS_OBJECTIVE_GRAPH,
@@ -15062,15 +15063,17 @@ async function readConversationPresentations(ids) {
   if (!lines.length) return {};
   const speakerIDs = [...new Set(lines.map(([, line]) => strictPositiveID(line.agentID)).filter(Boolean))];
   const speakers = await clientBuiltData.rows("conversationAgents", speakerIDs);
-  return Object.fromEntries(lines.map(([id, line]) => {
-    const agent = speakers?.[line.agentID];
-    return [id, {
-      textID: strictPositiveID(line.text),
-      speakerID: strictPositiveID(agent?.name),
-      portrait: typeof agent?.imagePath === "string" ? agent.imagePath : null,
-    }];
-  }));
+  return Object.fromEntries(lines.map(([id, line]) => [id, conversationPresentation(line, speakers?.[line.agentID])]));
 }
+
+// Local client data for ConversationService.OnStartConversation. No game-port call.
+app.get("/api/client-data/conversations/:id", requireAuth, async (req, res, next) => {
+  const id = strictPositiveID(req.params.id);
+  if (!id) return res.status(400).json({ ok: false, error: "INVALID_CONVERSATION", message: "A positive conversation ID is required." });
+  try {
+    res.json({ ok: true, lines: await readGuidedConversation(clientBuiltData, id) });
+  } catch (err) { next(err); }
+});
 
 // academyships/client/exit_block.py opens conversation 4273 with Continue and should_close_on_continue.
 app.get("/api/client-data/academy-travel-conversation", requireAuth, async (req, res, next) => {
