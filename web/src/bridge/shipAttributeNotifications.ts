@@ -179,20 +179,22 @@ export function multiEventShipEffects(args: readonly unknown[]): readonly (reado
   return out;
 }
 
-/**
- * The damage messages riding an OnMultiEvent, as godma hands them on: a moment at a time (oldest first), every one in
- * the order told (OnMultiEvent_ gathers them, OnDamageMessages takes each as an OnDamageMessage of its own). Each is
- * that notice's arguments.
- */
-export function multiEventDamageMessages(args: readonly unknown[]): readonly (readonly unknown[])[] {
-  const moments = new Map<bigint, (readonly unknown[])[]>();
+/** godma.OnMultiEvent_ scatters OnCombatMessage before the collected
+ * OnDamageMessages at each timestamp. Both lists preserve duplicates and
+ * arrival order within that moment. */
+export function multiEventCombatMessages(args: readonly unknown[]) {
+  type Message = { method: "OnDamageMessage" | "OnCombatMessage"; args: readonly unknown[] };
+  const moments = new Map<bigint, { notices: Message[]; damage: Message[] }>();
   for (const entry of itemsOf(args[0]) ?? []) {
     const pair = itemsOf(entry);
     const event = itemsOf(pair?.[0]);
-    if (!pair || pair.length < 2 || !event || event[0] !== "OnDamageMessage") continue;
+    if (!pair || pair.length < 2 || !event || (event[0] !== "OnDamageMessage" && event[0] !== "OnCombatMessage")) continue;
     const when = unwrapLong(pair[pair.length - 1]) ?? 0n;
-    if (!moments.has(when)) moments.set(when, []);
-    moments.get(when)!.push(event.slice(1));
+    let group = moments.get(when);
+    if (!group) moments.set(when, group = { notices: [], damage: [] });
+    const lines = event[0] === "OnDamageMessage" ? group.damage : group.notices;
+    lines.push({ method: event[0], args: event.slice(1) });
   }
-  return [...moments.keys()].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)).flatMap((when) => moments.get(when)!);
+  return [...moments.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+    .flatMap(([, { notices, damage }]) => notices.concat(damage));
 }

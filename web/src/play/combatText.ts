@@ -1,9 +1,11 @@
 import { formatTemplate, plainText } from "../bridge/clientWords.ts";
+import { COMBAT_NOTICE_WORDS, type CombatNotice } from "../bridge/combatNotices.ts";
 import { nameKey, type NameKind, type NameRef, type NamesState, type WordsState } from "../store/names.ts";
 import type { DamageEvent } from "../store/types.ts";
 
 const KEYS = ["AttackHits", "AttackMiss", "AttackHitsR", "AttackMissR", "AttackHitsRD", "AttackMissRD", "AttackHitsBanked", "AttackMissBanked"];
 export const COMBAT_LOG_WORDS = [
+  ...COMBAT_NOTICE_WORDS,
   ...KEYS.map(key => `dialog:${key}/body`),
   ...[1, 2, 3, 4, 5, 6].map(tier => `UI/Inflight/HitQuality${tier}`),
 ];
@@ -35,6 +37,23 @@ export interface CombatTextOptions {
   readonly ticker: string | null;
   readonly fontSize: number;
   readonly show: (key: string) => boolean;
+}
+
+/** tactical.OnCombatMessage uses the other ship's bracket caption. It
+ * supplies the module as a typed substitution, independent of Show Weapon.
+ * The delivered amount belongs inside the dialog and is never a damage hit. */
+export function combatNoticeText(notice: CombatNotice, bracket: string | null,
+  { names, words, fontSize }: Pick<CombatTextOptions, "names" | "words" | "fontSize">) {
+  const { key, amount, moduleTypeID } = notice;
+  const template = words[`dialog:${key}/body`];
+  const nameOf = (kind: NameKind, id: number) => names[nameKey(kind, id)] || `Type ${id}`;
+  const specialObject = plainText(bracket ?? "").replace(/[\r\n]+/g, " ").trim() || "Some object";
+  const markup = template ? formatTemplate(template, {
+    type: moduleTypeID, specialObject, amount: amount ?? 0,
+    strongColor: "<color=0xff00ffff>", faintColor: "<color=0x77ffffff>",
+    fontMarkUpStart: `<font size=${Math.max(10, fontSize - 2)}>`, fontMarkUpEnd: "</font>",
+  }, { nameOf }).trim() : [nameOf("type", moduleTypeID), specialObject, amount].filter(part => part !== null).join(" · ");
+  return { markup, text: plainText(markup).trim() };
 }
 
 /** uilog.AddCombatMessageFromDict / AddCombatMessage. Log detail is independent of the in-space display settings. */

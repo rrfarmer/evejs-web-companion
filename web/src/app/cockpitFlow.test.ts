@@ -1241,6 +1241,37 @@ test("R29: a burst of shots coalesces into ONE authoritative health read", async
   );
 });
 
+test("direct and stamped combat notices share the live cursor without producing damage or replaying a pulse", async () => {
+  const { flow, source, store } = await onlineFlow();
+  const notices: unknown[] = [];
+  const stop = flow.onCombatNotice(notice => notices.push(notice));
+  const other = 1990001554;
+  const fields = { type: "dict", entries: [
+    ["type", 3598], ["specialObject", { type: "long", value: String(other) }], ["amount", { type: "real", value: 63.75 }],
+  ] };
+  const aid = ["OnCombatMessage", "OnRemoteShieldBoostSource", fields];
+  const drain = ["OnCombatMessage", "OnEnergyNeutDefender", fields];
+  const jam = ["OnECMJamDefender", { type: "dict", entries: [["type", 1955], ["specialObject", other]] }];
+  const stamp = (tick: number) => ({ type: "long", value: "13443288396448000" + tick });
+  const batch = notificationFrame("OnMultiEvent", [{ type: "list", items: [
+    [aid, stamp(2)], [drain, stamp(1)], [aid, stamp(2)], [["OnCombatMessage", "OnUnknown", fields], stamp(3)],
+  ] }], 1);
+  const before = store.targeting.get().damageLog;
+  source.emit(batch);
+  source.emit(batch);
+  source.emit(notificationFrame("OnCombatMessage", jam, 2));
+  source.emit(notificationFrame("__MultiEvent", [["OnMultiEvent", [[[aid, stamp(3)]]]]], 3));
+  stop();
+  source.emit(notificationFrame("OnCombatMessage", jam, 4));
+  await settle();
+  const shield = { key: "OnRemoteShieldBoostSource", counterpartID: other, moduleTypeID: 3598, amount: 63.75 };
+  assert.deepEqual(notices, [
+    { ...shield, key: "OnEnergyNeutDefender" }, shield, shield,
+    { key: "OnECMJamDefender", counterpartID: other, moduleTypeID: 1955, amount: null }, shield,
+  ]);
+  assert.equal(store.targeting.get().damageLog, before);
+});
+
 test("the live bounty notification delivers the payout amount and modified flag", async () => {
   const { flow, source } = await onlineFlow();
   const messages: ActionMessage[] = [];

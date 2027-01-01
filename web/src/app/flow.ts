@@ -69,7 +69,8 @@ import { DroneRecoveryShipGone, DroneRecoveryUnreadable, readRecoveryDrones, rec
 import { createSignal, readonlySignal, type ReadableSignal } from "../store/signals.ts";
 import { createGuidance, type ConversationControls } from "./guidedConversation.ts";
 import { buildSlots, decodeChargeFits, decodeResources, decodeShipAttributes, planFittingApply, resourcesOf, slotFlagOf } from "../bridge/fitting.ts";
-import { moduleAttributeChanges, decodeItemAttributeChanges, locationAttributeChanges, multiEventShipEffects, multiEventDamageMessages, PRECURSOR_SPOOL } from "../bridge/shipAttributeNotifications.ts";
+import { moduleAttributeChanges, decodeItemAttributeChanges, locationAttributeChanges, multiEventShipEffects, multiEventCombatMessages, PRECURSOR_SPOOL } from "../bridge/shipAttributeNotifications.ts";
+import { decodeCombatNotice, type CombatNotice } from "../bridge/combatNotices.ts";
 import { FittedAttributeChanges } from "../bridge/fittedAttributeChanges.ts";
 import { deriveShipStats, known, lockLimitOf, unavailable, type ShipStats } from "../bridge/shipStats.ts";
 import { capacitorSimulator, capSimulatorValues, isOnlineModule } from "../bridge/dogma/capacitor.ts";
@@ -6302,6 +6303,8 @@ export interface AppFlow {
   searchLocations(text: string, options?: LocationSearchOptions): Promise<ReadonlyMap<number, readonly LocationFound[]> | null>;
   locationSearchSettings(): { readonly searchType: number; readonly searchBy: number };
   keepLocationSearchSetting(kind: "type" | "by", value: number): void;
+  /** Private assistance and electronic warfare notices for the flight log. */
+  onCombatNotice(listener: (notice: CombatNotice) => void): () => void;
   /** The logger's action messages as the server's notifications bring them (OreMinedNotificationAdapter.OnOreMined,
    *  BountyNotificationAdapter.OnBountyAddedToPayout); returns how to stop listening. */
   onActionMessage(listener: (message: ActionMessage) => void): () => void;
@@ -10267,9 +10270,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     // keeps the last change per item and effect at each moment. A second pass reloads twice.
     if (method === "OnMultiEvent") {
       for (const effect of multiEventShipEffects(args)) applyPushedNotification("OnGodmaShipEffect", effect, receivedAtMs, true);
-      // godma.OnMultiEvent_ gathers the damage messages too and hands each on (OnDamageMessages): the server sends a
-      // shot's this way, so the damage log hears it only through here.
-      for (const damage of multiEventDamageMessages(args)) applyPushedNotification("OnDamageMessage", damage, receivedAtMs, true);
+      for (const line of multiEventCombatMessages(args)) applyPushedNotification(line.method, line.args, receivedAtMs, true);
     }
     if (method === "OnGodmaShipEffect") {
       applyCycleNotification(args);
@@ -10458,6 +10459,9 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     }
     if (method === "OnDamageMessage") {
       applyDamageNotification(args);
+    } else if (method === "OnCombatMessage") {
+      const notice = decodeCombatNotice(args);
+      if (notice) for (const listener of [...combatListeners]) callPluginCode("A combat notice listener threw:", () => listener(notice));
     }
     if (method === "OnOreMined" || method === "OnOreMinedByOther") {
       const depletion = miningSurveyDepletion(method, args, receivedAtMs);
@@ -10467,6 +10471,12 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       const message = actionMessageOf(method, args);
       if (message) for (const listener of [...actionListeners]) callPluginCode("An action message listener threw:", () => listener(message));
     }
+  }
+
+  const combatListeners = new Set<(notice: CombatNotice) => void>();
+  function onCombatNotice(listener: (notice: CombatNotice) => void): () => void {
+    combatListeners.add(listener);
+    return () => { combatListeners.delete(listener); };
   }
 
   // The adapters' reads (notifications/client): OnOreMined's dict - oreType, quantity_removed (the mined), hasRewards,
@@ -48453,6 +48463,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     searchLocations,
     locationSearchSettings,
     keepLocationSearchSetting,
+    onCombatNotice,
     onActionMessage,
 
     startMiningBot,

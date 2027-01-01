@@ -51,7 +51,8 @@
   const dronesCompact = droneWindowCompact;
   import { combatFlag, combatFontSize, damageMessageShown } from "./combatSettings.ts";
   import type { CombatMessageIcon } from "../play/combatMessage.ts";
-  import { COMBAT_LOG_WORDS, combatNames, combatText, type CombatContact } from "../play/combatText.ts";
+  import { COMBAT_LOG_WORDS, combatNames, combatNoticeText, combatText, type CombatContact } from "../play/combatText.ts";
+  import { combatNoticeShown } from "../bridge/combatNotices.ts";
   import type { ActionMessage, CorporationGoal, CorporationGoals, DailyGoal, DungeonJob, EpicArcsRead, FleetMenuAction, FreelanceJob, FreelanceProject, SeparateMissionDetails, StationServiceRestriction } from "../app/flow.ts";
   import type { EpicArcView } from "../bridge/epicArcs.ts";
   import EpicArcPage from "./EpicArcPage.svelte";
@@ -7889,6 +7890,20 @@
     // Keep the identity observed on grid and publish in arrival order even when
     // a later hit's weapon name is available first.
     let combatLogQueue = Promise.resolve();
+    const stopCombatNotices = s.flow.onCombatNotice(notice => {
+      if (!combatNoticeShown(notice.key, combatFlag)) return;
+      const bracket = v.itemName(notice.counterpartID);
+      const names = s.flow.resolveNamesNow([{ kind: "type", id: notice.moduleTypeID }]).catch(() => {});
+      combatLogQueue = combatLogQueue.then(async () => {
+        await names;
+        if (disposed || session !== s) return;
+        const line = combatNoticeText(notice, bracket, {
+          names: s.store.names.get().resolved, words: s.store.words.get().templates, fontSize: storeValue(combatFontSize),
+        });
+        addGameLogLine(line.text, "combat", line.markup);
+        if (combatFlag("damageMessageShowInspaceNotifications")) v.combatMessage.add(line.markup, null, null, null);
+      }).catch(() => {});
+    });
     const logCombatLine = (d: DamageEvent, impact?: Promise<boolean>) => {
       if (!d.attackType || !damageMessageShown(d.direction, d.amount)) return;
       const other = s.store.space.get().snapshot?.entities.find(e => e.itemID === d.otherPartyID);
@@ -7927,7 +7942,7 @@
       for (const d of t.damageLog) if (d.id > lastDamageID) logCombatLine(d, v.reportDamage(d));
       lastDamageID = t.damageLog.at(-1)?.id ?? lastDamageID;
     });
-    return () => { clearInterval(comingTimer); spaceComing = false; disposed = true; stopManeuvers(); stopTargeting(); stopNpcAttacks(); npcAttacks.observe(null); stopRouteNext(); stopNeocomPortrait(); v.dispose(); if (view === v) view = null; };
+    return () => { clearInterval(comingTimer); spaceComing = false; disposed = true; stopManeuvers(); stopTargeting(); stopCombatNotices(); stopNpcAttacks(); npcAttacks.observe(null); stopRouteNext(); stopNeocomPortrait(); v.dispose(); if (view === v) view = null; };
     });
   });
 
