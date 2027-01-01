@@ -25,6 +25,7 @@ export interface HackBoard {
   readonly style: number;
   readonly tiles: ReadonlyMap<string, HackTile>;
   readonly utilities: readonly HackUtility[];
+  readonly initialVirus: { readonly coherence: number; readonly strength: number } | null;
   readonly coherence: number;
   readonly strength: number;
   readonly outcome: "won" | "lost" | null;
@@ -72,7 +73,7 @@ export function applyHackTurn(previous: HackBoard | null, args: readonly unknown
   if (!start && (!previous || previous.outcome)) return previous;
   const board = start ? {
     start: { moduleTypeID: num(start.data, "moduleTypeID"), targetID: num(start.data, "targetID") },
-    style: num(start.data, "gameType") ?? 0, coherence: 0, strength: 0,
+    style: num(start.data, "gameType") ?? 0, initialVirus: null, coherence: 0, strength: 0,
     outcome: null, tiles: new Map<string, HackTile>(), utilities: [] as HackUtility[],
   } : { ...previous!, tiles: new Map(previous!.tiles), utilities: [...previous!.utilities] };
   function contentsOf(data: unknown) {
@@ -133,6 +134,7 @@ export function applyHackTurn(previous: HackBoard | null, args: readonly unknown
       case event.style: board.style = num(data, "style") ?? board.style; break;
       case event.virus:
         updateVirus(data);
+        board.initialVirus ??= { coherence: board.coherence, strength: board.strength };
         updateInventory(readDictEntry(data, "inventory"));
         break;
       case event.killed: updateObject(data, true); break;

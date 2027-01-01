@@ -21,6 +21,7 @@ test("the start marker follows the board and virus, and a later start replaces t
   assert.equal(board.style, 1);
   assert.equal(board.coherence, 110);
   assert.equal(board.strength, 35);
+  assert.deepEqual(board.initialVirus, { coherence: 110, strength: 35 });
   assert.equal(board.start.targetID, 9988400001513);
   assert.equal(board.tiles.size, 2);
   assert.equal(board.tiles.get("2,0")?.hidden, true);
@@ -30,6 +31,7 @@ test("the start marker follows the board and virus, and a later start replaces t
   const replacement = applyHackTurn(board, [list([row(2, { moduleTypeID: 22177, targetID: 456 })])]);
   assert.equal(replacement?.tiles.size, 0);
   assert.equal(replacement?.start.targetID, 456);
+  assert.equal(replacement?.initialVirus, null);
   assert.notEqual(replacement?.start, board.start);
 });
 
@@ -49,6 +51,7 @@ test("the next turns merge partial clues, inventory, combat, expiry and a durabl
   assert.equal(mid?.tiles.get("2,1")?.type, 0);
   assert.equal(mid?.coherence, 105);
   assert.deepEqual(mid?.utilities, [{ subtype: 0, inUse: true, remaining: 2, amount: 15, totalDuration: 3 }]);
+  assert.deepEqual(mid?.initialVirus, { coherence: 100, strength: 30 });
   const won = applyHackTurn(mid, [[
     row(301, { attackerResult: dict({ type: 1, coherence: 98, strength: 30 }),
       defenderResult: dict(node([2, 3], 2, { coherence: 0, strength: 10 })) }),

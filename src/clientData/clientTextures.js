@@ -32,8 +32,8 @@ const HUD_PATH = /^res:\/ui\/hud\/[a-z0-9_]+\.png$/;
 const UI_TTF_PATH = /^res:\/ui\/fonts\/(?:iconography|factions\/[a-z]+\/[a-z0-9_-]+)\.ttf$/;
 // carbonui.fontconst.EVEFONTFAMILY: the client's UI typeface, EVE Sans Neue and its condensed and expanded cuts
 const UI_FONT_PATH = /^res:\/ui\/fonts\/evesansneue-[a-z]+\.otf$/;
-// The local loading wheels and the one non-looping film on Exordium departure.
-const UI_VIDEO_PATH = /^res:\/video\/(?:loading\/loading_(16|32|64)|dialogs\/starterspace\/exit_dialog_opening)\.webm$/;
+// Loopback UI video is limited to these installed files.
+const UI_VIDEO_PATH = /^res:\/video\/(?:loading\/loading_(16|32|64)|dialogs\/starterspace\/exit_dialog_opening|hacking\/bgloop_alpha)\.webm$/;
 // A graphic's pictures the client renders ahead (eveGraphicIDs iconFolder: res:/dx9/model/.../icons/<graphicID>_64.png),
 // which evePhotosvc.GetRenderPath loads for a renderable type: a drone's, a ship's, a structure's. The blueprint and
 // the copy of one have a finished picture of their own beside it (<graphicID>_64_BP.png, _64_BPC.png).

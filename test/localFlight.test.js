@@ -93,10 +93,10 @@ test("flight page and image relay only allow local origins", () => {
   }
 });
 
-test("flight UI video is limited to the loading wheels and the local starter-space opening", () => {
+test("flight UI video is limited to loading wheels, starter-space opening and the analyzer backdrop", () => {
   const path = require("node:path");
-  const allowed = ["loading/loading_16", "loading/loading_32", "loading/loading_64", "dialogs/starterspace/exit_dialog_opening"];
-  const denied = ["loading/loading_48", "dialogs/starterspace/other", "dialogs/exit_dialog_opening", "other/trailer"];
+  const allowed = ["loading/loading_16", "loading/loading_32", "loading/loading_64", "dialogs/starterspace/exit_dialog_opening", "hacking/bgloop_alpha"];
+  const denied = ["loading/loading_48", "dialogs/starterspace/other", "dialogs/exit_dialog_opening", "other/trailer", "hacking/bgloop", "hacking/other", "hacking/../loading/loading_16"];
   const resources = [...allowed, ...denied].map(name => "res:/video/" + name + ".webm");
   const clientRoot = path.resolve("example");
   const textures = createClientTextures({ clientRoot,

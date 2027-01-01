@@ -19863,8 +19863,8 @@ app.get(/^\/client-res\/(dx9\/texture\/ui\/resdistpattern1\.dds|texture\/project
   });
 });
 
-// Only local loading wheels and the Exordium exit prompt use UI video.
-app.get(/^\/client-res\/(video\/(?:loading\/loading_(?:16|32|64)|dialogs\/starterspace\/exit_dialog_opening)\.webm)$/, (req, res) => {
+// Serve only the named local UI clips, including the analyzer backdrop.
+app.get(/^\/client-res\/(video\/(?:loading\/loading_(?:16|32|64)|dialogs\/starterspace\/exit_dialog_opening|hacking\/bgloop_alpha)\.webm)$/, (req, res) => {
   const file = clientTextures.fileFor(`res:/${req.params[0]}`);
   if (!file) { res.status(404).end(); return; }
   res.set("Cache-Control", "public, max-age=2592000, immutable");
