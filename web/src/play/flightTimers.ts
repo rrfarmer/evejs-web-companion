@@ -5,6 +5,7 @@ import { jumpTimerViews, type JumpTimers } from "./jumpTimers.ts";
 import { protectionViews, type ProtectionTimers } from "./protectionTimers.ts";
 import type { PocketTimer } from "../bridge/pocketTimer.ts";
 import { pocketDial } from "./pocketWarning.ts";
+import { GATE_LOCK_DURATION_MS, type GateLock } from "../app/gateLockFlow.ts";
 
 interface TimerSources {
   readonly reading: CrimewatchReading | null;
@@ -12,6 +13,7 @@ interface TimerSources {
   readonly jumps: JumpTimers | null;
   readonly protection: ProtectionTimers;
   readonly pocket?: PocketTimer | null;
+  readonly gateLock?: GateLock | null;
   readonly shipID?: number | null;
 }
 
@@ -47,6 +49,10 @@ export function flightTimers(sources: TimerSources, nowMs: number, simNowMs?: nu
   if (sources.pocket && simNowMs !== undefined) {
     const expiry = pocketDial(sources.pocket, simNowMs);
     if (expiry) add(expiry, simNowMs);
+  }
+  const lock = sources.gateLock;
+  if (lock && lock.expiresMs > wall) {
+    add({ kind: "emanation", remainingMs: lock.expiresMs - wall, maxMs: GATE_LOCK_DURATION_MS, word: "Emanation Lock" }, wall);
   }
   return { engagement, booster, views };
 }

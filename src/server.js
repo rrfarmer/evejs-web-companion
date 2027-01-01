@@ -16101,6 +16101,8 @@ app.get("/api/client-data/dogma-types", requireAuth, async (req, res, next) => {
 // by the client's own message of that type. The requests are those the page makes; a write among them only with
 // confirm said. The pilot is the held session's, never the page's to name.
 const PUBLIC_GATEWAY_READS = new Set([
+  "eve_public.stargate.lock.api.GetRestrictedSystemsRequest",
+  "eve_public.stargate.lock.api.GetRequest",
   "eve_public.entitlement.character.GetAllRequest",
   "eve_public.cosmetic.ship.skin.thirdparty.draft.api.GetAllSavedRequest",
   "eve_public.cosmetic.ship.skin.thirdparty.draft.api.GetSharedRequest",
@@ -16367,6 +16369,10 @@ app.post("/api/public-gateway/request", requireAuth, async (req, res, next) => {
     const held = requireHeldBridgeSession(req, res);
     if (!held) return;
     const payload = body.payload && typeof body.payload === "object" && !Array.isArray(body.payload) ? body.payload : {};
+    if (request.startsWith("eve_public.stargate.lock.api.") && Object.keys(payload).length) {
+      res.status(400).json({ ok: false, error: "INVALID_GATE_LOCK_QUERY", message: "The current pilot and system come from the game session." });
+      return;
+    }
     if (request === "eve_public.ai.assistant.chat.api.QueryRequest" &&
         (typeof payload.message !== "string" || !payload.message.trim() || payload.message.length > 500)) {
       res.status(400).json({ ok: false, error: "INVALID_AURA_MESSAGE", message: "Enter an Aura question of up to 500 characters." });

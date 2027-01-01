@@ -22,7 +22,9 @@
   import { clientTexture } from "../play/window.ts";
   import { playUiEvent } from "../play/uiAudio.ts";
   import LabelText from "./LabelText.svelte";
-  import { placeTimerHint } from "./buffHint.ts";
+  import { placeGateHighlight, placeTimerHint } from "./buffHint.ts";
+  import { resolvedName } from "../store/names.ts";
+  import { GATE_LOCK_DURATION_MS } from "../app/gateLockFlow.ts";
   import { onMount, untrack } from "svelte";
 
   let { store, flow, effectSimNow, showPilot, pilotMenu, top = 12, left = 104, compact = false, onVisible }: {
@@ -33,12 +35,49 @@
     showPilot: (id: number) => void;
     pilotMenu: (event: MouseEvent, id: number) => void;
   } = $props();
-  const { flight, fitting, words } = $derived(store);
+  const { flight, fitting, words, names, station } = $derived(store);
   const jumpTimers = $derived(flow.jumpTimers);
   const pocket = $derived(flow.abyssalTimer);
   const boosters = $derived(flow.activeBoosters);
   const LABEL = "UI/Crimewatch/Timers/";
-  const timerLabels = ["EngagementTooltipHintHeader", "JumpActivationTooltip", "JumpFatigueTooltip", "JumpFatigueNextActivation", "JumpFatigueNextActivationRange"];
+  const timerLabels = ["EmanationLockHighlight", "EngagementTooltipHintHeader", "JumpActivationTooltip", "JumpFatigueTooltip", "JumpFatigueNextActivation", "JumpFatigueNextActivationRange"];
+  const gateLock = $derived(flow.gateLock);
+  $effect(() => {
+    const lock = $gateLock;
+    if (!lock) return;
+    untrack(() => flow.requestNames([{ kind: "evelocation", id: lock.gateID }, { kind: "evelocation", id: lock.systemID }]));
+  });
+
+  const gateHint = $derived.by(() => {
+    const lock = $gateLock;
+    if (!lock) return "";
+    const gate = resolvedName($names.resolved, "evelocation", lock.gateID, String(lock.gateID));
+    const system = resolvedName($names.resolved, "evelocation", lock.systemID, String(lock.systemID));
+    const text = $words.templates[LABEL + "EmanationLockTimerTooltip"];
+    return text ? formatTemplate(text, { system, gate }, { nameOf: () => "" })
+      : `<b>Emanation Lock Timer</b>\nLeave ${system} through ${gate} until the timer expires.`;
+  });
+
+  let gateDial = $state<HTMLElement | null>(null);
+  let highlight = $state(false);
+  function trackGate(node: HTMLElement, kind: string) {
+    if (kind !== "emanation") return;
+    gateDial = node;
+    return { destroy() { if (gateDial === node) gateDial = null; } };
+  }
+  $effect(() => {
+    const pilot = $station.online?.characterID;
+    if (!pilot || !gateDial || !$gateLock) return;
+    const key = `companion-play:${pilot}:emanation_lock_first_highlight_shown`;
+    try {
+      if (localStorage.getItem(key)) return;
+      localStorage.setItem(key, "1");
+    } catch { /* The hint still works with browser storage disabled. */ }
+    gateDial.scrollIntoView({ block: "nearest", inline: "nearest" });
+    highlight = true;
+    const until = setTimeout(() => { highlight = false; }, 10000);
+    return () => { clearTimeout(until); highlight = false; };
+  });
   onMount(() => {
     const tips = Object.values(LOOKS).flatMap(look => look.tipKey ? [look.tipKey] : []);
     flow.requestWords([...timerLabels, ...tips].map(k => LABEL + k));
@@ -77,6 +116,7 @@
     abyssal: { icon: "deadspace", rgb: RED, maxMs: POCKET_DIALS[11].maxMs, start: "", end: "", tipKey: "AbyssalContentExpiryTooltip", tip: "Abyssal Deadspace collapse" },
     abyssalPvp: { icon: "deadspace", rgb: "138, 43, 226", maxMs: POCKET_DIALS[14].maxMs, start: "", end: "", tipKey: "AbyssalContentExpiryTooltip", tip: "Abyssal Deadspace collapse" },
     voidSpace: { icon: "deadspace", rgb: RED, maxMs: POCKET_DIALS[16].maxMs, start: "", end: "", tipKey: "voidSpaceContentExpiryTooltip", tip: "Void Space collapse" },
+    emanation: { icon: "res:/UI/Texture/eveicon/system_icons/link_16px.png", rgb: YELLOW, maxMs: GATE_LOCK_DURATION_MS, start: "", end: "", tipKey: "EmanationLockTimerTooltip" },
   };
   const keyOf = (t: DisplayTimer): string => (t.kind === "criminal" && t.word === "Suspect" ? "suspect" : t.kind);
 
@@ -99,7 +139,7 @@
     }));
   });
   const { engagement, booster, views } = $derived(flightTimers({
-    reading: $flight.crimewatch, boosters: $boosters, jumps: $jumpTimers, protection, pocket: $pocket, shipID: $flight.status?.shipID,
+    reading: $flight.crimewatch, boosters: $boosters, jumps: $jumpTimers, protection, pocket: $pocket, gateLock: $gateLock, shipID: $flight.status?.shipID,
   }, now, effectSimNow?.()));
 
   // the slots in the order each timer first came
@@ -181,6 +221,7 @@
       if (!el.isConnected || overDial !== k || (hint?.k === k && !hint.fading)) return;
       if (dismissHint) clearTimeout(dismissHint);
       hint = { k, dial: el, fading: false };
+      if (k === "emanation") highlight = false;
       const shownAt = Date.now();
       if (hintWatch) clearInterval(hintWatch);
       hintWatch = setInterval(() => {
@@ -225,10 +266,11 @@
 <div class="cw-timers" class:compact={compact && shown.length > 2} style:top={top + "px"} style:left={left + "px"}>
   {#each shown as { k, v, gone } (k)}
     {@const look = LOOKS[k]!}
+    {@const mask = clientTexture(look.icon.startsWith("res:/") ? look.icon : `res:/UI/Texture/Crimewatch/${look.icon}.png`)}
     {@const ratio = gone ? 0 : shownRatio(k, v)}
     {#key slideIn.k === k ? slideIn.n : 0}
     <div class="cw-timer" data-timer={k} class:slide={slideIn.k === k && slideIn.n > 0} class:gone class:active={v.remainingMs === null} class:blink={v.remainingMs !== null && v.remainingMs < 5000} style={`--cw: rgb(${look.rgb})`}>
-      <div class="cw-dial" role="timer" aria-label={k === "jumpActivation" ? "Jump activation" : k === "jumpFatigue" ? "Jump fatigue" : v.word ?? k} onmouseenter={(e) => dialEnter(k, e.currentTarget)} onmouseleave={() => dialLeave(k)}>
+      <div class="cw-dial" role="timer" use:trackGate={k} aria-label={k === "jumpActivation" ? "Jump activation" : k === "jumpFatigue" ? "Jump fatigue" : v.word ?? k} onmouseenter={(e) => dialEnter(k, e.currentTarget)} onmouseleave={() => dialLeave(k)}>
         <svg class="cw-gauge" viewBox="0 0 32 32" width="32" height="32">
           <circle cx="16" cy="16" r={R} fill="none" stroke-width="2.5" stroke={`rgba(${look.rgb}, 0.2)`} />
           <circle cx="16" cy="16" r={R} fill="none" stroke-width="2.5" stroke={`rgb(${look.rgb})`}
@@ -237,16 +279,21 @@
         <div class="cw-pointer" style={`transform: rotate(${-ratio * 360}deg)`}>
           <span class="cw-clip"><span class="cw-ptr" style={`-webkit-mask-image: url("${clientTexture("res:/UI/Texture/Crimewatch/Crimewatch_TimerPoint_WithShadow.png")}"); mask-image: url("${clientTexture("res:/UI/Texture/Crimewatch/Crimewatch_TimerPoint_WithShadow.png")}")`}></span></span>
         </div>
-        <span class="cw-icon" style={`-webkit-mask-image: url("${clientTexture(`res:/UI/Texture/Crimewatch/${look.icon}.png`)}"); mask-image: url("${clientTexture(`res:/UI/Texture/Crimewatch/${look.icon}.png`)}")`}></span>
+        <span class="cw-icon" style={`-webkit-mask-image: url("${mask}"); mask-image: url("${mask}")`}></span>
         {#if v.count && v.count > 1}<span class="cw-counter">{timerCounter(v.count)}</span>{/if}
       </div>
     </div>
     {/key}
   {/each}
 </div>
+{#if highlight && gateDial}
+  <div class="cw-highlight" class:stacked={shown.at(-1)?.k !== "emanation"} role="status" use:placeGateHighlight={gateDial}>
+    {label("EmanationLockHighlight", "Stargate Emanation Lock Applied")}
+  </div>
+{/if}
 {#if hint}
   {@const look = LOOKS[hint.k]!}
-  <div class="cw-hint" class:fading={hint.fading} class:details={hint.k === "engagement"} role="tooltip" use:placeTimerHint={hint.dial} style={`--cw: rgb(${look.rgb})`}
+  <div class="cw-hint" class:gate={hint.k === "emanation"} class:fading={hint.fading} class:details={hint.k === "engagement"} role="tooltip" use:placeTimerHint={hint.dial} style={`--cw: rgb(${look.rgb})`}
     onmouseenter={() => { overHint = true; }} onmouseleave={() => { overHint = false; }}>
     {#if hint.k === "engagement" && engagement}
       <EngagementDetails rows={engagement.rows} {store} {flow} {showPilot} {pilotMenu} time={mmss}
@@ -261,6 +308,9 @@
           : label("JumpFatigueTooltip", "Jump Fatigue\nJumping again before fatigue clears can increase your next cooldown.")}
         {#if nextJump}<div class="cw-next">{nextJump}</div>{/if}
       </div>
+    {:else if hint.k === "emanation"}
+      <div class="cw-hint-time">{jumpInterval((hintView?.remainingMs ?? 0) / 1000)}</div>
+      <div class="cw-hint-text"><LabelText markup={gateHint} /></div>
     {:else}
       <div class="cw-hint-time" class:blinking={hintView !== null && hintView.remainingMs === null} style={`color: rgb(${look.rgb})`}>
         {hintView === null ? "00:00" : hintView.remainingMs === null ? mmss(look.maxMs) : mmss(hintView.remainingMs)}</div>
@@ -277,6 +327,20 @@
     box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.25); animation: cw-hint-in 0.5s; transition: opacity 0.25s; }
   .cw-counter { position: absolute; left: 34px; top: -2px; font: bold 15px/18px 'EVE Sans Neue', 'Segoe UI', sans-serif; color: var(--cw); pointer-events: none; }
   .cw-hint.details { width: 240px; }
+  .cw-hint.gate { width: 500px; }
+  .cw-hint.gate .cw-hint-time { width: 85px; color: var(--cw); font-variant-numeric: tabular-nums; }
+  .cw-hint.gate .cw-hint-text { width: 415px; padding-right: 4px; overflow-wrap: anywhere; }
+  .cw-highlight { position: fixed; z-index: 25; pointer-events: none; box-sizing: border-box; max-width: 100vw;
+    padding: 6px 10px; font: 13px/16px 'EVE Sans Neue', 'Segoe UI', sans-serif; background: rgba(6, 12, 18, .96);
+    border: 1px solid rgba(251, 179, 56, .78); color: white; animation: gate-highlight 10s both; }
+  .cw-highlight::before { content: ""; position: absolute; top: calc(50% - 6px); left: -7px;
+    border-block: 6px solid transparent; border-right: 7px solid rgb(251, 179, 56); }
+  .cw-highlight:global([data-side="below"])::before, .cw-highlight:global([data-side="above"])::before {
+    left: calc(var(--tip) - 7px); border: 6px solid transparent; }
+  .cw-highlight:global([data-side="below"])::before { top: -13px; border-bottom-color: rgb(251, 179, 56); }
+  .cw-highlight:global([data-side="above"])::before { top: 100%; border-top-color: rgb(251, 179, 56); }
+  @keyframes gate-highlight { 0%, 100% { opacity: 0; } 3%, 95% { opacity: 1; } }
+  @media (prefers-reduced-motion: reduce) { .cw-highlight { animation: none; } }
   .cw-jump { width: 100%; padding: 10px 12px; color: rgba(255,255,255,0.92); font: 12px/16px 'EVE Sans Neue', 'Segoe UI', sans-serif; white-space: pre-line; }
   .cw-jump-time { margin-bottom: 4px; color: var(--cw); font-size: 20px; line-height: 24px; font-variant-numeric: tabular-nums; }
   .cw-next { color: var(--cw); margin-top: 8px; font-variant-numeric: tabular-nums; }

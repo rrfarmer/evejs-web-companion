@@ -30,6 +30,31 @@ export function placeTimerHint(node: HTMLElement, anchor: HTMLElement) {
   return followHint(node, anchor, timerHintPosition);
 }
 
+/** Prefer the side of the link. A second dial (usually the gate cloak) can
+ * arrive after the lock, so keep checking the free space during the animation. */
+export function gateHighlightPosition(dial: Pick<DOMRect, "left" | "right" | "top" | "bottom">,
+    w: number, h: number, width: number, height: number, hasNext: boolean) {
+  const edge = (n: number, max: number) => Math.max(0, Math.min(n, max));
+  if (!hasNext && dial.right + 8 + w <= width) {
+    return { left: dial.right + 8, top: edge((dial.top + dial.bottom - h) / 2, height - h), side: "right", tip: 0 };
+  }
+  const left = edge(dial.left, width - w);
+  const above = dial.bottom + 8 + h > height && dial.top >= 8 + h;
+  return {
+    left, top: edge(above ? dial.top - 8 - h : dial.bottom + 8, height - h),
+    side: above ? "above" : "below", tip: edge((dial.left + dial.right) / 2 - left, w),
+  };
+}
+
+export function placeGateHighlight(node: HTMLElement, dial: HTMLElement) {
+  return followHint(node, dial, (rect, w, h, width, height) => {
+    const place = gateHighlightPosition(rect, w, h, width, height, node.classList.contains("stacked"));
+    if (node.dataset.side !== place.side) node.dataset.side = place.side;
+    node.style.setProperty("--tip", place.tip + "px");
+    return place;
+  });
+}
+
 /** Follow slot animations, the HUD offset and late-arriving text while visible. */
 function followHint(node: HTMLElement, anchor: HTMLElement, position: typeof buffHintPosition) {
   let frame: number;

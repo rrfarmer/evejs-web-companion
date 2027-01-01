@@ -6,7 +6,7 @@ const { EventEmitter } = require("node:events");
 const { deflateSync } = require("node:zlib");
 const { configureLocalFlight, flightHeaders, localImage } = require("../src/localFlight");
 const { worldGateway, WORLD_GATEWAY } = require("../src/gamePort/worldGateway");
-const { createPublicGateway, publicGatewayUrl } = require("../src/gamePort/publicGateway");
+const { createPublicGateway, eveProtoSchema, publicGatewayUrl } = require("../src/gamePort/publicGateway");
 const { gameEndpoint } = require("../src/gamePort/tcp");
 const { pilotTransportSetting } = require("../src/pilotTransport");
 const { createFlightTables } = require("../src/clientData/flightTables");
@@ -310,6 +310,26 @@ test("renewal uses the authenticated game connection and stops at logout", async
   t.mock.timers.tick(60000);
   assert.equal(calls.length, 1);
   assert.deepEqual(resets, [3, 3]);
+});
+
+test("stargate lock gateway uses empty reads, uint64 identifiers and a UTC timestamp", () => {
+  const schema = eveProtoSchema();
+  const api = "eve_public.stargate.lock.api.";
+  for (const name of ["GetRestrictedSystemsRequest", "GetRequest"]) {
+    assert.deepEqual(schema.encode(api + name, {}), Buffer.alloc(0));
+  }
+  const gate = { sequential: "50016566" }, solarsystem = { sequential: "30100000" };
+  const expiry = { seconds: "1798999999", nanos: 731000000 };
+  for (const [name, payload] of [
+    ["GetRestrictedSystemsResponse", { solarsystems: [solarsystem] }],
+    ["RestrictedSystemsNotice", { solarsystems: [solarsystem] }],
+    ["GetResponse", { gate, expiry }],
+    ["ActivatedNotice", { solarsystem, gate, expiry }],
+    ["DeactivatedNotice", { solarsystem, gate }],
+  ]) {
+    const message = api + name;
+    assert.deepEqual(schema.decode(message, schema.encode(message, payload)), payload);
+  }
 });
 
 test("gateway requests and notices use the login and close together", async () => {

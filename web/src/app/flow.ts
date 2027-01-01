@@ -333,6 +333,7 @@ import { decodeAgentLocationWrap } from "../bridge/agentHeader.ts";
 import { ATTRIBUTE_DIFFICULTY_TIER, ATTRIBUTE_WEATHER_ID, DEFAULT_GAME_MODE_SETTING, GAME_MODES, abyssErrorsOfRefusal, activateEntranceGate, deployEntranceGate, type AbyssErrorEntry, type GameModeID } from "../bridge/abyssalKeys.ts";
 import type { PocketTimer } from "../bridge/pocketTimer.ts";
 import { createPocketTimerFlow } from "./pocketTimerFlow.ts";
+import { createGateLockFlow, GATE_LOCK_API, type GateLock } from "./gateLockFlow.ts";
 import { DEFAULT_ACTIVE_RESULT_FILTERS, EMPTY_RESULTS_HISTORY, type CustomResultFilter, clearResults, decodeScanStopped, heldResult, injectResults, lastResults, registerResults, sitesAsProbeResults, type ResultFilterSettings, type ResultsHistory } from "../bridge/probeResults.ts";
 import { decodeObjectives } from "../bridge/missionObjectives.ts";
 import { decodeClientMission, pageObjectives, pageOnMissionChange, type ClientMission } from "../bridge/missionPage.ts";
@@ -4634,6 +4635,8 @@ export interface AppFlow {
   loadWalletOverview(): Promise<void>;
   /** The active Abyssal or Void Space run's simulation deadline, shared with the Crimewatch strip. */
   readonly abyssalTimer: ReadableSignal<PocketTimer | null>;
+  /** Current system's permitted exit and wall deadline, when the gateway reports a lock. */
+  readonly gateLock: ReadableSignal<GateLock | null>;
   /** The pocket's collapse warning the HUD shows for its eight seconds (_display_expiry_message); null where none. */
   readonly collapseWarning: ReadableSignal<{ readonly seconds: number } | null>;
   /** The Ship Restrictions window open (bridge/dungeonTracking.ts): its dungeon, its gate and their restrictions once read; null where closed. */
@@ -8846,6 +8849,10 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     if (record.type === "snapshot") {
       store.apply({ type: "live/resynchronize", epoch, sequence });
       if (record.reason === "cursor_not_replayable") {
+        if (options.gamePortStreamOnly) {
+          gateLocks.reset();
+          gateLocks.enterSystem(store.flight.get().status?.solarSystemID ?? null);
+        }
         void loadChat(store.chat.get().activeChannel);
       }
       return;
@@ -8895,6 +8902,9 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       const notice = (event.notice ?? {}) as Record<string, JsonValue>;
       if (typeof notice.typeName === "string") {
         const payload = notice.payload ?? null;
+        if (options.gamePortStreamOnly && notice.typeName.startsWith(GATE_LOCK_API) && pushesTaken.take(record.cursor)) {
+          gateLocks.notice(notice.typeName, payload);
+        }
         if (notice.typeName.startsWith(SHIP_ENTITLEMENT_GATEWAY + "ship.")) shipEmblemsChanged.update(n => n + 1);
         if (notice.typeName === SHIP_COSMETIC_GATEWAY + "SetNotice") {
           const applied = decodeShipSkinrAppliedState(payload);
@@ -10660,6 +10670,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
 
   function stopLiveStream(): void {
     pocketTimers.reset();
+    gateLocks.reset();
     academyTravelConversation.set(false);
     systemEffects.observe(null);
     rackRefreshes.clear();
@@ -15611,6 +15622,10 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       const entered = abyssalLocationEntered(room);
       if (entered !== null && abyssChain === null) abyssRoomEntered(entered);
     },
+  });
+  const gateLocks = createGateLockFlow({
+    read: request => api.publicGatewayRequest(request, {}, callOptions),
+    serverNow,
   });
   let taleDataAskedFor: number | null = null;
   function askTaleData(solarSystemID: number | null): void {
@@ -33423,6 +33438,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     }
     if (status.inSpace) pocketTimers.enterSystem(status.solarSystemID);
     else pocketTimers.reset();
+    if (options.gamePortStreamOnly) gateLocks.enterSystem(status.solarSystemID);
     // The incursion where the page finds its pilot already in a system (incursionSvc is told by OnTaleData once, after
     // the system is come to): in another system what was held is not this one's; the BFF is asked once for the system.
     if (flightSystemChanged) {
@@ -47863,6 +47879,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     loadCorpWalletJournal,
     walletOverview: readonlySignal(walletOverviewSignal),
     abyssalTimer: pocketTimers.timer,
+    gateLock: gateLocks.lock,
     collapseWarning: pocketTimers.warning,
     shipRestrictions: readonlySignal(shipRestrictionsSignal),
     readDungeonShipRestrictions,

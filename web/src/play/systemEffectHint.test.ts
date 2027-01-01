@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { getShipTraits } from "../app/api.ts";
 import type { ShipTraitBonus, ShipTraitsHeld } from "../bridge/hullBrowser.ts";
-import { buffHintPosition, timerHintPosition } from "../ui/buffHint.ts";
+import { buffHintPosition, gateHighlightPosition, timerHintPosition } from "../ui/buffHint.ts";
 import { NUMBERED_EFFECT, PLAIN_EFFECT, systemEffectHint } from "./systemEffectHint.ts";
 
 const held: ShipTraitsHeld = { traits: new Map(), unitNameIDs: new Map([[105, 600]]) };
@@ -54,6 +54,15 @@ test("timer details stay joined to the dial when the engagement list opens above
   assert.deepEqual(timerHintPosition({ left: 104, top: 12 }, 300, 72, 1024, 720), { left: 120, top: 28 });
   assert.deepEqual(timerHintPosition({ left: 300, top: 140 }, 240, 280, 380, 350), { left: 140, top: 70 });
   assert.deepEqual(timerHintPosition(dial, 300, 400, 280, 350), { left: 0, top: 0 });
+});
+
+test("the lock highlight leaves the neighboring cloak visible and points at the link on narrow screens", () => {
+  const dial = { left: 104, right: 136, top: 12, bottom: 44 };
+  assert.deepEqual(gateHighlightPosition(dial, 204, 30, 1440, 900, false), { left: 144, top: 13, side: "right", tip: 0 });
+  assert.deepEqual(gateHighlightPosition(dial, 204, 30, 1440, 900, true), { left: 104, top: 52, side: "below", tip: 16 });
+  assert.deepEqual(gateHighlightPosition(dial, 204, 30, 280, 300, false), { left: 76, top: 52, side: "below", tip: 44 });
+  assert.deepEqual(gateHighlightPosition({ ...dial, top: 220, bottom: 252 }, 204, 30, 280, 256, true),
+    { left: 76, top: 182, side: "above", tip: 44 });
 });
 
 test("effect hints face away from the capacitor and follow a shifted HUD inside the viewport", () => {
