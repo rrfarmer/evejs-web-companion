@@ -338,6 +338,7 @@ import { gateAllowed, gatesForRoute } from "../nav/stargateAccess.ts";
 import { createHudRoute, type HudRoute } from "./hudRoute.ts";
 import { createLiveSecurity } from "./liveSecurity.ts";
 import { createManualGateJump, type GateVisit } from "./manualGateJump.ts";
+import { createGateWarnings, invasionSystems } from "./gateWarnings.ts";
 import { DEFAULT_ACTIVE_RESULT_FILTERS, EMPTY_RESULTS_HISTORY, type CustomResultFilter, clearResults, decodeScanStopped, heldResult, injectResults, lastResults, registerResults, sitesAsProbeResults, type ResultFilterSettings, type ResultsHistory } from "../bridge/probeResults.ts";
 import { decodeObjectives } from "../bridge/missionObjectives.ts";
 import { decodeClientMission, pageObjectives, pageOnMissionChange, type ClientMission } from "../bridge/missionPage.ts";
@@ -10692,6 +10693,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     pocketTimers.reset();
     gateLocks.reset();
     securityLevels.reset();
+    invasions.reset();
     academyTravelConversation.set(false);
     systemEffects.observe(null);
     rackRefreshes.clear();
@@ -23199,9 +23201,25 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     return jettisonCall(bridgeDo, async () => decodeFlightStatus((await api.getFlightStatus(callOptions)).flight), itemIDs);
   }
 
+  const invasions = invasionSystems(async method => systemIDsIn(await bridgeAsk("map", method, [])));
+  const warnBeforeJump = createGateWarnings({
+    graph: loadRouteGraph,
+    modified: id => securityLevels.levels.get().get(id),
+    invasions,
+    criminal: () => {
+      const pilot = onlineCharacterID();
+      return !!pilot && !!store.flight.get().crimewatch?.states.criminals.members.some(id => Number(id) === pilot);
+    },
+    ask: askDialog,
+    changed: () => {
+      const notify = "The destination’s security status changed. Try the jump again.";
+      sayDialog("CustomNotify", { type: "dict", entries: [["notify", notify]] }, notify, "notify");
+    },
+  });
   const liveGate = options.gamePortStreamOnly && options.liveStargate;
   const confirmGate = liveGate ? createManualGateJump({
     visit: liveGate,
+    warnings: warnBeforeJump,
     tariffs: () => api.loadGateTariffs(callOptions),
     warFactionID: () => store.station.get().online?.warFactionID ?? null,
     restricted: gateLocks.isRestricted,
@@ -38388,14 +38406,11 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
   // reads them: the systems where pods were killed in the last day by the map service's GetHistory each time
   // (clientPathfinderService.py UpdatePodKillList, 238 to 249: each system whose value3 is above nothing; the answer
   // kept by the transport for as long as the server says, as the client's object cache keeps it); the Triglavians'
-  // and EDENCOM's minor victory systems once (mapSvc.py 504 to 513, Memoize); EDENCOM's fortress systems each time
-  // (501 to 502). A read that fails adds nothing, and is not kept.
+  // and EDENCOM's victory and fortress systems through the same memoized reads as stargate jumps (mapSvc.py 500 to 513).
   const MAP_HISTORY_STAT_KILLS = 3;
-  let triglavianVictories: readonly number[] | null = null;
-  let edencomVictories: readonly number[] | null = null;
   const systemIDsIn = (answer: JsonValue): number[] => {
     const items = isListValue(answer) ? answer.items : Array.isArray(answer) ? answer : [];
-    return items.map(Number).filter((id) => Number.isSafeInteger(id) && id > 0);
+    return items.map(wholeNumberOf).filter((id): id is number => id !== null && id > 0);
   };
   async function avoidedListsFor(stored: StoredAutopilotSettings): Promise<AvoidedLists> {
     const lists: { -readonly [Tick in AvoidanceTick]?: readonly number[] } = {};
@@ -38411,19 +38426,8 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
         lists.pfAvoidPodKill = [];
       }
     }
-    if (avoidanceTickOn(stored, "pfAvoidTriglavianTales")) {
-      if (triglavianVictories === null) {
-        triglavianVictories = await bridgeAsk("map", "GetTriglavianMinorVictorySystems", []).then(systemIDsIn, () => null);
-      }
-      lists.pfAvoidTriglavianTales = triglavianVictories ?? [];
-    }
-    if (avoidanceTickOn(stored, "pfAvoidEdencomSystems")) {
-      const fortresses = await bridgeAsk("map", "GetEdencomFortressSystems", []).then(systemIDsIn, () => []);
-      if (edencomVictories === null) {
-        edencomVictories = await bridgeAsk("map", "GetEdencomMinorVictorySystems", []).then(systemIDsIn, () => null);
-      }
-      lists.pfAvoidEdencomSystems = [...fortresses, ...(edencomVictories ?? [])];
-    }
+    if (avoidanceTickOn(stored, "pfAvoidTriglavianTales")) lists.pfAvoidTriglavianTales = await invasions.triglavian();
+    if (avoidanceTickOn(stored, "pfAvoidEdencomSystems")) lists.pfAvoidEdencomSystems = await invasions.edencom();
     return lists;
   }
 
@@ -38767,6 +38771,13 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
         }
       },
       confirmGate,
+      confirmAutopilotJump: options.gamePortStreamOnly ? (origin, destination, current) => {
+        const ship = store.flight.get().status?.shipID;
+        return warnBeforeJump(origin, destination, () => {
+          const status = store.flight.get().status;
+          return current() && !!ship && status?.shipID === ship && status.inSpace && status.solarSystemID === origin;
+        });
+      } : undefined,
       autopilotGateAllowed: options.gamePortStreamOnly ? async (systemID, gateID) => {
         const access = await gateLocks.ready();
         return store.flight.get().status?.solarSystemID === systemID && gateAllowed(access, systemID, gateID);

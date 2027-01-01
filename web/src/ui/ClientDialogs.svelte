@@ -50,7 +50,7 @@
   import { changeQuickbar } from "./marketQuickbar.ts";
   import { addFolder, addType } from "../bridge/marketQuickbar.ts";
   import {
-    DIALOG_TYPE_TITLES, INFORMATION_TITLE, NUMERIC_WORD_LABELS, OWN_DIALOG_TITLES, iskWords, questionMarkup, questionText, wordsLabels, wordsNameRefs,
+    DIALOG_TYPE_TITLES, INFORMATION_TITLE, NUMERIC_WORD_LABELS, OWN_DIALOG_TITLES, dialogTexture, iskWords, questionMarkup, questionText, wordsLabels, wordsNameRefs,
     type ClientWording,
   } from "../bridge/questions.ts";
   import { labelEscaped } from "../bridge/labelMarkup.ts";
@@ -861,7 +861,7 @@
       : own || (typeof typeWords === "string" && typeWords !== "" ? typeWords : OWN_TITLES[typeTitle] ?? "Information");
     const body = first.type === null ? first.said.fallback : questionText(partOf(first.said, "body"), nameOf, client) || first.said.fallback;
     const suppress = $words.templates[suppressKey(first.said.dialog)];
-    return { said: first.said, title, body, markup: bodyMarkup(first.said, first.type !== null), suppress: !first.said.pilotInControl && typeof suppress === "string" ? first.said.suppressAnswer ?? suppress : null };
+    return { said: first.said, title, body, icon: dialogTexture(first.said.values), markup: bodyMarkup(first.said, first.type !== null), suppress: !first.said.pilotInControl && typeof suppress === "string" ? first.said.suppressAnswer ?? suppress : null };
   });
   // The box's checkbox, unticked for each box put up.
   let keepTicked = $state(false);
@@ -873,10 +873,10 @@
     keepTicked = false;
   });
   /** The box answered: OK, Yes or No; the answer kept where the checkbox is ticked and the dialog lets it be kept. */
-  function answerBox(answer: "ok" | "yes" | "no"): void {
+  function answerBox(answer: "ok" | "yes" | "no" | "cancel"): void {
     const shownBox = box;
     if (shownBox === null) return;
-    if (keepTicked && answerKept(shownBox.suppress, answer)) flow.keepDialogAnswer(shownBox.said.dialog, answer);
+    if (answer !== "cancel" && keepTicked && answerKept(shownBox.suppress, answer)) flow.keepDialogAnswer(shownBox.said.dialog, answer);
     if (answer === "ok" && shownBox.said.answers === undefined) flow.dismissDialog(shownBox.said.n);
     else flow.answerDialog(shownBox.said.n, answer === "yes" || answer === "ok");
   }
@@ -1194,6 +1194,11 @@
 
 <svelte:window onkeydown={event => {
   if (event.key !== "Escape" || !inFront) return;
+  if (box?.said.answers === "okcancel" && !event.defaultPrevented && !event.isComposing) {
+    event.preventDefault();
+    if (!event.repeat) answerBox("cancel");
+    return;
+  }
   if ($asked !== null && !event.defaultPrevented) {
     event.preventDefault();
     answerQuantity(false);
@@ -1963,7 +1968,7 @@
 
 {#if box !== null}
   <div class="client-dialog-shade" class:modal={inFront}>
-    <div class="client-dialog" role="alertdialog" aria-label={box.title} data-dialog={box.said.dialog} data-in-front={inFront}>
+    <div class="client-dialog" role="alertdialog" aria-modal={inFront} aria-label={box.title} data-dialog={box.said.dialog} data-in-front={inFront}>
       {#if !inFront && pilotName !== null}
         <span class="for-pilot">For {pilotName}</span>
       {/if}
@@ -1998,7 +2003,10 @@
           </div>
         </div>
       {:else}
-        <div class="body"><LabelText markup={box.markup} {followerOf} /></div>
+        <div class="body" class:illustrated={box.icon !== null}>
+          {#if box.icon !== null}<img src={clientTexture(box.icon)} width="48" height="48" alt="" />{/if}
+          <div><LabelText markup={box.markup} {followerOf} /></div>
+        </div>
       {/if}
       {#if box.suppress !== null}
         <label class="keep">
@@ -2012,12 +2020,12 @@
           <button type="button" use:focusDefault={inFront && box.said.defaultAnswer === "no" ? box.said.n : null} onclick={() => answerBox("no")}>{wordOf("UI/Common/Buttons/No", "No")}</button>
         {:else if box.said.pilotInControl}
           <button type="button" onclick={() => answerBox("ok")}>{wordOf("UI/Commands/TakeStructureControl", "Take Control")}</button>
-          <button type="button" use:focusDefault={inFront ? box.said.n : null} onclick={() => answerBox("no")}>{wordOf("UI/Generic/Cancel", "Cancel")}</button>
+          <button type="button" use:focusDefault={inFront ? box.said.n : null} onclick={() => answerBox("cancel")}>{wordOf("UI/Generic/Cancel", "Cancel")}</button>
         {:else if box.said.answers === "okcancel"}
           <!-- uiconst.OKCANCEL: OK the question's yes, Cancel its no. -->
           <button type="button" use:focusDefault={inFront && box.said.defaultAnswer === "ok" ? box.said.n : null}
             onclick={() => answerBox("ok")}>{wordOf("UI/Common/Buttons/OK", "OK")}</button>
-          <button type="button" onclick={() => answerBox("no")}>{wordOf("UI/Common/Buttons/Cancel", "Cancel")}</button>
+          <button type="button" onclick={() => answerBox("cancel")}>{wordOf("UI/Common/Buttons/Cancel", "Cancel")}</button>
         {:else}
           <button type="button" use:focusDefault={inFront ? box.said.n : null}
             onclick={() => answerBox("ok")}>
@@ -2152,6 +2160,7 @@
   .client-dialog { pointer-events: auto; display: flex; flex-direction: column; gap: 0.6rem; width: min(26rem, calc(100vw - 2rem));
     padding: 0.75rem 1rem; background: #14273a; color: #d6e6f7; border: 1px solid #3c6f9e; }
   .body { margin: 0; white-space: pre-line; }
+  .body.illustrated { display: grid; grid-template-columns: 48px 1fr; gap: 0.75rem; align-items: start; }
   /* The client's label starts a new line at each line break in its text (trinity, Tr2LabelTextParser.cpp 360 to 375). */
   .strip-text { white-space: pre-line; }
   .answers { display: flex; justify-content: flex-end; gap: 0.4rem; }

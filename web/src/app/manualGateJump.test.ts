@@ -13,7 +13,7 @@ const tariff = {
 };
 const table = { 77918: tariff };
 
-function setup() {
+function setup(warnings?: Parameters<typeof createManualGateJump>[0]["warnings"]) {
   const events: { key: string; fields: JsonValue; buttons: string }[] = [];
   const origin: GateVisit = {
     systemID: turnur, destinationSystemID: zarzakh, destinationGateID: exit, typeID: 77918, shipID: 5, mass: 1250000,
@@ -23,7 +23,7 @@ function setup() {
     lock: null as GateLock | null, faction: null as number | null, answer: async (_key: string) => true,
   };
   const approve = createManualGateJump({
-    visit: () => state.gate, serverNow: () => 1000, lock: () => state.lock,
+    warnings, visit: () => state.gate, serverNow: () => 1000, lock: () => state.lock,
     tariffs: async () => state.available ? readGateTariffs(table) : null,
     warFactionID: () => state.faction, restricted: id => id === zarzakh,
     firstWarning() { const first = state.first; state.first = false; return first; },
@@ -33,6 +33,21 @@ function setup() {
   });
   return { state, events, origin, run: (from = gate, to = exit) => approve(from, to, () => state.current) };
 }
+
+test("manual warnings precede any toll or first visit and expire if the ship changes", async () => {
+  for (const outcome of ["decline", "accept", "ship"]) {
+    let change = () => {};
+    const { state, events, origin, run } = setup(async (from, to, current) => {
+      assert.deepEqual([from, to, current()], [turnur, zarzakh, true]);
+      change();
+      return outcome !== "decline";
+    });
+    if (outcome === "ship") change = () => { state.gate = { ...origin, shipID: 6 }; };
+    assert.equal(await run(), outcome === "accept");
+    assert.equal(events.some(e => e.key.includes("Toll")), outcome === "accept");
+    assert.equal(state.first, outcome !== "accept");
+  }
+});
 
 test("gate prices use fitted ball mass, binary32 rates, minimum cost, discount and whole ISK", () => {
   assert.deepEqual(gateToll(tariff, 12000000, null), { amount: 503670, aligned: false });

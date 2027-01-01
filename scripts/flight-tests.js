@@ -21,6 +21,7 @@ const tests = [
   "web/src/app/navigationFlow.test.ts",
   "web/src/app/gateLockFlow.test.ts",
   "web/src/app/manualGateJump.test.ts",
+  "web/src/app/gateWarnings.test.ts",
   "web/src/nav/stargateAccess.test.ts",
   "web/src/app/hudRoute.test.ts",
   "web/src/play/routeSky.test.ts",

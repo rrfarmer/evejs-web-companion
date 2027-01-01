@@ -5755,6 +5755,8 @@
     if (document.querySelector("dialog[data-avatar][open]")) return;
     if (e.type === "keydown" && e.code === "PrintScreen") printPressed = true;
     if (stage !== "game") return;
+    // An active message box owns Escape and keyboard input while a pilot decides.
+    if (e.defaultPrevented || document.querySelector('.client-dialog[role="alertdialog"][data-in-front="true"]')) return;
     if (probeFilterKey(e)) return;
     const cmd = commandForKey(e);
     if (cmd !== UI_POINTER_COMMAND) dismissPointerOverlay();

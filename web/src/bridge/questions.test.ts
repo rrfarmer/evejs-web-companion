@@ -11,6 +11,7 @@ import {
   createBotPresses,
   decodeQuestion,
   dialogOfKey,
+  dialogTexture,
   questionNameRefs,
   questionText,
   wordsKey,
@@ -36,6 +37,15 @@ const DECLINE: JsonValue = {
   askedAtMs: 1_000_000,
   expiresAtMs: 1_110_000,
 };
+
+test("a dialog can name a local icon with customicon", () => {
+  const path = "res:/ui/Texture/WindowIcons/triglavians.png";
+  assert.equal(dialogTexture({ type: "dict", entries: [["customicon", path]] }), path);
+  assert.equal(dialogTexture(null), null);
+  for (const invalid of ["https://example.invalid/icon.png", "res:/ui/texture/../map.png", 1, "res:/ui/texture/icon.png?x"]) {
+    assert.equal(dialogTexture({ type: "dict", entries: [["customicon", invalid]] }), null);
+  }
+});
 
 test("the server's decline question decodes whole", () => {
   const question = decodeQuestion(DECLINE);

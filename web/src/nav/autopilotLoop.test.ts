@@ -266,6 +266,40 @@ test("autopilot checks the live exit just before a jump and discards a replaced 
   }
 });
 
+test("autopilot runs the destination warnings before the lock and jump, including player gates", async () => {
+  for (const throughJumpGate of [false, true]) {
+    for (const outcome of ["decline", "accept", "replace", "menu"]) {
+      const mock = makeMock();
+      Object.assign(mock.state, { docked: false, inSpace: true, stationID: null, shipMode: "STOP" });
+      const { deps } = makeDeps(mock);
+      const actions: string[] = [];
+      const controller = createAutopilot({
+        ...deps,
+        getSpaceSnapshot: async () => gridSnapshot(GATE_ORIGIN, 2000, ORIGIN_SYSTEM, "STOP"),
+        confirmGate: async () => { actions.push("manual"); return true; },
+        confirmAutopilotJump: async (from, to, current) => {
+          assert.deepEqual([from, to, current()], [ORIGIN_SYSTEM, DEST_SYSTEM, true]);
+          actions.push("warn");
+          if (outcome === "replace") { controller.start(PLAN); assert.equal(current(), false); }
+          return outcome !== "decline";
+        },
+        autopilotGateAllowed: async () => { actions.push("lock"); return true; },
+        jump: async () => { actions.push("jump"); },
+      });
+      controller.start({
+        ...PLAN, navigation: outcome === "menu", destinationStationID: null,
+        hops: PLAN.hops.map(hop => ({ ...hop, throughJumpGate })),
+      });
+      await controller.tick();
+      const expected = outcome === "menu" ? (throughJumpGate ? ["jump"] : ["manual", "jump"])
+        : outcome === "accept" ? (throughJumpGate ? ["warn", "jump"] : ["warn", "lock", "jump"]) : ["warn"];
+      assert.deepEqual(actions, expected, outcome);
+      assert.equal(controller.snapshot().status, outcome === "decline" ? "aborted" : "running", outcome);
+      controller.abort();
+    }
+  }
+});
+
 test("a menu warp, a refused warp and the old route's late completion cannot trigger pilot movement cues", async () => {
   for (const ending of ["menu", "refused", "cancelled", "replaced", "normal"]) {
     const mock = makeMock();

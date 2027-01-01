@@ -72,6 +72,12 @@ function parametersOf(value: unknown): Record<string, JsonValue> {
   return out;
 }
 
+/** dialog_handler._prompt_player. Only local UI textures can replace the standard icon. */
+export function dialogTexture(values: JsonValue | null): string | null {
+  const path = parametersOf(values).customicon;
+  return typeof path === "string" && /^res:\/ui\/texture\/(?:[a-z0-9_-]+\/)*[a-z0-9_-]+\.png$/i.test(path) ? path : null;
+}
+
 const wholeNumber = (value: JsonValue | undefined): number | null =>
   typeof value === "number" && Number.isSafeInteger(value) ? value : null;
 

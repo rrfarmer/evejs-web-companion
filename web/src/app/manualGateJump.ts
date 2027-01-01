@@ -15,6 +15,7 @@ export interface GateVisit {
 
 interface GateOptions {
   readonly visit: (gateID: number) => GateVisit | null;
+  readonly warnings?: (fromSystemID: number, toSystemID: number, current: () => boolean) => Promise<boolean>;
   readonly tariffs: () => Promise<GateTariffs | null>;
   readonly warFactionID: () => number | null;
   readonly restricted: (systemID: number) => boolean;
@@ -66,6 +67,7 @@ export function createManualGateJump(options: GateOptions) {
 
     asking = true;
     try {
+      if (options.warnings && (!await options.warnings(systemID, destination, () => !!visit()) || !visit())) return false;
       if (denied()) return false;
       loaded ??= await options.tariffs().catch(() => null);
       if (!visit()) return false;
