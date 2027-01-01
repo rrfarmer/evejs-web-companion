@@ -1460,6 +1460,8 @@ body.companion-ui-hidden .fly-space .space > *:not(canvas):not(.jump-flash) { vi
 /* the drones window's content padding (Window.content_padding: 16 a side and below, none on top under a header with its own
    bottom padding; inside the frame and its 1 px inset); compact keeps the window's own */
 .fly-windows .win[data-win="drones"]:not(:has(.fly-drones.compact)) > .win-body { padding: 0 16px 16px; }
+.fly-windows .win[data-win="drones"]:has(.fly-drones.short) > .win-body { padding-bottom: 0; }
+.fly-windows .win[data-win="watchlist"] > .win-body { padding: 0 8px 4px; }
 /* the probe scanner (a WidgetWindow, as the directional scanner): its header 32 high */
 .fly-windows .win[data-win="scanner"] > .win-bar { height: 32px; box-sizing: border-box; }
 

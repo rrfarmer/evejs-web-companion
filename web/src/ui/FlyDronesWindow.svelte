@@ -1127,7 +1127,8 @@
     onok={(name) => { const req = naming; naming = null; if (req) createSubGroup(req.droneGroupID, req.ids, name.trim()); }} oncancel={() => (naming = null)} />
 {/if}
 
-<div class="fly-drones" class:compact={$windowCompact} bind:this={rootEl}>
+<div class="fly-drones" class:short={!$windowCompact && spaceMax !== null && spaceMax < ($viewIcons && spaceRows.length ? 40 : 24)}
+  class:compact={$windowCompact} bind:this={rootEl}>
   {#if warpWarningShown}
     <div class="warp-warning" role="alert">
       <span class="ww-whiteout"></span>
@@ -1297,6 +1298,13 @@
   .bay-list { flex: 1 1 auto; }
   .group.bay > .sec { flex: none; }
   .space-list { margin-top: 2px; }
+  /* At minimum height UpdateBottomScrollHeight can give an occupied list
+     less than one row. Let the window body scroll to either set of orders. */
+  .bay-list:has(.row), .space-list:has(.row) { min-height: 24px; }
+  .group.bay:has(.bay-list .row) { min-height: 48px; }
+  .space-list:has(.inspace:not(.list)) { min-height: 40px; }
+  .compact .space-list:has(.inspace:not(.list)) { min-height: 36px; }
+  .short:has(.row) .list:has(.none) { display: none; }
   /* compact (UpdateHeaderPadding, _get_header_fixed_height): the header 40 high with the content extended into it -
      the bay's header in the title row, short of the header's buttons on the right (reserved_space_right); the rest of
      the header still drags the window */

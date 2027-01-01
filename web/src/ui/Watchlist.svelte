@@ -69,6 +69,7 @@
   const fleetID = $derived($fleet.authoritativeFleetID);
   const damage = $derived($fleet.watchDamage !== false);
   let twoColumns = $state(false);
+  export function columnCount(): 1 | 2 { return twoColumns ? 2 : 1; }
   let layout = $state.raw<WatchColumns>({ left: [], right: [] });
   const columns = $derived(watchColumns(watched, layout, twoColumns));
   const sides = $derived<readonly (keyof WatchColumns)[]>(twoColumns ? ["left", "right"] : ["left"]);
@@ -275,7 +276,7 @@
   const percent = (ratio: number | null): string => (ratio === null ? "" : `${Math.round(Math.max(0, Math.min(1, ratio)) * 100)}%`);
 </script>
 
-<section class="watchlist" aria-label="{word(WORDS.caption, 'Watch List')} [{watched.length}]">
+<section class="watchlist" class:framed aria-label="{word(WORDS.caption, 'Watch List')} [{watched.length}]">
   {#if !framed}
     <header>
       <h3>{word(WORDS.caption, "Watch List")} [{watched.length}]</h3>
@@ -356,6 +357,8 @@
   .watch-columns { flex: 1; display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; }
   .watch-columns.two { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .empty { justify-content: center; text-align: center; opacity: .75; padding: 5px; }
+  .framed .empty { padding: 2px; line-height: 16px; }
+  .framed .watch-columns ul:has(> .empty) { padding-bottom: 0; }
   .error { color: #ff998c; }
   ul { container: watch-column / inline-size; list-style: none; margin: 0; padding: 0 0 12px; min-height: 32px; }
   ul.over { background: rgb(123 198 222 / 14%); outline: 1px solid #77c4e0; outline-offset: -1px; }

@@ -148,7 +148,7 @@ import { directionalScannerSuppressed, probeScannerSuppressed, ZARZAKH } from ".
 import { aggressorFlagHolds, gridBracketWanted, iconAndBackgroundFlags, type BracketOverride, type OverviewRelationships, stateFlagColor } from "./overviewFilters.ts";
 import { panelErrorWords } from "../bridge/refusals.ts";
 import { PlayWindow, clientTexture } from "./window.ts";
-import { actionPanelDefaults, selectedItemLayout } from "./actionPanelDefaults.ts";
+import { flightPanelDefaults, selectedItemLayout, type FlightPanels } from "./actionPanelDefaults.ts";
 import { legacyCaptionWidth } from "./legacyHudPosition.ts";
 import { squadronOnGrid } from "./legacyFighters.ts";
 import type { FighterPanel, FighterTube } from "../bridge/fighterControls.ts";
@@ -2943,19 +2943,22 @@ export class SpaceView {
   private panelsHaveTubes = false;
   private effectEdge = 24;
   private targetLeft?: number;
-  layoutActionPanels(carrier = this.panelsHaveTubes, top = hudSettingNow("shipuialigntop"), effectEdge = this.effectEdge) {
+  private flightPanels: FlightPanels = {};
+  layoutActionPanels(carrier = this.panelsHaveTubes, top = hudSettingNow("shipuialigntop"), effectEdge = this.effectEdge, panels = this.flightPanels) {
     if (!this.legacyHud) return;
     this.panelsHaveTubes = carrier;
+    this.flightPanels = panels;
     this.effectEdge = effectEdge;
     const sides = neocomSideOffset();
     const center = innerWidth / 2 + this.legacyHud.placement.offset.get();
     this.legacyHud.root.style.setProperty("--hud-left-room", (center - sides.left) + "px");
     this.modeEl.style.setProperty("--caption-center", center + "px");
     this.modeEl.style.setProperty("--caption-width", legacyCaptionWidth(innerWidth, center, sides) + "px");
-    const bounds = actionPanelDefaults({ width: innerWidth, height: innerHeight, ...sides }, top, carrier, effectEdge);
+    const bounds = flightPanelDefaults({ width: innerWidth, height: innerHeight, ...sides }, top, carrier, effectEdge, panels);
     this.targetLeft = bounds.targetLeft;
     this.selectedWin.placeDefault(bounds.selected);
     this.overview.window.placeDefault(bounds.overview);
+    return bounds;
   }
 
   private updateCameraCenter(): void {

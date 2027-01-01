@@ -1653,7 +1653,13 @@
   let username = $state("");
   let password = $state("");
   let wins = $state<WinState[]>([]);
-  let chatFollowsDesktop = $state(false);
+  const followsDesktop = $state({ chat: false, drones: false, watchlist: false });
+  function isDesktopPanel(id: TabID): id is keyof typeof followsDesktop {
+    return id === "chat" || id === "drones" || id === "watchlist";
+  }
+  function keepPanelPositions(group: readonly TabID[]) {
+    for (const id of group) if (isDesktopPanel(id)) followsDesktop[id] = false;
+  }
   const closeGuards = new Map<TabID, () => Promise<boolean>>();
 
   function registerPlayWindowClose(id: TabID, guard: () => Promise<boolean>): () => void {
@@ -4042,7 +4048,7 @@
     fleet: { w: 270, h: 120 }, fleetBroadcastSettings: { w: 300, h: 200 }, fleetJoinRequests: { w: 310, h: 145 }, industry: { w: 1004, h: 650 }, reprocessing: { w: 600, h: 400 }, insurance: { w: 400, h: 400 }, lpStore: { w: 837, h: 430 },
   };
   function flightWindowMinimum(tab: TabID): { w: number; h: number } {
-    const size = FLIGHT_MINIMUMS[tab] ?? { w: MIN_W, h: MIN_H };
+    const size = tab === "watchlist" && watchColumns === 2 ? { w: 400, h: 50 } : FLIGHT_MINIMUMS[tab] ?? { w: MIN_W, h: MIN_H };
     const desktop = flightDesktopSize();
     return { w: Math.min(size.w, desktop.w), h: Math.min(size.h, desktop.h) };
   }
@@ -4078,7 +4084,7 @@
 
   function keepStackPlaces(id: TabID): void {
     const group = members(stacks, id);
-    if (id === "chat" && chatFollowsDesktop) return;
+    if (isDesktopPanel(id) && followsDesktop[id]) return;
     for (const win of wins) if (group.includes(win.id)) keepPlace(win);
   }
 
@@ -4132,6 +4138,7 @@
     const anchor = wins.find(w => w.id === target);
     if (!anchor || !wins.some(w => w.id === id)) return;
     rememberStacks(joinStacks(stacks, id, target));
+    keepPanelPositions(members(stacks, id));
     wins = fitOpenStack(wins, id, anchor);
     raiseApp(id);
     activeWinKey = id;
@@ -4140,6 +4147,7 @@
   function detachPlayWindow(id: TabID): void {
     const win = wins.find(w => w.id === id);
     if (!win) return;
+    keepPanelPositions(members(stacks, id));
     rememberStacks(splitStack(stacks, id));
     const desktop = flightDesktopSize();
     const x = win.x + win.w + 32 <= desktop.w ? win.x + 32 : Math.max(0, win.x - 32);
@@ -4150,13 +4158,15 @@
   }
 
   function movePlayWindow(win: WinState, x: number, y: number): void {
-    if (win.id === "chat" && (Math.round(x) !== win.x || Math.round(y) !== win.y)) chatFollowsDesktop = false;
-    wins = placeStack(wins, members(stacks, win.id), { ...win, x: Math.round(x), y: Math.round(y) });
+    const group = members(stacks, win.id);
+    if (Math.round(x) !== win.x || Math.round(y) !== win.y) keepPanelPositions(group);
+    wins = placeStack(wins, group, { ...win, x: Math.round(x), y: Math.round(y) });
   }
 
   function resizeFlightWindow(id: TabID, rect: WindowRect): void {
-    if (id === "chat") chatFollowsDesktop = false;
-    wins = placeStack(wins, members(stacks, id), rect);
+    const group = members(stacks, id);
+    keepPanelPositions(group);
+    wins = placeStack(wins, group, rect);
   }
   /** openWindow for the play page: its own sizes, and a new window moved off the Neocom. */
   function openFly(list: readonly WinState[], tab: TabID): WinState[] {
@@ -4166,7 +4176,7 @@
     const group = members(stacks, tab);
     const peer = list.find(w => w.id !== tab && group.includes(w.id));
     const saved = had ? null : keptPlace(tab);
-    if (!had && tab === "chat") chatFollowsDesktop = !saved;
+    if (!had && isDesktopPanel(tab)) followsDesktop[tab] = !saved && group.length === 1;
     if (peer && next.some(w => w.id === tab)) return fitOpenStack(next, tab, peer);
     if (had) return next;
     if (tab === "fitting" && defaultPlace) {
@@ -5959,7 +5969,7 @@
     fighters: !!fighterWin && $showFighterHud && !$detachedFighterHud, timers: timersShown,
   } : null));
   $effect(() => {
-    if (!chatFollowsDesktop || windowFlags("chat").locked) return;
+    if (!followsDesktop.chat || windowFlags("chat").locked) return;
     const next = sideLayout.chat;
     untrack(() => {
       const chat = wins.find(w => w.id === "chat");
@@ -5970,13 +5980,47 @@
   const infoBounds = $derived.by(() => {
     if (!spaceViewActive || !view?.legacyHud) return null;
     const { left, top, width, bottom } = sideLayout.info;
-    const chat = chatFollowsDesktop && wins.find(w => w.id === "chat" && !w.minimized);
+    const chat = followsDesktop.chat && wins.find(w => w.id === "chat" && !w.minimized);
     const limit = chat ? Math.min(bottom, chat.y - 8) : bottom;
     return { left, top, width, height: Math.max(28, limit - top) };
   });
   // Leave space for the first effect even when the bar is empty, so the
   // windows on narrow screens stay put as the first cycle starts and stops.
-  $effect(() => view?.layoutActionPanels(tubeCount > 0, $hudTop, ($hudOffset ?? 0) + Math.max(24, buffBarWidth / 2)));
+  const autoDrones = $derived(followsDesktop.drones && wins.some(w => w.id === "drones" && !w.minimized));
+  const autoWatch = $derived(followsDesktop.watchlist && wins.some(w => w.id === "watchlist" && !w.minimized));
+  const watchColumns = $derived(watchlistPanel?.columnCount() ?? 1);
+  $effect(() => {
+    const space = view;
+    if (!space?.legacyHud || !spaceViewActive) return;
+    const chat = sideLayout.chat;
+    const bounds = space.layoutActionPanels(tubeCount > 0, $hudTop, ($hudOffset ?? 0) + Math.max(24, buffBarWidth / 2), {
+      drones: autoDrones && !windowFlags("drones").locked,
+      watchlist: autoWatch && !windowFlags("watchlist").locked ? watchColumns : undefined,
+      chatRight: chat.x + chat.w,
+    });
+    if (!bounds || (!bounds.drones && !bounds.watchlist)) return;
+    untrack(() => {
+      wins = wins.map(win => {
+        if (win.id !== "drones" && win.id !== "watchlist") return win;
+        const place = bounds[win.id];
+        if (!place) return win;
+        const { left: x, top: y, width: w, height: h } = place;
+        if (win.x === x && win.y === y && win.w === w && win.h === h) return win;
+        return { ...win, x, y, w, h };
+      });
+    });
+  });
+  // WatchListPanel.UpdateColumnDisplay also applies to a window moved by hand
+  // or sharing a stack. Growing the minimum must not push it past the edge.
+  $effect(() => {
+    if (watchColumns !== 2) return;
+    const win = wins.find(w => w.id === "watchlist");
+    if (!win) return;
+    const min = flightWindowMinimum("watchlist");
+    if (win.w >= min.w) return;
+    const x = Math.min(win.x, fitLeft(win.x, min.w));
+    wins = placeStack(wins, members(stacks, "watchlist"), { ...win, x, w: min.w });
+  });
   /** What is selected in space (the view's), for the drones window's entries. */
   let spaceSelected = $state<number | null>(null);
   const miningSurveyBusy = createSignal(false);

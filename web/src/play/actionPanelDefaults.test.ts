@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { actionPanelDefaults, fitInfoPanels, sidePanelDefaults, selectedItemLayout } from "./actionPanelDefaults.ts";
+import { actionPanelDefaults, flightPanelDefaults, type PanelBounds, fitInfoPanels, sidePanelDefaults, selectedItemLayout } from "./actionPanelDefaults.ts";
 import { fighterGeometry } from "./legacyFighters.ts";
 import { hudHorizontalOffset } from "./legacyHudPosition.ts";
 import { MAX_TARGET_WIDTH, TARGET_ANCHOR_GAP, targetBarOrigin } from "./targetBarLayout.ts";
@@ -237,6 +237,73 @@ test("the narrow desktop and a shifted or growing effects row keep both ends of 
   assert.equal(actionPanelDefaults(roomy, true, false).selected.top, 208);
   assert.equal(actionPanelDefaults(roomy, true, false, 138).selected.top, 208);
   assert.equal(actionPanelDefaults(roomy, true, false, 139).selected.top, 252);
+});
+
+test("Drones follows the top right group at the native height and releases its space when closed", () => {
+  const large = { width: 1920, height: 1440, right: 48 };
+  const full = flightPanelDefaults(large, false, false, 24, { drones: true });
+  assert.deepEqual(full.drones, { left: 1290, top: 880, width: 566, height: 216 });
+  const desktop = { width: 1360, height: 800, left: 48 };
+  const shown = flightPanelDefaults(desktop, false, false, 24, { drones: true, watchlist: 1 });
+  assert.deepEqual(shown.drones, { left: 778, top: 436, width: 566, height: 156 });
+  assert.equal(shown.overview.top + shown.overview.height, shown.drones.top);
+  const released = flightPanelDefaults(desktop, false, false, 24, { watchlist: 1 });
+  assert.equal(released.drones, null);
+  assert.deepEqual(released.overview, actionPanelDefaults(desktop, false, false).overview);
+  assert.ok(released.overview.height > shown.overview.height);
+  assert.deepEqual(released.watchlist, shown.watchlist);
+});
+
+function separate(a: PanelBounds, b: PanelBounds) {
+  return a.left + a.width <= b.left || b.left + b.width <= a.left ||
+    a.top + a.height <= b.top || b.top + b.height <= a.top;
+}
+
+test("one and two watch columns leave the chat, overview, drones and legacy rack reachable", () => {
+  for (const width of [800, 900, 1024, 1200, 1360, 1920]) for (const height of [720, 768, 900, 1080]) {
+    for (const side of [48, -64]) for (const top of [false, true]) for (const fighters of [false, true]) {
+      const desktop = { width, height, left: Math.max(0, side), right: Math.max(0, -side) };
+      const { chat } = sidePanelDefaults(desktop, { offset: 0, top, readout: false, effects: 0, fighters });
+      for (const columns of [1, 2] as const) {
+        const group = flightPanelDefaults(desktop, top, fighters, 24, { drones: true, watchlist: columns, chatRight: chat.x + chat.w });
+        const { selected, overview, drones, watchlist } = group;
+        assert.ok(drones && drones.width >= 240 && drones.height >= 120);
+        assert.ok(watchlist && watchlist.width >= (columns === 2 ? 400 : 256));
+        const all = [selected, overview, drones, watchlist, { left: chat.x, top: chat.y, width: chat.w, height: chat.h }];
+        assert.ok(all.every((p, i) => all.slice(i + 1).every(other => separate(p, other))), JSON.stringify(group));
+        for (const p of [drones, watchlist]) {
+          const strip = fighters ? 282 : p.left < width / 2 + 24 && p.left + p.width > width / 2 - 24 ? 252 : 208;
+          assert.ok(p.left >= desktop.left && p.left + p.width <= width - desktop.right);
+          assert.ok(top ? p.top >= strip : p.top + p.height <= height - strip);
+        }
+      }
+    }
+  }
+});
+
+test("short windows put the watch list below the first lock, beside Overview, above Drones", () => {
+  for (const top of [false, true]) {
+    const { selected, overview, watchlist, drones } = flightPanelDefaults(
+      { width: 800, height: 600, left: 48 }, top, false, 24, { drones: true, watchlist: 1 });
+    assert.ok(drones && watchlist);
+    assert.equal(overview.top + overview.height, drones.top);
+    assert.ok(watchlist.left >= 332 && watchlist.left + watchlist.width <= overview.left);
+    assert.ok(watchlist.top >= selected.top + 164 && watchlist.top + watchlist.height <= drones.top);
+    assert.ok(overview.width >= 128 && overview.height >= 128);
+    assert.ok(top ? drones.left + drones.width <= 720 : drones.top + drones.height <= 392);
+  }
+});
+
+test("when a carrier has room for just one row, Drones and Overview share it", () => {
+  for (const top of [false, true]) {
+    const { overview, drones, watchlist } = flightPanelDefaults(
+      { width: 1024, height: 600, left: 48 }, top, true, 24, { drones: true, watchlist: 1 });
+    assert.ok(drones && watchlist);
+    assert.ok(separate(overview, drones) && separate(overview, watchlist) && separate(watchlist, drones));
+    assert.ok(drones.width >= 240 && drones.height >= 120);
+    assert.equal(overview.top, drones.top);
+    assert.ok(top ? drones.top >= 282 : drones.top + drones.height <= 318);
+  }
 });
 
 test("roomy desktops retain the large Overview and shorter ones adapt to the ship and Neocom", () => {

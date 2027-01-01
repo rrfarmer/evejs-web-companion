@@ -160,6 +160,121 @@ export function actionPanelDefaults(desktop: Desktop, hudTop: boolean, carrier: 
   return { selected, overview, targetLeft };
 }
 
+export interface FlightPanels {
+  /** Only unplaced, standalone windows reserve space in the layout. */
+  drones?: boolean;
+  watchlist?: 1 | 2;
+  chatRight?: number;
+}
+
+/** DronesWindow follows the bottom of the top-right group (GetDroneViewTop).
+ * Keep the Watch List near its usual center when there is room between the
+ * other windows. Otherwise share the right column, leaving its top rows usable. */
+export function flightPanelDefaults(
+  desktop: Desktop, hudTop: boolean, carrier: boolean, effectEdge: number, panels: FlightPanels,
+) {
+  const { selected, overview, targetLeft } = actionPanelDefaults(desktop, hudTop, carrier, effectEdge);
+  let drones: PanelBounds | null = null, watchlist: PanelBounds | null = null;
+  if (!panels.drones && !panels.watchlist) return { selected, overview, targetLeft, drones, watchlist };
+
+  const { width, height, left = 0, right = 0 } = desktop;
+  const aboveRack = carrier ? FIGHTER_TRAY_HEIGHT + 16 : 200 + PANEL_GAP;
+  const aboveEffects = carrier ? aboveRack : LEGACY_HUD_WITH_BUFFS_HEIGHT + PANEL_GAP;
+  const farRight = width - right - 16;
+  const safeLeft = Math.max(left, 0);
+  const middle = (panels.chatRight ?? left + 16 + chatWidth(width)) + PANEL_GAP;
+  const room = selected.left - PANEL_GAP - middle;
+  // The initial row of targets follows Selected Item when the HUD is at the top.
+  const top = selected.top + 164, bottom = height - (hudTop ? 54 : aboveEffects);
+  const watchMin = panels.watchlist === 2 ? 400 : 256;
+  const watchWidth = Math.max(watchMin, 360);
+  if (panels.watchlist && room >= watchMin && bottom - top >= 96) {
+    const w = Math.min(room, watchWidth), h = Math.min(160, bottom - top);
+    watchlist = {
+      left: Math.max(middle, Math.min(Math.floor((width - w) / 2), selected.left - PANEL_GAP - w)),
+      top: Math.max(top, Math.min(Math.floor((height - h) / 2), bottom - h)),
+      width: w, height: h,
+    };
+  }
+  const rightWatch = !!panels.watchlist && !watchlist;
+  if (!panels.drones && !rightWatch) return { selected, overview, targetLeft, drones, watchlist };
+
+  const stacked = selected.top + selected.height === overview.top;
+  const highest = stacked ? selected.top + 100 : overview.top;
+  const edge = Math.ceil(width / 2 + effectEdge);
+  const rack = edge > Math.min(overview.left, farRight - (rightWatch ? watchMin : 0)) ? aboveEffects : aboveRack;
+  const minWatchH = 74; // title and one member
+  // When the last few pixels are needed below the panel, put it beside the
+  // notification button rather than reserving the whole bottom strip.
+  const besideBadge = hudTop && height - 54 - highest < 128 + (panels.drones ? 120 : 0) + (rightWatch ? minWatchH : 0);
+  const end = height - (hudTop ? (besideBadge ? 16 : 54) : rack);
+  const edgeRight = besideBadge ? Math.min(farRight, width - 80) : farRight;
+  const extraRoom = Math.max(0, edgeRight - safeLeft);
+  const watchW = Math.min(extraRoom, Math.max(watchMin, Math.min(watchWidth, edgeRight - overview.left)));
+  const droneW = Math.min(extraRoom, Math.max(240, edgeRight - overview.left));
+  if (panels.drones && stacked && end - highest < 128 + 120 && end - top >= 128) {
+    // A low ceiling over a fighter tray can leave only a single row below
+    // Selected Item. Keep both the drone orders and Overview scrollable.
+    const rowRight = edgeRight;
+    const occupied = watchlist ? watchlist.left + watchlist.width : middle + (rightWatch ? watchMin : 0);
+    const space = Math.max(240 + 128, rowRight - occupied);
+    const w = Math.max(240, Math.min(droneW, Math.floor(space / 2)));
+    const ow = Math.min(overview.width, space - w);
+    const x = rowRight - w - ow;
+    const y = x >= selected.left ? overview.top : top;
+    overview.left = x;
+    overview.top = y;
+    overview.width = ow;
+    overview.height = end - y;
+    drones = { left: x + ow, top: y, width: w, height: Math.min(156, end - y) };
+    if (rightWatch || (watchlist && watchlist.left + watchlist.width > x)) watchlist = { left: Math.max(safeLeft, x - watchMin), top, width: watchMin, height: Math.min(160, end - top) };
+    return { selected, overview, targetLeft, drones, watchlist };
+  }
+  const share = rightWatch && panels.drones && end - highest < 128 + 120 + minWatchH;
+  const minExtra = (panels.drones ? 120 : 0) + (rightWatch && !share ? minWatchH : 0);
+  // Keep one row of actions above the Overview on a small screen.
+  if (stacked && overview.top + 128 + minExtra > end) {
+    const trim = Math.min(selected.height - 100, overview.top + 128 + minExtra - end);
+    selected.height -= trim;
+    overview.top -= trim;
+  }
+  const spare = end - overview.top - 128;
+  const droneH = panels.drones ? Math.max(120, Math.min(height >= 1020 ? 216 : 156, spare - (rightWatch && !share ? minWatchH : 0))) : 0;
+  const watchH = rightWatch ? Math.max(minWatchH, Math.min(160, spare - droneH)) : 0;
+  overview.height = Math.max(128, Math.min(overview.height, end - overview.top - droneH - watchH));
+  const y = overview.top + overview.height;
+
+  // On very short desktops the minimum sizes cannot all fit. Keep the
+  // controls and title bars reachable even when the windows must overlap.
+  const place = (w: number, h: number, start: number, limit: number): PanelBounds => ({
+    left: edgeRight - w, width: w, height: h,
+    top: Math.max(hudTop ? Math.min(rack, Math.max(0, height - h)) : 0, Math.min(start, limit - h)),
+  });
+  if (panels.drones) drones = place(droneW, droneH, y, end);
+  if (share && drones) {
+    const beside = Math.max(middle + watchMin, overview.left);
+    const available = y - Math.max(top, overview.top);
+    if (farRight - beside >= 128 && available >= 76 && edgeRight - middle < watchMin + 240) {
+      // A narrow single-column list fits next to the overview above Drones.
+      overview.left = beside;
+      overview.width = farRight - beside;
+      const h = Math.min(160, available);
+      watchlist = { left: middle, top: y - h, width: watchMin, height: h };
+    } else {
+      drones.width = Math.max(240, Math.min(droneW, edgeRight - middle - watchMin));
+      drones.left = edgeRight - drones.width;
+      const limit = hudTop ? end : bottom;
+      watchlist = place(watchMin, Math.max(76, Math.min(droneH, limit - y)), y, limit);
+      watchlist.left = Math.max(safeLeft, drones.left - watchMin);
+    }
+  } else if (rightWatch && drones && besideBadge && y + watchH + droneH <= end) {
+    // The wider list goes above the narrower panel beside the badge.
+    watchlist = { left: farRight - watchW, top: y, width: watchW, height: watchH };
+    drones.top = y + watchH;
+  } else if (rightWatch) watchlist = place(watchW, watchH, y + droneH, end);
+  return { selected, overview, targetLeft, drones, watchlist };
+}
+
 /** The expanded panel the pilot just chose stays open. Other panels compact in
  * their display order. Keep every header reachable if even those cannot fit. */
 export function fitInfoPanels(
