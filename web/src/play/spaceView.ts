@@ -3549,6 +3549,25 @@ export class SpaceView {
     this.refreshCameraButton();
   }
 
+  private orbitOffsets(target: THREE.Vector3 | null, dynamic: boolean, now: number, sim: number, dt: number) {
+    const { mode, orbitFraming, orbitTracking, transit } = this.flightCamera;
+    if (mode !== "orbit" || this.undockCam || this.entryCam || this.explosionCam || transit.active) {
+      orbitFraming.reset();
+      return null;
+    }
+    const ball = this.lookAt === null ? this.snapshot?.ship : this.snapshot?.entities.find(e => e.itemID === this.lookAt);
+    const holder = ball && this.marks.get(ball.itemID);
+    const subject = ball && holder ? {
+      heading: holder.quaternion,
+      radius: this.zoomRadius(ball.itemID) ?? ball.radius,
+      speed: Math.hypot(ball.velocity.x, ball.velocity.y, ball.velocity.z),
+    } : null;
+    return orbitFraming.step(this.camera, this.controls, {
+      target, chase: this.chasing, subject, dynamic, reducedMotion: this.reducedMotion.matches,
+      ramp: orbitTracking.ramp(sim),
+    }, now, dt);
+  }
+
   private get chasing(): boolean {
     return this.flightCamera.mode === "orbit" && this.trackedObjective !== null
       && this.trackedObjective === (this.lookAt ?? this.snapshot?.ship?.itemID);
@@ -3583,6 +3602,7 @@ export class SpaceView {
 
   private aimSpaceCamera(direction: THREE.Vector3): void {
     if (!this.controls.enabled || this.flightCamera.mode === "pov") return;
+    this.flightCamera.transit.stop(this.camera, this.controls.target);
     const dist = this.camera.position.distanceTo(this.controls.target);
     if (setCameraDistance(this.camera.position, this.controls.target, direction.clone().negate(), dist)) this.controls.update();
   }
@@ -7438,7 +7458,10 @@ export class SpaceView {
     const miningShipChanged = this.lastMiningShip !== null && ego != null && this.lastMiningShip !== ego.itemID;
     if (ego) this.lastMiningShip = ego.itemID;
     const gridReset = this.live.resets !== this.seenResets;
-    if (gridReset || hullChanged) this.flightCamera.transit.stop(this.camera, this.controls.target);
+    if (gridReset || hullChanged) {
+      this.flightCamera.transit.stop(this.camera, this.controls.target);
+      this.flightCamera.orbitFraming.reset();
+    }
     if ((gridReset || hullChanged) && this.flightCamera.tactical.detached) this.focusOn(null);
     if (gridReset && this.seenSystem !== systemID) this.damageDealers.clear();
     if (gridReset) this.missileFx.reset();
@@ -7721,6 +7744,7 @@ export class SpaceView {
     }
     if (snap) for (const o of [this.overview, ...this.extraOverviews]) o.update(snap.entities, (x) => this.distanceTo(x), relations, snap.ship);
     const jump = this.gateJump;
+    let orbitTarget: THREE.Vector3 | null = null;
     let wormholeStopElapsed: number | null = null;
     if (jump?.wormhole && jump.arrivedAt !== null && now - jump.orderedAt >= WORMHOLE_MIDDLE_MS) {
       const sim = this.live.effectSimNow() ?? now;
@@ -7784,6 +7808,7 @@ export class SpaceView {
         } else if (this.flightCamera.mode === "tactical") {
           interest = { id: target, position: point };
         } else if (this.controls.enabled && this.flightCamera.mode === "orbit") {
+          orbitTarget = point;
           this.flightCamera.orbitTracking.step(this.camera.position, this.controls.target, point,
             this.chasing && mark ? mark.quaternion : null, bracketSimNow ?? now, this.reducedMotion.matches);
         }
@@ -8119,7 +8144,8 @@ export class SpaceView {
       // by moving the eye. The tactical position animator owns that position.
       if (this.flightCamera.tactical.tracking.active) this.camera.lookAt(this.controls.target);
       else this.controls.update();
-      this.flightCamera.transit.render(this.camera, this.controls.target, now);
+      const framing = this.orbitOffsets(orbitTarget, settings.dynamicCameraMovement, now, bracketSimNow ?? now, dt);
+      this.flightCamera.transit.render(this.camera, this.controls.target, now, framing);
     }
     // the shake: the point looked at moved across the view for this frame (the controls look at their target again next)
     const shakeSim = bracketSimNow ?? now;

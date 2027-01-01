@@ -25,9 +25,13 @@ export class OrbitTracking {
     return MathUtils.clamp((now - this.since) / TRACK_MS, 0, 1);
   }
 
+  ramp(now: number) {
+    return MathUtils.smoothstep(this.progress(now), 0, 1);
+  }
+
   /** The initial part of the tracking ramp suppresses a manual turn. */
   turning(now: number) {
-    return MathUtils.smoothstep(this.progress(now), 0, 1) < .4;
+    return this.ramp(now) < .4;
   }
 
   step(eye: Vector3, focus: Vector3, target: Vector3, chase: Quaternion | null,

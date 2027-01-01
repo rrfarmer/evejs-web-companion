@@ -1,5 +1,6 @@
 import { MathUtils, Vector3, type PerspectiveCamera } from "three";
 import { setCameraPose, validCameraPosition } from "./spaceCameraPose.ts";
+import { orbitZoomFraction } from "./cameraZoomLimits.ts";
 
 // The three components of TacticalCamera.default_eyePosition are 40 km.
 // The simulation's positive Z points along negative Z in the scene.
@@ -23,9 +24,7 @@ export function restoredOrbitDistance(distance: number, near: number, far: numbe
   { minDistance, maxDistance }: { minDistance: number; maxDistance: number }) {
   if (!(far > near) || !Number.isFinite(far) || !Number.isFinite(maxDistance))
     return MathUtils.clamp(distance, minDistance, maxDistance);
-  const floor = Math.min(.2 + near / far, 1) ** 9;
-  const proportion = MathUtils.clamp((distance - near) / (far - near), floor, 1);
-  return minDistance + proportion * (maxDistance - minDistance);
+  return minDistance + orbitZoomFraction(distance, near, far) * (maxDistance - minDistance);
 }
 
 /** BaseCamera.Transit moves the rendered eye and aim by temporary offsets.
@@ -36,6 +35,8 @@ export class CameraTransit {
   private applied = false;
   private readonly eye = new Vector3();
   private readonly aim = new Vector3();
+  private readonly visibleEye = new Vector3();
+  private readonly visibleAim = new Vector3();
 
   get active() { return this.move !== null; }
 
@@ -71,19 +72,25 @@ export class CameraTransit {
     this.move = null;
   }
 
-  render(camera: PerspectiveCamera, target: Vector3, now: number) {
-    if (!this.move) return;
+  /** A switch and dynamic framing share a single visible pose. Restore
+   * the original before applying either so visual offsets never accumulate. */
+  render(camera: PerspectiveCamera, target: Vector3, now: number, framing?: { eye: Vector3; aim: Vector3 } | null) {
     this.restore(camera, target);
-    const { eye, aim, start, duration } = this.move;
-    const remaining = 1 - MathUtils.smoothstep(now - start, 0, duration);
-    if (!remaining) {
-      this.move = null;
-      return;
+    let amount = 1;
+    if (this.move) {
+      amount = 1 - MathUtils.smoothstep(now - this.move.start, 0, this.move.duration);
+      if (!amount) {
+        this.move = null;
+        return;
+      }
     }
+    const offsets = this.move ?? framing;
+    if (!offsets) return;
     this.eye.copy(camera.position);
     this.aim.copy(target);
     this.applied = setCameraPose(camera.position, target,
-      this.eye.clone().addScaledVector(eye, remaining), this.aim.clone().addScaledVector(aim, remaining));
+      this.visibleEye.copy(this.eye).addScaledVector(offsets.eye, amount),
+      this.visibleAim.copy(this.aim).addScaledVector(offsets.aim, amount));
     if (this.applied) camera.lookAt(target);
     else this.move = null;
   }

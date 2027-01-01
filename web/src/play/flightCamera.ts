@@ -7,6 +7,7 @@ import { approachCamera, povZoomProgress } from "./flightCameraMotion.ts";
 import { TacticalCameraMotion } from "./tacticalCameraMotion.ts";
 import { CameraTransit, defaultTacticalEye, restoredOrbitDistance, tacticalDirection } from "./cameraTransit.ts";
 import { OrbitTracking } from "./orbitTracking.ts";
+import { OrbitFraming } from "./orbitFraming.ts";
 
 export const cameraChoices = [
   { mode: "tactical", command: "CmdSetCameraTactical", path: "Tooltips/Hud/TacticalCamera", name: "Tactical camera", icon: "tactical" },
@@ -63,6 +64,7 @@ export class FlightCamera {
   readonly tactical = new TacticalCameraMotion();
   readonly transit = new CameraTransit();
   readonly orbitTracking = new OrbitTracking();
+  readonly orbitFraming = new OrbitFraming();
   private readonly tacticalBearing = defaultTacticalEye();
   private tacticalRadius = this.tacticalBearing.length();
   private orbit: { eye: Vector3; fov: number; near: number; far: number } | null = null;
@@ -102,6 +104,7 @@ export class FlightCamera {
     }
     this.tactical.reset(controls);
     this.orbitTracking.reset();
+    this.orbitFraming.reset();
     this.mode = next;
     this.povTransition = null;
     this.wheel = 0;
@@ -122,7 +125,7 @@ export class FlightCamera {
     controls.minDistance = options.limits?.minDistance ?? saved.near;
     controls.maxDistance = options.limits?.maxDistance ?? saved.far;
     if (next === "tactical") {
-      const bearing = tacticalDirection(from === "pov" ? this.tacticalBearing : direction);
+      const bearing = tacticalDirection(from === "pov" ? this.tacticalBearing : oldEye.clone().sub(oldTarget));
       const distance = MathUtils.clamp(this.tacticalRadius, controls.minDistance, controls.maxDistance);
       setCameraDistance(camera.position, controls.target, bearing, distance);
     } else if (next === "orbit") {

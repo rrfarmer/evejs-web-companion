@@ -16,6 +16,14 @@ export function lockedOrbit(system: number | null): boolean {
   return cameraIDForSystem("orbit", system) !== "shiporbit";
 }
 
+/** GetZoomProportion raised back to the ninth power. Both framing and
+ * camera changes use this linear fraction, including the close limit. */
+export function orbitZoomFraction(distance: number, near: number, far: number) {
+  if (!(far > near) || !Number.isFinite(distance) || !Number.isFinite(far)) return 1;
+  const floor = Math.min(.2 + near / far, 1) ** 9;
+  return Math.min(1, Math.max(floor, (distance - near) / (far - near)));
+}
+
 /** cameraUtil.GetBallRadius prefers the loaded model over its Destiny
  * collision ball. Use the fallback until its bounding sphere is known. */
 export function focusRadius(ball: number, model?: number | null): number {
