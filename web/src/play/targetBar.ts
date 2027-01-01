@@ -239,6 +239,12 @@ const CSS = `
 .target-bar .tb-inline .tb-icons { left: 2px !important; top: 50% !important; translate: 0 -50%; transform-origin: center left; }
 .target-bar .tb-inline .tb-labels { left: var(--tb-text) !important; width: calc(100% - var(--tb-text) - 2px) !important; top: calc(var(--tb-body) / 2 - 14px) !important; }
 .target-bar .tb-inline .tb-labels::before, .target-bar .tb-inline .tb-label:last-child { text-align: left; }
+.target-bar .tb-inline .tb-bar[aria-pressed="true"] { box-shadow: inset 2px 0 #b5e5ff; background-color: rgba(30,58,76,.8); }
+.target-bar .tb-strip .tb-labels { top: 0 !important; height: var(--tb-body) !important; display: flex; align-items: center; gap: 3px;
+  box-sizing: border-box; padding-right: 7px; }
+.target-bar .tb-strip .tb-labels::before, .target-bar .tb-strip .tb-label:last-child {
+  height: 100% !important; font-size: 11px; line-height: var(--tb-body); }
+.target-bar .tb-strip .tb-label:last-child { flex: none; width: auto !important; max-width: 53%; }
 @keyframes tb-spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
 @keyframes tb-pulse { 0%, 100% { opacity: 0.2; } 50% { opacity: 0.5; } }
 .target-bar .tb-spin { animation: tb-spin 3.5s linear infinite, tb-pulse 3s cubic-bezier(0.3333, 0, 0.6667, 1) infinite; }
@@ -793,11 +799,12 @@ class TargetInBar {
     const inline = !!compact && compact.body < 84;
     this.root.classList.toggle("tb-packed", !!compact);
     this.root.classList.toggle("tb-inline", inline);
+    this.root.classList.toggle("tb-strip", !!compact && compact.body < 30);
     if (!compact) return;
     // Scale only the ring and its overlays. Labels and the selectable area
     // stay in desktop pixels, including when the ring moves beside the text.
-    const body = Math.min(132, compact.body - 2);
-    const ring = Math.min(inline ? 44 : ICON_SIZE, body - (inline ? 4 : 32));
+    const body = Math.min(132, compact.body - (compact.body < 16 ? 0 : 2));
+    const ring = Math.min(inline ? 44 : ICON_SIZE, body - (body < 24 ? 1 : inline ? 4 : 32));
     this.root.style.setProperty("--tb-body", body + "px");
     this.root.style.setProperty("--tb-scale", String(ring / ICON_SIZE));
     this.root.style.setProperty("--tb-text", (ring + 5) + "px");

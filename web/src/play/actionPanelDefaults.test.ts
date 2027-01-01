@@ -1,9 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { actionPanelDefaults, flightPanelDefaults, type PanelBounds, fitInfoPanels, sidePanelDefaults, selectedItemLayout } from "./actionPanelDefaults.ts";
+import { actionPanelDefaults, flightPanelDefaults, flightTargetLane, type PanelBounds, fitInfoPanels, sidePanelDefaults, selectedItemLayout } from "./actionPanelDefaults.ts";
 import { fighterGeometry } from "./legacyFighters.ts";
 import { hudHorizontalOffset } from "./legacyHudPosition.ts";
-import { MAX_TARGET_WIDTH, TARGET_ANCHOR_GAP, targetBarOrigin } from "./targetBarLayout.ts";
+import { MAX_TARGET_WIDTH, TARGET_ANCHOR_GAP, targetBarOrigin, layoutTargetList, targetCorner } from "./targetBarLayout.ts";
 
 const chatPanelDefaults = (...args: Parameters<typeof sidePanelDefaults>) => sidePanelDefaults(...args).chat;
 
@@ -258,6 +258,75 @@ function separate(a: PanelBounds, b: PanelBounds) {
   return a.left + a.width <= b.left || b.left + b.width <= a.left ||
     a.top + a.height <= b.top || b.top + b.height <= a.top;
 }
+
+test("a high fighter tray keeps the automatic list below it, with manual anchors free to grow upward", () => {
+  const d = { width: 900, height: 560, left: 48 };
+  const panels = { drones: true, watchlist: 2 as const };
+  const bounds = flightPanelDefaults(d, true, true, 24, panels);
+  const lane = flightTargetLane(d.height, true, true, bounds, panels);
+  const anchor = { ...bounds.selected, ...lane };
+  assert.equal(lane.top, 282);
+  assert.equal(targetBarOrigin(anchor, 900, 560).toTop, false);
+  assert.equal(targetBarOrigin(anchor, 900, 560, [.85, .75]).toTop, true);
+  assert.ok(bounds.watchlist && bounds.watchlist.top - lane.top >= 164);
+});
+
+test("the list uses the full width above the Watch List and releases the space when it closes", () => {
+  const d = { width: 1360, height: 800, left: 48 };
+  const panels = { drones: true, watchlist: 1 as const, chatRight: 424, chatTop: 524 };
+  const open = flightPanelDefaults(d, false, false, 24, panels);
+  const lane = flightTargetLane(d.height, false, false, open, panels);
+  assert.equal(d.height - lane.reservedBottom, open.watchlist!.top);
+  const closed = flightPanelDefaults(d, false, false, 24, { ...panels, watchlist: undefined });
+  const free = flightTargetLane(d.height, false, false, closed, panels);
+  assert.equal(free.reservedBottom, 208);
+  assert.equal(flightTargetLane(d.height, false, false, closed, { ...panels, effects: true }).reservedBottom, 252);
+});
+
+test("one top-aligned effect leaves the short target list clear of Overview", () => {
+  const d = { width: 960, height: 540, left: 48 };
+  const panels = { drones: true, effects: true };
+  const b = flightPanelDefaults(d, true, false, 24, panels);
+  const lane = flightTargetLane(d.height, true, false, b, panels);
+  assert.equal(lane.top, 252);
+  assert.ok(b.overview.height >= 128 && b.drones!.height >= 120);
+  const ids = Array.from({ length: 10 }, (_, i) => i);
+  const list = layoutTargetList(ids, [], b.selected.left - TARGET_ANCHOR_GAP, d.height - lane.top, true, false,
+    () => 180, id => id === 0 ? 2 : 0, { left: lane.reservedLeft, bottom: lane.reservedBottom });
+  assert.ok(list.compact && list.compact.body >= 12 && list.compact.weapon >= 12);
+  const last = list.tracks.at(-1)!;
+  assert.ok(lane.top + last.start + last.size <= b.overview.top);
+});
+
+test("ten targets and two rows of fighter controls clear the automatic panels on both Neocom sides", () => {
+  const ids = Array.from({ length: 10 }, (_, i) => i + 1);
+  const screens = [[800, 600], [900, 560], [960, 540], [1024, 720], [1200, 800], [1360, 800], [1440, 900]] as const;
+  for (const [width, height] of screens) for (const right of [0, 48]) {
+    const desktop = { width, height, left: 48 - right, right };
+    for (const top of [false, true]) for (const fighters of [false, true]) for (const watchlist of [1, 2] as const) {
+      const { chat, info } = sidePanelDefaults(desktop, { top, fighters, offset: 0, readout: false, effects: 0 });
+      const panels = { drones: true, watchlist, chatRight: chat.x + chat.w, chatTop: chat.y };
+      const b = flightPanelDefaults(desktop, top, fighters, 24, panels);
+      const lane = flightTargetLane(height, top, fighters, b, panels);
+      const x = b.selected.left - TARGET_ANCHOR_GAP;
+      const obstacles = [b.overview, b.drones!, b.watchlist!, { left: chat.x, top: chat.y, width: chat.w, height: chat.h }];
+      for (const horizontal of [false, true]) {
+        const list = layoutTargetList(ids, [], x, height - lane.top, horizontal, false, id => id === 1 ? 180 : 164,
+          id => id === 1 ? 2 : 0, { left: lane.reservedLeft, bottom: lane.reservedBottom });
+        assert.deepEqual(list.rows.flat(), ids);
+        const grid = { ...list, x, y: lane.top, horizontal, toLeft: true, toTop: false };
+        for (const t of list.tracks) for (const c of t.cards) {
+          const pos = targetCorner(grid, c.offset, t.start, list.cardWidth, c.height);
+          const h = list.compact ? list.compact.body + (c.id === 1 ? 2 * list.compact.weapon : 0) : c.id === 1 ? 180 : 132;
+          const r = { ...pos, width: list.cardWidth, height: h };
+          assert.ok(r.left >= info.left + info.width && r.left + r.width <= x);
+          assert.ok(top ? r.top >= (fighters ? 282 : 208) : r.top + h <= height - (fighters ? 282 : 208));
+          assert.ok(obstacles.every(other => separate(r, other)));
+        }
+      }
+    }
+  }
+});
 
 test("one and two watch columns leave the chat, overview, drones and legacy rack reachable", () => {
   for (const width of [800, 900, 1024, 1200, 1360, 1920]) for (const height of [720, 768, 900, 1080]) {

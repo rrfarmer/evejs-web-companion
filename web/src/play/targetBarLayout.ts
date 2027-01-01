@@ -95,7 +95,10 @@ export function targetBarOrigin(anchor: TargetBarAnchor | null, width: number, h
       y = anchor.top;
     }
   }
-  const toLeft = growLeft ?? x > width / 2, toTop = y > height / 2;
+  // A top-mounted fighter tray can put Selected Item below the midpoint.
+  // Only a free or manually positioned anchor can grow back into the tray.
+  const toLeft = growLeft ?? x > width / 2;
+  const toTop = y > height / 2 && (position !== null || anchor?.reservedLeft === undefined);
   return {
     baseLeft: toLeft ? width - x : x,
     baseTop: toTop ? height - y : Math.max(y, anchor?.reservedTop ?? 0),
@@ -187,8 +190,12 @@ export function layoutTargetList(
     controls[line] = Math.max(controls[line]!, weaponRows(id));
   }));
   const total = controls.reduce((a, b) => a + b, 0);
-  const weapon = total ? Math.min(24, Math.max(14, Math.floor((available - lines * 32) / total))) : 0;
-  const body = Math.max(28, Math.floor((available - weapon * total) / lines));
+  // Below 30 px the name and distance share a single line of 11 px text.
+  // Keep at least 12 px for it and for each fighter or weapon control.
+  const minimum = 12;
+  const minWeapon = available < lines * minimum + total * 14 ? minimum : 14;
+  const weapon = total ? Math.min(24, Math.max(minWeapon, Math.floor((available - lines * 32) / total))) : 0;
+  const body = Math.max(minimum, Math.floor((available - weapon * total) / lines));
   const heights = controls.map(n => body + weapon * n);
   return {
     rows: packed, capacity, cardWidth, compact: { body, weapon },

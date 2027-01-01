@@ -6023,6 +6023,8 @@
       placedDrones: autoDrones ? undefined : panelBounds(droneFrame),
       placedWatchlist: autoWatch ? undefined : panelBounds(watchFrame),
       chatRight: chat.x + chat.w,
+      chatTop: chat.y,
+      effects: buffBarWidth > 0,
     });
     if (!bounds || (!bounds.drones && !bounds.watchlist)) return;
     untrack(() => {

@@ -8,8 +8,7 @@ export interface PanelBounds { left: number; top: number; width: number; height:
 const CHAT_MIN_WIDTH = 260;
 const PANEL_GAP = 8;
 
-export function targetBottomInset(top: boolean, carrier: boolean, effects: boolean) {
-  if (top) return 0;
+function targetHudHeight(carrier: boolean, effects: boolean) {
   if (carrier) return FIGHTER_TRAY_HEIGHT + 16;
   return (effects ? LEGACY_HUD_WITH_BUFFS_HEIGHT : 200) + PANEL_GAP;
 }
@@ -171,8 +170,45 @@ export interface FlightPanels {
   drones?: boolean;
   watchlist?: 1 | 2;
   chatRight?: number;
+  chatTop?: number;
+  effects?: boolean;
   placedDrones?: PanelBounds;
   placedWatchlist?: PanelBounds;
+}
+
+/** The automatic list starts beside Selected Item. A centered Watch List
+ * can make the area above it more useful than a thin column to its right.
+ * Compare only whole columns, leaving manually positioned windows alone. */
+export function flightTargetLane(
+  height: number, hudTop: boolean, carrier: boolean,
+  bounds: ReturnType<typeof flightPanelDefaults>, panels: FlightPanels,
+) {
+  const { selected, targetLeft, overview, drones, watchlist } = bounds;
+  const x = selected.left - TARGET_ANCHOR_GAP;
+  const inset = targetHudHeight(carrier, !!panels.effects);
+  const top = Math.max(selected.top, hudTop ? inset : 0);
+  const end = height - (hudTop ? 0 : inset);
+  const edges: { right: number; top: number }[] = [];
+  for (const rect of [overview, drones, watchlist]) {
+    if (rect && rect.left < x && rect.top + rect.height > top) {
+      edges.push({ right: rect.left + rect.width, top: rect.top });
+    }
+  }
+  if (panels.chatRight !== undefined && panels.chatTop !== undefined) {
+    edges.push({ right: panels.chatRight, top: panels.chatTop });
+  }
+  let reservedLeft = targetLeft, reservedBottom = height - end, best = 0;
+  for (const left of [targetLeft, ...edges.map(e => e.right + PANEL_GAP / 2)]) {
+    if (left < targetLeft || x - left < MAX_TARGET_WIDTH) continue;
+    const columns = Math.floor((x - left) / MAX_TARGET_WIDTH);
+    const limit = Math.min(end, ...edges.filter(e => e.right > left).map(e => e.top));
+    const score = columns * (limit - top);
+    if (score <= best) continue;
+    best = score;
+    reservedLeft = left;
+    reservedBottom = height - limit;
+  }
+  return { top, reservedLeft, reservedBottom };
 }
 
 function intersects(a: PanelBounds, b: PanelBounds | null) {
@@ -227,8 +263,11 @@ function automaticPanels(
   const safeLeft = Math.max(left, 0);
   const middle = (panels.chatRight ?? left + 16 + chatWidth(width)) + PANEL_GAP;
   const room = selected.left - PANEL_GAP - middle;
-  // The initial row of targets follows Selected Item when the HUD is at the top.
-  const top = selected.top + 164, bottom = height - (hudTop ? 54 : aboveEffects);
+  // A high effect bar can sit below Selected Item's top edge. The first
+  // target then begins below the effects, even when there is only one icon.
+  const start = hudTop ? targetHudHeight(carrier, !!panels.effects) : 0;
+  const firstLock = selected.top + 164;
+  const top = Math.max(firstLock, start + 164), bottom = height - (hudTop ? 54 : aboveEffects);
   const watchMin = panels.watchlist === 2 ? 400 : 256;
   const watchWidth = Math.max(watchMin, 360);
   if (panels.watchlist && room >= watchMin && bottom - top >= 96) {
@@ -255,7 +294,7 @@ function automaticPanels(
   const extraRoom = Math.max(0, edgeRight - safeLeft);
   const watchW = Math.min(extraRoom, Math.max(watchMin, Math.min(watchWidth, edgeRight - overview.left)));
   const droneW = Math.min(extraRoom, Math.max(240, edgeRight - overview.left));
-  if (panels.drones && stacked && end - highest < 128 + 120 && end - top >= 128) {
+  if (panels.drones && stacked && end - highest < 128 + 120 && end - firstLock >= 128) {
     // A low ceiling over a fighter tray can leave only a single row below
     // Selected Item. Keep both the drone orders and Overview scrollable.
     const rowRight = edgeRight;
@@ -264,13 +303,16 @@ function automaticPanels(
     const w = Math.max(240, Math.min(droneW, Math.floor(space / 2)));
     const ow = Math.min(overview.width, space - w);
     const x = rowRight - w - ow;
-    const y = x >= selected.left ? overview.top : top;
+    const rowTop = Math.min(top, end - 128);
+    const y = x >= selected.left ? overview.top : rowTop;
     overview.left = x;
     overview.top = y;
     overview.width = ow;
     overview.height = end - y;
     drones = { left: x + ow, top: y, width: w, height: Math.min(156, end - y) };
-    if (rightWatch || (watchlist && watchlist.left + watchlist.width > x)) watchlist = { left: Math.max(safeLeft, x - watchMin), top, width: watchMin, height: Math.min(160, end - top) };
+    if (rightWatch || (watchlist && watchlist.left + watchlist.width > x)) {
+      watchlist = { left: Math.max(safeLeft, x - watchMin), top: rowTop, width: watchMin, height: Math.min(160, end - rowTop) };
+    }
     return { selected, overview, targetLeft, drones, watchlist };
   }
   const share = rightWatch && panels.drones && end - highest < 128 + 120 + minWatchH;
@@ -307,7 +349,10 @@ function automaticPanels(
       drones.width = Math.max(240, Math.min(droneW, edgeRight - middle - watchMin));
       drones.left = edgeRight - drones.width;
       const limit = hudTop ? end : bottom;
-      watchlist = place(watchMin, Math.max(76, Math.min(droneH, limit - y)), y, limit);
+      // On a short carrier desktop, Overview can end above the first lock.
+      // Keep the Watch List beside Drones while leaving the full target row.
+      const watchTop = Math.max(y, top);
+      watchlist = place(watchMin, Math.max(76, Math.min(droneH, limit - watchTop)), watchTop, limit);
       watchlist.left = Math.max(safeLeft, drones.left - watchMin);
     }
   } else if (rightWatch && drones && besideBadge && y + watchH + droneH <= end) {
