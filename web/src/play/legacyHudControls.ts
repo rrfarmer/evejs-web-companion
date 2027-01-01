@@ -423,6 +423,7 @@ export class LegacyHudControls {
     for (const [name, command, icon, y] of [["Zoom in", "CmdZoomIn", 43, 16], ["Zoom out", "CmdZoomOut", 44, 48]] as const) {
       const b = this.button(this.buttons, 56, y, name, icons + "44_32_" + icon + ".png", () => this.onCommand(command));
       b.classList.add("zoom");
+      b.setAttribute("data-window-zoom", "");
       this.tip(b, () => this.word(command === "CmdZoomIn" ? "UI/Inflight/ZoomIn" : "UI/Inflight/ZoomOut") ?? name, command);
     }
 

@@ -137,6 +137,7 @@
   import { linkFollowerOf } from "./linkFollowers.ts";
   import PanelHost from "./PanelHost.svelte";
   import PlanetMode from "./PlanetMode.svelte";
+  import { zoomOverSpace, type ZoomDirection, type ZoomTarget } from "../play/viewZoom.ts";
   import CustomsOffice from "./CustomsOffice.svelte";
   import type { MoonRefinery } from "../bridge/moonMining.ts";
   import { METENOX_TYPE_ID, type AutoMoonMiner, type MoonMaterialBay } from "../bridge/autoMoonMining.ts";
@@ -4905,10 +4906,18 @@
     return () => { customsTarget = null; customsTrigger = null; };
   });
   let planetSurface = $state.raw<Colony | null>(null);
-  let planetModeView: { canLeave: () => boolean; escapeCanLeave: () => boolean } | undefined = $state();
+  let planetModeView: ZoomTarget & { canLeave: () => boolean; escapeCanLeave: () => boolean } | undefined = $state();
   let planetModeTrigger: HTMLElement | null = null;
   let planetViewRequest = 0;
   const planetInMode = $derived($planets?.colonies?.find(colony => colony.planetID === planetModeID) ?? planetSurface);
+
+  function zoomActiveView(direction: ZoomDirection, activeSystemMap: ZoomTarget | null = null): boolean {
+    if (systemMenu) return true;
+    return zoomOverSpace(direction, {
+      planetOpen: planetInMode !== null, planet: planetModeView,
+      activeSystemMap, dockMap, starMap, mapInFront,
+    });
+  }
 
   async function showPlanetInMode(planetID: number) {
     const pilot = session;
@@ -5868,12 +5877,12 @@
       requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>(".send-box textarea")?.focus());
       return;
     }
-    // CmdZoomIn / CmdZoomOut with the star map open (the starmap view the active one): eveCommands._Zoom - the starmap view's ZoomBy
-    if ((cmd === "CmdZoomIn" || cmd === "CmdZoomOut") && !systemMenu && !e.defaultPrevented && dockMap?.zoom(cmd === "CmdZoomIn" ? -1 : 1)) {
-      e.preventDefault();
+    // The space view handles its own key bindings while uncovered. A
+    // covered view ignores keys, but the foreground planet still accepts zoom.
+    if ((cmd === "CmdZoomIn" || cmd === "CmdZoomOut") && !systemMenu && (!view || docked || planetInMode)) {
+      if (zoomActiveView(cmd === "CmdZoomIn" ? -1 : 1)) e.preventDefault();
       return;
     }
-    if ((cmd === "CmdZoomIn" || cmd === "CmdZoomOut") && starMap) { e.preventDefault(); starMap.zoomStep(cmd === "CmdZoomIn" ? -1 : 1); return; }
     if (cmd === "OpenBountyOffice") {
       e.preventDefault();
       toggleBountyOffice();
@@ -7565,6 +7574,7 @@
     }, { system: st?.solarSystemName ?? "", security: st?.security ?? null }, {
       covered: () => planetInMode !== null,
       mapInFront: () => !!starMap,
+      zoomActiveView,
       onNeocom: neocomOpen,
       createNeocom: () => createFlightNeocom(s),
       stances: s.flow.shipStances,

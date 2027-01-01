@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { PerspectiveCamera, Vector3 } from "three";
 import { cameraMultiplier, normalizeCameraSliders } from "./cameraSettings.ts";
 import { DistanceZoom, orbitAngle } from "./flightCameraMotion.ts";
+import { planetZoomDelta } from "./viewZoom.ts";
 import { gfx, onGfx, resetGfx, setGfx } from "./gfxSettings.ts";
 
 test("graphics reset clears the sliders and vertical inversion while preserving wheel inversion", () => {
@@ -70,6 +71,31 @@ test("successive zoom commands build on the pending ninth-root fraction around a
   assert.ok(Math.abs(measure() - distance(.572)) < 1e-7);
   assert.ok(camera.position.clone().sub(pivot).normalize().distanceTo(dir) < 1e-8);
   assert.deepEqual(controls.target, pivot);
+});
+
+test("planet commands move by a ninth-power zoom step and stop on manual camera input", () => {
+  const camera = new PerspectiveCamera();
+  camera.position.set(0, 0, 3.75);
+  const controls = { target: new Vector3(), minDistance: 1.1, maxDistance: 4 };
+  const distance = (p: number) => 1.1 + 2.9 * p ** 9;
+  const start = ((3.75 - 1.1) / 2.9) ** (1 / 9);
+  const zoom = new DistanceZoom();
+  assert.equal(zoom.active, false);
+  zoom.add(camera, controls, planetZoomDelta(-1));
+  assert.equal(zoom.active, true);
+  zoom.step(camera, controls, .1, .5);
+  assert.ok(Math.abs(camera.position.z - distance(start - .009)) < 1e-8);
+  for (let i = 0; i < 200; i++) zoom.step(camera, controls, 1 / 60, .5);
+  assert.equal(zoom.active, false);
+  assert.ok(Math.abs(camera.position.z - distance(start - .018)) < 1e-8);
+  zoom.add(camera, controls, planetZoomDelta(1));
+  zoom.step(camera, controls, .2, .5);
+  assert.ok(Math.abs(camera.position.z - 3.75) < 1e-8);
+  zoom.add(camera, controls, planetZoomDelta(-1));
+  zoom.cancel();
+  zoom.step(camera, controls, .1, .5);
+  assert.equal(zoom.active, false);
+  assert.ok(Math.abs(camera.position.z - 3.75) < 1e-8);
 });
 
 test("zoom stops at the ship and far limits and a subsequent frame or invalid orbit cancels it", () => {

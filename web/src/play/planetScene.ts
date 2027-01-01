@@ -1,5 +1,7 @@
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+import { DistanceZoom } from "./flightCameraMotion.ts";
+import { planetZoomDelta } from "./viewZoom.ts";
 import { EXTRACTOR_HEAD_LIMIT } from "../bridge/extractorSurvey.ts";
 import { MIN_INSTALLATION_SPACING, type SurfaceCoordinates } from "../bridge/planetConstruction.ts";
 import { linkKey } from "../bridge/planetRouting.ts";
@@ -94,6 +96,9 @@ export class PlanetScene {
     return m;
   }
   private readonly controls: OrbitControls;
+  private readonly zoom = new DistanceZoom();
+  private zoomFrame: number | null = null;
+  private zoomTime = 0;
   private readonly sun = new THREE.DirectionalLight(0xffffff, 2.7);
   private readonly links = new THREE.Group();
   private readonly linkPreview = new THREE.Group();
@@ -142,6 +147,7 @@ export class PlanetScene {
     this.camera.position.set(1, .4, 3.75);
     this.controls.update();
     this.controls.addEventListener("change", this.draw);
+    this.controls.addEventListener("start", this.cancelZoom);
     this.scene.background = new THREE.Color(0x071018);
     this.scene.add(this.links, this.linkPreview, this.placement, this.route, this.extraction, this.sun, new THREE.AmbientLight(0x566782, 0.55));
     this.host.appendChild(this.renderer.domElement);
@@ -334,9 +340,36 @@ export class PlanetScene {
     return headAt(id, point);
   }
 
+  /** PlanetCamera uses half the base camera's default zoom speed. */
+  zoomStep(direction: -1 | 1) {
+    if (this.disposed) return;
+    this.zoom.add(this.camera, this.controls, planetZoomDelta(direction));
+    if (this.zoomFrame !== null) return;
+    this.zoomTime = performance.now();
+    this.zoomFrame = requestAnimationFrame(this.advanceZoom);
+  }
+
+  private advanceZoom = (time: number): void => {
+    this.zoomFrame = null;
+    if (this.disposed) return;
+    const seconds = Math.max(0, time - this.zoomTime) / 1000;
+    this.zoomTime = time;
+    this.zoom.step(this.camera, this.controls, seconds, .5);
+    this.controls.update();
+    if (this.zoom.active) this.zoomFrame = requestAnimationFrame(this.advanceZoom);
+    else this.draw();
+  };
+
+  private cancelZoom = (): void => {
+    this.zoom.cancel();
+    if (this.zoomFrame !== null) cancelAnimationFrame(this.zoomFrame);
+    this.zoomFrame = null;
+  };
+
   focus(pin: ColonyPin | undefined): boolean {
     const point = pin && surfacePoint(pin);
     if (!point) return false;
+    this.cancelZoom();
     // PlanetCamera._GetPitch adds a small equator-dependent offset when focusing.
     const orbit = new THREE.Spherical().setFromVector3(point);
     orbit.phi += .12 * (1 - orbit.phi / (Math.PI / 2));
@@ -390,6 +423,8 @@ export class PlanetScene {
 
   dispose(): void {
     this.disposed = true;
+    this.cancelZoom();
+    this.controls.removeEventListener("start", this.cancelZoom);
     this.resize.disconnect();
     this.controls.dispose();
     this.surveyLayer?.dispose();

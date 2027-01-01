@@ -579,6 +579,8 @@
     submitError = "";
   }
 
+  export function zoomStep(direction: -1 | 1): void { scene?.zoomStep(direction); }
+
   export function canLeave(): boolean {
     return !submitting && (!pending || window.confirm("Discard pending colony changes?"));
   }

@@ -39,11 +39,14 @@ function kept(id: string): Partial<WindowOptions> {
   try { return JSON.parse(localStorage.getItem(`companion-play-window:${id}`) ?? "{}") as Partial<WindowOptions>; } catch { return {}; }
 }
 
-// one active window: a press anywhere outside the active PlayWindow (another window, the scene) ends its active state
+// A press outside the active PlayWindow ends its active state, except
+// when the HUD is issuing a zoom command to that window.
 if (typeof document !== "undefined") {
   document.addEventListener("pointerdown", (e) => {
     const active = document.querySelector(".pw.pw-active");
-    if (active && !active.contains(e.target as Node)) active.classList.remove("pw-active");
+    if (!active || active.contains(e.target as Node)) return;
+    if (active.hasAttribute("data-accepts-zoom") && e.target instanceof Element && e.target.closest("[data-window-zoom]")) return;
+    active.classList.remove("pw-active");
   }, { capture: true });
 }
 

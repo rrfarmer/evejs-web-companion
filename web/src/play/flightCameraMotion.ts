@@ -33,6 +33,8 @@ type Focus = { target: Vector3; minDistance: number; maxDistance: number };
 export class DistanceZoom {
   private target: number | null = null;
 
+  get active(): boolean { return this.target !== null; }
+
   cancel() { this.target = null; }
 
   private fraction(camera: PerspectiveCamera, { target, minDistance, maxDistance }: Focus) {

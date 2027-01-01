@@ -393,6 +393,7 @@ export class SolarSystemMapWindow {
     this.window = new PlayWindow({ id: "solarSystemMap", caption, icon: clientTexture("res:/ui/texture/shared/brackets/solarsystem.png"),
       ...this.mapBounds(), minWidth: 400, minHeight: 300, closable: true },
     () => { this.detached = true; this.close(); });
+    this.window.root.setAttribute("data-accepts-zoom", "");
     this.window.body.classList.add("ssm");
     this.canvas.className = "ssm-canvas";
     this.canvas.style.transform = "scaleX(-1)";

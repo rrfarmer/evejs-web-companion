@@ -182,6 +182,7 @@ import { THROUGH_PORTAL, inPortalRange, samePortalOrder, type PortalOrder } from
 import { IN_WARP_HINT_LABEL } from "../bridge/gateActivation.ts";
 import { TRAVEL, travelKind, travelOffer } from "./gateTravel.ts";
 import type { GateVisit } from "../app/manualGateJump.ts";
+import type { ZoomDirection, ZoomTarget } from "./viewZoom.ts";
 import { ENTER_WORMHOLE_LABEL } from "../bridge/placeChanges.ts";
 import { hasJumpPolarization, POLARIZED_LABEL, polarizationTime, type WormholePolarization } from "./wormholePolarization.ts";
 import { activateCargoTarget, FITTING_SERVICE_LABEL, OPEN_CARGO_ICON, OPEN_CARGO_LABEL, SCOOP_CARGO_LABEL, selectedCargo, spaceServices } from "./containerInteraction.ts";
@@ -273,6 +274,7 @@ export interface SpaceViewOptions {
   covered?(): boolean;
   /** The star map is in front of space (its view takes CmdZoomIn / CmdZoomOut). */
   mapInFront?(): boolean;
+  zoomActiveView?(direction: ZoomDirection, activeSystemMap: ZoomTarget | null): boolean;
   openAutoMoonMiner?: (structureID: number) => Promise<void>;
   openMoonMaterialBay?: (structureID: number) => Promise<void>;
   boardFlexStructure?: (structureID: number, typeID: number) => Promise<void>;
@@ -4736,10 +4738,11 @@ export class SpaceView {
   }
 
   private zoomStep(cmd: "CmdZoomIn" | "CmdZoomOut"): void {
-    // (with the star map in front its view takes the zoom: the page's own handler)
-    if (this.options.mapInFront?.()) return;
     const direction = cmd === "CmdZoomIn" ? -1 : 1;
-    if (this.systemMap?.isActive) { this.systemMap.zoomStep(direction); return; }
+    const system = this.systemMap?.isActive ? this.systemMap : null;
+    if (this.options.zoomActiveView?.(direction, system)) return;
+    if (this.options.covered?.() || this.options.mapInFront?.()) return;
+    if (system) { system.zoomStep(direction); return; }
     if (this.endExplosionCamera() || !this.controls.enabled) return;
     if (this.flightCamera.mode === "pov") { this.zoomFirstPerson(direction, false); return; }
     if (!this.controls.enableZoom) return;
@@ -4880,6 +4883,7 @@ export class SpaceView {
     // notch) simulated: the active window's CmdZoomInOut where it has one (the solar system map's), else the view's
     // ZoomBy and the in-space zoom tasks share the HUD's zoom commands.
     if (cmd === "CmdZoomIn" || cmd === "CmdZoomOut") {
+      if (e.defaultPrevented) return;
       e.preventDefault();
       this.zoomStep(cmd);
       return;
