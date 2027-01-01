@@ -7,20 +7,21 @@
   import { ATTRIBUTE_FIGHTER_SQUADRON_MAX_SIZE as MAX_SIZE, type FighterAbilitySlot } from "../bridge/dogma/fighters.ts";
   import { cooldownRemaining, cycleRemaining, restrictedAbility, slotKey } from "../bridge/fighterAbilities.ts";
   import { reactivationDial } from "../play/legacyTimers.ts";
-  import { fighterDashes, fighterReading, type FighterReading, fighterGeometry, fighterInSpace, fighterPosition, sameTube, tubeProgress, type FighterPosition } from "../play/legacyFighters.ts";
+  import { fighterReading, type FighterReading, fighterGeometry, fighterInSpace, fighterPosition, sameTube, tubeProgress, type FighterPosition } from "../play/legacyFighters.ts";
+  import { fighterTubeMenu } from "./fighterTubeMenu.ts";
+  import FighterGauge from "./FighterGauge.svelte";
   import { fighterDistance as distance, fighterVelocity as velocity, watchFighterMotion } from "../play/legacyFighters.ts";
   import type { SpaceView } from "../play/spaceView.ts";
   import type { ModuleTooltipRow } from "../play/moduleTooltip.ts";
   import { safetyWarningRow } from "../play/targetSafety.ts";
   import { fighterTooltipRows, FIGHTER_TIP_LABELS, FIGHTER_TIP_ATTRIBUTES } from "../play/fighterTooltip.ts";
   import { fmtDist } from "../space/overview.ts";
-  import { ContextMenu, type ContextEntry } from "../play/contextMenu.ts";
+  import { ContextMenu } from "../play/contextMenu.ts";
   import { hideLabelShortcutTooltip, showLabelShortcutTooltip, tooltipDue } from "../play/labelShortcutTooltip.ts";
   import { shortcutOf } from "../play/shortcutKeys.ts";
   import { activeTargetName } from "../play/activeTarget.ts";
   import { allowFighterDrop, dropOnTube } from "./fighterTubeDrop.ts";
   import { clientTexture } from "./skillGroupIcons.ts";
-  import { showInfo } from "./showInfo.ts";
   import { typeIconUrl } from "./typeIcons.ts";
   import { squadronEffects } from "../play/fighterEwar.ts";
   import FighterEffects from "./FighterEffects.svelte";
@@ -55,14 +56,6 @@
   const visible = $derived($detached || $dockedToHud);
   const locked = $derived(!!$panel.error || $panel.loading || $panel.busy);
   const menu = new ContextMenu();
-  const roles = [
-    "",
-    "res:/UI/Texture/classes/ShipUI/Fighters/roleIcon_Interceptor.png",
-    "res:/UI/Texture/classes/ShipUI/Fighters/roleIcon_General.png",
-    "res:/UI/Texture/classes/ShipUI/Fighters/roleIcon_Support.png",
-    "res:/UI/Texture/classes/ShipUI/Fighters/roleIcon_AntiCapital.png",
-    "res:/UI/Texture/classes/ShipUI/Fighters/roleIcon_Bomber.png",
-  ];
   const placement = $derived("companion.ui.fightersDetachedPosition." + pilot);
   let width = $state(innerWidth), height = $state(innerHeight);
   let saved = $state<FighterPosition | null>(null);
@@ -284,58 +277,14 @@
     controls.command("CmdSelectAllFighters");
     controls.command(launch ? "CmdLaunchAllFighters" : "CmdRecallAllFightersToTubes");
   }
-  function stackClass(type: number) {
-    const attrs = sizes[type];
-    if (attrs?.[2214] || attrs?.[2742]) return 0;
-    if (attrs?.[2212] || attrs?.[2740]) return 1;
-    if (attrs?.[2213] || attrs?.[2741]) return 2;
-    return 3;
-  }
-
   function tubeMenu(event: MouseEvent, tube: FighterTube) {
     event.preventDefault();
     event.stopPropagation();
     hideLabelShortcutTooltip();
-    const { flag, squadron: squad, task } = tube;
-    const entries: (ContextEntry | null)[] = [];
-    const disabled = locked ? "Waiting for fighter assignments" : null;
     hud?.clearModuleTip();
-    if (task === "EMPTY" || task === "READY" && squad && squad.squadronSize < (sizes[squad.typeID]?.[MAX_SIZE] ?? 0)) {
-      const stacks = ($panel.stock ?? []).filter(s => !squad || squad.typeID === s.typeID)
-        .sort((a,b) => stackClass(a.typeID) - stackClass(b.typeID) || typeName(a.typeID).localeCompare(typeName(b.typeID)));
-      let previous = -1;
-      for (const s of stacks) {
-        const group = stackClass(s.typeID);
-        if (previous >= 0 && previous !== group) entries.push(null);
-        previous = group;
-        entries.push({ label: (squad ? "Top up · " : "") + typeName(s.typeID) + " × " + Math.max(1, s.quantity),
-          disabled, run: () => void controls.load(flag, s.itemID) });
-      }
-      if (!stacks.length && !squad) entries.push({
-        label: $panel.stock ? "No fighters in bay" : "Fighter bay unavailable", disabled: "Open the bay or refresh",
-      });
-      if (entries.length) entries.push(null);
-    }
-    if (squad && task === "READY") {
-      entries.push({ label: "Launch to Space", disabled, run: () => void controls.launch(false, flag) },
-        { label: "Unload from Launch Tube", disabled, run: () => void controls.unload(flag) });
-    }
-    if (squad && task === "INSPACE") {
-      entries.push({ label: "Recall to Launch Tube", disabled, run: () => void controls.recall(false, flag) },
-        { label: "Return and Orbit", disabled, run: () => void controls.moveOne(squad.itemID, "orbit") },
-        { label: "Stop", disabled, run: () => void controls.moveOne(squad.itemID, "stop") },
-        { label: "Abandon Fighter", disabled, run: () => void controls.abandon(squad.itemID, () =>
-          flow.askDialog("ConfirmAbandonFighter", { type: "dict", entries: [] },
-            "Abandon this squadron in space? You will lose control of these fighters.", "yesno", { defaultAnswer: "no" })) });
-    }
-    const space = view();
-    const ordinary = squad && space?.squadronOnGrid(host, tube) ? space.menuEntriesFor(squad.itemID) : null;
-    if (ordinary?.length) entries.push(null, ...ordinary, null);
-    else if (squad) entries.push({ label: "Show Info", info: true,
-      run: () => showInfo({ kind: "type", typeID: squad.typeID, itemID: squad.itemID }) }, null);
-    entries.push({ label: "Open Fighter Bay", run: onBay }, { label: "Refresh", run: () => void controls.refresh() });
+    const { entries, onGrid } = fighterTubeMenu(flow, tube, sizes, typeName, view(), onBay);
     const at = (event.currentTarget as HTMLElement).getBoundingClientRect();
-    menuTube = { shipID: host, tube, onGrid: !!ordinary, locked };
+    menuTube = { shipID: host, tube, onGrid, locked };
     menu.open(event.clientX || at.left, event.clientY || at.top, entries);
   }
 </script>
@@ -375,11 +324,9 @@
         {@const flying = fighterInSpace(tube.task)}
         {@const progress = tubeProgress(tube.timing, now)}
         {@const reading = squad && flying ? readings[squad.itemID] : null}
-        {@const role = squad ? roles[sizes[squad.typeID]?.[2270] ?? 0] : null}
         {@const maximum = squad ? sizes[squad.typeID]?.[MAX_SIZE] : undefined}
         {@const count = squad ? squad.squadronSize + (maximum ? "/" + maximum : "") : ""}
         {@const name = squad ? typeName(squad.typeID) : $panel.error ? "Unknown" : taskText[tube.task]}
-        {@const icon = squad ? typeIconUrl(squad.typeID) : null}
         {@const hint = squad ? [name + "  " + count, taskText[tube.task],
           ...(reading ? [distance(reading.distance) + " · " + velocity(reading.speed)] : []), "Right-click for orders"]
           : tube.task !== "EMPTY" ? [taskText[tube.task]] : ["Click to load a squadron or drag fighters from your bay."]}
@@ -392,15 +339,7 @@
             <span hidden id={"squad-hint-" + tube.flag}>{hint.join(" · ")}</span>
             <span class="face">
               {#if squad}
-                {#if icon}<img alt="" src={icon} draggable="false" class="hull" />{/if}
-                <span class="rim"></span>
-                <svg class="health" aria-hidden="true" viewBox="0 0 86 86">
-                  {#each fighterDashes(squad.squadronSize, maximum, flying, reading?.membersAtHit === squad.squadronSize ? reading.shield : null) as dash}
-                    <circle cx="43" cy="43" r="30" pathLength="360" stroke-width="2.5" fill="none" stroke={dash.tint}
-                      stroke-dasharray={dash.span + " 360"} transform={"rotate(" + dash.start + " 43 43)"} />
-                  {/each}
-                </svg>
-                {#if role}<img alt="" class="role" src={clientTexture(role)} />{/if}
+                <FighterGauge {squad} attributes={sizes[squad.typeID]} {flying} {reading} />
                 {#if picked}<span class="selected"></span>{/if}
               {/if}
               {#if progress !== null}
@@ -521,10 +460,7 @@
     position: absolute; top: 1px; left: 1px; font-size: 10px; width: 14px; height: 14px; text-align: center;
     background: url("/client-res/ui/texture/classes/shipui/fighters/squadnumberflag.png") center / contain no-repeat;
   }
-  .hull { width: 52px; height: 52px; mask: url("/client-res/ui/texture/classes/shipui/fighters/fighteritemmask.png") center / contain; }
-  .face .role { position: absolute; bottom: 18px; width: 16px; height: 16px; }
-  .health, .task-ring, .rim, .selected { position: absolute; inset: 0; width: 86px; height: 86px; }
-  .rim { background: url("/client-res/ui/texture/classes/shipui/fighters/fighteritemoverlay.png") center / contain no-repeat; }
+  .task-ring, .selected { position: absolute; inset: 0; width: 86px; height: 86px; }
   .selected::before {
     content: ""; position: absolute; inset: 0;
     background: url("/client-res/ui/texture/classes/shipui/fighters/selectionring.png") center / contain no-repeat;

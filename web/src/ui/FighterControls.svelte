@@ -4,8 +4,7 @@
   import { hasSpaceView } from "../bridge/flight.ts";
   import type { ClientStore } from "../store/clientStore.ts";
   import { resolvedName } from "../store/names.ts";
-  import type { TubeTask } from "../bridge/fighterControls.ts";
-  import { fetchTypeDogma } from "../app/api.ts";
+  import { FIGHTER_TYPES, FIGHTER_TASKS as taskText, type FighterTypes } from "../play/fighterBay.ts";
   import { clientTexture } from "./skillGroupIcons.ts";
   import { plainText } from "../bridge/clientWords.ts";
   import { activeTargetID, activeTargetName } from "../play/activeTarget.ts";
@@ -61,10 +60,6 @@
   const selected = $derived($panel.tubes.filter(t => t.squadron && $panel.selected.has(t.squadron.itemID)));
   const active = $derived(selected.some(t => t.task === "INSPACE"));
   const ready = $derived(selected.some(t => t.task === "READY"));
-  const taskText: Record<TubeTask, string> = {
-    EMPTY: "Empty", LOADING: "Loading", READY: "Ready", UNLOADING: "Unloading", LAUNCHING: "Launching",
-    INSPACE: "In space", RECALLING: "Returning", LANDING: "Landing", REFUELLING: "Refuelling",
-  };
   const typeName = (id: number) => resolvedName($names.resolved, "type", id, "Fighter " + id);
   /** In the legacy HUD, a key may activate a ship module, matching selected fighters, or both.
    * Keep targeted uses on the same safety and lock checks as a click. */
@@ -169,18 +164,8 @@
     }
   }
 
-  let sizes = $state.raw<Readonly<Record<number, Readonly<Record<number, number>>>>>({});
-  const types = $derived([...new Set([...stock.map(s => s.typeID), ...$panel.tubes.flatMap(t => t.squadron ? [t.squadron.typeID] : [])])].sort().join(","));
-  $effect(() => {
-    if (!types) return;
-    let current = true;
-    const ids = types.split(",").map(Number);
-    flow.requestNames(ids.map(id => ({ kind: "type", id })));
-    void fetchTypeDogma(ids, [MAX_SIZE, 2270, 2212, 2213, 2214, 2740, 2741, 2742], flow.requestOptions()).then(attrs => {
-      if (current) sizes = attrs;
-    }).catch(() => {});
-    return () => { current = false; };
-  });
+  const fighterTypes = getContext<() => FighterTypes>(FIGHTER_TYPES);
+  const sizes = $derived(fighterTypes?.() ?? {});
 </script>
 
 {#if legacy}

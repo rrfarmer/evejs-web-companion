@@ -95,6 +95,8 @@
   import { compressItemsInSpace } from "./compressInSpace.ts";
   import { DRAG_MIME, encodeDrag, MARKET_ITEM_DRAG_MIME } from "./dragDrop.ts";
   import { rackUnload } from "../play/rackUnload.ts";
+  import FighterBayTubes from "./FighterBayTubes.svelte";
+  import { allowGaugeDrop, dropGauge } from "./fighterGaugeDrag.ts";
   import type { InventoryPlace, ShipBay } from "../store/types.ts";
 
   /**
@@ -1125,6 +1127,7 @@
     return key === "cargo" || shipBays.some(b => b.key === key) ? placeOf(key) : null;
   }
   const dragOver = (key: string) => (e: DragEvent) => {
+    if (key === "fighter" && allowGaugeDrop(e, flow.fighters, "bay")) { dropKey = key; return; }
     const drag = windowDrag.preview(e.dataTransfer);
     const rack = rackUnload.preview(e.dataTransfer, ship?.itemID);
     if ((drag && drag.from !== key) || (rack && rackDestination(key))) { e.preventDefault(); dropKey = key; }
@@ -1143,6 +1146,7 @@
   }));
   const areaKey = $derived(containerMode ? "container" : current);
   function areaDragOver(e: DragEvent): void {
+    if (areaKey === "fighter" && allowGaugeDrop(e, flow.fighters, "bay")) return;
     const dragging = windowDrag.preview(e.dataTransfer);
     const rack = rackUnload.preview(e.dataTransfer, ship?.itemID);
     const incoming = dragging && dragging.from !== areaKey ? dragging : rack && rackDestination(areaKey) ? rack : null;
@@ -1590,6 +1594,7 @@
   }
   async function dropOn(key: string, e: DragEvent): Promise<void> {
     dropKey = null;
+    if (key === "fighter" && dropGauge(e, flow.fighters, "bay")) return;
     const rack = rackUnload.take(e.dataTransfer, ship?.itemID);
     if (rack) {
       e.preventDefault();
@@ -1927,6 +1932,9 @@
       <span class="gfill" use:morphFill={{ width: fill }}></span>
       <span class="gfill add" class:over={addOver} use:morphFill={{ width: addFill, left: fill }}></span>
     </div>
+    {/if}
+    {#if current === "fighter" && ship?.itemID}
+      <FighterBayTubes {flow} {store} host={ship.itemID} />
     {/if}
     <div class="items" role="list" tabindex="-1" onclick={(e) => { selected = []; (e.currentTarget as HTMLElement).focus({ preventScroll: true }); }} onkeydown={(e) => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "a") { e.preventDefault(); e.stopPropagation(); selected = shown.map((i) => i.itemID); } else if (!e.ctrlKey && !e.altKey && (e.key === "ArrowUp" || e.key === "ArrowDown")) { if (viewMode !== "icons") { e.preventDefault(); e.stopPropagation(); browseItems(e.key === "ArrowUp", e.shiftKey, e.currentTarget as HTMLElement); } } else if (!e.ctrlKey && !e.altKey && (e.key === "Home" || e.key === "End")) { e.preventDefault(); e.stopPropagation(); scrollListHomeEnd(e.currentTarget.firstElementChild as HTMLElement ?? e.currentTarget, e.key === "End"); } }} oncontextmenu={(e) => { e.preventDefault(); menu.open(e.clientX, e.clientY, containerMenu()); }}
       ondragover={areaDragOver} ondragleave={areaDragLeave}

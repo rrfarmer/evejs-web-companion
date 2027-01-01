@@ -10,6 +10,8 @@
     type StructureBayFlag, type StructureCargo, type StructureOrder, type StructurePlace,
   } from "../bridge/structureCargo.ts";
   import { INV_ITEMS_DRAG_TYPE, INV_FROM_DRAG_TYPE } from "./droneGroups.ts";
+  import FighterBayTubes from "./FighterBayTubes.svelte";
+  import { allowGaugeDrop, dropGauge } from "./fighterGaugeDrag.ts";
   import { typeIconUrl } from "./typeIcons.ts";
   import { clientTexture } from "./skillGroupIcons.ts";
   import { showInfo } from "./showInfo.ts";
@@ -130,7 +132,8 @@
       ? { kind: "hangar" } : { kind: "structureBay", structureID, flag: row.flagID }));
   }
 
-  function allow(event: DragEvent) {
+  function allow(event: DragEvent, place: StructurePlace) {
+    if (!busy && place === 158 && allowGaugeDrop(event, flow.fighters, "bay")) return;
     if (busy || !event.dataTransfer?.types.includes(INV_ITEMS_DRAG_TYPE)) return;
     event.preventDefault();
     event.dataTransfer.dropEffect = "move";
@@ -140,6 +143,7 @@
     event.preventDefault();
     event.stopPropagation();
     if (busy || !cargo) return;
+    if (to === 158 && dropGauge(event, flow.fighters, "bay")) return;
     try {
       const items = JSON.parse(event.dataTransfer?.getData(INV_ITEMS_DRAG_TYPE) || "[]");
       const source = JSON.parse(event.dataTransfer?.getData(INV_FROM_DRAG_TYPE) || "null");
@@ -172,7 +176,7 @@
 {#snippet stacks(rows: readonly InventoryItemRow[], place: StructurePlace)}
   {@const personal = place === STRUCTURE_HANGAR}
   <section class="stacks" data-place={place} aria-label={personal ? hangarName : bayName}
-    ondragover={allow} ondrop={e => drop(e, place)}>
+    ondragover={e => allow(e, place)} ondrop={e => drop(e, place)}>
     <header>
       <strong>{personal ? hangarName : bayName}</strong>
       {#if personal}
@@ -190,7 +194,7 @@
         <div class="row" class:current={active.includes(row.itemID)}>
           <button class="stack" data-stack={row.itemID} data-type={row.typeID}
             aria-pressed={active.includes(row.itemID)} disabled={busy} title={name}
-            draggable={!busy && !installed} ondragstart={e => drag(row, e)} ondragover={allow} ondrop={e => drop(e, place, row)}
+            draggable={!busy && !installed} ondragstart={e => drag(row, e)} ondragover={e => allow(e, place)} ondrop={e => drop(e, place, row)}
             onclick={event => select(row, event)}>
             <img src={typeIconUrl(row.typeID)} alt="" width="26" height="26"/>
             <span class="name">{name}</span>
@@ -213,7 +217,7 @@
       <nav aria-label="Structure bays">
         {#each bays as b (b.flag)}
           <button type="button" data-bay={b.flag} aria-pressed={selectedBay === b.flag} disabled={busy}
-            ondragover={allow} ondrop={e => drop(e, b.flag)} onclick={() => choose(b.flag)}>
+            ondragover={e => allow(e, b.flag)} ondrop={e => drop(e, b.flag)} onclick={() => choose(b.flag)}>
             <img src={clientTexture("res:/UI/Texture/WindowIcons/" + b.icon + ".png")} alt="" width="20" height="20"/>
             {word(b.label, b.name)}
           </button>
@@ -224,6 +228,9 @@
   </div>
   {#if error}<div class="error" role="alert">{error}</div>{/if}
   {#if cargo}
+    {#if selectedBay === 158}
+      <FighterBayTubes {flow} {store} host={structureID} structure />
+    {/if}
     {@render stacks(inBay, selectedBay)}
     {@render stacks(inHangar, STRUCTURE_HANGAR)}
     <footer>
@@ -263,6 +270,7 @@
     flex-direction: column;
     container-type: inline-size;
     height: 100%;
+    overflow-y: auto;
     min-height: 262px;
     color: #d7e0e5;
     font-size: 13px;

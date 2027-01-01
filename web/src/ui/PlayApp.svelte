@@ -102,7 +102,7 @@
   import { HEALTH_NOTIFICATIONS } from "../store/notifySettings.ts";
   import { createSession, type Session } from "../app/sessions.ts";
   import { setSessionToken, withTokenQuery } from "../app/sessionToken.ts";
-  import { bridgeDo, corpTickers, getDscanHologramTypes, loadJumpBridgeAttributes, loadTypeList, loadAgentPlaces, loadCharacterCreationState, loadContentTags, type CharacterCreationState } from "../app/api.ts";
+  import { bridgeDo, corpTickers, fetchTypeDogma, getDscanHologramTypes, loadJumpBridgeAttributes, loadTypeList, loadAgentPlaces, loadCharacterCreationState, loadContentTags, type CharacterCreationState } from "../app/api.ts";
   import { getCharacterSelectionData } from "../bridge/characterSelection.ts";
   import CharacterCreate from "./CharacterCreate.svelte";
   import PlayCharacterSelect from "./PlayCharacterSelect.svelte";
@@ -146,6 +146,7 @@
   import FlyDronesWindow from "./FlyDronesWindow.svelte";
   import FighterControlsWindow from "./FighterControls.svelte";
   import { isFighterShortcut } from "../bridge/fighterControls.ts";
+  import { FIGHTER_ATTRIBUTES, FIGHTER_TYPES, fighterTypesKey, type FighterTypes } from "../play/fighterBay.ts";
   import StructureCargoWindow from "./StructureCargo.svelte";
   import Locations from "./Locations.svelte";
   import FpsMonitor from "./FpsMonitor.svelte";
@@ -2446,6 +2447,22 @@
   let fighterWin = $state<JobDetailsWindow | null>(null);
   let fighterTray: ReturnType<typeof FighterControlsWindow> | undefined = $state();
   const fighterHull = $derived(stage === "game" ? $flight?.status?.shipID ?? null : null);
+  // The tray, station controls and inventory share one read of squadron metadata.
+  const fighterState = $derived(session?.flow.fighters.state);
+  const fighterTypeIDs = $derived(fighterTypesKey($fighterState));
+  let fighterTypes = $state.raw<FighterTypes>({});
+  setContext(FIGHTER_TYPES, () => fighterTypes);
+  $effect(() => {
+    const flow = session?.flow;
+    if (!flow || !fighterTypeIDs) { fighterTypes = {}; return; }
+    let current = true;
+    const ids = fighterTypeIDs.split(",").map(Number);
+    flow.requestNames(ids.map(id => ({ kind: "type", id })));
+    void fetchTypeDogma(ids, FIGHTER_ATTRIBUTES, flow.requestOptions()).then(attrs => {
+      if (current) fighterTypes = attrs;
+    }).catch(() => {});
+    return () => { current = false; };
+  });
   const cloneHull = $derived(!inControlSeat && fighterHull && $fitting?.activeShipID === fighterHull && cloneFacility($fitting.shipAttributes)
     ? fighterHull : null);
   let cloneLocation = "";
