@@ -94,6 +94,11 @@ version, compression or texture format it does not know. It does not guess.
 sounds to `_local/client-assets/<build>/audio/<bank>/<id>.ogg` and writes `audio/events.json` (a Wwise event's
 FNV-1 id to the sound its Play action plays), which the play page's `play/uiAudio.ts` reads.
 
+The audio builder also reads installed conversation lines and sound IDs. It follows their Play actions
+to the local English voice bank and adds matching clips under the ignored `audio/voice-en/` directory.
+Lines with no playable recording still have manual navigation. Run `.\ThreeJS.cmd assets` to refresh
+the complete offline cache, or pass `--bank all` to the audio command above to rebuild just the audio.
+
 It also writes `audio/music.json`, the music the client's Master Music Graph (node graph 805) sends:
 each music trigger's Play, Stop and Set State actions, and the switch containers, playlists and segments they
 play. `--bank all` converts their sources: 1,131 files, about 1.1 GB. The play page's `play/music.ts` reads it.

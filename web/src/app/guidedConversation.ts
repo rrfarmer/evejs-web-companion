@@ -43,7 +43,7 @@ export function conversationLines(value: unknown): ConversationLine[] {
       textID, speakerID: positive(line.speakerID),
       portrait: typeof line.portrait === "string" && /^res:\/[a-z0-9_./ -]+$/i.test(line.portrait)
         && !line.portrait.includes("..") ? line.portrait : null,
-      sound: typeof line.sound === "string" && /^[a-z0-9_]+_play$/i.test(line.sound) ? line.sound : null,
+      sound: typeof line.sound === "string" && /^voc_[a-z0-9_]+_play(?:_[0-9]+)?$/i.test(line.sound) ? line.sound : null,
       hints: items(line.hints).filter((id): id is number => positive(id) !== null),
       highlights: items(line.highlights).flatMap(raw => {
         const mark = record(raw);

@@ -21,6 +21,12 @@ test("dialogue accepts local data, never a URL or a synthesized gauge effect", (
   assert.deepEqual(conversationLines(null), []);
 });
 
+test("numbered takes stay intact and non-voice events cannot be played as dialogue", () => {
+  const rows = conversationLines(["voc_test_play_01", "voc_test_stop", "msg_alarm_play", "voc_test_play_url"]
+    .map(sound => ({ textID: 1, sound })));
+  assert.deepEqual(rows.map(row => row.sound), ["voc_test_play_01", null, null, null]);
+});
+
 test("a dialogue owns the current highlight, voice completion cannot skip the next line or reopen a closed one", async () => {
   const words = new Set<string>();
   const { start, controls } = createGuidance(async () => lines, () => 14, keys => keys.forEach(k => words.add(k)));

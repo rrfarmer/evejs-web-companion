@@ -238,16 +238,17 @@ function bufferOf(ctx: AudioContext, sound: string): Promise<AudioBuffer | null>
  */
 async function start(name: string, sounds: { sound: string; gain: number }[], volume: number,
   out: (ctx: AudioContext, sound: string) => AudioNode, entry: (typeof uiAudioLog)[number],
-  key = name.toLowerCase(), signal?: AbortSignal, voice = false): Promise<void> {
+  key = name.toLowerCase(), signal?: AbortSignal, voice = false): Promise<boolean> {
   context ??= new AudioContext();
   if (context.state === "suspended" && gfx().audioEnabled) await context.resume().catch(() => {});
   const ctx = context;
   entry.state = ctx.state;
   const buffers = await Promise.all(sounds.map((s) => bufferOf(ctx, s.sound)));
-  if (signal?.aborted) return;
+  if (signal?.aborted) return false;
   const set = playing.get(key) ?? new Set<AudioBufferSourceNode>();
   playing.set(key, set);
   const ended: Promise<void>[] | null = voice ? [] : null;
+  let spoken = false;
   for (const [n, buffer] of buffers.entries()) {
     if (!buffer) continue;
     const source = ctx.createBufferSource();
@@ -269,9 +270,12 @@ async function start(name: string, sounds: { sound: string; gain: number }[], vo
     ended?.push(new Promise<void>(resolve => source.addEventListener("ended", () => resolve(), { once: true })));
     source.start();
     entry.played = true;
+    // A voice event can also include a separate effect in the same cue.
+    if (voice && sounds[n]!.sound.startsWith("voice-en/")) spoken = true;
   }
   // The next announcement can start after every layer of this one has finished.
   if (ended) await Promise.all(ended);
+  return spoken && !signal?.aborted;
 }
 
 /**
@@ -499,8 +503,8 @@ export async function playUiEvent(name: string, signal?: AbortSignal,
     const settings = gfx();
     const volume = settings.audioEnabled ? settings.masterVolume * (voice ? settings.evevoiceGain : settings.uiGain) : 0;
     if (!sounds.length || volume <= 0) return;
-    await start(name, sounds, volume, ctx => ctx.destination, entry, undefined, signal, voice);
-    if (voice && entry.played && !signal?.aborted) options.onVoiceEnded?.();
+    const spoken = await start(name, sounds, volume, ctx => ctx.destination, entry, undefined, signal, voice);
+    if (spoken && !signal?.aborted) options.onVoiceEnded?.();
   };
   if (!voice) return play();
   if (audioOn && sounds.length) await flightVoices.enqueue(name, play, signal);

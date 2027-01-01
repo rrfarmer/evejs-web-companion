@@ -14,6 +14,7 @@ import { findPtadpcmTable, decodePtadpcm, wav } from "./lib/ptadpcm.mjs";
 import { readBlack } from "./lib/black.mjs";
 import { sdeGraphic } from "./lib/missile.mjs";
 import { clientTable } from "./lib/clientTable.mjs";
+import { conversationVoices } from "../../src/clientData/guidedConversation.js";
 
 const args = process.argv.slice(2);
 const opt = (name) => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : null; };
@@ -130,8 +131,8 @@ for (const bank of fs.readdirSync(root, { withFileTypes: true }).filter((d) => d
 const u32 = (b, o) => (b[o] | (b[o + 1] << 8) | (b[o + 2] << 16) | (b[o + 3] << 24)) >>> 0;
 const u16 = (b, o) => b[o] | (b[o + 1] << 8);
 
-// Flight announcements whose Play actions reference embedded media in the
-// localized voice bank. Resolve only their sound objects, by event name.
+// Flight announcements and installed dialogue refer to embedded English
+// media through Play actions. Include only referenced voice objects.
 const voiceBank = "res:/audio/english(us)/voice.bnk";
 const flightVoices = [
   "WarpDriveActive", "CantCloakTargeted", "CantCloakTargeting", "DeniedTargetingCloaked",
@@ -142,10 +143,13 @@ const flightVoices = [
   "AutoPilotWarpingTo", "AutoPilotWarpingToStation",
   "NoCharges", "NotEnoughPower", "NotEnoughPowerOutput",
 ];
+const soundIDs = builtData("soundIDs");
+const dialogueVoices = conversationVoices(builtData("conversations"), soundIDs);
 if (res.has(voiceBank)) {
   const targets = new Set();
-  for (const name of flightVoices) {
-    const event = objects.get(fnv1(`msg_${name}_play`));
+  const eventNames = [...flightVoices.map(name => `msg_${name}_play`), ...dialogueVoices];
+  for (const name of eventNames) {
+    const event = objects.get(fnv1(name));
     if (event?.type !== 4) continue;
     for (let i = 0; i < event.body[4]; i++) {
       const action = objects.get(u32(event.body, 5 + 4 * i));
@@ -605,6 +609,9 @@ for (const [id, o] of objects) {
 console.log(`events whose layers fade by distance: ${faded}`);
 const containers = layered;
 fs.writeFileSync(path.join(root, "events.json"), JSON.stringify(events));
+const availableVoices = [...dialogueVoices].filter(name => events[fnv1(name)]?.some(layer =>
+  (layer.s ?? layer).some(file => file.startsWith("voice-en/"))));
+console.log(`installed conversation voices: ${availableVoices.length} of ${dialogueVoices.size}`);
 // soundProps.json: a sound file's volume (v, dB: its own and its parents' summed), loop count (l: 0 for ever) and
 // attenuation (a); attenuations.json: each attenuation's volume curve by distance (s its scaling, p its points)
 fs.writeFileSync(path.join(root, "soundProps.json"), JSON.stringify(soundProps));
@@ -726,7 +733,6 @@ if (graphicIDs && buckets && explosionIDs && fs.existsSync(typeGraphicsFile)) {
 // The types' ambient sounds (typeSounds.json: typeID -> its Wwise event): spaceobjaudio.GetSoundUrl - the type's
 // soundID (the SDE's types) -> the client's soundIDs table (wwiseEvent), played at a ship as it is looked at
 // (Ship.CheckAmbientAudio / SetupAmbientAudio).
-const soundIDs = builtData("soundIDs");
 if (soundIDs && config.sde) {
   const typeSounds = {};
   for (const line of fs.readFileSync(path.join(config.sde, "types.jsonl"), "utf8").split(/\r?\n/)) {

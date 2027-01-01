@@ -16,6 +16,17 @@ function conversationPresentation(line, agent) {
   };
 }
 
+// The soundID table also names music, stop events and ambience. Read only
+// voice events used by actual dialogue lines, including numbered Play takes.
+function conversationVoice(line, sounds) {
+  const name = sounds?.[line?.sound]?.wwiseEvent;
+  return typeof name === "string" && /^voc_[a-z0-9_]+_play(?:_[0-9]+)?$/i.test(name) ? name : null;
+}
+
+function conversationVoices(rows, sounds) {
+  return new Set(Object.values(rows ?? {}).flatMap(row => list(row?.lines).map(line => conversationVoice(line, sounds))).filter(Boolean));
+}
+
 async function readGuidedConversation(data, conversationID) {
   if (!id(conversationID)) return null;
   const rows = await data.rows("conversations", [conversationID]);
@@ -32,7 +43,6 @@ async function readGuidedConversation(data, conversationID) {
     lookup("uiHighlights", lines.flatMap(line => list(line.uiHighlights))),
   ]);
   return lines.map(line => {
-    const sound = sounds?.[line.sound]?.wwiseEvent;
     const highlights = uniqueIDs(list(line.uiHighlights)).flatMap(key => {
       const highlight = effects?.[key];
       if (typeof highlight?.uiElementName !== "string" || !highlight.uiElementName) return [];
@@ -47,11 +57,11 @@ async function readGuidedConversation(data, conversationID) {
     });
     return {
       ...conversationPresentation(line, agents?.[line.agentID]),
-      sound: typeof sound === "string" && /^[a-z0-9_]+_play$/i.test(sound) ? sound : null,
+      sound: conversationVoice(line, sounds),
       hints: list(line.lineHints).flatMap(hint => id(hint?.text) ? [hint.text] : []),
       highlights,
     };
   });
 }
 
-module.exports = { readGuidedConversation, conversationPresentation };
+module.exports = { readGuidedConversation, conversationPresentation, conversationVoices };
