@@ -337,6 +337,8 @@ export interface AutopilotDeps {
   jump(fromGateID: number, toGateID: number, throughJumpGate?: boolean): Promise<void>;
   /** Menu navigation uses the character's jump checks at the gate. */
   confirmGate?(fromGateID: number, toGateID: number, current: () => boolean): Promise<boolean>;
+  /** A route plotted before a lock arrived can now point to a blocked exit. */
+  autopilotGateAllowed?(systemID: number, gateID: number): Promise<boolean>;
   dock(stationID: number): Promise<void>;
   sleep(ms: number): Promise<void>;
   now(): number;
@@ -1082,6 +1084,10 @@ export function createAutopilot(deps: AutopilotDeps): AutopilotController {
             const approved = await deps.confirmGate(action.fromGateID, action.toGateID, () => isCurrent(token));
             if (!isCurrent(token)) return;
             if (!approved) { abort(); return; }
+          } else if (!plan?.navigation && !action.throughJumpGate && deps.autopilotGateAllowed) {
+            const allowed = await deps.autopilotGateAllowed(sys, action.fromGateID);
+            if (!isCurrent(token)) return;
+            if (!allowed) { abort(); return; }
           }
           await deps.jump(action.fromGateID, action.toGateID, action.throughJumpGate === true);
           if (!isCurrent(token)) return;

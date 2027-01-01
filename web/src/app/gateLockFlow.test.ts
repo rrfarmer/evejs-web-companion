@@ -136,7 +136,71 @@ test("the six-hour dial expires on server wall time even with a frozen simulatio
   t.mock.timers.tick(4999);
   assert.equal(dials()[0]?.remainingMs, 1);
   assert.ok(f.lock.get());
+  assert.equal(f.routes.get().exitGateID, gateID);
   t.mock.timers.tick(1);
   assert.equal(f.lock.get(), null);
+  assert.equal(f.routes.get().exitGateID, null);
+  assert.equal(f.routes.get().inside, systemID);
   assert.deepEqual(dials(), []);
+});
+
+test("route reads span discovery and entry without exposing a transient open exit", async t => {
+  const f = setup();
+  t.after(f.reset);
+  const states: (number | null)[] = [];
+  t.after(f.routes.subscribe(access => states.push(access.exitGateID)));
+  f.enterSystem(systemID);
+  let done = false;
+  const access = f.ready().then(value => { done = true; return value; });
+  await f.reply(listed);
+  assert.equal(done, false);
+  assert.deepEqual(states, [null]);
+  await f.reply(activation);
+  assert.deepEqual(await access, { inside: systemID, exitGateID: gateID, restricted: new Set([systemID]) });
+  f.notice(added, { ...activation, expiry: { seconds: "1799000000" } });
+  f.notice(update, listed);
+  assert.deepEqual(states, [null, gateID], "refreshing the same exit retains the route");
+  f.notice(update, { solarsystems: [solarsystem, { sequential: other }] });
+  assert.equal((await f.ready()).restricted.has(other), true);
+  f.enterSystem(other);
+  await f.reply(null, 404);
+  assert.deepEqual(await f.ready(), { inside: other, exitGateID: null, restricted: new Set([systemID, other]) });
+});
+
+test("notices, system changes and logout release route readers ahead of obsolete replies", async t => {
+  const f = setup();
+  t.after(f.reset);
+  f.notice(update, listed);
+  f.enterSystem(systemID);
+  const entry = f.ready();
+  f.notice(added, activation);
+  assert.equal((await entry).exitGateID, gateID);
+  f.enterSystem(other);
+  f.enterSystem(systemID);
+  const second = f.ready();
+  f.enterSystem(other);
+  assert.equal((await second).inside, null);
+  f.enterSystem(systemID);
+  const last = f.ready();
+  f.reset();
+  assert.equal((await last).restricted.size, 0);
+  for (let i = 0; i < 3; i++) await f.reply(activation);
+  assert.equal((await f.ready()).inside, null);
+});
+
+test("a missing gateway reply cannot strand planning, and the next visit retries", async t => {
+  let fail = true;
+  const f = createGateLockFlow({
+    serverNow: () => expiresMs - 5000,
+    read: async name => {
+      if (fail) throw new Error("connection lost");
+      return { statusCode: 200, payload: name === list ? listed : activation };
+    },
+  });
+  t.after(f.reset);
+  f.enterSystem(other);
+  assert.equal((await f.ready()).restricted.size, 0);
+  fail = false;
+  f.enterSystem(systemID);
+  assert.equal((await f.ready()).exitGateID, gateID);
 });

@@ -1,4 +1,5 @@
 import { createSignal, readonlySignal } from "../store/signals.ts";
+import { sameAccess, type StargateAccess } from "../nav/stargateAccess.ts";
 
 export const GATE_LOCK_API = "eve_public.stargate.lock.api.";
 export const GATE_LOCK_DURATION_MS = 6 * 60 * 60 * 1000;
@@ -61,8 +62,36 @@ export function createGateLockFlow(options: {
   let listRevision = 0;
   let visit = 0;
   let expiry: ReturnType<typeof setTimeout> | null = null;
+  const unlisted = new Set<number>();
+  const routes = createSignal<StargateAccess>({ restricted: unlisted, inside: null, exitGateID: null }, sameAccess);
+  function updateRoutes() {
+    const active = lock.get();
+    routes.set({
+      restricted: systems ?? unlisted,
+      inside: current !== null && (systems?.has(current) || active) ? current : null,
+      exitGateID: active?.gateID ?? null,
+    });
+  }
 
-  function replace(next: GateLock | null) {
+  // Publish a complete route policy only after both reads. A newer
+  // visit or a pushed lock can finish the wait even if the old read stalls.
+  let pending: Promise<void> | null = null;
+  const waiting = new Set<(value: StargateAccess) => void>();
+  function publish() {
+    pending = null;
+    updateRoutes();
+    for (const resolve of waiting) resolve(routes.get());
+    waiting.clear();
+  }
+  function query(task: Promise<void>) {
+    pending = task;
+    void task.then(() => { if (pending === task) publish(); });
+  }
+  function ready(): Promise<StargateAccess> {
+    return pending ? new Promise(resolve => waiting.add(resolve)) : Promise.resolve(routes.get());
+  }
+
+  function replace(next: GateLock | null, deferRoutes = false) {
     visit++;
     if (expiry !== null) clearTimeout(expiry);
     expiry = null;
@@ -75,6 +104,7 @@ export function createGateLockFlow(options: {
         expiry = setTimeout(expire, Math.min(remaining, GATE_LOCK_DURATION_MS));
         lock.set(next);
       }
+      if (!deferRoutes) publish();
     }
     expire();
   }
@@ -96,7 +126,8 @@ export function createGateLockFlow(options: {
     const alreadyChecked = current && systems?.has(current);
     systems = next;
     if (!current || !systems.has(current)) replace(null);
-    else if (!alreadyChecked && !lock.get()) void check(current);
+    else if (!alreadyChecked && !lock.get()) query(check(current));
+    else if (!pending) publish();
   }
 
   async function discover() {
@@ -112,10 +143,9 @@ export function createGateLockFlow(options: {
   function enterSystem(systemID: number | null) {
     if (systemID === current) return;
     current = systemID;
-    replace(null);
-    if (!systemID) return;
-    if (!systems) void discover();
-    else if (systems.has(systemID)) void check(systemID);
+    if (!systemID || systems && !systems.has(systemID)) return replace(null);
+    replace(null, true);
+    query(systems ? check(systemID) : discover());
   }
 
   function notice(name: string, payload: unknown) {
@@ -141,5 +171,8 @@ export function createGateLockFlow(options: {
     replace(null);
   }
 
-  return { lock: readonlySignal(lock), enterSystem, notice, reset, isRestricted: (systemID: number) => systems?.has(systemID) === true };
+  return {
+    lock: readonlySignal(lock), routes: readonlySignal(routes), ready,
+    enterSystem, notice, reset, isRestricted: (systemID: number) => systems?.has(systemID) === true,
+  };
 }

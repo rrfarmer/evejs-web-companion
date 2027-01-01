@@ -105,6 +105,66 @@ function onboard(docked = false, onPlan?: () => Promise<void>, target = { local:
   return h;
 }
 
+test("a delayed game-port lock changes the Route panel and jump counts without removing overview gates", async t => {
+  const store = createClientStore();
+  const via = 30000003, exit = 50000113;
+  let here = ALPHA, locked = true;
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  const flow = createAppFlow(store, { livePush: false, gamePortStreamOnly: true, fetch: async (input, init) => {
+    const path = String(input);
+    let answer: unknown = { ok: true, result: null, notifications: [] };
+    if (path === "/api/map/graph") answer = {
+      ...GRAPH, systems: { ...GRAPH.systems, [via]: "Charlie" }, security: { ...GRAPH.security, [via]: 1 },
+      edges: [...GRAPH.edges, [ALPHA, via, exit, 50000301], [via, BRAVO, 50000302, 50000212]],
+    };
+    if (path === "/api/bridge/flight/status") answer = { ok: true, flight: { ...IN_SPACE, solarSystemID: here }, notifications: [] };
+    if (path === "/api/public-gateway/request") {
+      const request = JSON.parse(String(init?.body)).request;
+      if (request.endsWith(".lock.api.GetRestrictedSystemsRequest")) {
+        answer = { ok: true, statusCode: 200, payload: { solarsystems: [{ sequential: ALPHA }] } };
+      } else if (request.endsWith(".lock.api.GetRequest")) {
+        await held;
+        answer = { ok: true, statusCode: locked ? 200 : 404, payload: locked ? {
+          gate: { sequential: exit }, expiry: { seconds: String(Math.floor(Date.now() / 1000) + 300) },
+        } : null };
+      }
+    }
+    return { ok: true, status: 200, json: async () => answer } as Response;
+  } });
+  store.apply({ type: "character/online", station: null, character: {
+    characterID: 140000051, characterName: "Courier", stationID: null, structureID: null,
+    solarSystemID: ALPHA, corporationID: 1000002,
+  } });
+  const settle = () => new Promise<void>(resolve => setImmediate(resolve));
+  t.after(async () => { release(); here = via; await flow.loadFlightStatus(); });
+  await flow.loadFlightStatus();
+  flow.setDestination(BRAVO);
+  await settle();
+  let refreshed = 0;
+  t.after(flow.waypoints.subscribe(() => refreshed++));
+  const first = flow.routeWindowWaypoints();
+  flow.requestAutopilotJumps(ALPHA, [BRAVO]);
+  await settle();
+  const count = () => store.names.get().autopilotJumps[ALPHA + ":" + BRAVO];
+  assert.equal(count(), undefined);
+  release();
+  assert.deepEqual((await first)?.waypoints[0]?.between, [via]);
+  await settle();
+  assert.equal(count(), 2);
+  assert.equal(refreshed, 2);
+  assert.equal((await flow.nearbyGates(ALPHA)).length, 2);
+  assert.equal((await flow.routeOfWaypoints())?.jumps, 2);
+  here = via;
+  await flow.loadFlightStatus();
+  assert.equal(count(), undefined);
+  locked = false;
+  here = ALPHA;
+  await flow.loadFlightStatus();
+  assert.equal((await flow.routeOfWaypoints())?.jumps, 1);
+  assert.deepEqual(flow.waypoints.get(), [BRAVO]);
+});
+
 test("spoken autopilot orders distinguish gates from the last station and hand off the close approach", async () => {
   for (const [local, metres, command, voice, text] of [
     [false, 1_000_000, "CmdWarpToStuffAutopilot", "WarpingTo", "AutoPilotWarpingTo"],

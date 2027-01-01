@@ -334,6 +334,7 @@ import { ATTRIBUTE_DIFFICULTY_TIER, ATTRIBUTE_WEATHER_ID, DEFAULT_GAME_MODE_SETT
 import type { PocketTimer } from "../bridge/pocketTimer.ts";
 import { createPocketTimerFlow } from "./pocketTimerFlow.ts";
 import { createGateLockFlow, GATE_LOCK_API, type GateLock } from "./gateLockFlow.ts";
+import { gateAllowed, gatesForRoute } from "../nav/stargateAccess.ts";
 import { createManualGateJump, type GateVisit } from "./manualGateJump.ts";
 import { DEFAULT_ACTIVE_RESULT_FILTERS, EMPTY_RESULTS_HISTORY, type CustomResultFilter, clearResults, decodeScanStopped, heldResult, injectResults, lastResults, registerResults, sitesAsProbeResults, type ResultFilterSettings, type ResultsHistory } from "../bridge/probeResults.ts";
 import { decodeObjectives } from "../bridge/missionObjectives.ts";
@@ -38221,8 +38222,8 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
         if (!(await askDialog("AskAreYouSure", { type: "dict", entries: [["cons", cons]] }, `Put ${route.originalCount} waypoints in their best order?`))) return;
       }
       const graph = await loadRouteGraph();
-      const map = await pathfinderMap(graph);
       const settings = await pathfinderSettings(graph);
+      const map = await pathfinderMap(graph);
       const targets = [...route.systems, current];
       const countsFrom = new Map<number, Map<number, number | null>>();
       const jumpCount = (fromID: number, toID: number): number => {
@@ -38260,8 +38261,8 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       if (!(waypoint >= 30_000_000 && waypoint < 33_000_000)) await waypointSystemOf(waypoint);
     }
     const systemOf = (id: number): number | null => waypointSystems.get(id) ?? null;
-    const map = await pathfinderMap(graph);
     const settings = await pathfinderSettings(graph);
+    const map = await pathfinderMap(graph);
     const data = routeData(start, waypoints, systemOf, (fromID, toID) => autopilotPath(map, fromID, toID, settings));
     if (data === null) return null;
     return {
@@ -38274,19 +38275,17 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     const waypoints = heldWaypoints();
     if (waypoints.at(-1) !== destinationID) return;
     const from = pilotPlace().solarSystemID;
-    const routeGraph = loadRouteGraph();
-    const [route, graph, jumpGates] = await Promise.all([
+    const [route, { gates, jumps }] = await Promise.all([
       routeOfWaypoints(),
-      routeGraph,
-      routeGraph.then(availableJumpGates),
+      loadRouteGraph().then(pathfinderGates),
     ]);
     if (pilotPlace().solarSystemID !== from || heldWaypoints() !== waypoints) return;
     const to = route?.markers.find((marker) => marker.solarSystemID !== from)?.solarSystemID;
     if (from === null || to === undefined) throw new Error("No gate route to this site.");
-    const hop = routeAlong(graph, [from, to], jumpGates).hops[0];
+    const hop = routeAlong(gates, [from, to], jumps).hops[0];
     if (!hop) throw new Error("No gate route to this site.");
     if (!hop.throughJumpGate) {
-      const link = buildGateLinks(graph, from).find((gate) => gate.gateID === hop.gateToWarpID);
+      const link = buildGateLinks(gates, from).find((gate) => gate.gateID === hop.gateToWarpID);
       if (!link) throw new Error("The next stargate is unavailable.");
       await jumpThrough(link);
       return;
@@ -38418,8 +38417,15 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     return jumps;
   }
   /** The pathfinder's map: the stargates' jumps and the jump gates the pilot may take. */
+  async function pathfinderGates(graph: SystemGraph) {
+    const jumps = await availableJumpGates(graph);
+    const gates = gatesForRoute(graph, await gateLocks.ready());
+    return { gates, jumps };
+  }
+
   async function pathfinderMap(graph: SystemGraph): Promise<AutopilotMap> {
-    return autopilotMap(graph, await availableJumpGates(graph));
+    const { gates, jumps } = await pathfinderGates(graph);
+    return autopilotMap(gates, jumps);
   }
 
   /**
@@ -38491,8 +38497,8 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     const currentSystemID = pilotPlace().solarSystemID;
     if (waypoints.length === 0 || currentSystemID === null) return null;
     const graph = await loadRouteGraph();
-    const map = await pathfinderMap(graph);
     const settings = await pathfinderSettings(graph);
+    const map = await pathfinderMap(graph);
     const parentsOf = (id: number | null): number[] => {
       const out: number[] = [];
       for (let at = id === null ? null : graph.parentOf?.(id) ?? null; at !== null; at = graph.parentOf?.(at) ?? null) out.push(at);
@@ -38558,7 +38564,8 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
   async function autopilotDistancesFrom(fromSystemID: number): Promise<Map<number, number>> {
     const stored = autopilotSettings();
     const graph = await loadRouteGraph();
-    return autopilotDistances(await pathfinderMap(graph), fromSystemID, await pathfinderSettings(graph, stored));
+    const settings = await pathfinderSettings(graph, stored);
+    return autopilotDistances(await pathfinderMap(graph), fromSystemID, settings);
   }
 
   // The jumps on the autopilot's route, worked out here as the client works them out
@@ -38718,6 +38725,10 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
         }
       },
       confirmGate,
+      autopilotGateAllowed: options.gamePortStreamOnly ? async (systemID, gateID) => {
+        const access = await gateLocks.ready();
+        return store.flight.get().status?.solarSystemID === systemID && gateAllowed(access, systemID, gateID);
+      } : undefined,
       jump: async (fromGateID, toGateID, throughJumpGate) => {
         await (throughJumpGate === true ? jumpGateStep(fromGateID) : jumpStep(fromGateID, toGateID));
       },
@@ -38925,6 +38936,23 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       autopilotTarget = null;
     }
   });
+
+  // A refreshed lock changes the path and cached jump counts even if the
+  // destination hasn't moved. Keep the character's saved waypoints intact.
+  if (options.gamePortStreamOnly) {
+    let previous = gateLocks.routes.get();
+    gateLocks.routes.subscribe(access => {
+      if (previous === access) return;
+      previous = access;
+      queueMicrotask(() => {
+        if (sessionClosing || !onlineCharacterID() || gateLocks.routes.get() !== access) return;
+        store.apply({ type: "names/autopilot-jumps-cleared" });
+        const waypoints = waypointsSignal.get();
+        if (waypoints.length) waypointsSignal.set([...waypoints]);
+        replanAutopilotRun();
+      });
+    });
+  }
 
   async function startAutopilotRun(destinationID: number): Promise<void> {
     const request = Symbol();
@@ -39190,10 +39218,12 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     // 4. Solve the route: the one the client's autopilot plots with its settings as they come, the safe
     //    way and round the systems it avoids unless the pilot has set it otherwise (nav/autopilotRoute.ts,
     //    nav/autopilotSettings.ts), not the fewest jumps.
-    const way = autopilotPath(await pathfinderMap(graph), originSystem, targetSystemID, await pathfinderSettings(graph));
+    const settings = await pathfinderSettings(graph);
+    const { gates, jumps } = await pathfinderGates(graph);
+    const way = autopilotPath(autopilotMap(gates, jumps), originSystem, targetSystemID, settings);
     // Each of the way's jumps is a stargate's, or where Include Jump Gates lets it go through an Ansiblex, that jump
     // gate's (a hop the loop flies as the client's autopilot does: autopilot.py 348 to 389).
-    const route = way === null ? null : routeAlong(graph, way, await availableJumpGates(graph));
+    const route = way === null ? null : routeAlong(gates, way, jumps);
     if (route === null || !route.reachable) {
       return planFailed(
         `No gate route from ${graph.systemName(originSystem) ?? originSystem} to ${structure?.solarSystemName ?? destination.systemName ?? targetSystemID}.`,

@@ -237,6 +237,35 @@ test("manual gate confirmation can abort a single hop without blocking autopilot
   }
 });
 
+test("autopilot checks the live exit just before a jump and discards a replaced plan's answer", async () => {
+  for (const outcome of ["locked", "open", "replaced", "structure", "menu"]) {
+    const mock = makeMock();
+    Object.assign(mock.state, { docked: false, inSpace: true, stationID: null, shipMode: "STOP" });
+    const { deps } = makeDeps(mock);
+    const actions: string[] = [];
+    const controller = createAutopilot({
+      ...deps,
+      getSpaceSnapshot: async () => gridSnapshot(GATE_ORIGIN, 2000, ORIGIN_SYSTEM, "STOP"),
+      autopilotGateAllowed: async (from, gate) => {
+        assert.deepEqual([from, gate], [ORIGIN_SYSTEM, GATE_ORIGIN]);
+        actions.push("check");
+        if (outcome === "replaced") controller.start(PLAN);
+        return outcome === "open";
+      },
+      jump: async (_from, _to, through) => { actions.push(through ? "bridge" : "jump"); },
+    });
+    controller.start({
+      ...PLAN, navigation: outcome === "menu", destinationStationID: null,
+      hops: PLAN.hops.map(hop => ({ ...hop, throughJumpGate: outcome === "structure" })),
+    });
+    await controller.tick();
+    assert.deepEqual(actions, outcome === "structure" ? ["bridge"] : outcome === "menu" ? ["jump"]
+      : outcome === "open" ? ["check", "jump"] : ["check"], outcome);
+    assert.equal(controller.snapshot().status, outcome === "locked" ? "aborted" : "running", outcome);
+    controller.abort();
+  }
+});
+
 test("a menu warp, a refused warp and the old route's late completion cannot trigger pilot movement cues", async () => {
   for (const ending of ["menu", "refused", "cancelled", "replaced", "normal"]) {
     const mock = makeMock();
