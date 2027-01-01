@@ -85,6 +85,21 @@ test("Alt-wheel adjusts only the viewing angle, accumulates between frames and r
   assert.equal(camera.fov, MathUtils.radToDeg(1));
 });
 
+test("reselecting tactical midway through a manual lens change restores the default angle", () => {
+  const { camera, controls, flight } = setup();
+  flight.change("tactical", camera, controls);
+  flight.zoomFov(camera, -600);
+  flight.stepFov(camera, .04);
+  assert.ok(camera.fov < MathUtils.radToDeg(1));
+  flight.requestTacticalFocus();
+  flight.stepFov(camera, .25);
+  assert.equal(camera.fov, MathUtils.radToDeg(1));
+  flight.change("orbit", camera, controls);
+  flight.requestTacticalFocus();
+  flight.stepFov(camera, .25);
+  assert.equal(camera.fov, 60);
+});
+
 test("orbit re-selection releases manual FOV even after visiting the sight", () => {
   const { camera, controls, flight } = setup();
   flight.zoomFov(camera, -300);
@@ -102,7 +117,7 @@ test("orbit re-selection releases manual FOV even after visiting the sight", () 
   assert.ok(Math.abs(camera.fov - 60) < 1e-6);
 });
 
-test("tactical pan is relative to the focus and a return to orbit restores the previous distance", () => {
+test("attached tactical panning follows the focus and a return to orbit restores the previous distance", () => {
   const { camera, controls, flight } = setup();
   flight.change("tactical", camera, controls);
   assert.equal(controls.enablePan, true);
@@ -114,7 +129,9 @@ test("tactical pan is relative to the focus and a return to orbit restores the p
   const next = focus.clone().addScalar(2);
   assert.deepEqual(flight.pivotShift(next, pivot, false), new Vector3(2, 2, 2));
   assert.deepEqual(flight.pivotShift(next, pivot, true), new Vector3(2, -3, 2));
+  assert.ok(flight.tactical.drag(camera, controls, 30, 0));
   flight.change("orbit", camera, controls);
+  assert.ok(!flight.tactical.detached);
   assert.equal(controls.enablePan, false);
   assert.equal(camera.position.z, 600);
   assert.equal(camera.fov, 60);

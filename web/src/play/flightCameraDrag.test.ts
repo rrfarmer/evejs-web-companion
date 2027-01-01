@@ -23,6 +23,16 @@ test("a right drag turns the orbit camera only without tracking and pans the tac
   assert.equal(drag.draggedRight, false);
 });
 
+test("detached tactical orbit uses half the rate and two-button zoom no longer yaws", () => {
+  const drag = new FlightCameraDrag();
+  const free = { ...orbit, mode: "tactical", detached: true } as const;
+  drag.start(mouse(1));
+  assert.deepEqual(drag.move(mouse(1, 10, 2), free), { kind: "orbit", x: .06, y: .006 });
+  assert.deepEqual(drag.move(mouse(3, 20, 4), free), { kind: "zoom", amount: -20, yaw: 0, fov: false });
+  assert.deepEqual(drag.move(mouse(3, 30, 6), { ...free, detached: false }),
+    { kind: "zoom", amount: -20, yaw: .1, fov: false });
+});
+
 test("the mouse can switch from orbit to zoom to orbit again without a jump or a spurious click", () => {
   const drag = new FlightCameraDrag();
   drag.start(mouse(1));

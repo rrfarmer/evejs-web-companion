@@ -4,6 +4,7 @@ import { isEmptySystem, ZARZAKH } from "../bridge/systemRestrictions.ts";
 import { setCameraDistance, setCameraPose } from "./spaceCameraPose.ts";
 import { FLIGHT_KEYS } from "./flightSteering.ts";
 import { approachCamera, povZoomProgress } from "./flightCameraMotion.ts";
+import { TacticalCameraMotion } from "./tacticalCameraMotion.ts";
 
 export const cameraChoices = [
   { mode: "tactical", command: "CmdSetCameraTactical", path: "Tooltips/Hud/TacticalCamera", name: "Tactical camera", icon: "tactical" },
@@ -57,6 +58,7 @@ type Controls = Pick<OrbitControls, "target" | "enableRotate" | "enableZoom" | "
  * turn, so the ship's nose points along the holder's local positive Z. */
 export class FlightCamera {
   mode: CameraMode = "orbit";
+  readonly tactical = new TacticalCameraMotion();
   private orbit: { eye: Vector3; fov: number; near: number; far: number } | null = null;
   private readonly previousFocus = new Vector3();
   private readonly direction = new Vector3();
@@ -75,6 +77,7 @@ export class FlightCamera {
   private pitchTarget = 0;
 
   change(next: CameraMode, camera: PerspectiveCamera, controls: Controls) {
+    this.tactical.reset(controls);
     const orbitAgain = this.mode === "orbit" && next === "orbit";
     if (this.mode === "orbit" && next !== "orbit") this.orbit = {
       eye: camera.position.clone().sub(controls.target), fov: camera.fov, near: controls.minDistance, far: controls.maxDistance,
@@ -95,8 +98,7 @@ export class FlightCamera {
       controls.minDistance = this.orbit.near;
       controls.maxDistance = this.orbit.far;
       if (next === "tactical") {
-        // Start far enough out to see nearby brackets. Right drag pans the
-        // pivot, left drag orbits it. Reselecting the camera recentres it.
+        // A right drag detaches the tactical view from this starting focus.
         setCameraDistance(camera.position, controls.target, this.orbit.eye, Math.max(15000, this.orbit.eye.length()));
       } else if (next === "orbit") {
         camera.position.copy(this.orbit.eye);
@@ -108,8 +110,8 @@ export class FlightCamera {
     }
   }
 
-  /** Keep a tactical pan relative to its moving focus. A fresh Look At
-   * clears the offset. Orbit always follows the focus exactly. */
+  /** Attached cameras follow the current focus. Retain any OrbitControls
+   * touch pan until the next explicit Look At. */
   pivotShift(focus: Vector3, pivot: Vector3, refocus: boolean): Vector3 {
     const delta = focus.clone().sub(this.mode === "tactical" && !refocus ? this.previousFocus : pivot);
     this.previousFocus.copy(focus);
@@ -129,6 +131,13 @@ export class FlightCamera {
     if (this.mode !== "orbit" || this.orbitFovBeforeZoom === null) return;
     this.fovTarget = this.orbitFovBeforeZoom;
     this.orbitFovBeforeZoom = null;
+  }
+
+  /** TacticalCamera.LookAt clears even a partially applied Alt-wheel change. */
+  requestTacticalFocus() {
+    if (this.mode !== "tactical") return;
+    this.fovTarget = ZOOM[0];
+    this.tactical.requestFocus();
   }
 
   stepFov(camera: PerspectiveCamera, seconds: number, inertia = 1) {

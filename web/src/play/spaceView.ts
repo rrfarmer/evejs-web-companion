@@ -1585,7 +1585,7 @@ export class SpaceView {
         const jump = ownJumpIndication(guids, ship, ownShip, start, Number(args[4]), route);
         if (jump) this.beginTravel(jump);
       }
-      if (start && this.lookAt !== null && (ship === ownShip || ship === this.lookAt) && guids.includes("effects.Warping")) {
+      if (start && (this.lookAt !== null || this.flightCamera.tactical.detached) && (ship === ownShip || ship === this.lookAt) && guids.includes("effects.Warping")) {
         this.refocusForWarp();
       }
       if (!this.gateJump && start && ship === ownShip && target > 0 && guids.includes("effects.JumpOutWormhole")) {
@@ -2487,7 +2487,7 @@ export class SpaceView {
       const gesture = drag.move(e, {
         mode, sensitivity: this.controls.rotateSpeed, invertY: settings.cameraInvertY,
         invertZoom: settings.invertCameraZoom, tracking: this.trackedObjective !== null,
-        lookingAround: this.flightCamera.lookingAround,
+        lookingAround: this.flightCamera.lookingAround, detached: this.flightCamera.tactical.detached,
       });
       if (!gesture) return;
       switch (gesture.kind) {
@@ -2501,15 +2501,17 @@ export class SpaceView {
           rotateUp(gesture.y);
           break;
         case "pan":
-          if (!this.controls.enablePan || this.snapshot?.ship?.mode === "WARP") break;
+          if (!this.controls.enablePan || this.snapshot?.ship?.mode === "WARP" ||
+              (this.lookAt !== null && this.snapshot?.entities.some(e => e.itemID === this.lookAt && e.mode === "WARP"))) break;
+          if (!this.flightCamera.tactical.drag(this.camera, this.controls, gesture.x, gesture.y)) break;
           beginCameraDrag();
-          this.controls.pan(-gesture.x, gesture.y);
+          this.lookAt = this.framedLook = null;
           break;
         case "zoom":
           if (!this.controls.enableZoom) break;
           if (gesture.yaw) rotateLeft(-gesture.yaw);
           if (gesture.amount) {
-            this.zoomSpace(gesture.amount, e.altKey || gesture.fov);
+            this.zoomSpace(gesture.amount, e.altKey || gesture.fov, "drag");
             if (e.isTrusted) this.zoomGesture?.(gesture.amount);
           }
           break;
@@ -2525,7 +2527,7 @@ export class SpaceView {
       if (this.flightCamera.mode === "pov") {
         this.zoomFirstPerson(delta, true);
       } else {
-        this.zoomSpace(delta, e.altKey || (drag.right && this.flightCamera.lookingAround));
+        this.zoomSpace(delta, e.altKey || (drag.right && this.flightCamera.lookingAround), e);
         if (e.isTrusted) this.zoomGesture?.(delta);
       }
     }, { capture: true, passive: false });
@@ -3481,6 +3483,13 @@ export class SpaceView {
     if (mode !== "orbit" && !alternateCamerasAllowed(this.live.hello?.solarSystemID ?? null)) return;
     this.endExplosionCamera();
     this.stopEntryCamera();
+    if (mode === "tactical" && this.flightCamera.mode === "tactical") {
+      // CmdSetCameraTactical on the active button looks back at the pilot.
+      this.distanceZoom.cancel();
+      this.cameraDrag.stop();
+      this.focusOn(null);
+      return;
+    }
     this.distanceZoom.cancel();
     this.undockCam = null;
     this.trackedObjective = null;
@@ -3951,6 +3960,7 @@ export class SpaceView {
     this.endExplosionCamera();
     if (this.flightCamera.mode === "pov") this.switchCamera("orbit");
     this.trackedObjective = null;
+    this.flightCamera.requestTacticalFocus();
     this.lookAt = id;
   }
 
@@ -4133,7 +4143,7 @@ export class SpaceView {
     setCameraPose(this.camera.position, this.controls.target, eye, this.controls.target);
   }
 
-  private frameShip(radius: number, keepZoom = false): void {
+  private frameShip(radius: number, keepZoom = false, focusDistance?: number): void {
     if (!Number.isFinite(radius) || radius < 0) return;
     this.distanceZoom.cancel();
     // the farthest the camera goes: 800 km, or ten times what it looks at where that is larger (a planet looked at)
@@ -4141,7 +4151,7 @@ export class SpaceView {
     const nearest = (radius + this.camera.near) * 1.5 + 2;
     const dir = this.camera.position.clone().sub(this.controls.target);
     const validDirection = validCameraPosition(dir) && dir.lengthSq() !== 0;
-    const initial = keepZoom && validDirection ? THREE.MathUtils.clamp(dir.length(), nearest, farthest) : initialOrbitDistance(radius, nearest, farthest);
+    const initial = keepZoom && validDirection ? THREE.MathUtils.clamp(focusDistance ?? dir.length(), nearest, farthest) : initialOrbitDistance(radius, nearest, farthest);
     if (!validDirection) dir.set(-0.5, 0.25, 0.83);
     if (setCameraDistance(this.camera.position, this.controls.target, dir, initial)) {
       this.controls.minDistance = nearest;
@@ -4724,13 +4734,24 @@ export class SpaceView {
     if (moved) void playUiEvent("ship_interior_cam_zoom_play");
   }
 
-  private zoomSpace(delta: number, fieldOfView: boolean): void {
+  private zoomSpace(delta: number, fieldOfView: boolean, gesture?: "drag" | WheelEvent): void {
     this.undockCam = null;
+    const free = this.flightCamera.tactical.detached && this.trackedObjective === null;
     this.trackedObjective = null;
     this.stopEntryCamera();
     if (fieldOfView) {
       this.distanceZoom.cancel();
       this.flightCamera.zoomFov(this.camera, delta);
+    } else if (gesture && free) {
+      if (this.snapshot?.ship?.mode === "WARP") return;
+      this.distanceZoom.cancel();
+      if (gesture === "drag") this.flightCamera.tactical.zoom(this.camera, delta);
+      else {
+        const rect = this.renderer.domElement.getBoundingClientRect();
+        this.flightCamera.tactical.zoom(this.camera, delta, {
+          x: gesture.clientX - rect.left, y: gesture.clientY - rect.top, width: rect.width, height: rect.height,
+        });
+      }
     } else {
       if (gfx().dynamicCameraMovement) this.flightCamera.resetOrbitFov();
       this.distanceZoom.add(this.camera, this.controls, .0005 * delta);
@@ -7278,10 +7299,11 @@ export class SpaceView {
     this.lastFrameAt = now;
     this.steerFrame(ego);
     const inMiningWarp = ego?.mode === "WARP";
-    if (inMiningWarp && this.lookAt !== null) this.refocusForWarp();
+    if (inMiningWarp && (this.lookAt !== null || this.flightCamera.tactical.detached)) this.refocusForWarp();
     const miningShipChanged = this.lastMiningShip !== null && ego != null && this.lastMiningShip !== ego.itemID;
     if (ego) this.lastMiningShip = ego.itemID;
     const gridReset = this.live.resets !== this.seenResets;
+    if ((gridReset || hullChanged) && this.flightCamera.tactical.detached) this.focusOn(null);
     if (gridReset && this.seenSystem !== systemID) this.damageDealers.clear();
     if (gridReset) this.missileFx.reset();
     if (gridReset || hullChanged) this.missileReports.reset();
@@ -7353,6 +7375,7 @@ export class SpaceView {
     let sun: { position: THREE.Vector3; radius: number } | null = null;
     let sunMark: THREE.Object3D | null = null;
     const settings = gfx();
+    const inertia = cameraMultiplier(settings.cameraInertia);
     const asteroidLod = lodSettings(settings);
     const asteroidProjection = (this.camera.projectionMatrix.elements[0] ?? 1) * this.renderer.domElement.width;
     const rendering = spaceRendering(settings);
@@ -7588,19 +7611,22 @@ export class SpaceView {
       if (this.lookAt !== null && !seen.has(this.lookAt)) this.lookAt = null;
       const looked = this.lookAt === null ? null : this.marks.get(this.lookAt);
       const want = looked?.position ?? new THREE.Vector3();
-      const shift = this.flightCamera.mode === "pov" ? new THREE.Vector3()
-        : this.flightCamera.pivotShift(want, this.controls.target, this.lookAt !== this.framedLook);
+      const tactical = this.flightCamera.tactical;
+      const focusDistance = tactical.step(this.camera, this.controls, moved, want, dt, inertia);
+      const refocus = focusDistance !== undefined || this.lookAt !== this.framedLook;
+      const shift = this.flightCamera.mode === "pov" || tactical.detached ? new THREE.Vector3()
+        : this.flightCamera.pivotShift(want, this.controls.target, refocus);
       const focused = shift.lengthSq() === 0
         || translateCameraPose(this.camera.position, this.controls.target, shift);
       // Authored landmarks can have a much smaller collision ball than their visual model.
-      if (focused && this.lookAt !== this.framedLook) {
+      if (focused && refocus) {
         this.framedLook = this.lookAt;
         const model = looked?.userData.model as THREE.Object3D | undefined;
         const visualRadius = looked?.userData.useAuthoredBounds
           ? (model?.userData.boundingSphere as number[] | null | undefined)?.[3] ?? (model?.userData.radius as number | undefined)
           : undefined;
         const size = visualRadius ?? (this.lookAt !== null ? snap?.entities.find((e) => e.itemID === this.lookAt)?.radius ?? null : ego?.radius ?? null);
-        if (size !== null && this.flightCamera.mode !== "pov") this.frameShip(size, this.flightCamera.mode === "tactical");
+        if (size !== null && this.flightCamera.mode !== "pov") this.frameShip(size, this.flightCamera.mode === "tactical", focusDistance);
       }
       if (this.trackedObjective !== null) {
         const target = this.trackedObjective;
@@ -7919,7 +7945,6 @@ export class SpaceView {
       activeTargetName.set(e ? this.nameOf(e) : null);
     }
     if (this.controls.enabled && !this.entryCam) {
-      const inertia = cameraMultiplier(settings.cameraInertia);
       this.controls.dampingFactor = Math.min(1, 5 * inertia * dt);
       this.flightCamera.stepLook(dt, inertia);
       this.flightCamera.stepFov(this.camera, dt, inertia);
