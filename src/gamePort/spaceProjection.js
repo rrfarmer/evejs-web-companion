@@ -194,19 +194,52 @@ const npcKindOf = (groupID, hostileThreshold = null) => {
 // entities.STATE_*: 5 is STATE_DEPARTING_2 (returning too), 7 fleeing, 9 operating, 10 STATE_ENGAGE (a repair drone's)
 const DRONE_ACTIVITY = Object.freeze({ 0: "idle", 1: "fighting", 2: "mining", 3: "approaching", 4: "returning", 5: "returning", 6: "chasing", 7: "fleeing", 9: "operating", 10: "repairing", 18: "salvaging" });
 
-/** Selected Item uses the far system. The jump caption needs the far gate as well. */
+/** Keep the first jump for the order and travel caption, and all complete
+ * rows for the live Jumps tab. A bad first row must not send the ship to a
+ * different destination. */
 function gateJumpOf(jumps) {
-  const items = (value) => (Array.isArray(value) ? value : value && Array.isArray(value.items) ? value.items : []);
-  const text = (value) => (typeof value === "string" ? value : value && typeof value.value === "string" ? value.value : value && typeof value.str === "string" ? value.str : String(value ?? ""));
-  const entries = jumps && jumps.type === "object" && jumps.args && Array.isArray(jumps.args.entries) ? jumps.args.entries : [];
-  const part = (name) => (entries.find((each) => Array.isArray(each) && text(each[0]) === name) ?? [])[1];
-  const header = items(part("header")).map(text);
-  const first = items(items(part("lines"))[0]);
-  const read = name => {
-    const id = positive(first[header.indexOf(name)]);
+  const items = value => Array.isArray(value) ? value : Array.isArray(value?.items) ? value.items : [];
+  const entries = jumps?.type === "object" && Array.isArray(jumps.args?.entries) ? jumps.args.entries : [];
+  const name = key => text(key) ?? key?.str;
+  const part = key => entries.find(each => Array.isArray(each) && name(each[0]) === key)?.[1];
+  const header = items(part("header")).map(name);
+  const system = header.indexOf("locationID"), gate = header.indexOf("toCelestialID");
+  const id = value => {
+    const n = positive(value);
+    return Number.isSafeInteger(n) ? n : null;
+  };
+  const lines = items(part("lines")).map(items);
+  const first = lines[0] ?? [];
+  const gateJumps = [];
+  for (const line of lines) {
+    const systemID = id(line[system]), gateID = id(line[gate]);
+    if (systemID && gateID) gateJumps.push({ systemID, gateID });
+  }
+  return { jumpSystemID: id(first[system]), destinationGateID: id(first[gate]), gateJumps };
+}
+
+/** Stargates use complete slim item replacements. A reopened gate omits
+ * the icon list entirely. Do not carry a previous warning across packets. */
+function gateStatusOf(slim) {
+  const list = value => Array.isArray(value) ? value : Array.isArray(value?.items) ? value.items : [];
+  const owner = key => {
+    const id = positive(slim.get(key));
     return Number.isSafeInteger(id) ? id : null;
   };
-  return { jumpSystemID: read("locationID"), destinationGateID: read("toCelestialID") };
+  const progress = key => {
+    const pair = list(slim.get(key));
+    if (pair.length !== 2) return null;
+    const current = number(pair[0]), maximum = number(pair[1]);
+    return Number.isSafeInteger(current) && Number.isSafeInteger(maximum) && maximum > 0 &&
+      current >= 0 && current <= maximum ? [current, maximum] : null;
+  };
+  return {
+    icons: list(slim.get("destinationSystemStatusIcons")).map(text).filter(Boolean),
+    originOwnerID: owner("originSystemOwnerID"),
+    destinationOwnerID: owner("destinationSystemOwnerID"),
+    corruption: progress("destinationCorruptionStageAndMaximum"),
+    suppression: progress("destinationSuppressionStageAndMaximum"),
+  };
 }
 
 /** A wreck's slim nameID is the tuple ('UI/Inflight/WreckNameTypeID', {'WreckTypeID': typeID}) - the ship it was;
@@ -310,7 +343,10 @@ function projectEntity(park, ball, slim, ego, placed) {
     row.hostileResponseThreshold = row.isNpc ? hostileResponseThreshold : null;
     row.compressionFacility = compressionFacilityOf(slim.get("compression_facility_typelists"));
   }
-  if (groupID === 10) Object.assign(row, gateJumpOf(slim.get("jumps")));
+  if (groupID === 10) {
+    Object.assign(row, gateJumpOf(slim.get("jumps")));
+    row.gateStatus = gateStatusOf(slim);
+  }
   // A drone in space: which ship is flying it, whose that ship is, what it is doing, and on what. A client is
   // told these of the pilot's own drones and of those its ship controls, by the park's drone states (michelle,
   // stateByDroneID); of anybody else's drone it is told nothing, and each is null. The gateway reports them of

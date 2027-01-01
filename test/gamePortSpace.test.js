@@ -544,15 +544,37 @@ test("a stargate reports the first jump's destination gate and system independen
   };
   const route = jump(["toCelestialID", "locationID"], [{ items: [51n, 30002249] }, [52, 30002187]]);
   assert.deepEqual([route.jumpSystemID, route.destinationGateID], [30002249, 51]);
+  assert.deepEqual(route.gateJumps, [{ gateID: 51, systemID: 30002249 }, { gateID: 52, systemID: 30002187 }]);
   const partial = jump(["locationID"], [[30002187]]);
   assert.deepEqual([partial.jumpSystemID, partial.destinationGateID], [30002187, null]);
+  assert.deepEqual(partial.gateJumps, []);
   const empty = jump(["locationID", "toCelestialID"], []);
   assert.deepEqual([empty.jumpSystemID, empty.destinationGateID], [null, null]);
   const bad = jump(["locationID", "toCelestialID"], [[true, 1n << 55n]]);
   assert.deepEqual([bad.jumpSystemID, bad.destinationGateID], [null, null]);
   assert.equal("destinationGateID" in jump(["locationID"], [[30002187]], 15), false);
 });
-
+test("a slim item replacement clears a closed gate and keeps both insurgency stages independent", () => {
+  const park = undockedPark();
+  const point = { x: 0, y: 0, z: 0 };
+  const project = (extra, groupID = 10) => {
+    const fields = new Map(Object.entries({ itemID: 500010, typeID: 16, categoryID: 2, groupID, ...extra }));
+    return projectEntity(park, { id: 500010, radius: 10 }, fields, park.ego, () => ({ p: point, v: point }));
+  };
+  const slim = {
+    destinationSystemStatusIcons: { items: [Buffer.from("GATE_CLOSED"), { type: "wstring", value: "FW_NORMAL" }] },
+    originSystemOwnerID: 500003n, destinationSystemOwnerID: 99000001,
+    destinationCorruptionStageAndMaximum: [5, 5n], destinationSuppressionStageAndMaximum: { items: [0, 1] },
+  };
+  assert.deepEqual(project(slim).gateStatus, {
+    icons: ["GATE_CLOSED", "FW_NORMAL"], originOwnerID: 500003, destinationOwnerID: 99000001,
+    corruption: [5, 5], suppression: [0, 1],
+  });
+  assert.deepEqual(project({ destinationSuppressionStageAndMaximum: [6, 5], destinationCorruptionStageAndMaximum: [0, 0] }).gateStatus, {
+    icons: [], originOwnerID: null, destinationOwnerID: null, corruption: null, suppression: null,
+  });
+  assert.equal("gateStatus" in project(slim, 15), false);
+});
 
 test("the snapshot of a real grid: every ball that has a slim item, with movement and affiliation data", () => {
   const park = undockedPark();

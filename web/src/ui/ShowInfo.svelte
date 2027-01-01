@@ -25,6 +25,8 @@
   import InfoAttributeHint from "./InfoAttributeHint.svelte";
   import { getCelestialInfo, getStargateInfo, loadTypeListsHolding, type CelestialInfo, type StargateInfo } from "../app/api.ts";
   import InfoCelestialAttributes from "./InfoCelestialAttributes.svelte";
+  import InfoGateIcons from "./InfoGateIcons.svelte";
+  import { gateInfoWords } from "../play/gateInformation.ts";
   import InfoBeltOreTypes from "./InfoBeltOreTypes.svelte";
   import InfoPlanetProduction from "./InfoPlanetProduction.svelte";
   import { AGENCY_SCREEN_GROUPS } from "./agencyContentGroups.ts";
@@ -392,16 +394,9 @@
     return resolvedName($names.resolved, "type", typeID, "Unknown object");
   });
 
-  const groupName = $derived(
-    entity?.groupID != null
-      ? resolvedName($names.resolved, "typeGroup", entity.groupID, "")
-      : "",
-  );
-  const categoryName = $derived(
-    entity?.categoryID != null
-      ? resolvedName($names.resolved, "typeCategory", entity.categoryID, "")
-      : "",
-  );
+  // Both name lookups use the object's type ID.
+  const groupName = $derived(resolvedName($names.resolved, "typeGroup", entity?.typeID ?? null, ""));
+  const categoryName = $derived(resolvedName($names.resolved, "typeCategory", entity?.typeID ?? null, ""));
   /** The type's own name, shown under a space object that has its own name. */
   const typeName = $derived(resolvedName($names.resolved, "type", typeID, ""));
 
@@ -482,7 +477,49 @@
     $subject.itemID < 60_000_000 ? $subject.itemID : null);
   let stargateRead = $state.raw<StargateInfo | null>(null);
   let stargateDone = $state(false);
-  let stargateAttributes = $state(false);
+  type GateTab = "description" | "attributes" | "jumps" | "icons";
+  let gateTab = $state<GateTab>("description");
+  const liveGate = $derived(stargateID !== null && entity?.groupID === 10 && !entity.isMoribund ? entity : null);
+  const gateSource = $derived(liveGate ? $space.snapshot?.solarSystemID ?? null : null);
+  const jumps = $derived(liveGate?.gateJumps ?? []);
+  const notices = $derived(liveGate?.gateStatus);
+  const gateOriginOwner = $derived(notices?.originOwnerID);
+  const gateDestOwner = $derived(notices?.destinationOwnerID);
+  const gateDestination = $derived(jumps[0]?.systemID ?? stargateRead?.destinationSystemID ?? null);
+  const dimensions = $derived(stargateRead && (stargateRead.volume !== null || stargateRead.mass !== null));
+  const selectedGateTab = $derived((gateTab === "jumps" && !jumps.length) || (gateTab === "icons" && !notices) ||
+    (gateTab === "attributes" && !dimensions && !liveGate) ? "description" : gateTab);
+
+  $effect(() => {
+    const refs: NameRef[] = [];
+    for (const id of [gateOriginOwner, gateDestOwner]) if (id) refs.push({ kind: ownerKindOf(id), id });
+    if (refs.length) {
+      flow.loadOwnerLogos();
+      flow.requestNames(refs);
+    }
+  });
+  $effect(() => {
+    if (!gateSource || !jumps.length) return;
+    const refs: NameRef[] = [{ kind: "system", id: gateSource }];
+    for (const jump of jumps) refs.push({ kind: "system", id: jump.systemID }, { kind: "evelocation", id: jump.gateID });
+    flow.requestNames(refs);
+  });
+
+  function jumpLabel(gateID: number, systemID: number) {
+    const system = resolvedName($names.resolved, "system", systemID, "");
+    const from = gateSource ? resolvedName($names.resolved, "system", gateSource, "") : "";
+    const gate = resolvedName($names.resolved, "evelocation", gateID, from);
+    if (!system || !gate) return system || "…";
+    return word("UI/InfoWindow/DestinationInSolarsystem", { destination: gateID, solarsystem: systemID },
+      (_, id) => id === gateID ? gate : system) || gate + " in " + system;
+  }
+  function openGateOwner(id: number) {
+    const kind = ownerKindOf(id);
+    if (kind === "faction") showInfo({ kind, factionID: id });
+    else if (kind === "corporation") showInfo({ kind, corporationID: id });
+    else if (kind === "alliance") showInfo({ kind, allianceID: id });
+    else showInfo({ kind: "character", characterID: id });
+  }
   const stargateDescription = $derived(stargateRead &&
     (stargateRead.descriptionID === null ? typeName : word(`#${stargateRead.descriptionID}`)));
   const descriptionLabel = "UI/InfoWindow/TabNames/Description";
@@ -492,14 +529,15 @@
     const requestedType = typeID;
     stargateRead = null;
     stargateDone = false;
-    stargateAttributes = false;
+    gateTab = "description";
     if (id === null) return;
+    flow.requestWords([...gateInfoWords, descriptionLabel, attributesLabel, "UI/Common/Distance", "UI/Commands/ShowInfo"]);
     let active = true;
     void getStargateInfo(id, flow.requestOptions()).then(read => {
       if (!active || !read || (requestedType !== null && read.typeID !== requestedType)) return;
       stargateRead = read;
       flow.requestNames([{ kind: "system", id: read.destinationSystemID }]);
-      flow.requestWords([descriptionLabel, attributesLabel, "#233026", "#233287",
+      flow.requestWords(["#233026", "#233287",
         ...(read.descriptionID === null ? [] : [`#${read.descriptionID}`])]);
     }).catch(() => {}).finally(() => { if (active) stargateDone = true; });
     return () => { active = false; };
@@ -1424,11 +1462,8 @@
       if (alliance.currentCapital !== null && alliance.currentCapital > 0) refs.push({ kind: "system", id: alliance.currentCapital });
       if (alliance.warFactionID !== null) refs.push({ kind: "faction", id: alliance.warFactionID });
     }
-    if (entity?.groupID != null) {
-      refs.push({ kind: "typeGroup", id: entity.groupID });
-    }
-    if (entity?.categoryID != null) {
-      refs.push({ kind: "typeCategory", id: entity.categoryID });
+    if (entity?.typeID != null) {
+      refs.push({ kind: "typeGroup", id: entity.typeID }, { kind: "typeCategory", id: entity.typeID });
     }
     if (refs.length > 0) {
       flow.requestNames(refs);
@@ -1730,18 +1765,53 @@
         <InfoCelestialAttributes {store} {flow} statistics={celestialRead.statistics} kind={celestialKind} itemID={$subject.itemID} />
       {:else if celestialKind && !celestialReadDone}
         <p class="note">Reading…</p>
-      {:else if !entity && stargateRead}
-        {@const hasAttributes = stargateRead.volume !== null || stargateRead.mass !== null}
-        {#if hasAttributes}
+      {:else if stargateID !== null && (stargateRead || liveGate)}
+        {#if liveGate || dimensions}
           <nav class="character-info-tabs" aria-label="Stargate information">
-            <button type="button" aria-pressed={!stargateAttributes} onclick={() => stargateAttributes = false}>{word(descriptionLabel) || "Description"}</button>
-            <button type="button" aria-pressed={stargateAttributes} onclick={() => stargateAttributes = true}>{word(attributesLabel) || "Attributes"}</button>
+            <button type="button" aria-pressed={selectedGateTab === "description"} onclick={() => gateTab = "description"}>{word(descriptionLabel) || "Description"}</button>
+            <button type="button" aria-pressed={selectedGateTab === "attributes"} onclick={() => gateTab = "attributes"}>{word(attributesLabel) || "Attributes"}</button>
+            {#if jumps.length}
+              <button type="button" aria-pressed={selectedGateTab === "jumps"} onclick={() => gateTab = "jumps"}>{word("UI/InfoWindow/TabNames/Jumps") || "Jumps"}</button>
+            {/if}
+            {#if notices}
+              <button type="button" aria-pressed={selectedGateTab === "icons"} onclick={() => gateTab = "icons"}>{word("UI/InfoWindow/TabNames/GateIcons") || "Gate Icons"}</button>
+            {/if}
           </nav>
         {/if}
-        {#if hasAttributes && stargateAttributes}
-          {@render physicalDimensions(stargateRead.volume, stargateRead.mass)}
+        {#if selectedGateTab === "jumps"}
+          {#each jumps as jump}
+            <div class="gate-jump">
+              <span>{word("UI/Common/Jump") || "Jump"}</span>
+              <button type="button" class="evelink showInfo" title={word("UI/Commands/ShowInfo") || "Show Info"}
+                onclick={() => showInfo({ kind: "mapLocation", typeID: 5, itemID: jump.systemID })}>{jumpLabel(jump.gateID, jump.systemID)}</button>
+            </div>
+          {/each}
+        {:else if selectedGateTab === "icons" && notices}
+          <InfoGateIcons {flow} status={notices} sourceID={gateSource} destinationID={gateDestination} {word}>
+            {#snippet owner(id, current)}
+              {@const logo = ownerLogoUrl(id)}
+              {@const name = ownerName(id)}
+              <button type="button" class="gate-owner" onclick={() => openGateOwner(id)}>
+                {#if logo}<img alt="" src={logo} />{/if}
+                {word(current ? "UI/GateIcons/CurrentSystemOwner" : "UI/GateIcons/DestSystemOwner", { ownerName: name || "…" }) || name}
+              </button>
+            {/snippet}
+          </InfoGateIcons>
+        {:else if selectedGateTab === "attributes"}
+          {#if liveGate}
+            <dl class="kv">
+              <dt>{word("UI/Common/Distance") || "Distance"}</dt>
+              <dd>{distance !== null ? fmtDist(distance, 1, say) : "—"}</dd>
+              <dt>Speed</dt>
+              <dd>{speed !== null ? `${Math.round(speed)} m/s` : "—"}</dd>
+            </dl>
+          {/if}
+          {#if stargateRead && dimensions}{@render physicalDimensions(stargateRead.volume, stargateRead.mass)}{/if}
         {:else}
-          <div class="info-description">{@render markupLines(stargateDescription ?? "")}</div>
+          <div class="info-description">{@render markupLines(stargateDescription ?? typeName)}</div>
+        {/if}
+        {#if liveGate}
+          <div class="controls"><button type="button" onclick={() => spaceSelection.select($subject.itemID)}>Select it</button></div>
         {/if}
       {:else if !entity && stargateID !== null && !stargateDone}
         <p class="note">Reading…</p>
@@ -2080,6 +2150,15 @@
   .info-head-icon { position: relative; display: inline-block; flex: none; }
   .preview-info-icon { padding: 0; border: 0; background: none; cursor: zoom-in; }
   .info-head-tech { position: absolute; left: 0; top: 0; width: 16px; height: 16px; max-width: none; z-index: 1; pointer-events: auto; }
+  .gate-jump { display: grid; justify-items: start; gap: 3px; padding: 6px; border-bottom: 1px solid #ffffff1c; }
+  .gate-jump span { opacity: .7; font-size: 12px; }
+  .gate-owner {
+    display: flex; width: 100%; box-sizing: border-box; align-items: center; text-align: left;
+    gap: 6px; min-height: 50px; padding: 1px 4px 1px calc(6px + var(--gate-offset));
+    background: transparent; border: none; border-bottom: 1px solid #ffffff12; color: inherit;
+  }
+  .gate-owner:hover { background: #ffffff12; }
+  .gate-owner img { width: 48px; height: 48px; object-fit: contain; }
   .character-info-tabs { display: flex; flex-wrap: wrap; gap: 3px; margin: 8px 0; border-bottom: 1px solid #ffffff30; }
   .character-info-tabs button { padding: 5px 8px; border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: transparent; }
   .character-info-tabs button:hover, .character-info-tabs button[aria-pressed="true"] { background: #ffffff12; }

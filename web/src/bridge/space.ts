@@ -18,6 +18,7 @@ import { decodeModuleReach } from "./moduleReach.ts";
 import { JUMP_BRIDGE_GROUP } from "./jumpBridgePanel.ts";
 import type {
   CompressionFacility,
+  GateStatus, GateJump,
   SpaceEntity,
   ShipAlignTarget,
   ShipWarp,
@@ -130,6 +131,28 @@ function geometryAvailable(raw: Record<string, JsonValue>): boolean {
     && (raw.radius as number) >= 0;
 }
 
+function decodeGateStatus(value: JsonValue | undefined): GateStatus {
+  const raw = asObject(value);
+  const progress = (row: JsonValue | undefined) => {
+    if (!Array.isArray(row) || row.length !== 2) return null;
+    const stage = countOrNull(row[0]), max = countOrNull(row[1]);
+    return stage !== null && max !== null && max > 0 && stage <= max ? [stage, max] as const : null;
+  };
+  return {
+    icons: Array.isArray(raw.icons) ? raw.icons.filter((key): key is string => typeof key === "string") : [],
+    originOwnerID: idOrNull(raw.originOwnerID), destinationOwnerID: idOrNull(raw.destinationOwnerID),
+    corruption: progress(raw.corruption), suppression: progress(raw.suppression),
+  };
+}
+
+function decodeJumps(value: JsonValue | undefined): GateJump[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap(line => {
+    const raw = asObject(line), systemID = idOrNull(raw.systemID), gateID = idOrNull(raw.gateID);
+    return systemID && gateID ? [{ systemID, gateID }] : [];
+  });
+}
+
 /** One overview row. Returns null for a row with no usable identity. */
 function decodeEntity(value: JsonValue): SpaceEntity | null {
   const raw = asObject(value);
@@ -140,13 +163,14 @@ function decodeEntity(value: JsonValue): SpaceEntity | null {
   const nameMessageID = idOrNull(raw.nameMessageID);
   const wreckTypeID = idOrNull(raw.wreckTypeID);
   const controlTowerID = idOrNull(raw.controlTowerID);
-  const bridge = raw.groupID === JUMP_BRIDGE_GROUP ? asObject(raw.jumpBridge) : null;
+  const groupID = idOrNull(raw.groupID);
+  const bridge = groupID === JUMP_BRIDGE_GROUP ? asObject(raw.jumpBridge) : null;
   const chargeTag = bridge ? countOrNull(bridge.chargeTag) : null;
   return {
     kind: stringOrNull(raw.kind),
     itemID,
     typeID: idOrNull(raw.typeID),
-    groupID: idOrNull(raw.groupID),
+    groupID,
     categoryID: idOrNull(raw.categoryID),
     name: stringOrNull(raw.name),
     ...(nameMessageID !== null ? { nameMessageID } : {}),
@@ -189,6 +213,8 @@ function decodeEntity(value: JsonValue): SpaceEntity | null {
       raw.dunRotation.every((value): value is number => typeof value === "number" && Number.isFinite(value))
       ? { dunRotation: [raw.dunRotation[0]!, raw.dunRotation[1]!, raw.dunRotation[2]!] as const } : {}),
     ...(raw.poseID !== undefined ? { poseID: countOrNull(raw.poseID) } : {}),
+    ...(groupID === 10 && raw.gateStatus ? { gateStatus: decodeGateStatus(raw.gateStatus) } : {}),
+    ...(groupID === 10 && raw.gateJumps ? { gateJumps: decodeJumps(raw.gateJumps) } : {}),
     ...(bridge && chargeTag !== null ? { jumpBridge: {
       targetSystemID: idOrNull(bridge.targetSystemID), activationState: countOrNull(bridge.activationState), chargeTag,
     } } : {}),

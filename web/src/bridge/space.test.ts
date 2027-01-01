@@ -8,6 +8,24 @@ import assert from "node:assert/strict";
 import { decodeSpaceSnapshot, decodeTargetIDs, egoPosition, isSceneBlind } from "./space.ts";
 import type { JsonValue } from "./wire.ts";
 
+test("gate status and all jump rows belong to the current stargate, including after it reopens", () => {
+  const gate: Record<string, JsonValue> = { itemID: 50001033, groupID: { type: "long", value: "10" },
+    gateJumps: [{ systemID: { type: "long", value: "30003482" }, gateID: 50001123 },
+      { systemID: 30003486, gateID: 50001124 }, { systemID: -1 }, null],
+    gateStatus: { icons: ["GATE_CLOSED", null], originOwnerID: 500003, destinationOwnerID: 99000001,
+      corruption: [5, 5], suppression: [3, 2] },
+  };
+  const snapshot = decodeSpaceSnapshot({ inSpace: true, entities: [gate,
+    { ...gate, itemID: 50001034, groupID: 15 }, { itemID: 50001035, groupID: 10, gateStatus: {} }] });
+  const [closed, other, open] = snapshot.entities;
+  assert.deepEqual(closed?.gateJumps, [{ systemID: 30003482, gateID: 50001123 }, { systemID: 30003486, gateID: 50001124 }]);
+  assert.deepEqual(closed?.gateStatus, { icons: ["GATE_CLOSED"], originOwnerID: 500003, destinationOwnerID: 99000001,
+    corruption: [5, 5], suppression: null });
+  assert.equal(other?.gateStatus, undefined);
+  assert.equal(other?.gateJumps, undefined);
+  assert.deepEqual(open?.gateStatus?.icons, []);
+});
+
 test("an empty hull and an unknown occupancy flag remain distinct", () => {
   for (const value of [true, false, null, 0, "false"] as const) {
     const scene = decodeSpaceSnapshot({ inSpace: true, entities: [{ itemID: 35, kind: "ship", isInteractive: value }] });

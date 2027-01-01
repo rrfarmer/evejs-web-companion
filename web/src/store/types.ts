@@ -2145,6 +2145,19 @@ export interface SpaceVector {
   readonly z: number;
 }
 
+export interface GateJump {
+  readonly systemID: number;
+  readonly gateID: number;
+}
+
+export interface GateStatus {
+  readonly icons: readonly string[];
+  readonly originOwnerID: number | null;
+  readonly destinationOwnerID: number | null;
+  readonly corruption: readonly [number, number] | null;
+  readonly suppression: readonly [number, number] | null;
+}
+
 /**
  * One object the ship can see (goal R11). This is the browser's half of the
  * structure retail's overview reads: the server hands over identity, position
@@ -2236,6 +2249,8 @@ export interface SpaceEntity {
   readonly gameModeID?: number | null;
   readonly isAbyssGateOpen?: boolean | null;
   readonly jumpBridge?: import("../bridge/jumpBridgePanel.ts").JumpBridgeSlim;
+  readonly gateJumps?: readonly GateJump[];
+  readonly gateStatus?: GateStatus;
   readonly miningResourceFamily?: "ore" | "ice" | "gas" | null;
   readonly beltID: number | null;
   /**
