@@ -121,7 +121,7 @@ test("attached tactical panning follows the focus and a return to orbit restores
   const { camera, controls, flight } = setup();
   flight.change("tactical", camera, controls);
   assert.equal(controls.enablePan, true);
-  assert.equal(camera.position.length(), 15000);
+  assert.ok(Math.abs(camera.position.length() - 40_000 * Math.sqrt(3)) < 1e-8);
   const focus = new Vector3(120, 1, -32);
   const pan = new Vector3(0, 5, 0);
   const pivot = focus.clone().add(pan);
@@ -133,7 +133,7 @@ test("attached tactical panning follows the focus and a return to orbit restores
   flight.change("orbit", camera, controls);
   assert.ok(!flight.tactical.detached);
   assert.equal(controls.enablePan, false);
-  assert.equal(camera.position.z, 600);
+  assert.ok(camera.position.distanceTo(new Vector3(0, 1, 1).setLength(600)) < 1e-8);
   assert.equal(camera.fov, 60);
 });
 
@@ -171,7 +171,8 @@ test("POV follows the banked ship, supports spring return and three zoom levels,
   flight.change("orbit", camera, controls);
   assert.equal(controls.enableRotate && controls.enableZoom, true);
   assert.deepEqual(camera.up, new Vector3(0, 1, 0));
-  assert.deepEqual(camera.position, new Vector3(0, 0, 600));
+  assert.ok(Math.abs(camera.position.length() - 600) < 1e-8);
+  assert.ok(Math.abs(camera.position.y - 600 * Math.SQRT1_2) < 1e-8);
 });
 
 test("first-person wheel input crosses a signed threshold, plays once per actual step and cancels at bounds", () => {

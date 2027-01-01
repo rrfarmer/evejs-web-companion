@@ -5,6 +5,7 @@ import { setCameraDistance, setCameraPose } from "./spaceCameraPose.ts";
 import { FLIGHT_KEYS } from "./flightSteering.ts";
 import { approachCamera, povZoomProgress } from "./flightCameraMotion.ts";
 import { TacticalCameraMotion } from "./tacticalCameraMotion.ts";
+import { CameraTransit, defaultTacticalEye, restoredOrbitDistance, tacticalDirection } from "./cameraTransit.ts";
 
 export const cameraChoices = [
   { mode: "tactical", command: "CmdSetCameraTactical", path: "Tooltips/Hud/TacticalCamera", name: "Tactical camera", icon: "tactical" },
@@ -59,6 +60,9 @@ type Controls = Pick<OrbitControls, "target" | "enableRotate" | "enableZoom" | "
 export class FlightCamera {
   mode: CameraMode = "orbit";
   readonly tactical = new TacticalCameraMotion();
+  readonly transit = new CameraTransit();
+  private readonly tacticalBearing = defaultTacticalEye();
+  private tacticalRadius = this.tacticalBearing.length();
   private orbit: { eye: Vector3; fov: number; near: number; far: number } | null = null;
   private readonly previousFocus = new Vector3();
   private readonly direction = new Vector3();
@@ -76,38 +80,63 @@ export class FlightCamera {
   private yawTarget = 0;
   private pitchTarget = 0;
 
-  change(next: CameraMode, camera: PerspectiveCamera, controls: Controls) {
+  change(next: CameraMode, camera: PerspectiveCamera, controls: Controls, options: {
+    focus?: Vector3;
+    limits?: Pick<Controls, "minDistance" | "maxDistance">;
+    animateAt?: number;
+  } = {}) {
+    const from = this.mode;
+    const oldEye = camera.position.clone(), oldTarget = controls.target.clone();
+    this.transit.stop(camera, controls.target);
+    const direction = camera.position.clone().sub(controls.target);
+    if (from === "orbit" && next !== "orbit") {
+      this.orbit = {
+        eye: direction, fov: this.fovTarget === null ? camera.fov : MathUtils.radToDeg(this.fovTarget),
+        near: controls.minDistance, far: controls.maxDistance,
+      };
+    } else if (from === "tactical") {
+      this.tacticalRadius = camera.position.length();
+      this.tacticalBearing.copy(direction);
+    }
     this.tactical.reset(controls);
-    const orbitAgain = this.mode === "orbit" && next === "orbit";
-    if (this.mode === "orbit" && next !== "orbit") this.orbit = {
-      eye: camera.position.clone().sub(controls.target), fov: camera.fov, near: controls.minDistance, far: controls.maxDistance,
-    };
     this.mode = next;
     this.povTransition = null;
     this.wheel = 0;
     this.zoom = this.yaw = this.pitch = 0;
     this.center();
     this.fovTarget = null;
-    if (orbitAgain) this.resetOrbitFov();
-    this.previousFocus.set(0, 0, 0);
+    this.previousFocus.copy(options.focus ?? new Vector3());
     controls.enablePan = next === "tactical";
     controls.enableRotate = controls.enableZoom = next !== "pov";
     camera.up.set(0, 1, 0);
-    if (this.orbit) {
-      controls.target.set(0, 0, 0);
-      controls.minDistance = this.orbit.near;
-      controls.maxDistance = this.orbit.far;
-      if (next === "tactical") {
-        // A right drag detaches the tactical view from this starting focus.
-        setCameraDistance(camera.position, controls.target, this.orbit.eye, Math.max(15000, this.orbit.eye.length()));
-      } else if (next === "orbit") {
-        camera.position.copy(this.orbit.eye);
-      }
-      camera.fov = next === "orbit" ? this.orbit.fov : MathUtils.radToDeg(ZOOM[0]);
-      camera.lookAt(controls.target);
-      camera.updateProjectionMatrix();
-      if (next === "orbit") this.orbit = null;
+    if (from === "orbit" && next === "orbit") {
+      this.resetOrbitFov();
+      return;
     }
+    if (!this.orbit) return;
+    const saved = this.orbit;
+    controls.target.copy(this.previousFocus);
+    controls.minDistance = options.limits?.minDistance ?? saved.near;
+    controls.maxDistance = options.limits?.maxDistance ?? saved.far;
+    if (next === "tactical") {
+      const bearing = tacticalDirection(from === "pov" ? this.tacticalBearing : direction);
+      const distance = MathUtils.clamp(this.tacticalRadius, controls.minDistance, controls.maxDistance);
+      setCameraDistance(camera.position, controls.target, bearing, distance);
+    } else if (next === "orbit") {
+      const bearing = direction.lengthSq() ? direction : saved.eye;
+      const distance = restoredOrbitDistance(saved.eye.length(), saved.near, saved.far, controls);
+      setCameraDistance(camera.position, controls.target, bearing, distance);
+      this.orbit = null;
+    }
+    const fov = next === "orbit" ? saved.fov : MathUtils.radToDeg(ZOOM[0]);
+    if (options.animateAt !== undefined && from !== "pov" && next !== "pov") {
+      this.transit.start(oldEye, oldTarget, camera.position, controls.target, options.animateAt, next === "tactical");
+      this.fovTarget = MathUtils.degToRad(fov);
+    } else {
+      camera.fov = fov;
+    }
+    camera.lookAt(controls.target);
+    camera.updateProjectionMatrix();
   }
 
   /** Attached cameras follow the current focus. Retain any OrbitControls

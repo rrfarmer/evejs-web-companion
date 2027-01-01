@@ -2120,6 +2120,7 @@ export class SpaceView {
     this.controls.maxDistance = 1e6;
     this.controls.zoomSpeed = 1.2;
     const beginCameraDrag = () => {
+      if (!this.acceptCameraInput()) return;
       this.distanceZoom.cancel();
       this.undockCam = null;
       this.trackedObjective = null;
@@ -2499,6 +2500,7 @@ export class SpaceView {
         lookingAround: this.flightCamera.lookingAround, detached: this.flightCamera.tactical.detached,
       });
       if (!gesture) return;
+      if (gesture.kind !== "look" && !this.acceptCameraInput()) return;
       switch (gesture.kind) {
         case "look":
           this.flightCamera.freeLook(this.camera, gesture.x, gesture.y, this.controls.target);
@@ -3496,6 +3498,13 @@ export class SpaceView {
     ]);
   }
 
+  private acceptCameraInput(): boolean {
+    const { transit } = this.flightCamera;
+    if (transit.blocksManual(performance.now())) return false;
+    transit.stop(this.camera, this.controls.target);
+    return true;
+  }
+
   private switchCamera(mode: CameraMode, reason: "select" | "temporary" | "restore" = "select"): void {
     if (this.gateJump && !this.gateJump.returned) return;
     const system = this.live.hello?.solarSystemID ?? this.seenSystem;
@@ -3520,17 +3529,29 @@ export class SpaceView {
     this.distanceZoom.cancel();
     this.undockCam = null;
     this.trackedObjective = null;
-    if (mode === "orbit" && this.lookAt !== null) this.framedFor = null;
-    this.lookAt = this.framedLook = null;
+    const previous = this.flightCamera.mode;
+    const cross = previous !== mode && previous !== "pov" && mode !== "pov";
+    const mark = cross && this.lookAt !== null && !this.flightCamera.tactical.detached
+      ? this.marks.get(this.lookAt) : null;
+    if (!mark) {
+      if (mode === "orbit" && this.lookAt !== null) this.framedFor = null;
+      this.lookAt = null;
+    }
+    this.framedLook = this.lookAt;
     this.cameraDrag.stop();
-    this.flightCamera.change(mode, this.camera, this.controls);
-    this.updateZoomLimits();
+    const radius = this.zoomRadius(this.lookAt ?? this.snapshot?.ship?.itemID);
+    this.flightCamera.change(mode, this.camera, this.controls, {
+      focus: mark?.position,
+      limits: radius === null ? undefined : this.zoomLimits(mode, radius),
+      animateAt: cross && reason !== "temporary" && !this.reducedMotion.matches ? performance.now() : undefined,
+    });
     this.attitude.root.hidden = mode !== "pov";
     this.refreshCameraButton();
   }
 
   private trackObject(target: number | HTMLElement | null): void {
     if (this.flightCamera.mode === "pov" || this.gateJump && !this.gateJump.returned) return;
+    this.flightCamera.transit.stop(this.camera, this.controls.target);
     this.endExplosionCamera();
     this.stopEntryCamera();
     this.undockCam = null;
@@ -3993,8 +4014,9 @@ export class SpaceView {
     returning?: { at: number; pilot: THREE.Vector3 };
   } | null = null;
 
-  private focusOn(id: number | null): void {
+  private focusOn(id: number | null, automatic = false): void {
     if (this.gateJump && !this.gateJump.returned) return;
+    if (!automatic && !this.acceptCameraInput()) return;
     if (id !== null) {
       const ship = this.snapshot?.ship;
       const target = id === ship?.itemID ? ship : this.snapshot?.entities.find(e => e.itemID === id);
@@ -4013,6 +4035,7 @@ export class SpaceView {
     }
     this.endExplosionCamera();
     this.stopEntryCamera();
+    if (automatic) this.flightCamera.transit.stop(this.camera, this.controls.target);
     this.undockCam = null;
     this.distanceZoom.cancel();
     this.trackedObjective = null;
@@ -4023,11 +4046,12 @@ export class SpaceView {
 
   private refocusForWarp(starting: boolean): void {
     const tracking = this.flightCamera.mode === "tactical" && this.trackedObjective !== null;
-    if (this.lookAt !== null || this.flightCamera.tactical.detached || (starting && tracking)) this.focusOn(null);
+    if (this.lookAt !== null || this.flightCamera.tactical.detached || (starting && tracking)) this.focusOn(null, true);
   }
 
   private beginExplosionCamera(entity: Entity, start: Promise<number | null>): void {
     if (this.flightCamera.mode !== "orbit") this.switchCamera("orbit", "temporary");
+    this.flightCamera.transit.stop(this.camera, this.controls.target);
     this.stopEntryCamera();
     this.distanceZoom.cancel();
     this.undockCam = null;
@@ -4225,16 +4249,20 @@ export class SpaceView {
     };
   }
 
+  private zoomLimits(mode: CameraMode, radius: number) {
+    const system = this.live.hello?.solarSystemID ?? this.seenSystem;
+    const maxDistance = cameraRange(system, mode);
+    const minDistance = closestCameraDistance(radius, this.camera.near, this.camera.aspect, maxDistance, this.controls.minDistance);
+    return { minDistance, maxDistance };
+  }
+
   /** Recalculate without resetting zoom when the model finishes loading,
    * the viewport changes or a camera resumes in a different system. */
   private updateZoomLimits(fallbackRadius?: number): number | null {
     if (this.flightCamera.mode === "pov" || this.flightCamera.tactical.detached || this.entryCam) return null;
     const radius = this.zoomRadius(this.lookAt ?? this.snapshot?.ship?.itemID, fallbackRadius);
     if (radius === null) return null;
-    const system = this.live.hello?.solarSystemID ?? this.seenSystem;
-    const farthest = cameraRange(system, this.flightCamera.mode);
-    this.controls.minDistance = closestCameraDistance(radius, this.camera.near, this.camera.aspect, farthest, this.controls.minDistance);
-    this.controls.maxDistance = farthest;
+    Object.assign(this.controls, this.zoomLimits(this.flightCamera.mode, radius));
     return radius;
   }
 
@@ -4252,6 +4280,7 @@ export class SpaceView {
 
   private beginJumpCamera(wormholeEndpoint?: number): void {
     if (this.flightCamera.mode !== "orbit") this.switchCamera("orbit", "temporary");
+    this.flightCamera.transit.stop(this.camera, this.controls.target);
     this.endExplosionCamera();
     this.stopEntryCamera();
     this.distanceZoom.cancel();
@@ -4826,6 +4855,7 @@ export class SpaceView {
   }
 
   private zoomSpace(delta: number, fieldOfView: boolean, gesture?: "drag" | WheelEvent): void {
+    if (!fieldOfView && !this.acceptCameraInput()) return;
     this.undockCam = null;
     const free = this.flightCamera.tactical.detached && this.trackedObjective === null;
     if (this.flightCamera.mode !== "tactical") this.trackedObjective = null;
@@ -7338,6 +7368,7 @@ export class SpaceView {
 
   private frame(): void {
     if (this.stopped) return;
+    this.flightCamera.transit.restore(this.camera, this.controls.target);
     this.frameCount++;
     const systemID = this.live.hello?.solarSystemID ?? null;
     if (systemID && systemID !== this.sceneFor) {
@@ -7395,6 +7426,7 @@ export class SpaceView {
     const miningShipChanged = this.lastMiningShip !== null && ego != null && this.lastMiningShip !== ego.itemID;
     if (ego) this.lastMiningShip = ego.itemID;
     const gridReset = this.live.resets !== this.seenResets;
+    if (gridReset || hullChanged) this.flightCamera.transit.stop(this.camera, this.controls.target);
     if ((gridReset || hullChanged) && this.flightCamera.tactical.detached) this.focusOn(null);
     if (gridReset && this.seenSystem !== systemID) this.damageDealers.clear();
     if (gridReset) this.missileFx.reset();
@@ -7708,10 +7740,11 @@ export class SpaceView {
       const tactical = this.flightCamera.tactical;
       const anchor = this.lookAt !== null && seen.has(this.lookAt) ? this.marks.get(this.lookAt) : undefined;
       if (this.lookAt !== null && !anchor) {
+        this.flightCamera.transit.stop(this.camera, this.controls.target);
         // TacticalCamera.OnBallRemoved leaves the eye in space. Orbit returns to the pilot.
         if (this.flightCamera.mode === "tactical" && tactical.detach(this.camera, this.controls)) this.framedLook = null;
         this.lookAt = null;
-      } else if (anchor && this.flightCamera.mode === "tactical" && anchor.position.lengthSq() > LOOK_AT_RANGE ** 2) {
+      } else if (anchor && !this.flightCamera.transit.active && this.flightCamera.mode === "tactical" && anchor.position.lengthSq() > LOOK_AT_RANGE ** 2) {
         this.focusOn(null);
       }
       const looked = this.lookAt === null ? null : anchor;
@@ -8074,6 +8107,7 @@ export class SpaceView {
       // by moving the eye. The tactical position animator owns that position.
       if (this.flightCamera.tactical.tracking.active) this.camera.lookAt(this.controls.target);
       else this.controls.update();
+      this.flightCamera.transit.render(this.camera, this.controls.target, now);
     }
     // the shake: the point looked at moved across the view for this frame (the controls look at their target again next)
     const shakeSim = bracketSimNow ?? now;
