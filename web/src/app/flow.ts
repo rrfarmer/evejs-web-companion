@@ -2670,6 +2670,8 @@ export interface AppFlow {
    * where that is the whole stack and NoRoomForMore where not); null where cancelled, nothing, or the stack is gone.
    */
   askMoveQuantity(itemID: number, from: InventoryPlace, to: InventoryPlace): Promise<number | null>;
+  /** Quantity prompt for stacks read outside the active ship inventory, including a structure's Ammo Hold. */
+  askCargoQuantity(most: number, whole?: boolean): Promise<number | null>;
   splitInventoryStack(itemID: number, place: "hangar" | "cargo" | Extract<InventoryPlace, { kind: "corp" }>): Promise<void>;
   /** Re-merge one stack into another of the same type. */
   mergeStacks(
@@ -16606,6 +16608,17 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     const sameHull = hullSession(), ship = store.inventory.get().activeShipID;
     const system = store.flight.get().status?.solarSystemID;
     return () => sameHull() && ship === store.inventory.get().activeShipID && system === store.flight.get().status?.solarSystemID;
+  }
+
+  async function askCargoQuantity(most: number, whole = true) {
+    if (!Number.isSafeInteger(most) || most <= 0) return null;
+    const current = cargoQuantitySession();
+    const quantity = await askQuantity({
+      min: 0, max: most, value: most,
+      hintLabel: whole ? "UI/Common/NoMoreUnits" : "UI/Common/NoRoomForMore",
+      hint: whole ? "There are no more units where these lie." : "There is no room for more where these are going.",
+    }, current);
+    return current() && quantity !== null && quantity > 0 ? quantity : null;
   }
 
   async function askDefaultDistance(kind: DistanceAction): Promise<void> {
@@ -34184,12 +34197,12 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
   }
 
   function cargoSeat(structureID: number) {
-    const session = callOptions.captureRequestGuard!();
+    const session = callOptions.captureRequestGuard!(), sameHull = hullSession();
     const pilotID = store.station.get().online?.characterID;
     if (!pilotID) throw new Error("Select a pilot to open the inventory.");
     const current = () => {
       session();
-      if (dockedStructureID() !== structureID || store.flight.get().status?.shipID !== structureID ||
+      if (!sameHull() || dockedStructureID() !== structureID || store.flight.get().status?.shipID !== structureID ||
           store.station.get().online?.characterID !== pilotID) throw new Error("You are no longer controlling this structure.");
     };
     const read = async () => {
@@ -45270,6 +45283,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       return lootIntoShip(containerID, bays, shipID);
     },
 
+    askCargoQuantity,
     async askMoveQuantity(itemID, from, to) {
       const row = (rowsAt(from) ?? []).find((each) => each.itemID === itemID);
       if (!row) return null;
@@ -45278,15 +45292,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       const volume = typeof row.volume === "number" && row.volume > 0 ? row.volume : 1;
       const roomFor = capacity !== null ? Math.trunc((capacity.capacity - capacity.used) / volume + 1e-7) : null;
       const most = Math.min(...[stack, roomFor].filter((each): each is number => each !== null && each > 0));
-      if (!Number.isFinite(most)) return null;
-      const whole = most === stack;
-      const current = cargoQuantitySession();
-      const quantity = await askQuantity({
-        min: 0, max: most, value: most,
-        hintLabel: whole ? "UI/Common/NoMoreUnits" : "UI/Common/NoRoomForMore",
-        hint: whole ? "There are no more units where these lie." : "There is no room for more where these are going.",
-      }, current);
-      return current() && quantity !== null && quantity > 0 ? quantity : null;
+      return askCargoQuantity(most, most === stack);
     },
     async splitInventoryStack(itemID, target) {
       const place = typeof target === "string" ? { kind: target } as const : target;

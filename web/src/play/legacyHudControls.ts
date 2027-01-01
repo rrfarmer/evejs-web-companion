@@ -386,7 +386,7 @@ export class LegacyHudControls {
       if (!e.dataTransfer) return;
       e.preventDefault(); e.stopPropagation();
       hideLabelShortcutTooltip();
-      if (!this.state?.controllingStructure) this.onDropOnCargo(e.dataTransfer, e.shiftKey);
+      this.onDropOnCargo(e.dataTransfer, e.shiftKey);
     });
     const tactical = this.tacticalButton = this.button(this.buttons, 28, 32, "Tactical overlay", icons + "44_32_42.png",
       () => this.tacticalOverlay.toggle());

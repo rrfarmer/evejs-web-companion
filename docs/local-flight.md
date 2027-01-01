@@ -166,6 +166,7 @@ New browser profiles start with the classic round ship HUD. A saved preview choi
 * Hover over a laser or miner to see wear below its crystal’s name. Gun heat damage appears under the module’s name. Wear follows the loaded crystal. The English label rounds to whole percentages, so a small amount of wear can read **0% Damaged**. A new crystal has no damage line. If you have fresh crystals and a worn one in cargo, right-click the module. Choose **(Used)** for the worn one or the entry with a quantity for fresh ones.
 * Right-click a loaded weapon to unload. A flag cruiser uses its Ammo Hold, a structure uses the owning corporation’s Ammo Hold, and other ships unload to cargo. The weapon menu draws matching ammunition from cargo. To use the ship’s separate Ammo Hold, drag from it or use **Load Charges**.
 * When operating an Astrahus, the release arrow replaces the speed arc. Structure weapons use the same shortcuts as the ship rack. Ship navigation is unavailable from that seat. Selected deployed fighters keep their own orders.
+* While controlling a dockable structure, open **Holds & Bays** and select **Ammo Hold**. Drag ammunition from your Item Hangar onto the HUD cargo button to put it in the corporation’s Ammo Hold. Shift-drag a single stack to choose the quantity. Select multiple stacks with Ctrl-click to move them together.
 
 ### Fighter controls on the round HUD
 

@@ -175,7 +175,7 @@
 
 {#snippet stacks(rows: readonly InventoryItemRow[], place: StructurePlace)}
   {@const personal = place === STRUCTURE_HANGAR}
-  <section class="stacks" data-place={place} aria-label={personal ? hangarName : bayName}
+  <div role="region" class="stacks" data-place={place} aria-label={personal ? hangarName : bayName}
     ondragover={e => allow(e, place)} ondrop={e => drop(e, place)}>
     <header>
       <strong>{personal ? hangarName : bayName}</strong>
@@ -205,10 +205,10 @@
             onclick={() => showInfo({ kind: "type", typeID: row.typeID, itemID: row.itemID })}>i</button>
         </div>
       {:else}
-        <p class="empty">{personal ? "No compatible items in your hangar." : "Empty"}</p>
+        <p class="empty-stacks">{personal ? "No compatible items in your hangar." : "Empty"}</p>
       {/each}
     </div>
-  </section>
+  </div>
 {/snippet}
 
 <div class="structure-cargo" data-structure={structureID} aria-busy={busy}>
@@ -304,9 +304,9 @@
     background: #09101680;
   }
   header { padding: 4px 9px; justify-content: space-between; gap: 4px; background: #d1edfc12; }
-  header span, .volume, .empty { color: #a1b2bf; }
+  header span, .volume, .empty-stacks { color: #a1b2bf; }
   progress { width: 100%; height: 4px; accent-color: #65b6d8; }
-  .items { overflow-y: auto; }
+  .items { flex: 1; overflow-y: auto; }
   .row { padding-right: 7px; border-bottom: 1px solid #a9c3d511; }
   .stack {
     flex: 1;
@@ -322,7 +322,7 @@
   }
   .name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: left; }
   .info { justify-content: center; border-radius: 50%; min-height: 0; height: 16px; width: 16px; font: bold 12px Georgia,serif; }
-  .empty { margin: 8px; }
+  .empty-stacks { margin: 8px; }
   footer { gap: 6px; }
   footer span { flex: 1; }
   label { gap: 6px; }

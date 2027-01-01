@@ -1,7 +1,8 @@
 import type { AppFlow } from "../app/flow.ts";
 import { sameStorageOffer } from "../app/shipStorage.ts";
 import { inventoryDrag } from "../bridge/inventoryDrag.ts";
-import type { InventoryState } from "../store/types.ts";
+import { structureBayAccepts, STRUCTURE_HANGAR } from "../bridge/structureCargo.ts";
+import type { InventoryItemRow, InventoryState } from "../store/types.ts";
 
 type CargoActions = Pick<AppFlow, "loadInventory" | "openShipBays" | "askMoveQuantity" | "transferItems" | "loadMiningHolds">;
 
@@ -47,4 +48,33 @@ export async function dropOnShipCargo(flow: CargoActions, shipID: number, curren
   const result = current();
   if (result) await flow.loadMiningHolds();
   return result?.actionErrorSaid ? null : result?.actionError;
+}
+
+type StructureActions = Pick<AppFlow, "loadStructureCargo" | "askCargoQuantity" | "moveStructureCargo">;
+
+/** The legacy structure button drops on ShipCargo, flag 5 on the controlled structure.
+ * Re-read the personal hangar. The bridge checks the same stacks again at write time. */
+export async function dropOnStructureAmmo(flow: StructureActions, structureID: number, current: () => boolean,
+  rawItems: string, rawSource: string, shift: boolean) {
+  const drag = inventoryDrag(rawItems, rawSource);
+  if (!drag || drag.source.kind !== "hangar" || !current()) return;
+  const cargo = await flow.loadStructureCargo(structureID);
+  if (!current() || cargo.structureID !== structureID) return;
+  const byID = new Map(cargo.rows.map(row => [row.itemID, row]));
+  const rows: InventoryItemRow[] = [];
+  for (const item of drag.items) {
+    const row = byID.get(item.itemID);
+    if (!row || row.typeID !== item.typeID || row.locationID !== structureID ||
+        row.flagID !== STRUCTURE_HANGAR || row.ownerID !== cargo.pilotID) return;
+    if (!structureBayAccepts(5, row)) throw new Error("Only ammunition and charges go in the Ammo Hold.");
+    rows.push(row);
+  }
+  const first = rows[0]!;
+  let quantity: number | undefined;
+  if (shift && rows.length === 1 && !first.singleton && first.quantity > 1) {
+    const count = await flow.askCargoQuantity(first.quantity);
+    if (!current() || count === null || !Number.isSafeInteger(count) || count < 1 || count > first.quantity) return;
+    quantity = count;
+  }
+  await flow.moveStructureCargo(structureID, { kind: "move", rows, to: 5, quantity });
 }

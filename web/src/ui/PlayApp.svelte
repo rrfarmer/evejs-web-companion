@@ -222,7 +222,7 @@
   import { agencyRequests, openAgencyGroup, SEASONS_GROUP_ID } from "./agencyRequests.ts";
   import { deliveryAccess, dockedInventoryCommand, type DockedInventoryTarget } from "../play/dockedInventory.ts";
   import { activeHoldCommand, holdAccess, hudBayReadings, type HoldTarget } from "../play/activeHolds.ts";
-  import { dropOnShipCargo } from "../play/cargoDrop.ts";
+  import { dropOnShipCargo, dropOnStructureAmmo } from "../play/cargoDrop.ts";
   import { rackUnload } from "../play/rackUnload.ts";
   import { isModularShip } from "../bridge/fittingLoad.ts";
   import { stanceCommands } from "../bridge/shipStance.ts";
@@ -1415,9 +1415,10 @@
     const id = `bay:${key}`;
     const n = bayWindows.length;
     const { w, h } = flightDesktopSize();
+    const height = key === "structureFighters" ? 540 : 450;
     const rect = keptPlace(id) ?? {
-      x: Math.max(0, Math.min(260 + 24 * n, w - 600)), y: Math.max(0, Math.min(180 + 24 * n, h - 450)),
-      w: Math.min(w, 600), h: Math.min(h, 450),
+      x: Math.max(0, Math.min(260 + 24 * n, w - 600)), y: Math.max(0, Math.min(180 + 24 * n, h - height)),
+      w: Math.min(w, 600), h: Math.min(h, height),
     };
     bayWindows = [...bayWindows, { key, title, icon, controls: inventoryControls(id), win: { id, ...rect, z: topZ() + 1, minimized: false } }];
     activeWinKey = id;
@@ -7489,6 +7490,20 @@
       safetyLockReason: () => hudSafetyLocks.reason,
       dropOnCargo: (data, shift) => {
         const flight = s.store.flight.get().status;
+        if (flight?.docked && flight.structureID && fixed()) {
+          const id = flight.structureID, pilot = s.store.station.get().online?.characterID;
+          const seated = () => {
+            const now = s.store.flight.get().status;
+            return !disposed && session === s && !structureControlPending && !!pilot &&
+              s.store.station.get().online?.characterID === pilot && !!now?.docked && now.shipID === id && now.structureID === id;
+          };
+          void dropOnStructureAmmo(s.flow, id, seated, data.getData(INV_ITEMS_DRAG_TYPE),
+            data.getData(INV_FROM_DRAG_TYPE), shift).catch(error => {
+            if (seated()) notify({ kind: "info", title: dockedViewWord("UI/Ship/AmmoHold", "Ammo Hold"),
+              detail: error instanceof Error ? error.message : String(error) });
+          });
+          return;
+        }
         if (!flight?.inSpace || !flight.shipID || fixed()) return;
         const current = () => {
           const now = s.store.flight.get().status;
