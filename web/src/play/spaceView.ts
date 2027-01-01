@@ -214,6 +214,7 @@ export interface Entity {
   jumpBridge?: JumpBridgeSlim;
   jumpSystemID?: number | null;
   destinationGateID?: number | null;
+  gateStatus?: GateVisit["gateStatus"];
   /** The activate space component's isActive (component_activate); absent where the thing has none. */
   componentActive?: boolean;
   /** The ball is free (ball.isFree) and moribund (ball.isMoribund); absent where not. */
@@ -5551,7 +5552,7 @@ export class SpaceView {
     const gate = this.snapshot?.entities.find(e => e.itemID === itemID && !e.isMoribund);
     if (!gate?.typeID || !gate.jumpSystemID || !gate.destinationGateID || gate.groupID !== 10) return null;
     const mass = this.live.park.ballpark.ball(shipID)?.mass;
-    return { shipID, systemID, typeID: gate.typeID, mass: typeof mass === "number" ? mass : 0,
+    return { shipID, systemID, typeID: gate.typeID, gateStatus: gate.gateStatus, mass: typeof mass === "number" ? mass : 0,
       destinationGateID: gate.destinationGateID, destinationSystemID: gate.jumpSystemID };
   }
 

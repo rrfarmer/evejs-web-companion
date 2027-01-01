@@ -1,6 +1,7 @@
 import { pseudoSecurity, rawSecurityRgb, securityClass, SECURITY_CLASS, shownSecurity } from "../bridge/systemSecurity.ts";
 import type { JsonValue } from "../bridge/wire.ts";
 import type { SystemGraph } from "../nav/routeSolver.ts";
+import type { GateStatus } from "../store/types.ts";
 import type { createStarterTravel } from "./starterTravel.ts";
 
 type MapMethod = "GetTriglavianMinorVictorySystems" | "GetEdencomFortressSystems" | "GetEdencomMinorVictorySystems";
@@ -31,6 +32,17 @@ export function invasionSystems(read: (method: MapMethod) => Promise<readonly nu
 
 const fields = (values: Record<string, JsonValue>): JsonValue => ({ type: "dict", entries: Object.entries(values) });
 
+function atMaximum(pair: readonly [number, number] | null | undefined): boolean {
+  return !!pair && pair[0] > 0 && pair[0] === pair[1];
+}
+
+/** Only a change that adds or retires a prompt invalidates the decision.
+ * Ownership, traffic icons and intermediate stages can update independently. */
+export function insurgencyChanged(a?: GateStatus, b?: GateStatus): boolean {
+  return atMaximum(a?.corruption) !== atMaximum(b?.corruption)
+    || atMaximum(a?.suppression) !== atMaximum(b?.suppression);
+}
+
 interface WarningOptions {
   readonly graph: () => Promise<Pick<SystemGraph, "security" | "parentOf">>;
   readonly starter?: ReturnType<typeof createStarterTravel>;
@@ -46,7 +58,8 @@ interface WarningOptions {
  * modified level. Criminal re-entry checks the two base system classes. */
 export function createGateWarnings(options: WarningOptions) {
   let asking = false;
-  return async function approve(origin: number, destination: number, current: () => boolean): Promise<boolean> {
+  return async function approve(origin: number, destination: number, current: () => boolean,
+    gate?: () => GateStatus | undefined): Promise<boolean> {
     const allowed = () => current() && options.starter?.canEnter(destination) !== false;
     if (asking || !allowed()) return false;
     asking = true;
@@ -55,23 +68,23 @@ export function createGateWarnings(options: WarningOptions) {
       if (!allowed()) return false;
       const from = graph.security(origin), to = graph.security(destination);
       const level = () => options.modified(destination) ?? (to === null ? null : pseudoSecurity(to));
-      const ss = level();
+      const ss = level(), status = gate?.();
       const valid = () => {
         if (!allowed()) return false;
-        if (level() === ss) return true;
+        if (level() === ss && !insurgencyChanged(status, gate?.())) return true;
         options.changed();
         return false;
       };
       if (from !== null && ss !== null) {
         const start = securityClass(from), end = securityClass(ss);
-        const status = shownSecurity(ss).toFixed(1);
+        const rating = shownSecurity(ss).toFixed(1);
         if (start >= SECURITY_CLASS.high && end <= SECURITY_CLASS.low) {
           if (!await options.ask("ConfirmJumpToUnsafeSS", fields({ ss }),
-            `You are about to enter a system with security status ${status}. Continue?`, "okcancel") || !valid()) return false;
+            `You are about to enter a system with security status ${rating}. Continue?`, "okcancel") || !valid()) return false;
         } else if (end === SECURITY_CLASS.safe && start !== SECURITY_CLASS.safe) {
           const color = "#ff" + rawSecurityRgb(ss).map(c => Math.round(c * 255).toString(16).padStart(2, "0")).join("");
           if (!await options.ask("ConfirmJumpToSafeSec", fields({ color, ss }),
-            `You are entering a system with elevated security (${status}). Continue?`, "okcancel") || !valid()) return false;
+            `You are entering a system with elevated security (${rating}). Continue?`, "okcancel") || !valid()) return false;
         }
       }
       const triglavian = await options.invasions.triglavian();
@@ -85,6 +98,14 @@ export function createGateWarnings(options: WarningOptions) {
       if (edencom.includes(destination)) {
         if (!await options.ask("ConfirmJumpToEdencomSS", fields({}),
           "You are about to enter an EDENCOM system. Continue?", "okcancel", { suppressAnswer: "ok" }) || !valid()) return false;
+      }
+      if (atMaximum(status?.corruption)) {
+        if (!await options.ask("ConfirmJumpToMaxCorruption", fields({}),
+          "Corruption has reached the maximum stage in your destination system. Continue?", "okcancel") || !valid()) return false;
+      }
+      if (atMaximum(status?.suppression)) {
+        if (!await options.ask("ConfirmJumpToMaxSuppression", fields({}),
+          "Suppression has reached the maximum stage in your destination system. Continue?", "okcancel") || !valid()) return false;
       }
       if (from !== null && to !== null && securityClass(from) <= SECURITY_CLASS.low &&
         securityClass(to) >= SECURITY_CLASS.high && options.criminal()) {

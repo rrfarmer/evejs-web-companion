@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createGateWarnings, invasionSystems } from "./gateWarnings.ts";
 import type { JsonValue } from "../bridge/wire.ts";
+import type { GateStatus } from "../store/types.ts";
 
 const home = 30002187, next = 30003491;
 
@@ -10,6 +11,7 @@ function setup(from: number, to: number) {
   const reads: string[] = [];
   const state = {
     from, to, override: undefined as number | undefined, changed: 0, current: true, criminal: false,
+    gate: undefined as GateStatus | undefined,
     trig: false, edencom: false, answer: async (_key: string) => true,
   };
   const approve = createGateWarnings({
@@ -26,7 +28,7 @@ function setup(from: number, to: number) {
     },
     changed() { state.changed++; },
   });
-  return { state, messages, reads, run: () => approve(home, next, () => state.current) };
+  return { state, messages, reads, run: () => approve(home, next, () => state.current, () => state.gate) };
 }
 
 test("a high-to-low crossing uses the modified destination's pseudo-security and can stop before other checks", async () => {
@@ -52,6 +54,53 @@ test("the low-security threshold uses actual tenths and the safe-space prompt in
     assert.deepEqual(messages.map(m => m.key), expected ? [expected] : [], String(to));
     if (expected === "ConfirmJumpToSafeSec") assert.deepEqual(messages[0]?.args,
       { type: "dict", entries: [["color", "#ff3a9aeb"], ["ss", 0.95]] });
+  }
+});
+
+const corruption = "ConfirmJumpToMaxCorruption", suppression = "ConfirmJumpToMaxSuppression";
+const projection = (corruption: GateStatus["corruption"], suppression: GateStatus["suppression"]): GateStatus => ({
+  icons: [], originOwnerID: null, destinationOwnerID: null, corruption, suppression,
+});
+
+test("the two advisories depend on positive maximum stages independently of the status icons", async () => {
+  for (const [gate, expected] of [
+    [undefined, []], [projection(null, null), []], [projection([0, 1], [0, 1]), []],
+    [projection([0, 0], [4, 5]), []], [projection([1, 1], [2, 3]), [corruption]],
+    [projection([3, 4], [5, 5]), [suppression]], [projection([4, 4], [2, 2]), [corruption, suppression]],
+  ] as const) {
+    const { messages, run, state } = setup(0.9, 0.5);
+    state.gate = gate;
+    assert.equal(await run(), true);
+    assert.deepEqual(messages, expected.map(key => ({ key, args: { type: "dict", entries: [] }, buttons: "okcancel", suppress: undefined })));
+  }
+});
+
+test("insurgency follows EDENCOM and precedes the criminal check, stopping immediately on cancel", async () => {
+  const order = ["ConfirmJumpToEdencomSS", corruption, suppression, "JumpCriminalConfirm"];
+  for (const stop of [corruption, suppression, "none"]) {
+    const { messages, run, state } = setup(0.2, 0.8);
+    state.gate = projection([5, 5], [5, 5]);
+    state.criminal = state.edencom = true;
+    state.answer = async key => key !== stop;
+    assert.equal(await run(), stop === "none");
+    assert.deepEqual(messages.map(m => m.key), stop === "none" ? order : order.slice(0, order.indexOf(stop) + 1));
+  }
+});
+
+test("changing which stages are at maximum expires consent, a new traffic icon or intermediate stage does not", async () => {
+  for (const change of ["cleared", "added", "switched", "unrelated"]) {
+    const { messages, run, state } = setup(0.8, 0.2);
+    state.gate = projection([5, 5], [2, 5]);
+    state.answer = async key => {
+      if (key === "ConfirmJumpToUnsafeSS") {
+        state.gate = change === "cleared" ? undefined : change === "added" ? projection([5, 5], [5, 5])
+          : change === "switched" ? projection([4, 5], [5, 5]) : { ...projection([5, 5], [4, 5]), icons: ["TRAFFIC_HIGH"] };
+      }
+      return true;
+    };
+    assert.equal(await run(), change === "unrelated", change);
+    assert.equal(state.changed, change === "unrelated" ? 0 : 1);
+    assert.equal(messages.length, change === "unrelated" ? 2 : 1);
   }
 });
 

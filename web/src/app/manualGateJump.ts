@@ -1,6 +1,8 @@
 import { gateToll, type GateTariffs } from "../bridge/stargateToll.ts";
 import type { JsonValue } from "../bridge/wire.ts";
 import type { GateLock } from "./gateLockFlow.ts";
+import type { GateStatus } from "../store/types.ts";
+import { insurgencyChanged } from "./gateWarnings.ts";
 import { formatWholeIsk } from "../ui/isk.ts";
 import { jumpInterval } from "../play/jumpTimers.ts";
 
@@ -11,11 +13,13 @@ export interface GateVisit {
   readonly destinationGateID: number;
   readonly destinationSystemID: number;
   readonly mass: number;
+  readonly gateStatus?: GateStatus;
 }
 
 interface GateOptions {
   readonly visit: (gateID: number) => GateVisit | null;
-  readonly warnings?: (fromSystemID: number, toSystemID: number, current: () => boolean) => Promise<boolean>;
+  readonly warnings?: (fromSystemID: number, toSystemID: number, current: () => boolean,
+    gate: () => GateStatus | undefined) => Promise<boolean>;
   readonly tariffs: () => Promise<GateTariffs | null>;
   readonly warFactionID: () => number | null;
   readonly restricted: (systemID: number) => boolean;
@@ -67,7 +71,7 @@ export function createManualGateJump(options: GateOptions) {
 
     asking = true;
     try {
-      if (options.warnings && (!await options.warnings(systemID, destination, () => !!visit()) || !visit())) return false;
+      if (options.warnings && (!await options.warnings(systemID, destination, () => !!visit(), () => visit()?.gateStatus) || !visit())) return false;
       if (denied()) return false;
       loaded ??= await options.tariffs().catch(() => null);
       if (!visit()) return false;
@@ -99,7 +103,13 @@ export function createManualGateJump(options: GateOptions) {
           options.say("EmanationLockEnterGateToRestrictedSystemNotification", args, fallback, "notify");
         }
       }
-      if (!visit() || denied()) return false;
+      const finalVisit = visit();
+      if (!finalVisit || denied()) return false;
+      if (insurgencyChanged(initial.gateStatus, finalVisit.gateStatus)) {
+        const notify = "The destination’s insurgency status changed. Try the jump again.";
+        options.say("CustomNotify", fields({ notify }), notify, "notify");
+        return false;
+      }
       // A module or militia change while the question was open can change the price.
       if (cost) {
         const final = quote();

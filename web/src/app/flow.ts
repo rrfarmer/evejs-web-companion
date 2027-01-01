@@ -23248,7 +23248,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     },
     ask: askDialog,
     changed: () => {
-      const notify = "The destination’s security status changed. Try the jump again.";
+      const notify = "The destination’s security conditions changed. Try the jump again.";
       sayDialog("CustomNotify", { type: "dict", entries: [["notify", notify]] }, notify, "notify");
     },
   });
@@ -38807,12 +38807,16 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
         }
       },
       confirmGate,
-      confirmAutopilotJump: options.gamePortStreamOnly ? (origin, destination, current) => {
+      confirmAutopilotJump: options.gamePortStreamOnly ? (origin, destination, current, stargateID) => {
         const ship = store.flight.get().status?.shipID;
+        const visit = liveGate && stargateID !== null ? () => liveGate(stargateID) : null;
         return warnBeforeJump(origin, destination, () => {
           const status = store.flight.get().status;
-          return current() && !!ship && status?.shipID === ship && status.inSpace && status.solarSystemID === origin;
-        });
+          if (!current() || !ship || status?.shipID !== ship || !status.inSpace || status.solarSystemID !== origin) return false;
+          if (!visit) return true;
+          const gate = visit();
+          return gate?.shipID === ship && gate.systemID === origin && gate.destinationSystemID === destination;
+        }, () => visit?.()?.gateStatus);
       } : undefined,
       autopilotGateAllowed: options.gamePortStreamOnly ? async (systemID, gateID) => {
         const access = await gateLocks.ready();

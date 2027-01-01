@@ -34,6 +34,26 @@ function setup(warnings?: Parameters<typeof createManualGateJump>[0]["warnings"]
   return { state, events, origin, run: (from = gate, to = exit) => approve(from, to, () => state.current) };
 }
 
+test("a maximum stage reached while confirming the gate toll invalidates the jump", async () => {
+  let reported = false;
+  const { state, origin, run, events } = setup(async (_from, _to, current, gate) => {
+    assert.equal(current(), true);
+    assert.deepEqual(gate()?.corruption, [4, 5]);
+    reported = true;
+    return true;
+  });
+  const base = { corruption: [4, 5], suppression: null, icons: [], originOwnerID: null, destinationOwnerID: null } as const;
+  state.gate = { ...origin, gateStatus: base };
+  state.first = false;
+  state.answer = async () => {
+    state.gate = { ...origin, gateStatus: { ...base, corruption: [5, 5] } };
+    return true;
+  };
+  assert.equal(await run(), false);
+  assert.equal(reported, true);
+  assert.equal(events.at(-1)?.key, "CustomNotify");
+});
+
 test("manual warnings precede any toll or first visit and expire if the ship changes", async () => {
   for (const outcome of ["decline", "accept", "ship"]) {
     let change = () => {};

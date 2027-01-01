@@ -277,8 +277,9 @@ test("autopilot runs the destination warnings before the lock and jump, includin
         ...deps,
         getSpaceSnapshot: async () => gridSnapshot(GATE_ORIGIN, 2000, ORIGIN_SYSTEM, "STOP"),
         confirmGate: async () => { actions.push("manual"); return true; },
-        confirmAutopilotJump: async (from, to, current) => {
+        confirmAutopilotJump: async (from, to, current, stargateID) => {
           assert.deepEqual([from, to, current()], [ORIGIN_SYSTEM, DEST_SYSTEM, true]);
+          assert.equal(stargateID, throughJumpGate ? null : GATE_ORIGIN);
           actions.push("warn");
           if (outcome === "replace") { controller.start(PLAN); assert.equal(current(), false); }
           return outcome !== "decline";

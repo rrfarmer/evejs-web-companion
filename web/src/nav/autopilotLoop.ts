@@ -338,7 +338,7 @@ export interface AutopilotDeps {
   /** Menu navigation uses the character's jump checks at the gate. */
   confirmGate?(fromGateID: number, toGateID: number, current: () => boolean): Promise<boolean>;
   /** Both automatic stargate and jump-bridge hops run the destination warnings. */
-  confirmAutopilotJump?(systemID: number, destinationID: number, current: () => boolean): Promise<boolean>;
+  confirmAutopilotJump?(systemID: number, destinationID: number, current: () => boolean, stargateID: number | null): Promise<boolean>;
   /** A route plotted before a lock arrived can now point to a blocked exit. */
   autopilotGateAllowed?(systemID: number, gateID: number): Promise<boolean>;
   dock(stationID: number): Promise<void>;
@@ -1089,7 +1089,8 @@ export function createAutopilot(deps: AutopilotDeps): AutopilotController {
           } else if (plan && !plan.navigation) {
             if (deps.confirmAutopilotJump) {
               const destination = plan.hopsByFromSystem.get(sys)?.toSystemID;
-              const approved = destination && await deps.confirmAutopilotJump(sys, destination, () => isCurrent(token));
+              const approved = destination && await deps.confirmAutopilotJump(sys, destination, () => isCurrent(token),
+                action.throughJumpGate ? null : action.fromGateID);
               if (!isCurrent(token)) return;
               if (!approved) { abort(); return; }
             }
