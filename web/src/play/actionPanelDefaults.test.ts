@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { actionPanelDefaults, fitInfoPanels, sidePanelDefaults, selectedItemLayout } from "./actionPanelDefaults.ts";
 import { fighterGeometry } from "./legacyFighters.ts";
 import { hudHorizontalOffset } from "./legacyHudPosition.ts";
+import { MAX_TARGET_WIDTH, TARGET_ANCHOR_GAP, targetBarOrigin } from "./targetBarLayout.ts";
 
 const chatPanelDefaults = (...args: Parameters<typeof sidePanelDefaults>) => sidePanelDefaults(...args).chat;
 
@@ -160,7 +161,7 @@ test("fitting the short row accounts for long effects, attached fighters and a t
   const tall = actionPanelDefaults({ ...d, height: 640 }, true, false);
   assert.equal(tall.selected.left, tall.overview.left);
   assert.equal(tall.overview.top, tall.selected.top + tall.selected.height);
-  assert.equal(tall.selected.width, 566);
+  assert.equal(tall.selected.width, 405);
 });
 
 test("narrow short desktops still expose the gauge and options when two columns cannot fit", () => {
@@ -192,13 +193,43 @@ test("the selected item and Overview start on one right edge and leave the fight
   }
 });
 
+test("stock target cards fit between the system panel and the action stack on both sides of the Neocom", () => {
+  for (const [width, height, count] of [[800, 510, 1], [900, 560, 1], [1024, 720, 2], [1280, 720, 2],
+    [1360, 800, 3], [1440, 900, 4], [1920, 1080, 8]] as const) {
+    for (const right of [0, 48]) for (const top of [false, true]) {
+      const d = { width, height, left: 48 - right, right };
+      const { info } = sidePanelDefaults(d, { top, offset: 0, readout: false, effects: 0, fighters: false });
+      const { selected, overview, targetLeft } = actionPanelDefaults(d, top, false);
+      const { baseLeft, toLeft } = targetBarOrigin({ ...selected, reservedLeft: targetLeft }, width, height);
+      assert.equal(toLeft, true);
+      const start = width - baseLeft;
+      assert.equal(selected.left - start, TARGET_ANCHOR_GAP);
+      assert.ok(start - count * MAX_TARGET_WIDTH >= info.left + info.width + 4, String(width));
+      assert.ok(selected.width >= 256 && selected.width === overview.width);
+      if (width >= 1200) assert.equal(selected.width, 566);
+    }
+  }
+});
+
+test("the short automatic pair leaves room for the first lock whenever both panes can fit", () => {
+  for (const width of [900, 1024, 1360]) {
+    const d = { width, height: 400, left: 48 };
+    const { selected, overview, targetLeft } = actionPanelDefaults(d, false, false);
+    assert.equal(overview.top, selected.top);
+    const { baseLeft, toLeft } = targetBarOrigin({ ...selected, reservedLeft: targetLeft }, width, d.height);
+    assert.ok(toLeft && width - baseLeft - MAX_TARGET_WIDTH >= targetLeft);
+    assert.equal(width - baseLeft + TARGET_ANCHOR_GAP, selected.left);
+  }
+});
+
 test("the narrow desktop and a shifted or growing effects row keep both ends of the buff bar reachable", () => {
-  for (const [width, height, edge] of [[1024, 600, 24], [1024, 720, 5], [1440, 900, 144]] as const) {
+  for (const [width, height, edge] of [[1024, 600, 24], [1024, 720, 5], [1024, 720, 92], [1440, 900, 144]] as const) {
     const desktop = { width, height };
     const above = actionPanelDefaults(desktop, true, false, edge);
     const below = actionPanelDefaults(desktop, false, false, edge);
-    assert.ok(above.selected.top >= 244);
-    assert.ok(below.overview.top + below.overview.height <= height - 244);
+    const reserve = width / 2 + edge > above.selected.left ? 244 : 208;
+    assert.ok(above.selected.top >= reserve);
+    assert.ok(below.overview.top + below.overview.height <= height - reserve);
     assert.equal(above.selected.top + above.selected.height, above.overview.top);
     assert.ok(above.overview.height >= 128);
   }

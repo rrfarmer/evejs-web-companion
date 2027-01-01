@@ -7,7 +7,7 @@ import { hudSettingNow } from "../store/hudSettings.ts";
 import { ContextMenu } from "./contextMenu.ts";
 import { holdToOpen } from "./radialMenu.ts";
 import { TargetCardDrag, TargetListAnchor } from "./targetListAnchor.ts";
-import { MAX_TARGET_WIDTH, arrangeTargetRows, reorderTarget, targetBarOrigin, targetCorner, targetGridSize, targetTracks,
+import { MAX_TARGET_WIDTH, arrangeTargetRows, reorderTarget, targetBarOrigin, targetCorner, targetGridSize, targetListWidth, targetTracks,
   type TargetBarAnchor, type TargetGrid } from "./targetBarLayout.ts";
 export { arrangeTargetRows, targetBarOrigin, type TargetBarAnchor } from "./targetBarLayout.ts";
 
@@ -1195,7 +1195,9 @@ export class TargetBar {
     const horizontal = hudSettingNow("alignHorizontally");
     const { baseLeft, baseTop, toLeft, toTop } = targetBarOrigin(this.anchor, W, H, this.handle.position);
     const space = H - baseTop - (toTop ? this.anchor?.reservedTop ?? 0 : 0);
-    const key = `${W}x${H}:${baseLeft},${baseTop},${toLeft},${toTop},${space},${horizontal}`;
+    const inset = toLeft && !this.handle.position && !this.observing ? this.anchor?.reservedLeft ?? 0 : 0;
+    const width = targetListWidth(W - baseLeft, space, horizontal, this.targets.size, inset);
+    const key = `${W}x${H}:${width},${baseLeft},${baseTop},${toLeft},${toTop},${space},${horizontal}`;
     if (!force && key === this.layoutKey) return;
     this.layoutKey = key;
 
@@ -1207,10 +1209,10 @@ export class TargetBar {
       this.drag.cancel();
       return;
     }
-    const { rows, cardWidth } = arrangeTargetRows([...this.targets.keys()], this.rows, W - baseLeft, space, this.observing, horizontal);
+    const { rows, cardWidth } = arrangeTargetRows([...this.targets.keys()], this.rows, width, space, this.observing, horizontal);
     this.rows = rows;
     for (const target of this.targets.values()) target.setWidth(cardWidth);
-    const size = targetGridSize(W - baseLeft, space, this.observing, horizontal);
+    const size = targetGridSize(width, space, this.observing, horizontal);
     const tracks = targetTracks(rows, size.tracks, cardWidth, id => this.targets.get(id)!.height, horizontal, this.observing);
     this.grid = { x, y, toLeft, toTop, horizontal, cardWidth, capacity: size.capacity, tracks };
     for (const track of tracks) {

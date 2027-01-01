@@ -8,7 +8,7 @@
       DEV-ONLY: the play page's target bar (web/src/play/targetBar.ts) alone on a dark
       background, with made-up targets and sliders for the first one's health. No login:
       textures come from the BFF's /client-res and type icons from /icon-cache, which the
-      Vite dev server proxies. The outlined box stands where the Selected Item window would.
+      Vite dev server proxies. The outlines show the default Selected Item and info panels.
     -->
     <style>
       html, body { margin: 0; height: 100%; background: #05070a; overflow: hidden; }
@@ -20,12 +20,13 @@
       button { min-height: 2.5rem; }
       #controls button { margin: 4px 4px 0 0; font: inherit; }
       #log { margin-top: 8px; color: #d7dad6; min-height: 1.4em; }
-      #selected { position: fixed; border: 1px dashed rgba(255,255,255,0.2); color: rgba(255,255,255,0.3); font: 11px ui-monospace, monospace; padding: 4px; box-sizing: border-box; }
+      #selected, #info { position: fixed; border: 1px dashed rgba(255,255,255,0.2); color: rgba(255,255,255,0.3); font: 11px ui-monospace, monospace; padding: 4px; box-sizing: border-box; }
       #bracket { position: fixed; left: 50%; top: 60%; width: 16px; height: 16px; margin: -8px 0 0 -8px; border: 1px solid rgba(255,255,255,0.5); box-sizing: border-box; }
     </style>
   </head>
   <body>
     <div id="selected">Selected Item</div>
+    <div id="info">System and route</div>
     <div id="bracket"></div>
     <div id="controls"></div>
     <script type="module" src="./src/play/targetHarness.ts"></script>

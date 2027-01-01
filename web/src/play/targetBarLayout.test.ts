@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   arrangeTargetRows, moveTargetAnchor, readTargetPosition, reorderTarget, targetBarOrigin, targetCorner, targetDropAt,
-  targetGridSize, targetTracks, type TargetGrid,
+  targetGridSize, targetListWidth, targetTracks, type TargetGrid,
 } from "./targetBarLayout.ts";
 
 test("a wide Selected Item window leaves its target ring and handle on the unobstructed side", () => {
@@ -29,6 +29,41 @@ test("a moved target anchor keeps the same proportion and can always be grabbed 
   assert.equal(targetBarOrigin({ left: 500, top: 20, width: 440, reservedTop: 64 }, 800, 600, [.8, .05]).baseTop, 64);
   for (const raw of [null, "", "null", "[]", "[0.1]", "[0,1,2]", "[1.2,0.5]", "[-1,1]", "[true,0.5]", "oops"]) {
     assert.equal(readTargetPosition(raw), null);
+  }
+});
+
+test("automatic targets wrap at the info panel and expand only far enough to avoid losing cards", () => {
+  const ids = [1, 2, 3, 4, 5, 6, 7];
+  for (const horizontal of [true, false]) {
+    const width = (count: number) => targetListWidth(588, 704, horizontal, count, 364);
+    const before = arrangeTargetRows(ids.slice(0, 6), [], width(6), 704, false, horizontal);
+    assert.equal(width(6), 224);
+    assert.deepEqual(before.rows, horizontal ? [[1, 2], [3, 4], [5, 6]] : [[1, 2, 3], [4, 5, 6]]);
+    const overflow = arrangeTargetRows(ids, before.rows, width(7), 704, false, horizontal);
+    assert.equal(width(7), horizontal ? 331 : 330);
+    assert.deepEqual(overflow.rows.flat().sort(), ids);
+    const restored = arrangeTargetRows(ids.slice(0, 6), overflow.rows, width(6), 704, false, horizontal);
+    assert.deepEqual(restored.rows, before.rows);
+    assert.equal(targetListWidth(588, 704, horizontal, 2, 0), 588);
+    assert.equal(targetListWidth(588, 704, horizontal, 50, 364), 588);
+  }
+});
+
+test("dragging a target anchor supersedes the automatic left column", () => {
+  const anchor = { left: 603, top: 16, width: 405, reservedLeft: 364 };
+  assert.deepEqual(targetBarOrigin(anchor, 1024, 720, [0.125, 0.5]),
+    { baseLeft: 128, baseTop: 360, toLeft: false, toTop: false });
+});
+
+test("reserving a column never removes a card the desktop could show", () => {
+  for (const width of [218, 330, 443, 588, 953]) for (const height of [190, 400, 600, 704]) {
+    for (const horizontal of [false, true]) for (let count = 1; count <= 12; count++) {
+      const ids = Array.from({ length: count }, (_, i) => i + 1);
+      const grid = targetGridSize(width, height, false, horizontal);
+      const clear = targetListWidth(width, height, horizontal, count, 364);
+      const { rows } = arrangeTargetRows(ids, [], clear, height, false, horizontal);
+      assert.deepEqual(rows.flat(), ids.slice(0, grid.capacity * grid.tracks));
+    }
   }
 });
 

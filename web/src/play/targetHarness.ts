@@ -3,20 +3,24 @@
 
 import { TargetBar, type TargetBarEntry } from "./targetBar.ts";
 import { fleetTagMenu } from "./fleetTagMenu.ts";
+import { actionPanelDefaults, sidePanelDefaults } from "./actionPanelDefaults.ts";
 
 const bar = new TargetBar();
 document.body.appendChild(bar.root);
 
-// where the play page puts its Selected Item window (spaceView.ts)
+// Use the legacy defaults with a 48 px Neocom, including the space for the location and route.
 const selected = document.getElementById("selected")!;
-const anchor = () => ({ left: innerWidth - 300, top: 14, width: 280 });
-const placeSelected = () => {
-  const a = anchor();
-  Object.assign(selected.style, { left: `${a.left}px`, top: `${a.top}px`, width: `${a.width}px`, height: "116px" });
-  bar.setAnchor(a);
+const info = document.getElementById("info")!;
+const placePanels = () => {
+  const desktop = { width: innerWidth, height: innerHeight, left: 48 };
+  const { selected: a, targetLeft } = actionPanelDefaults(desktop, false, false);
+  const { info: b } = sidePanelDefaults(desktop, { top: false, offset: 0, readout: false, effects: 0, fighters: false });
+  Object.assign(selected.style, { left: `${a.left}px`, top: `${a.top}px`, width: `${a.width}px`, height: `${a.height}px` });
+  Object.assign(info.style, { left: `${b.left}px`, top: `${b.top}px`, width: `${b.width}px`, height: "164px" });
+  bar.setAnchor({ ...a, reservedLeft: targetLeft });
 };
-placeSelected();
-addEventListener("resize", placeSelected);
+placePanels();
+addEventListener("resize", placePanels);
 
 const sample: Omit<TargetBarEntry, "itemID" | "active" | "locking">[] = [
   { typeID: 587, name: "Rifter", distance: 12_400, shieldRatio: 1, armorRatio: 1, hullRatio: 1 },

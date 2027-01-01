@@ -1,5 +1,6 @@
 // The target list grows away from its anchor along both axes (targetMgr.py).
 export const MAX_TARGET_WIDTH = 110;
+export const TARGET_ANCHOR_GAP = 15;
 const OBSERVED_TARGET_WIDTH = 160;
 const AVG_TARGET_HEIGHT = 200;
 const MIN_TARGET_HEIGHT = 170;
@@ -24,7 +25,7 @@ export function moveTargetAnchor(x: number, y: number, width: number, height: nu
   return [clampAnchor(x, width) / width, clampAnchor(y, height) / height];
 }
 
-export interface TargetBarAnchor { left: number; top: number; width: number; reservedTop?: number }
+export interface TargetBarAnchor { left: number; top: number; width: number; reservedTop?: number; reservedLeft?: number }
 
 // targetMgr.PrepareRowsOrColumns and ArrangeTargets. Retain existing rows when
 // targets leave and reflow overflow on a resize, including the wider observer cards.
@@ -34,6 +35,18 @@ export function targetGridSize(width: number, height: number, observing: boolean
   const secondary = horizontal ? height / AVG_TARGET_HEIGHT : width / cardWidth;
   const capacity = Math.max(1, Math.ceil(primary) - 1); // DoesTargetFit uses strict <
   return { cardWidth, capacity, tracks: Math.max(1, Math.floor(secondary)) };
+}
+
+/** Wrap before the system panel. When that would drop a lock, borrow just the
+ * columns required to keep the same cards accessible as the unrestricted grid. */
+export function targetListWidth(width: number, height: number, horizontal: boolean, count: number, reservedLeft: number) {
+  if (reservedLeft <= 0) return width;
+  const clear = Math.max(0, width - reservedLeft);
+  const { tracks, capacity } = targetGridSize(clear, height, false, horizontal);
+  const columns = Math.ceil(count / (horizontal ? tracks : capacity));
+  // Horizontal DoesTargetFit uses strict <, vertical tracks accept equality.
+  const minimum = columns * MAX_TARGET_WIDTH + (horizontal ? 1 : 0);
+  return Math.min(width, Math.max(clear, minimum));
 }
 
 export function arrangeTargetRows(ids: readonly number[], previous: readonly (readonly number[])[], width: number, height: number, observing: boolean, horizontal = true) {
@@ -70,15 +83,21 @@ export function targetBarOrigin(anchor: TargetBarAnchor | null, width: number, h
     x = anchorPixel(position[0], width);
     y = anchorPixel(position[1], height);
   } else if (anchor) {
-    const left = anchor.left - 15;
+    const left = anchor.left - TARGET_ANCHOR_GAP;
     const right = anchor.left + anchor.width;
-    if (right - 15 < width / 2) { x = right - 15; y = anchor.top; }
+    if (anchor.reservedLeft !== undefined) {
+      // Automatic Selected Item can be alongside the Overview on short screens.
+      // The target list always grows into the space reserved on their left.
+      x = clampAnchor(left, width);
+      y = anchor.top;
+      growLeft = true;
+    } else if (right - TARGET_ANCHOR_GAP < width / 2) { x = right - TARGET_ANCHOR_GAP; y = anchor.top; }
     else if (left > width / 2) { x = left; y = anchor.top; }
     else if (anchor.left < x + 8 && right > x - OBSERVED_TARGET_WIDTH) {
       // The default 566 px stack can straddle the midpoint on narrow screens.
       // If the stock fallback would sit behind it, use the less crowded side.
-      growLeft = left >= width - right - 15;
-      x = clampAnchor(growLeft ? left : right + 15, width);
+      growLeft = left >= width - right - TARGET_ANCHOR_GAP;
+      x = clampAnchor(growLeft ? left : right + TARGET_ANCHOR_GAP, width);
       y = anchor.top;
     }
   }

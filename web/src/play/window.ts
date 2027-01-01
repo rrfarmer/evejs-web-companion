@@ -119,13 +119,15 @@ export class PlayWindow {
   }
 
   set caption(text: string) { (this.head.querySelector(".pw-caption") as HTMLElement).textContent = text; this.captionNow = text; }
-  /** The caption as last set (kept while a compact window hides its header). */
+  get followsDesktop(): boolean { return !this.locked && !this.placedByPilot; }
+
   /** Layout changes only move windows still following their desktop defaults. */
   placeDefault({ left, top, width, height }: Pick<WindowOptions, "left" | "top" | "width" | "height">) {
-    if (this.locked || this.placedByPilot) return;
+    if (!this.followsDesktop) return;
     Object.assign(this.root.style, { left: left + "px", top: top + "px", width: width + "px", height: height + "px" });
   }
 
+  /** The caption as last set, retained while a compact window hides its header. */
   get caption(): string { return this.captionNow; }
   private captionNow = "";
 

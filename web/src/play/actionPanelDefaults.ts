@@ -1,5 +1,6 @@
 import { FIGHTER_TRAY_HEIGHT } from "./legacyFighters.ts";
 import { LEGACY_HUD_WITH_BUFFS_HEIGHT } from "./legacyHudLayout.ts";
+import { MAX_TARGET_WIDTH, TARGET_ANCHOR_GAP } from "./targetBarLayout.ts";
 
 interface Desktop { width: number; height: number; left?: number; right?: number }
 export interface PanelBounds { left: number; top: number; width: number; height: number }
@@ -110,6 +111,8 @@ export function actionPanelDefaults(desktop: Desktop, hudTop: boolean, carrier: 
   // With the rack above the panels the stock notification badge is below them.
   const outer = hudTop ? 16 + 32 + 6 : 16;
   let width = actionWidth(desktop);
+  const infoRight = (desktop.left ?? 0) + infoWidth(desktop);
+  const targetLeft = infoRight + PANEL_GAP / 2;
 
   if (h < rack + outer + minStack) {
     // A short row goes beside chat. When it meets the notification badge,
@@ -118,20 +121,29 @@ export function actionPanelDefaults(desktop: Desktop, hudTop: boolean, carrier: 
     const end = besideBadge ? Math.min(right, w - 80) : right;
     const margin = Math.max(0, Math.min(besideBadge ? 16 : outer, h - rack - 128));
     const gap = !carrier && h >= margin + effects + 128 ? effects : rack;
-    const besideLeft = (desktop.left ?? 0) + Math.max(infoWidth(desktop), 16 + chatWidth(w)) + PANEL_GAP;
-    const left = Math.max(besideLeft, end - 256 - 566, gap < effects ? edge + PANEL_GAP : 0);
+    const besideLeft = Math.max(infoRight, (desktop.left ?? 0) + 16 + chatWidth(w)) + PANEL_GAP;
+    const oneLock = Math.min(end - 256 - 128, besideLeft + TARGET_ANCHOR_GAP + MAX_TARGET_WIDTH);
+    const left = Math.max(besideLeft, oneLock, end - 256 - 566, gap < effects ? edge + PANEL_GAP : 0);
     const available = h - gap - margin;
     if (available >= 128 && end - left >= 256 + 128) {
       const top = hudTop ? gap : margin;
       return {
+        targetLeft,
         selected: { left, top, width: 256, height: Math.min(138, available) },
         overview: { left: left + 256, top, width: end - left - 256, height: available },
       };
     }
     // On very narrow desktops preserve the dial and its options first.
     if (!carrier) width = 256;
-  } else if (!carrier && h < effects + outer + minStack && right - edge >= 256) {
-    width = Math.min(width, right - edge);
+  } else {
+    // Reserve room for the first lock before narrowing the action row. Leave
+    // two columns when the stack fits nine full-size actions (356 px + frame).
+    const lane = right - infoRight - PANEL_GAP - TARGET_ANCHOR_GAP;
+    const one = lane - MAX_TARGET_WIDTH, two = lane - 2 * MAX_TARGET_WIDTH;
+    width = Math.min(width, Math.max(256, Math.min(one, Math.max(360, two))));
+    if (!carrier && h < effects + outer + minStack && right - edge >= 256) {
+      width = Math.min(width, right - edge);
+    }
   }
 
   const left = Math.max(0, right - width);
@@ -145,7 +157,7 @@ export function actionPanelDefaults(desktop: Desktop, hudTop: boolean, carrier: 
   const overview: PanelBounds = {
     left, top: top + height, width, height: Math.max(128, Math.min(ideal, available)),
   };
-  return { selected, overview };
+  return { selected, overview, targetLeft };
 }
 
 /** The expanded panel the pilot just chose stays open. Other panels compact in

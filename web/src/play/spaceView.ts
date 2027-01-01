@@ -2942,6 +2942,7 @@ export class SpaceView {
 
   private panelsHaveTubes = false;
   private effectEdge = 24;
+  private targetLeft?: number;
   layoutActionPanels(carrier = this.panelsHaveTubes, top = hudSettingNow("shipuialigntop"), effectEdge = this.effectEdge) {
     if (!this.legacyHud) return;
     this.panelsHaveTubes = carrier;
@@ -2952,6 +2953,7 @@ export class SpaceView {
     this.modeEl.style.setProperty("--caption-center", center + "px");
     this.modeEl.style.setProperty("--caption-width", legacyCaptionWidth(innerWidth, center, sides) + "px");
     const bounds = actionPanelDefaults({ width: innerWidth, height: innerHeight, ...sides }, top, carrier, effectEdge);
+    this.targetLeft = bounds.targetLeft;
     this.selectedWin.placeDefault(bounds.selected);
     this.overview.window.placeDefault(bounds.overview);
   }
@@ -8130,6 +8132,8 @@ export class SpaceView {
     this.targetBar.setAnchor({
       left: win.left ? parseFloat(win.left) : innerWidth - 480, top: parseFloat(win.top) || 15, width: parseFloat(win.width) || 464,
       reservedTop: this.actions.targetBarInset?.() ?? 0,
+      reservedLeft: !this.observing && this.selectedWin.followsDesktop && this.targetBar.root.parentElement === this.root
+        ? this.targetLeft : undefined,
     });
     const lockedText = pending.size ? this.actions.word?.(TARGET_LOCKED_LABEL) ?? undefined : undefined;
     this.targetBar.update(entries, this.lockNow(), lockedText, this.snapshot?.ship ? byID : undefined);
