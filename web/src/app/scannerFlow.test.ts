@@ -288,12 +288,48 @@ test("probe recovery uses live surface distance for both the palette and an indi
     throw new Error(`Unexpected scanner request ${url}`);
   };
   const flow = createAppFlow(createClientStore(), { fetch, liveProbeDistance: id => distances.get(id) ?? null });
+  const cues: string[] = [];
+  const stop = flow.notificationCue.subscribe(cue => { if (cue) cues.push(cue); });
   await assert.rejects(flow.recoverScannerProbes(), /too close/i);
   await assert.rejects(flow.recoverChosenProbes([11]), /too close/i);
   assert.deepEqual(recoveries, []);
+  assert.deepEqual(cues, [], "no recovery sound before a valid order");
   await flow.recoverChosenProbes([12]);
   assert.deepEqual(recoveries, [[12]]);
   distances.delete(11);
   await flow.recoverScannerProbes();
   assert.deepEqual(recoveries, [[12], [11, 12]]);
+  stop();
+  assert.deepEqual(cues, ["msg_newscan_probe_recover_play", "msg_newscan_probe_recover_play"]);
+});
+
+test("Pinpoint launch plays once after a successful debit and stays quiet on refusal", async () => {
+  const launcher = { moduleID: 42, typeID: 28758, loadedCount: 8, chargeTypeID: 30488, launchCount: 8, online: true };
+  const cues: string[] = [];
+  let refuse = true;
+  const fetch: typeof globalThis.fetch = async (input, init) => {
+    const url = String(input);
+    if (url === "/api/bridge/scanner/state") {
+      return json({ ok: true, scanner: { ...operationsEnvelope().scanner, launcher } });
+    }
+    if (url === CALL) {
+      const { service, method, args } = JSON.parse(String(init?.body));
+      if (method === "GetFullState") return json(scanAnswer());
+      if (service === "dogmaIM" && method === "LaunchProbes") {
+        assert.deepEqual(args, [42, 8]);
+        assert.deepEqual(cues, []);
+        if (refuse) throw new Error("launch refused");
+        return json({ ok: true, service, method, result: null, notifications: [] });
+      }
+    }
+    throw new Error(`Unexpected scanner request ${url}`);
+  };
+  const flow = createAppFlow(createClientStore(), { fetch });
+  const stop = flow.notificationCue.subscribe(cue => { if (cue) cues.push(cue); });
+  await assert.rejects(flow.launchScannerProbes());
+  assert.deepEqual(cues, []);
+  refuse = false;
+  await flow.launchScannerProbes();
+  stop();
+  assert.deepEqual(cues, ["msg_newscan_probe_launch_play"]);
 });

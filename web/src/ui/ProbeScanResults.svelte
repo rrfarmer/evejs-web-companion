@@ -6,10 +6,8 @@
   import { playUiEvent } from "../play/uiAudio.ts";
   import { resultColor } from "../bridge/probeResults.ts";
   import { selectedSites, selectSite, setSelectedSites } from "../app/probeSiteSelection.ts";
-  // The probe scanner's results (bridge/probeResults.ts): the session's system's results as the client's scan handler
-  // keeps them from OnSystemScanStopped, listed as its results scroll lists them (scanResults.py, ScanResultNew):
-  // distance from the ship, ID, name, group and signal strength, by ID; the client's words for "no results" where
-  // there are none. Plain text: no icon, no colour by certainty, no Warp To button for a perfect result yet.
+  // Results stay with the current system's scan history. The flight palette
+  // adds signal colors, change bars and a warp command for eligible points.
   //
   // A row's menu has the client's two orders of its own (scanResults.result_menu, 188 and 189): Ignore Result and
   // Ignore Other Results, the row the menu is on (the client's selected rows, or that one). The ignored are left out

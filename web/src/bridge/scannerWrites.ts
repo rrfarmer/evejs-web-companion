@@ -1,11 +1,5 @@
-// The scanner's four writes, made by the page itself (the plan's Phase 6b).
-//
-// Until 2026-10-13 each was a route of the BFF (POST /api/bridge/scanner/launch, analyze, recover and reconnect,
-// all over one helper), which read the pilot's scanner, refused where it had no launcher or no probes, made the
-// client's call with what the scanner said and read the scanner again.
-//
-// THE CALLS, as the client's scan service makes them (eve/client/script/parklife/scanSvc.py, and
-// probescanning/probeTracker.py for what it keeps):
+// The flight palette and the scanner commands share these checks and orders.
+// The shapes follow scanSvc and probeTracker in build 3724492.
 //
 //   launch      A formation's button (probeScannerPalette.LaunchFormation, 600 to 604), and the analyze button
 //               while no probe is out (analyzeButton.launch, 85 to 86): scanSvc.MoveProbesToFormation, and so
@@ -72,26 +66,17 @@
 // The numbers (the eight, the 2,000, the minute, the two ranges of systems, a probe's states) were read from the
 // compiled modules through the client's own Python, which bore out the decompiled source.
 //
-// WHAT THE PAGE DOES NOT DO AS THE CLIENT DOES, and says so:
-//   - It has the Pinpoint and Spread formations only (bridge/probeFormations.ts): no custom ones, no size slider.
-//   - The page has one button for a scan and one for a launch where the client has one for both (Launch with no
-//     probe out, Analyze with probes out).
-//   - The client goes by every probe it holds, the inactive ones too, for whether a formation can be made. The
-//     page is told the active ones, and has no way to make a probe inactive.
-//   - With no probe launcher and no reconnection asked before, the client's own reckoning of the wait fails on a
-//     time it has not got. The page says a launcher is wanted.
-//   - The minute is the pilot's simulation clock's in the client, and the page's own clock's here.
+// With no probes out the palette offers Launch. With probes out it offers Analyze.
+// Pinpoint, Spread, Center on Self and the range slider edit local destinations.
+// Custom formations and individual activity switches remain unavailable. The
+// reconnect cooldown uses the browser clock and requires an online launcher.
 //
-// WHAT THE SERVER TAKES FROM THE CALLER (read at the handlers: dogmaService/moduleOperation.js,
-// _resolveValidatedProbeLaunchContext; exploration/scanMgrService.js): the launcher and the number, the probes
-// and where they are to go, the probes to recall. The launcher must be the session's own character's, in the
-// session's own ship, a probe launcher, online, with that many scanner probes loaded and eight out at most; the
-// probes are looked for among the session's own character's and no other's. The server refuses a launch in
-// sentences of its own and with NoCharges and DeniedShipChanged; the scan manager refuses nothing: a probe that is
-// not the pilot's is passed over.
-//
-// ⚠ NO ANSWER IS WHAT THE PAGE GOES BY, but for the recall's, which is counted. The caller reads the scanner
-// after, as it does after every order (app/flow.ts, runScannerAction).
+// EveSharper checks launcher ownership and the current hull version. A counted
+// launch spends at most the loaded stack and the pilot's free slots. Only the
+// pilot's probes can contribute to a scan. The server computes signal strength
+// and placement from their fitted profiles and the submitted destinations.
+// The recall reply identifies the probes that started returning. Other orders
+// update the scanner from game notifications and the next operations read.
 
 import type { ScannerOperationsSnapshot, ScannerProbeOperation } from "../scanner/scannerCenter.ts";
 import type { Ask } from "./ask.ts";
@@ -270,16 +255,33 @@ function countOf(answer: JsonValue): number | null {
 }
 
 /** The scanner's four orders, for one pilot. `now` is the clock the minute between reconnections is kept by. */
-export function createScannerWrites(act: Ask, now: () => number = Date.now) {
+export function createScannerWrites(act: Ask, now: () => number = Date.now,
+  cue?: (name: "msg_newscan_probe_launch_play" | "msg_newscan_probe_recover_play") => void) {
   /** scanSvc.lastReconnection: when a reconnection was last asked, or null. */
   let lastReconnectionMs: number | null = null;
+
+  async function launchCount(moduleID: number, count: number): Promise<void> {
+    await act("dogmaIM", "LaunchProbes", [moduleID, count]);
+    cue?.("msg_newscan_probe_launch_play");
+  }
+
+  async function recover(ship: ScannerShip, probeIDs: readonly number[]): Promise<void> {
+    if (ship.isCapsule === true) throw new Error(NO_PROBES_FOR_A_CAPSULE);
+    for (const probeID of probeIDs) {
+      const distance = ship.surfaceDistanceTo(probeID);
+      if (distance !== null && distance < MIN_PROBE_RECOVER_DISTANCE) throw new Error(PROBES_TOO_CLOSE_TO_RECOVER);
+    }
+    cue?.("msg_newscan_probe_recover_play");
+    const recalled = countOf(await act("scanMgr", "RecoverProbes", [[...probeIDs]]));
+    if (recalled !== null && recalled < probeIDs.length) throw new Error(NOT_ALL_PROBES_RETURNED);
+  }
 
   return {
     /** Launches the probes a formation wants. Refuses as the client does; fails as the call fails. */
     async launch(scanner: ScannerRead): Promise<void> {
       const launch = launchOf(scanner);
       if ("refusal" in launch) throw new Error(launch.refusal);
-      await act("dogmaIM", "LaunchProbes", [launch.moduleID, launch.count]);
+      await launchCount(launch.moduleID, launch.count);
     },
 
     /** Asks for a scan with the idle probes. Refuses as the client does; fails as the call fails. */
@@ -296,19 +298,11 @@ export function createScannerWrites(act: Ask, now: () => number = Date.now) {
     async recover(scanner: ScannerRead, ship: ScannerShip): Promise<void> {
       const recall = recallOf(scanner);
       if ("refusal" in recall) throw new Error(recall.refusal);
-      if (ship.isCapsule === true) throw new Error(NO_PROBES_FOR_A_CAPSULE);
-      for (const probeID of recall.probeIDs) {
-        const distance = ship.surfaceDistanceTo(probeID);
-        if (distance !== null && distance < MIN_PROBE_RECOVER_DISTANCE) throw new Error(PROBES_TOO_CLOSE_TO_RECOVER);
-      }
-      const recalled = countOf(await act("scanMgr", "RecoverProbes", [[...recall.probeIDs]]));
-      if (recalled !== null && recalled < recall.probeIDs.length) throw new Error(NOT_ALL_PROBES_RETURNED);
+      await recover(ship, recall.probeIDs);
     },
 
     /** scanSvc.FindModuleAndLaunchProbes (487 to 498): LaunchProbes(module, count), as a formation's button wants. */
-    async launchCount(moduleID: number, count: number): Promise<void> {
-      await act("dogmaIM", "LaunchProbes", [moduleID, count]);
-    },
+    launchCount,
 
     /**
      * probeTracker.ProbeGoToPoint (148 to 157): an idle probe given its place as its destination, and the range step
@@ -357,13 +351,7 @@ export function createScannerWrites(act: Ask, now: () => number = Date.now) {
      */
     async recoverSome(scanner: ScannerRead, ship: ScannerShip, probeIDs: readonly number[]): Promise<void> {
       if (scanner.scanning === true) throw new Error(SCAN_IN_PROGRESS);
-      if (ship.isCapsule === true) throw new Error(NO_PROBES_FOR_A_CAPSULE);
-      for (const probeID of probeIDs) {
-        const distance = ship.surfaceDistanceTo(probeID);
-        if (distance !== null && distance < MIN_PROBE_RECOVER_DISTANCE) throw new Error(PROBES_TOO_CLOSE_TO_RECOVER);
-      }
-      const recalled = countOf(await act("scanMgr", "RecoverProbes", [[...probeIDs]]));
-      if (recalled !== null && recalled < probeIDs.length) throw new Error(NOT_ALL_PROBES_RETURNED);
+      await recover(ship, probeIDs);
     },
 
     /** Asks the server to tell of the pilot's probes again. Refuses as the client does; fails as the call fails. */

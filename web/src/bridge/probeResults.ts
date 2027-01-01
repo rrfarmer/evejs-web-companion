@@ -5,9 +5,9 @@
 // the scan over, the results registered in its ResultsHistory, the absent targets' results cleared
 // (probescanning/scanHandler.py 46 to 58). Each result is a KeyVal: id, scanGroupID, groupID, typeID,
 // strengthAttributeID, dungeonID, dungeonNameID, archetypeID, factionID, itemID, difficulty, certainty, data and pos.
-// The data is a place (a tuple: perfect, or one probe's point), a deviation (a float, with pos the guess: one probe), a
-// circle (a KeyVal of point, radius and normal: two probes) or two places (a list: three) - Tranquility's recordings
-// (Probe scanning - 10 sites to 100%: 17 tuples, 6 floats, 6 KeyVals, 7 lists). EveJS sends the tuple and the float.
+// EveSharper can send all four result shapes. One probe gives a radius around
+// pos, two a circle with point, radius and normal, and three a pair of points.
+// A position tuple can still be an estimate. Warp needs a perfect point.
 //
 // THE HISTORY (probescanning/results.py). Each scan counts one. A result takes what an entry says, unless it is
 // cached: an exploration site (a signature or an anomaly) once perfect stays as it was. Its certainty is kept by the
@@ -21,8 +21,8 @@
 // else the group's else the scan group's; the group is an exploration site's kind (scanSvc.GetGroupName,
 // explorationSites.get_exploration_site_group_name) or the type group's name.
 //
-// Here it is plain text: no icon, no colour by certainty, no bar of the change, no tooltip; a perfect result in warp
-// range has no Warp To button yet, and shows its 100%.
+// The flight palette renders the icon, signal changes and warp affordance.
+// The plain scanner view uses the same history, filtering and distance checks.
 
 import { readDictPairs, readKeyVal, type JsonValue } from "./wire.ts";
 

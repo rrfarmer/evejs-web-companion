@@ -1301,6 +1301,7 @@ import {
   isAbyssalSystem,
   type ScannerShip,
 } from "../bridge/scannerWrites.ts";
+import { analysisCue, type ProbeAudioCue } from "../play/probePalette.ts";
 import { INITIAL_FORMATION, PINPOINT_FORMATION, addProbeToFormation, centerOf, createFormation, removeProbeFromFormation, type FormationState } from "../bridge/probeFormations.ts";
 import { surfaceDistanceMeters } from "../space/overview.ts";
 import { scannerStateFromRead, type ScannerOperationsSnapshot } from "../scanner/scannerCenter.ts";
@@ -1569,7 +1570,7 @@ export interface MiningBotRequest {
   readonly useDrones: boolean;
 }
 
-type NotificationCue = "scope_complete_task_play" | "scope_earn_rewards_play" | "ui_forced_decloak_play"
+type NotificationCue = ProbeAudioCue | "scope_complete_task_play" | "scope_earn_rewards_play" | "ui_forced_decloak_play"
   | "msg_AutoPilotWarpingTo_play" | "msg_AutoPilotWarpingToStation_play"
   | "msg_AutoPilotApproaching_play" | "msg_AutoPilotApproachingStation_play";
 
@@ -7338,7 +7339,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
   // The repairs begun (bridge/dogmaWrites.ts): each is ended by the page when its time is up, as a client ends
   // its own, and the ship is read again then, which is when the module is mended.
   // The scanner's four orders, as the client's scan service makes them (bridge/scannerWrites.ts).
-  const scannerWrites = createScannerWrites(bridgeDo);
+  const scannerWrites = createScannerWrites(bridgeDo, Date.now, cue => notificationCue.set(cue));
   const moduleRepairs = createModuleRepairs(bridgeDo, {
     effectSimNow: options.effectSimNow,
     ended: () => { void loadSpaceSnapshot().catch(() => {}); },
@@ -9042,6 +9043,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     "OnProbePositionsUpdated",
     "OnReconnectToProbesAvailable",
     "OnScannerDisconnected",
+    "OnScannerInfoRemoved",
     "OnSystemScanStarted",
     "OnSystemScanStopped",
     "OnSystemScanDone",
@@ -10219,6 +10221,8 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       return;
     }
     if (method !== null && scannerSnapshotNotifications.has(method)) {
+      const cue = analysisCue(method);
+      if (cue) notificationCue.set(cue);
       // scanHandler.OnSystemScanStopped: the scan's results registered, and the absent targets' cleared.
       if (method === "OnSystemScanStopped") probeScanStopped(args as readonly JsonValue[]);
       scheduleScannerRefresh();

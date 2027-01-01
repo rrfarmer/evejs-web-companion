@@ -9,7 +9,7 @@
   import { SCANNER_POINTERS } from "../play/legacyHudPointers.ts";
   import { probeScannerCompact } from "./scannerWindowSettings.ts";
   import { getContext, onMount } from "svelte";
-  import TypeIcon from "./TypeIcon.svelte";
+  import ProbePaletteStatus from "./ProbePaletteStatus.svelte";
   import { PINPOINT_FORMATION, SPREAD_FORMATION } from "../bridge/probeFormations.ts";
   import ScannerCenter from "./ScannerCenter.svelte";
   import ProbeScanResults from "./ProbeScanResults.svelte";
@@ -103,8 +103,30 @@
   }
 
   function primary() {
-    if (controls.unavailable === null) void run(controls.launch ? () => flow.launchScannerProbes() : analyze);
+    if (busy || abyssalQuestion !== null || controls.unavailable !== null) return;
+    void playUiEvent("msg_newscan_probe_analyze_button_play");
+    void run(controls.launch ? () => flow.launchScannerProbes() : analyze);
   }
+
+  const analyzing = $derived(ops?.scanning === true);
+  let finished = $state(false);
+  $effect(() => {
+    if (!retail) return;
+    let active = false;
+    let timeout: ReturnType<typeof setTimeout> | undefined;
+    const unsubscribe = flow.notificationCue.subscribe(cue => {
+      if (cue === "msg_newscan_probe_analyze_play") {
+        active = true;
+        finished = false;
+      } else if (cue === "msg_newscan_probe_analyze_stop" && active) {
+        active = false;
+        finished = true;
+        clearTimeout(timeout);
+        timeout = setTimeout(() => { finished = false; }, 900);
+      }
+    });
+    return () => { unsubscribe(); clearTimeout(timeout); };
+  });
 
   function center() {
     if (!ops || !controls.canCenter) return;
@@ -262,7 +284,7 @@
       `dialog:${ABYSSAL_SCAN_QUESTION}/title`,
       `dialog:${ABYSSAL_SCAN_QUESTION}/body`,
       suppressableKey(ABYSSAL_SCAN_QUESTION),
-      ...(retail ? ["UI/Inflight/Scanner/NoLauncherFitted", "UI/Inflight/Scanner/NoProbesLaunched", "UI/Inflight/Scanner/NoProbesInLauncher",
+      ...(retail ? ["UI/Inflight/Scanner/Analyzing", "UI/Inflight/Scanner/NoLauncherFitted", "UI/Inflight/Scanner/NoProbesLaunched", "UI/Inflight/Scanner/NoProbesInLauncher",
         "UI/Inflight/Scanner/ReconnectActiveProbes", "UI/Inflight/Scanner/RecoverActiveProbes", "UI/Inflight/Scanner/LaunchPinpointFormation",
         "UI/Inflight/Scanner/LaunchSpreadFormation", "UI/Inflight/Scanner/CenterOnSelf", "UI/Inflight/Scanner/ProbeSize", "UI/Inflight/Scanner/Launch", "UI/Inflight/Scanner/Analyze", "UI/Inflight/Scanner/ScanResults", "UI/Inflight/Scanner/NoScanResults"] : []),
     ]);
@@ -294,8 +316,6 @@
   </div>
 {/if}
 {#if retail}
-  {@const probeTypeID = ops?.probes[0]?.typeID ?? ops?.launcher?.chargeTypeID ?? null}
-  {@const numProbes = ops?.probes.length ?? 0}
   <div class="ps-window" data-ui-pointer={SCANNER_POINTERS.probe} class:compact={$psCompact && !embedded}>
     <div class="ps-results">
       {#if actionError}<div role="alert" class="ps-error">{actionError}</div>{/if}
@@ -308,14 +328,12 @@
     </div>
     <div class="ps-bottom">
       <div class="ps-state">
-        <span class="ps-probe" class:dim={numProbes === 0}>{#if probeTypeID}<TypeIcon typeID={probeTypeID} name={typeNames[probeTypeID] ?? ""} />{/if}</span>
-        <span class="ps-count" class:warn={numProbes === 0}>{numProbes > 0 ? `X ${numProbes}`
-          : ops?.launcher === null ? word("UI/Inflight/Scanner/NoLauncherFitted", "No probe launcher fitted")
-          : (ops?.launcher?.loadedCount ?? 0) > 0 ? word("UI/Inflight/Scanner/NoProbesLaunched", "No probes launched")
-          : word("UI/Inflight/Scanner/NoProbesInLauncher", "No probes in launcher")}</span>
+        <ProbePaletteStatus {ops} {flow} {store} {typeNames} />
         <span class="ps-gap"></span>
-        <button type="button" class="ps-icon" title={word("UI/Inflight/Scanner/ReconnectActiveProbes", "Reconnect to lost probes")}
-          disabled={busy || !actions.reconnect || actions.reconnect.blocked !== undefined} onclick={() => void run(() => flow.reconnectScannerProbes())}><img alt="" src="/client-res/ui/texture/classes/probescanner/16/reconnectprobesicon.png" /></button>
+        {#if ops?.launcher?.online && !ops.probes.length}
+          <button type="button" class="ps-icon" title={word("UI/Inflight/Scanner/ReconnectActiveProbes", "Reconnect to lost probes")}
+            disabled={busy || !actions.reconnect || actions.reconnect.blocked !== undefined} onclick={() => void run(() => flow.reconnectScannerProbes())}><img alt="" src="/client-res/ui/texture/classes/probescanner/16/reconnectprobesicon.png" /></button>
+        {/if}
         <button type="button" class="ps-icon" title={word("UI/Inflight/Scanner/RecoverActiveProbes", "Recover active probes")}
           disabled={busy || actions.recover?.blocked !== undefined || !actions.recover?.probeIDs.length} onclick={() => void run(() => flow.recoverScannerProbes())}><img alt="" src="/client-res/ui/texture/classes/probescanner/16/recoverprobesicon.png" /></button>
       </div>
@@ -335,8 +353,10 @@
             onchange={(event) => resize(event.currentTarget.valueAsNumber)}
             onpointercancel={() => { preview = null; }} />
         </label>
-        <button type="button" class="ps-analyze" data-ui-pointer={SCANNER_POINTERS.primary} disabled={busy || controls.unavailable !== null} title={controls.unavailable ?? ""}
-          onclick={primary}>{controls.launch ? word("UI/Inflight/Scanner/Launch", "Launch") : word("UI/Inflight/Scanner/Analyze", "Analyze")}</button>
+        <button type="button" class="ps-analyze" class:analyzing class:finished data-own-sound
+          data-ui-pointer={SCANNER_POINTERS.primary} disabled={busy || controls.unavailable !== null}
+          aria-busy={analyzing} title={analyzing ? word("UI/Inflight/Scanner/Analyzing", "Analyzing") : controls.unavailable ?? ""}
+          onclick={primary}><span>{controls.launch ? word("UI/Inflight/Scanner/Launch", "Launch") : word("UI/Inflight/Scanner/Analyze", "Analyze")}</span></button>
       </div>
     </div>
   </div>
@@ -346,6 +366,20 @@
 {/if}
 
 <style>
+  .ps-analyze { position: relative; overflow: hidden; }
+  .ps-analyze span { position: relative; }
+  .ps-analyze.analyzing::before, .ps-analyze.finished::before {
+    content: ""; position: absolute; inset: 0; opacity: 0.45;
+    background: url("/client-res/ui/texture/classes/industry/centerbar/arrows.png") left center / 375px 100% repeat-x;
+    mask-image: linear-gradient(90deg, #000, transparent 40%, transparent 60%, #000);
+  }
+  .ps-analyze.analyzing::before { animation: scanning-arrows 4s linear infinite; }
+  .ps-analyze.finished::before { animation: scan-complete 300ms linear 3; }
+  @keyframes scanning-arrows { to { background-position-x: 375px; } }
+  @keyframes scan-complete { 50% { opacity: 0; } }
+  @media (prefers-reduced-motion: reduce) {
+    .ps-analyze.analyzing::before, .ps-analyze.finished::before { animation: none; }
+  }
   .scan-question {
     border: 1px solid currentColor;
     padding: 0.5rem;

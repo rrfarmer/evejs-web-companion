@@ -2265,10 +2265,30 @@
   $effect(() => {
     const cues = session?.flow.notificationCue;
     let subscribed = false;
-    return cues?.subscribe(cue => {
-      if (subscribed && cue) void playUiEvent(cue);
+    let analysis: AbortController | undefined;
+    const unsubscribe = cues?.subscribe(cue => {
+      if (subscribed && cue) {
+        if (cue === "msg_newscan_probe_analyze_play") {
+          analysis?.abort();
+          analysis = new AbortController();
+          void playUiEvent(cue, analysis.signal);
+        } else {
+          if (cue === "msg_newscan_probe_analyze_stop") {
+            analysis?.abort();
+            analysis = undefined;
+          }
+          void playUiEvent(cue);
+        }
+      }
       subscribed = true;
     });
+    return () => {
+      unsubscribe?.();
+      if (analysis) {
+        analysis.abort();
+        void playUiEvent("msg_newscan_probe_analyze_stop");
+      }
+    };
   });
   const academyLabel = $derived(plainText($academyWords?.templates[ACADEMY_BUTTON] ?? "Academy Ship Service"));
   const corvetteLabel = $derived(plainText($academyWords?.templates["UI/Station/CreateNewbieShipButton"] ?? "Board my Corvette"));
