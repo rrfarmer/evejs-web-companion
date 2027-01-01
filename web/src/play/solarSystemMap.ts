@@ -88,6 +88,8 @@ import { bracketIcon } from "./brackets.ts";
 import { ScanHolograms } from "./scanHologram.ts";
 import { ScanConeModels, scanConeLines, type ScanConeKind } from "./scanConeModels.ts";
 import { MapMarkerOverlay, type MapMarker } from "./mapMarkerOverlay.ts";
+import { probeResultTarget } from "./probeResultActions.ts";
+import { playUiEvent } from "./uiAudio.ts";
 import { trackMapDrag } from "./mapDrag.ts";
 import { disposeMapObjects, drawProbeLinks, probeAtPointer, probeShell } from "./probeGeometry.ts";
 import { ContextMenu, type ContextEntry } from "./contextMenu.ts";
@@ -138,7 +140,7 @@ export interface SolarSystemMapHooks {
    *  object instead of selecting it; true where one ran. */
   combatClick?(itemID: number): boolean;
   /** SetSelectedMarker switches the scan camera to target mode. */
-  selectCelestial?(): void;
+  selectMapTarget?(): void;
   /** The pilot's active probes (the scanner's operations): place and destination (EVE's coordinates), range in metres. */
   probes?(): readonly { readonly probeID: number; readonly pos: readonly [number, number, number]; readonly destination: readonly [number, number, number]; readonly scanRange: number; readonly state?: number; readonly rangeSteps?: readonly number[] | null }[];
   probeLabel?(probeID: number, distance: number | null): string;
@@ -466,6 +468,25 @@ export class SolarSystemMapWindow {
   get isOpen(): boolean { return !this.detached && this.window.root.style.display !== "none"; }
   /** Use PlayWindow focus for both pointer actions and keyboard or panel restores. */
   get isActive(): boolean { return this.isOpen && this.window.root.classList.contains("pw-active"); }
+  highlightProbeResult(siteID: string | null): void {
+    if (this.isOpen || siteID === null) this.markerOverlay.previewResult(siteID);
+  }
+
+  /** OnProbeScanner_ProbeEntryDblClick asks for marker (result.id, 0). */
+  focusProbeResult(siteID: string): void {
+    if (!this.isOpen) return;
+    const point = probeResultTarget(this.hooks.scanResults?.() ?? [], siteID, 0);
+    if (!point) return;
+    this.lookAtMapTarget(mapPoint(point));
+  }
+
+  private lookAtMapTarget(at: THREE.Vector3): void {
+    this.hooks.selectMapTarget?.();
+    this.markerPoi = at;
+    this.poiTween = { from: this.poi.clone(), start: performance.now(), duration: 350 };
+    void playUiEvent("msg_newscan_explore_click_play");
+  }
+
   /** solarSystemViewPanel.CmdZoomInOut (CmdZoomIn / CmdZoomOut): one wheel notch in or out, as the wheel zooms. */
   zoomStep(direction: -1 | 1): void {
     this.distance = Math.min(MAX_DISTANCE, Math.max(MIN_DISTANCE, this.distance * Math.pow(1.0015, direction * 100)));
@@ -486,6 +507,7 @@ export class SolarSystemMapWindow {
     this.stop();
     this.holograms.reset();
     this.markerOverlay.clearTooltip();
+    this.markerOverlay.previewResult(null);
   }
   dispose(): void {
     this.close();
@@ -570,9 +592,7 @@ export class SolarSystemMapWindow {
       const select = () => {
         if (this.hooks.combatClick?.(c.itemID)) return;
         if (this.hooks.scanTowards?.(c.position)) return;
-        this.hooks.selectCelestial?.();
-        this.markerPoi = at;
-        this.poiTween = { from: this.poi.clone(), start: performance.now(), duration: 350 };
+        this.lookAtMapTarget(at);
       };
       this.markers.push(this.markerOverlay.add({ kind: "celestial", groupID: c.groupID, at, el, select,
         displayName: () => this.hooks.markerName?.(c.itemID) ?? "",
@@ -891,16 +911,16 @@ export class SolarSystemMapWindow {
       this.resultDashes.push(m);
       return m;
     };
-    const marker = (place: THREE.Vector3, r: MapScanResult, location: boolean) => {
+    const marker = (place: THREE.Vector3, r: MapScanResult, location: boolean, markerIndex = 0) => {
       const el = document.createElement("div");
       el.className = "ssm-marker ssm-result";
+      el.dataset.resultId = r.id;
       el.classList.toggle("selected", selected.has(r.id));
       const icon = location || r.strengthAttributeID === null ? undefined : RESULT_ICONS[r.strengthAttributeID];
-      el.innerHTML = `<img class="ssm-frame" alt="" src="${clientTexture("res:/UI/Texture/classes/Bracket/selectionCircle.png")}"><span class="ssm-result-icon"></span><span class="ssm-label">${r.id}</span>`;
+      el.innerHTML = `<img class="ssm-frame" alt="" src="${clientTexture("res:/UI/Texture/classes/Bracket/selectionCircle.png")}"><span class="ssm-result-icon"></span><span class="ssm-label"></span>`;
       el.style.setProperty("--result-icon", `url(${clientTexture(icon ?? "res:/UI/Texture/classes/MapView/scanResultLocation.png")})`);
       el.style.setProperty("--result-colour", resultColour(r.certainty));
-      // GetMarkerOpacity: a selected site's marker whole, the others at 0.6
-      el.style.opacity = selected.has(r.id) ? "1" : "0.6";
+      // The icon dims when unselected. Its separate BracketShadowLabel stays white.
       if (selected.has(r.id)) {
         // ConstructGauge / UpdateCircularGauge
         const rgb = resultRgb(r.certainty);
@@ -926,7 +946,14 @@ export class SolarSystemMapWindow {
       }
       this.resultMarkers.push(this.markerOverlay.add({ kind: "result", at: place, el, partial: r.certainty < 1,
         label: () => this.hooks.resultLabel?.(r.id) ?? r.id,
-        select: (e) => this.hooks.selectSite?.(r.id, e.shiftKey || e.ctrlKey),
+        select: (e) => {
+          if (this.hooks.scanShortcutHeld?.()) {
+            const position = probeResultTarget(this.hooks.scanResults?.() ?? [], r.id, markerIndex);
+            if (position) this.hooks.scanTowards?.(position);
+            return;
+          }
+          this.hooks.selectSite?.(r.id, e.shiftKey || e.ctrlKey);
+        },
         contextMenu: (e) => { e.preventDefault(); e.stopPropagation(); this.openResultMenu(r.id, e.clientX, e.clientY); } }));
       info.markers += 1;
     };
@@ -963,7 +990,7 @@ export class SolarSystemMapWindow {
       } else if (Array.isArray(data)) {
         // CreatePointResult: a marker at each place, and a line between two (_DrawPointResultLines)
         const places = (data as readonly (readonly number[])[]).map((p) => at(p));
-        for (const p of places) marker(p, r, false);
+        places.forEach((p, index) => marker(p, r, false, index));
         if (places.length > 1) {
           const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints([places[0]!, places[1]!]), dashed(places[0]!.distanceTo(places[1]!), isSelected));
           line.computeLineDistances();

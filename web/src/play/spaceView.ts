@@ -140,6 +140,7 @@ import { DScanWindow } from "./dscan.ts";
 import { ScannerPanels } from "./scannerPanel.ts";
 import { scanGridReady } from "./dscanState.ts";
 import { SolarSystemMapWindow, MARKER_GROUPS, type MapScanResult } from "./solarSystemMap.ts";
+import { probeResultTarget } from "./probeResultActions.ts";
 import { Neocom, NEOCOM_POSITION_CHANGED, neocomSideOffset, type ChatRailEntry, type NeocomSkillState } from "./neocom.ts";
 import { bracketIcon, bracketLabelsLeft, hasBracketData, loadBrackets } from "./brackets.ts";
 import { BracketUpdates, bracketRow } from "./bracketRows.ts";
@@ -2271,7 +2272,7 @@ export class SpaceView {
         this.closeProbePanel("map");
       },
       scanTowards: (position) => this.scanTowards(position),
-      selectCelestial: () => this.dscan?.setCameraMode(false),
+      selectMapTarget: () => this.dscan?.setCameraMode(false),
       combatClick: (itemID) => {
         const combat = this.combat?.cmd ?? this.modifierCombat();
         if (!combat) return false;
@@ -3613,6 +3614,21 @@ export class SpaceView {
     this.flightCamera.transit.stop(this.camera, this.controls.target);
     const dist = this.camera.position.distanceTo(this.controls.target);
     if (setCameraDistance(this.camera.position, this.controls.target, direction.clone().negate(), dist)) this.controls.update();
+  }
+
+  highlightProbeResult(siteID: string | null): void {
+    this.systemMap?.highlightProbeResult(siteID);
+  }
+
+  focusProbeResult(siteID: string): void {
+    this.systemMap?.focusProbeResult(siteID);
+  }
+
+  /** A result row can issue the held D-scan command from either palette. */
+  scanTowardsProbeResult(siteID: string): void {
+    if (!this.dscanKey || !this.dscan?.isOpen) return;
+    const position = probeResultTarget(this.actions.scanResults?.() ?? [], siteID);
+    if (position) this.scanTowards(position);
   }
 
   /** ScanTowardsItem sends the pilot-to-target vector directly, before the camera turns. */

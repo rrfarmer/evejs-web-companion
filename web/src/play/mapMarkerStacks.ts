@@ -58,12 +58,15 @@ export function markerTooltipRows<M extends ProjectedMarker>(owner: M, markers: 
 /** Position a marker's label in the projection layer, excluding any scan
  * panels. A long label can fit above or below the marker on a narrow map. */
 export function markerLabelOrigin(
-  marker: Pick<ProjectedMarker, "x" | "y">, width: number, height: number, textWidth: number, textHeight: number,
+  marker: Pick<ProjectedMarker, "x" | "y"> & { kind?: ProjectedMarker["kind"]; partial?: boolean },
+  width: number, height: number, textWidth: number, textHeight: number,
 ) {
   const x = Math.round(marker.x), y = Math.round(marker.y);
-  let left = x + 19, top = y - 5;
+  // Offsets relative to the 14 px bracket's top left. Partial labels have a difficulty line.
+  const gap = marker.kind === "result" ? 32 - 7 : 26 - 7;
+  let left = x + gap, top = y + (marker.kind === "result" && marker.partial ? -8 : 2) - 7;
   if (left + textWidth > width) {
-    left = x - 19 - textWidth;
+    left = x - gap - textWidth;
     if (left < 0) {
       left = x - Math.round(textWidth / 2);
       top = y - 12 - textHeight >= 0 ? y - 12 - textHeight : y + 12;

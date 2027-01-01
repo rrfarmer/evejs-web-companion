@@ -1,6 +1,7 @@
 <script lang="ts">
   import { getContext } from "svelte";
   import { ContextMenu } from "../play/contextMenu.ts";
+  import type { SpaceView } from "../play/spaceView.ts";
   import { probePopupOrigin, probeResultMenu } from "./probeResultMenu.ts";
   import { fleetWarpCommands } from "./fleetWarpCommands.ts";
   import { playUiEvent } from "../play/uiAudio.ts";
@@ -176,6 +177,41 @@
   // (its last going down, its first going up), Shift growing the range from where it began, past either end nothing;
   // ActivateIdx selects it (the scroll's selection, SetSelectedSites) and brings it into view
   let browseAnchor: string | null = null;
+  // The docked and floating palettes address the same space view. A removed
+  // row can disappear under the pointer without delivering mouseleave.
+  const flightView = getContext<(() => SpaceView | null) | undefined>("flightSpaceView");
+  function previewSite(node: HTMLTableRowElement, id: string) {
+    if (!retail) return;
+    let owner: SpaceView | null = null;
+    const enter = () => {
+      void playUiEvent("ui_button_soft2_play");
+      owner = flightView?.() ?? null;
+      owner?.highlightProbeResult(id);
+    };
+    const leave = () => {
+      owner?.highlightProbeResult(null);
+      owner = null;
+    };
+    node.addEventListener("mouseenter", enter);
+    node.addEventListener("mouseleave", leave);
+    return { destroy() {
+      node.removeEventListener("mouseenter", enter);
+      node.removeEventListener("mouseleave", leave);
+      leave();
+    } };
+  }
+  function clickSite(event: MouseEvent, id: string): void {
+    if ((event.target as HTMLElement).closest("button")) return;
+    selectSite(id, event.shiftKey || event.ctrlKey);
+    browseAnchor = id;
+    (event.currentTarget as HTMLElement).focus({ preventScroll: true });
+    flightView?.()?.scanTowardsProbeResult(id);
+  }
+  function focusSite(event: MouseEvent, id: string): void {
+    if ((event.target as HTMLElement).closest("button")) return;
+    event.stopPropagation();
+    flightView?.()?.focusProbeResult(id);
+  }
   function browse(up: boolean, shift: boolean, from: HTMLElement): void {
     const order = rows.map((row) => row.id);
     if (!order.length) return;
@@ -468,8 +504,9 @@
         </thead>
         <tbody>
           {#each rows as row (row.id)}
-            <tr class:ps-row={retail} class:ps-selected={retail && $selectedSites.has(row.id)} onmouseenter={retail ? () => void playUiEvent("ui_button_soft2_play") : undefined}
-              onclick={retail ? (event) => { if ((event.target as HTMLElement).closest("button")) return; selectSite(row.id, event.shiftKey || event.ctrlKey); browseAnchor = row.id; (event.currentTarget as HTMLElement).focus({ preventScroll: true }); } : undefined}
+            <tr class:ps-row={retail} class:ps-selected={retail && $selectedSites.has(row.id)} use:previewSite={row.id}
+              onclick={retail ? (event) => clickSite(event, row.id) : undefined}
+              ondblclick={retail ? (event) => focusSite(event, row.id) : undefined}
               style={retail ? `--cert: ${resultColor(row.certainty)}; --base: ${Math.min(row.certainty, row.prevCertainty) * 100}%; --change: ${Math.abs(row.certainty - row.prevCertainty) * 100}%` : undefined}
               tabindex={retail ? -1 : undefined}
               onkeydown={retail ? (event) => { if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) openSiteMenu(event, row); else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "c") { event.preventDefault(); event.stopPropagation(); void copyResults(); } else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "a") { event.preventDefault(); event.stopPropagation(); setSelectedSites(rows.map((x) => x.id)); } else if (event.key === "Home" || event.key === "End") { event.preventDefault(); event.stopPropagation(); scrollListHomeEnd(event.currentTarget as HTMLElement, event.key === "End"); } else if (event.key === "ArrowUp" || event.key === "ArrowDown") { event.preventDefault(); event.stopPropagation(); browse(event.key === "ArrowUp", event.shiftKey, event.currentTarget as HTMLElement); } } : undefined}

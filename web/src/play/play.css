@@ -990,7 +990,7 @@ select.client-combo option { background: #0a0c0e; color: rgba(255, 255, 255, 0.7
 .ssm-marker-tooltip-row.dscan-shape .ssm-marker-tooltip-icon::after { content: ""; position: absolute; inset: 5px;
   background: rgb(57 191 128); mask: var(--marker-mask) center / 16px 16px no-repeat; }
 .ssm-frame { position: absolute; left: -8px; top: -8px; width: 30px; height: 30px; opacity: 0; pointer-events: none; }
-.ssm-marker.hover .ssm-frame { opacity: 0.5; }
+.ssm-marker:is(.hover, .ssm-preview) .ssm-frame { opacity: 0.5; }
 .ssm-marker.dscan-shape::before, .ssm-marker.dscan-shape::after {
   content: ""; position: absolute; pointer-events: none; background: rgb(57 191 128);
 }
@@ -1002,11 +1002,12 @@ select.client-combo option { background: #0a0c0e; color: rgba(255, 255, 255, 0.7
 }
 .ssm-label { display: none; position: absolute; left: 26px; top: 2px; width: max-content; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 11px; color: #fff;
   text-shadow: 0 0 2px #000, 1px 1px 1px #000; pointer-events: none; }
-.ssm-marker.hover:not(.ssm-listing) .ssm-label { display: block; }
+.ssm-marker:is(.hover, .ssm-preview):not(.ssm-listing) .ssm-label { display: block; }
 .ssm-result-icon { position: absolute; left: -1px; top: -1px; width: 16px; height: 16px; background: var(--result-colour);
   -webkit-mask: var(--result-icon) center / 16px 16px no-repeat; mask: var(--result-icon) center / 16px 16px no-repeat; }
 .ssm-result .ssm-frame { opacity: 0; }
-.ssm-result .ssm-label { white-space: pre; }
+.ssm-result:not(.selected) > .ssm-result-icon { opacity: 0.6; }
+.ssm-result .ssm-label { white-space: pre; font: 12px var(--font-small); color: #fff; }
 .ssm-menu { position: absolute; z-index: 5; display: flex; flex-direction: column; box-sizing: border-box; max-height: 100%; overflow: auto;
   min-width: min(160px, calc(100% - var(--scanner-width, 0px))); max-width: calc(100% - var(--scanner-width, 0px)); padding: 2px 0;
   background: rgba(20, 22, 24, 0.95); border: 1px solid rgba(255, 255, 255, 0.15); }
@@ -1023,7 +1024,6 @@ select.client-combo option { background: #0a0c0e; color: rgba(255, 255, 255, 0.7
   animation: ssm-perfect 0.8s linear both; }
 @keyframes ssm-perfect { from { opacity: 0.3; transform: scale(0); border-width: 40px; } to { opacity: 0; transform: scale(1.4); border-width: 0; } }
 .ssm-result.selected .ssm-frame { opacity: 0.9; }
-.ssm-result .ssm-label { color: var(--result-colour); }
 /* DirectionalScannerPalette's headerCont (read through gridcheck): 32 high, Scan Results at the left, then at the right
    the buttonCont (16 x 32 icon buttons 4 apart) and, rightmost, the filter box (padLeft 4) */
 .dscan-head { position: relative; display: flex; align-items: center; height: 32px; padding: 0 0 0 2px; }

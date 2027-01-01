@@ -26,6 +26,14 @@ export class MapMarkerOverlay {
   private visible: readonly MapMarker[] = [];
   private hoverTimer: ReturnType<typeof setTimeout> | undefined;
   private refreshAt = 0;
+  private previewID: string | null = null;
+
+  /** A row highlights all matching points without opening a hover menu or changing selection. */
+  previewResult(id: string | null): void {
+    if (id === this.previewID) return;
+    this.previewID = id;
+    this.refreshAt = 0;
+  }
 
   constructor(host: HTMLElement) {
     this.layer.className = "ssm-markers";
@@ -79,9 +87,14 @@ export class MapMarkerOverlay {
     const { covered, stacks } = markerStacks(markers);
     // UpdateMarkers moves the nearest markers to the front independently of stack order.
     [...markers].sort((a, b) => b.cameraDistance - a.cameraDistance).forEach((marker, index) => {
-      marker.el.style.zIndex = String(index);
+      const preview = marker.kind === "result" && this.previewID !== null && marker.el.dataset.resultId === this.previewID;
+      marker.el.style.zIndex = String(index + (preview ? markers.length : 0));
       marker.el.classList.toggle("ssm-overlapped", marker.kind !== "result" && covered.has(marker));
       this.setIndicators(marker.el, Math.min(5, stacks.get(marker)?.length ?? 0));
+      if (marker.kind === "result") {
+        marker.el.classList.toggle("ssm-preview", preview);
+        if (preview && marker !== this.hovered) this.placeLabel(marker);
+      }
     });
     if (this.owner) this.updateTooltip();
     if (this.hovered && !this.owner) this.placeLabel(this.hovered);

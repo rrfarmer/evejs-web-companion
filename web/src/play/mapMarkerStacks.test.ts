@@ -32,6 +32,14 @@ test("overlap is anchored to a leading bracket, with strict 12px limits and reve
   assert.deepEqual(markerTooltipRows(planet, markers), [probe, planet, station]);
 });
 
+test("partial probe labels sit above resolved labels and keep their gap on either edge", () => {
+  const place = (x: number, partial: boolean) =>
+    markerLabelOrigin({ x, y: 90, kind: "result", partial }, 428, 300, 131, partial ? 32 : 16);
+  assert.deepEqual(place(70, true), { left: 95, top: 75 });
+  assert.deepEqual(place(70, false), { left: 95, top: 85 });
+  assert.deepEqual(place(335, true), { left: 179, top: 75 });
+});
+
 test("marker labels switch sides at the scanner edge and stay inside a short map", () => {
   const place = (x: number, y: number, width = 131) => markerLabelOrigin({ x, y }, 428, 300, width, 16);
   assert.deepEqual(place(70, 90), { left: 89, top: 85 });
