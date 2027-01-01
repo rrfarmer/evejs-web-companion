@@ -5666,6 +5666,17 @@ function createGamePortPilots({
         launchCount: Math.min(loadedCount, Math.max(0, MAX_PROBES - probes.length)),
       };
     }
+    let performance = null;
+    if (probes.length && entry.scanner.probeMetadata(probes[0].probeID).some(([name]) => name === "scanBonuses")) {
+      if (!entry.skills.has("implants")) {
+        // As with the client, the first bonus read may need the active clone's implants.
+        await skillsDoes(entry, () => skillRead(entry, "GetImplants", [])).catch(() => {});
+      }
+      performance = entry.scanner.performanceFor(probes[0].probeID, {
+        skills: entry.skills, typeEffects,
+        launcher: fitted ? { typeID: fitted.typeID, duration: entry.dogma.attribute(fitted.moduleID, 73) } : null,
+      });
+    }
     return {
       scanner: {
         inSpace: true,
@@ -5673,6 +5684,7 @@ function createGamePortPilots({
         shipID: place.shipID,
         maxActiveProbes: MAX_PROBES,
         launcher,
+        ...(performance && { performance }),
         probes: probes.map((probe) => ({
           probeID: probe.probeID,
           typeID: probe.typeID,

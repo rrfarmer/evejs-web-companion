@@ -12,6 +12,7 @@ import type {
   ScanSite,
 } from "../bridge/boundSmallServices.ts";
 import type { JsonValue } from "../bridge/wire.ts";
+import type { ProbePerformance } from "../play/probeBonuses.ts";
 import { SITE_KIND_LABELS, siteKind } from "./siteKind.ts";
 
 export type ScannerDataState<T> =
@@ -53,6 +54,8 @@ export interface ScannerOperationsSnapshot {
   readonly shipID: number | null;
   readonly maxActiveProbes: number;
   readonly launcher: ScannerLauncherOperation | null;
+  /** Display values for the first active probe, kept out of the placement request. */
+  readonly performance?: ProbePerformance | null;
   /** The active probes: the ones that are not switched off. */
   readonly probes: readonly ScannerProbeOperation[];
   /**

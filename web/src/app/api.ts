@@ -71,6 +71,7 @@ import type {
   ScannerOperationsSnapshot,
   ScannerProbeOperation,
 } from "../scanner/scannerCenter.ts";
+import { readProbePerformance } from "../play/probeBonuses.ts";
 import { decodeMiningSupportAnchorRead } from "../bridge/miningSupportAnchor.ts";
 import type { MiningSupportAnchorRead } from "../nav/miningSupportAnchor.ts";
 
@@ -5758,6 +5759,7 @@ export async function loadScannerOperations(
           launchCount: Math.max(0, asNumberOrNull(launcherRow.launchCount) ?? 0),
         },
     probes,
+    ...(probes.length && scanner.performance ? { performance: readProbePerformance(scanner.performance) } : {}),
     // Said by a pilot on the game port; a transport that does not say holds no scan to be under way.
     scanning: scanner.scanning === true,
   };

@@ -10,6 +10,7 @@
   import { probeScannerCompact } from "./scannerWindowSettings.ts";
   import { getContext, onMount } from "svelte";
   import ProbePaletteStatus from "./ProbePaletteStatus.svelte";
+  import ProbeBonuses from "./ProbeBonuses.svelte";
   import { PINPOINT_FORMATION, SPREAD_FORMATION } from "../bridge/probeFormations.ts";
   import ScannerCenter from "./ScannerCenter.svelte";
   import ProbeScanResults from "./ProbeScanResults.svelte";
@@ -330,6 +331,9 @@
       <div class="ps-state">
         <ProbePaletteStatus {ops} {flow} {store} {typeNames} />
         <span class="ps-gap"></span>
+        {#if ops?.probes.length && ops.performance}
+          <ProbeBonuses performance={ops.performance} {flow} {store} />
+        {/if}
         {#if ops?.launcher?.online && !ops.probes.length}
           <button type="button" class="ps-icon" title={word("UI/Inflight/Scanner/ReconnectActiveProbes", "Reconnect to lost probes")}
             disabled={busy || !actions.reconnect || actions.reconnect.blocked !== undefined} onclick={() => void run(() => flow.reconnectScannerProbes())}><img alt="" src="/client-res/ui/texture/classes/probescanner/16/reconnectprobesicon.png" /></button>

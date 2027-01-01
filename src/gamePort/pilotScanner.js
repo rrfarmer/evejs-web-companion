@@ -42,6 +42,8 @@
 //
 // Only the probes are kept here: no formations, no results.
 
+const { probePerformance } = require("./probePerformance");
+
 /** probescanning/const.py */
 const PROBE_STATE = Object.freeze({ INACTIVE: 0, IDLE: 1, MOVING: 2, WARPING: 3, SCANNING: 4, RETURNING: 5 });
 const MAX_PROBES = 8;
@@ -152,6 +154,28 @@ function createPilotScanner({ typeAttribute = () => null } = {}) {
     probe.destination = at.slice();
   }
 
+  function performanceFor(probeID, { launcher, skills, typeEffects }) {
+    const probe = probes.get(probeID);
+    if (!probe || !skills.has("implants") || !skills.has("boosters")) return null;
+    const raw = new Map(metadata.get(probe) ?? []).get("scanBonuses");
+    if (!raw) return null;
+    const bonuses = fieldsOf(raw);
+    function pair(name) {
+      const values = fieldsOf(bonuses.get(name));
+      const ship = number(values.get("ship")), modules = number(values.get("modules"));
+      return ship === null || modules === null ? null : { ship, modules };
+    }
+    const types = (key, field) => [...fieldsOf(skills.read(key)).values()]
+      .map(item => number(fieldsOf(item).get(field))).filter(id => id > 0);
+    return probePerformance({
+      typeID: probe.typeID, typeAttribute, typeEffects, launcher,
+      bonuses: { strength: pair("strength"), deviation: pair("deviation") },
+      effectiveLevel: id => skills.effectiveLevel(id),
+      implantTypes: types("implants", "typeID"),
+      boosterTypes: types("boosters", "boosterTypeID"),
+    });
+  }
+
   /** A notification from the session. True when it was the scanner's. */
   function feed(notification) {
     const args = Array.isArray(notification.args) ? notification.args : [];
@@ -229,6 +253,7 @@ function createPilotScanner({ typeAttribute = () => null } = {}) {
     /** Every probe held, in the order they came. */
     probes: () => [...probes.values()].map(copy),
     probeMetadata: probeID => metadata.get(probes.get(probeID)) ?? [],
+    performanceFor,
     /** GetActiveProbes: the ones that are not inactive. */
     activeProbes: () => [...probes.values()].filter((probe) => probe.state !== PROBE_STATE.INACTIVE).map(copy),
     /** GetProbesForScanning: the idle ones. */

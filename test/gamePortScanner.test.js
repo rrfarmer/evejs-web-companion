@@ -32,6 +32,78 @@ const probe = (probeID, more = {}) => keyVal({ probeID: BigInt(probeID), typeID:
 const told = (method, ...args) => ({ method, args });
 const states = (scanner) => scanner.probes().map((each) => [each.probeID, each.state]);
 
+function fittedScanner() {
+  const table = {
+    30488: { 1371: 44, 1372: 0.125 },
+    28758: { 73: 10000 },
+    3412: { 846: 5, 1156: -5, 66: -5 },
+    25739: { 846: 5 },
+    25810: { 1156: -5 },
+    25811: { 66: -5 },
+    28808: { 846: 1, 1284: 1.1 },
+    28809: { 846: 2, 1284: 1.1 },
+    901: { 1907: 5, 1156: -9 },
+  };
+  const scanner = createPilotScanner({ typeAttribute: (id, attr) => table[id]?.[attr] ?? null });
+  const dict = fields => ({ type: "dict", entries: Object.entries(fields).map(([key, value]) => [Buffer.from(key), value]) });
+  const bonuses = dict({ strength: dict({ ship: 50, modules: 10 }), deviation: dict({ ship: -25, modules: 0 }) });
+  scanner.feed(told("OnNewProbe", probe(41, { typeID: 30488, scanBonuses: bonuses })));
+  const cache = { implants: dict({}), boosters: dict({}) };
+  const params = {
+    launcher: { typeID: 28758, duration: 5625 },
+    skills: { effectiveLevel: () => 5, read: key => cache[key], has: key => key in cache },
+    typeEffects: () => [
+      { effectCategoryID: 0, modifierInfo: [{ modifyingAttributeID: 1907 }] },
+      { effectCategoryID: 0, fittingUsageChanceAttributeID: 123, modifierInfo: [{ modifyingAttributeID: 1156 }] },
+    ],
+  };
+  return { scanner, params, dict, cache };
+}
+
+test("deployed probe details combine launch bonuses, skills and current launcher duration without changing RequestScans", () => {
+  const { scanner, params } = fittedScanner();
+  const payload = scanner.probeMetadata(41);
+  const { strength, deviation, duration } = scanner.performanceFor(41, params);
+  assert.equal(strength.base, 44);
+  assert.equal(strength.skills, 56.25);
+  assert.equal(strength.modules, 10);
+  assert.equal(strength.ship, 50);
+  assert.ok(Math.abs(strength.total - 113.4375) < 1e-8);
+  assert.equal(deviation.ship, -25);
+  assert.equal(deviation.total, 0.125 * 0.75 * 0.75 * 0.75);
+  assert.equal(duration.skills, -43.75);
+  assert.equal(duration.total, 5625);
+  params.launcher.duration = 4500;
+  assert.ok(Math.abs(scanner.performanceFor(41, params).duration.modules + 20) < 1e-8);
+  assert.equal(scanner.probeMetadata(41), payload);
+  assert.equal(scanner.activeProbes()[0].performance, undefined);
+});
+
+test("Virtue set effects multiply only the implant bonus and a booster side effect is excluded", () => {
+  const { scanner, params, dict, cache } = fittedScanner();
+  cache.implants = dict({ 1: keyVal({ typeID: 28808 }), 2: keyVal({ typeID: 28809 }) });
+  cache.boosters = dict({ 1: keyVal({ boosterTypeID: 901 }) });
+  const { strength, deviation } = scanner.performanceFor(41, params);
+  assert.ok(Math.abs(strength.implants - 3.02 * 1.21) < 1e-8);
+  assert.ok(Math.abs(strength.boosters - 5) < 1e-8);
+  assert.equal(deviation.boosters, 0);
+});
+
+test("deployed bonuses survive losing the launcher but never cross probe or pilot boundaries", () => {
+  const { scanner, params, cache } = fittedScanner();
+  params.launcher = null;
+  const read = () => scanner.performanceFor(41, params);
+  assert.equal(read().duration, null);
+  assert.equal(read().strength.base, 44);
+  assert.equal(scanner.performanceFor(42, params), null);
+  const held = cache.implants;
+  delete cache.implants;
+  assert.equal(read(), null);
+  cache.implants = held;
+  scanner.feed(told("OnRemoveProbe", 41));
+  assert.equal(read(), null);
+});
+
 // ── the client's constants ───────────────────────────────────────────────────
 
 test("RequestScans sends integer keys, the original probe bonuses and a utillib.KeyVal placement", () => {
