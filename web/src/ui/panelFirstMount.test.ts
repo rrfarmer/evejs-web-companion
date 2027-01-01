@@ -253,9 +253,9 @@ function calledValues(source: string): string[] {
       const arg = node.init.arguments?.[0];
       const plain = factory?.name === "$derived";
       const by = factory?.object?.name === "$derived" && factory.property?.name === "by";
-      // shortIntervalWriter returns a formatter, so its derived result is callable.
+      // These two factories return formatters. Their derived results are callable.
       const callable = plain && (arg?.type === "ArrowFunctionExpression" || arg?.type === "FunctionExpression" ||
-        arg?.callee?.name === "shortIntervalWriter");
+        arg?.callee?.name === "shortIntervalWriter" || arg?.callee?.name === "scanWords");
       if ((plain || by) && !callable && node.id.name) values.add(node.id.name);
     }
     if (node.type === "CallExpression" && node.callee?.type === "Identifier" && node.callee.name) {
@@ -284,6 +284,7 @@ test("the sweep catches a derived call even in a hidden branch and ignores metho
   assert.deepEqual(calledValues(code), ["7 calls the $derived 'ship' as a function"]);
   assert.deepEqual(calledValues(`<script>const label = $derived("text"); label?.();</script>`),
     ["1 calls the $derived 'label' as a function"]);
+  assert.deepEqual(calledValues(`<script>const say = $derived(scanWords(words, typeName)); say("key", "fallback");</script>`), []);
 });
 
 test("no component invokes a non-callable derived value", () => {

@@ -33,15 +33,16 @@ export async function load(
   context: unknown,
   nextLoad: NextLoad,
 ): Promise<LoadResult> {
-  // PanelHost imports ThreeJS controllers with constructor parameter
-  // properties. Use the web build's transformer for those modules, leaving
-  // erasable TypeScript and dependencies to the normal Node loader.
+  // Some Three.js controllers use constructor parameter properties. Transform
+  // those modules synchronously so a short-lived loader worker never needs
+  // to start Vite. "dialogs: readonly string[]" is an ordinary parameter.
   if (url.startsWith(clientSource) && url.endsWith(".ts")) {
     const filename = fileURLToPath(url);
     const code = readFileSync(filename, "utf8");
-    if (/\bconstructor\s*\([^)]*\b(?:private|public|protected|readonly)\s+/.test(code)) {
-      const { transformWithOxc } = await import("vite");
-      const { code: source } = await transformWithOxc(code, filename);
+    if (/\bconstructor\s*\(/.test(code) && /[(,]\s*(?:private|public|protected|readonly)\s+\w/.test(code)) {
+      const { transformSync } = await import("rolldown/utils");
+      const { code: source, errors } = transformSync(filename, code);
+      if (errors.length) throw new AggregateError(errors, "Cannot transform " + filename);
       return { format: "module", shortCircuit: true, source };
     }
   }
