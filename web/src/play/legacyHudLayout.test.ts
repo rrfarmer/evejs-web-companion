@@ -1,7 +1,21 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { DEFAULT_SLOT_ORDER, HUD_SETTING_DEFAULTS } from "../store/hudSettings.ts";
-import { gaugeSpeedFraction, healthReadout, hudOptionsPosition, groupDragRole, legacyHudInsets, legacySlots, rackCommand, rackCounts } from "./legacyHudLayout.ts";
+import { utilityPosition, gaugeSpeedFraction, healthReadout, hudOptionsPosition, groupDragRole, legacyHudInsets, legacySlots, rackCommand, rackCounts } from "./legacyHudLayout.ts";
+
+test("camera, action and zoom buttons keep their right anchors as the HUD tray expands", () => {
+  const buttons = ["tactical", "orbit", "pov", "cargo", "overlay", "scanner", "autopilot", "zoomIn", "zoomOut"] as const;
+  const places = buttons.map(button => utilityPosition(button));
+  assert.deepEqual(places.map(p => p.right), ["0px", "0px", "0px", "28px", "28px", "28px", "28px", "56px", "56px"]);
+  assert.deepEqual(places.map(p => p.top), ["16px", "48px", "80px", "0px", "32px", "64px", "96px", "16px", "48px"]);
+  for (const width of [64, 92]) {
+    const visible = places.slice(0, width === 64 ? 7 : 9);
+    const nearDial = (right: string) => 1200 - 680 - width + (width - 36 - parseInt(right));
+    assert.equal(nearDial(visible[0]!.right), 484);
+    assert.equal(nearDial(visible[3]!.right), 456);
+    assert.ok(visible.every(p => parseInt(p.right) + 36 <= width && parseInt(p.top) + 36 <= 132));
+  }
+});
 
 test("group drags dim the source and mark other guns of its fitted type, regardless of their charge or online state", () => {
   const gun = { itemID: 10, typeID: 561, groupID: 74, online: true, charge: { typeID: 222 } };

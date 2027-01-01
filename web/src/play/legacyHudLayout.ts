@@ -4,6 +4,21 @@ import type { HudModule, ShipHudState } from "./shipHud.ts";
 import { GROUPABLE_GROUP_IDS } from "../bridge/fitModule.ts";
 import type { FittingSlot } from "../store/types.ts";
 
+/** HudButtonsCont uses 28 px columns and 16 px half rows. LeftSideButton
+ * aligns to TOPRIGHT, so growing the tray adds zoom controls at its left. */
+const utilityCells = {
+  tactical: [0, 1], orbit: [0, 3], pov: [0, 5],
+  cargo: [1, 0], overlay: [1, 2], scanner: [1, 4], autopilot: [1, 6],
+  zoomIn: [2, 1], zoomOut: [2, 3],
+} as const;
+
+export type UtilityButton = keyof typeof utilityCells;
+
+export function utilityPosition(button: UtilityButton) {
+  const [column, row] = utilityCells[button];
+  return { right: column * 28 + "px", top: row * 16 + "px" };
+}
+
 type DragModule = Pick<HudModule, "itemID" | "typeID" | "groupID">;
 
 /** StartDragMode compares the fitted weapons, even when their buttons show ammunition.

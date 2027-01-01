@@ -409,8 +409,9 @@ button { font: inherit; color: inherit; }
 /* Local contrast under the legacy controls keeps the scene visible between buttons. The
    size override keeps the full ring centred on a fighter tray's shorter command rows. */
 :where(.ship-hud-root .legacy-button, .ship-hud-root .tactical-modes button, .legacy-fighters .tray-control) {
-  --legacy-button-bg: url("/client-res/ui/texture/classes/shipui/utilbtnbaseandshadow.png") center / var(--legacy-button-size, contain) no-repeat,
-    radial-gradient(circle closest-side, var(--button-face, #060a0ed1) 0 64%, transparent 88%) center / var(--legacy-button-size, contain) no-repeat;
+  --legacy-button-disc: url("/client-res/ui/texture/classes/shipui/utilbtnbaseandshadow.png") center / var(--legacy-button-size, contain) no-repeat;
+  --legacy-button-shade: radial-gradient(circle closest-side, var(--button-face, #060a0ed1) 0 64%, transparent 88%) center / var(--legacy-button-size, contain) no-repeat;
+  --legacy-button-bg: var(--legacy-button-disc), var(--legacy-button-shade);
 }
 /* ShipUI reserves 200px for the gauges, 44px for effects and an 8px gap. */
 .ship-mode.legacy-caption {

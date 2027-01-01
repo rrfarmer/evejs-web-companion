@@ -15,7 +15,7 @@ import { alternateCamerasAllowed, CAMERA_WORDS, cameraChoices, cameraHints, TRAC
 import { lockedOrbit } from "./cameraZoomLimits.ts";
 import { TacticalOverlayPreference } from "./tacticalOverlayPreference.ts";
 import { shortcutOf } from "./shortcutKeys.ts";
-import { gaugeSpeedFraction, healthReadout } from "./legacyHudLayout.ts";
+import { gaugeSpeedFraction, healthReadout, utilityPosition, type UtilityButton } from "./legacyHudLayout.ts";
 import { LegacyHudPosition } from "./legacyHudPosition.ts";
 import { HUD_POINTERS } from "./legacyHudPointers.ts";
 import type { HudHold, HudModule, ShipHudState } from "./shipHud.ts";
@@ -90,15 +90,28 @@ export const LEGACY_CONTROL_STYLE = HUD_OPTIONS_STYLE + COMPASS_STYLE + SENSOR_F
   color: #e8eef2; box-shadow: none; line-height: 1; clip-path: circle(50%);
 }
 .ship-hud-root .legacy-button img { pointer-events: none; width: 32px; height: 32px; }
-.ship-hud-root .legacy-button:enabled:is(:hover,:focus-visible) { --button-face: #3e4e58eb; filter: brightness(1.22); }
+.ship-hud-root .legacy-button:where(:not(.legacy-buttons *)):enabled:is(:hover,:focus-visible) { --button-face: #3e4e58eb; filter: brightness(1.22); }
 .ship-hud-root .legacy-button:focus-visible { outline: 1px solid white; outline-offset: -3px; }
 .ship-hud-root .fighter-toggle[aria-pressed="true"] { --button-face: #1e465af0; }
-.ship-hud-root .legacy-button:enabled:active { --button-face: #40677bef; }
+.ship-hud-root .legacy-button:where(:not(.legacy-buttons *)):enabled:active { --button-face: #40677bef; }
+/* LeftSideButton layers the glyph above a matching, additive copy of the
+   base. Keep the glow and cargo level behind both of those layers. */
+.ship-hud-root .legacy-buttons .legacy-button {
+  isolation: isolate; background: var(--legacy-button-shade);
+}
+.ship-hud-root .legacy-buttons .legacy-button img { z-index: 3; }
+.ship-hud-root .legacy-buttons .utility-face {
+  position: absolute; inset: 0; pointer-events: none; background: var(--legacy-button-disc); z-index: 1;
+}
+.ship-hud-root .legacy-buttons .legacy-button:enabled:is(:hover,:focus-visible) .utility-face::after {
+  content: ""; position: absolute; inset: 0; background: var(--legacy-button-disc);
+  filter: brightness(.63); mix-blend-mode: plus-lighter;
+}
 /* LeftSideButton.OnMouseDown moves down two pixels. Keep the pick circle and scanner anchor still. */
 .ship-hud-root :is(.legacy-buttons,.flight-mining-control,.legacy-moon-drill) .legacy-button:enabled:hover:active {
   background-position: center calc(50% + 2px);
 }
-.ship-hud-root :is(.legacy-buttons,.flight-mining-control,.legacy-moon-drill) .legacy-button:enabled:hover:active :is(img,.load,.cargo-blink,.tracking-blink,.pulse),
+.ship-hud-root :is(.legacy-buttons,.flight-mining-control,.legacy-moon-drill) .legacy-button:enabled:hover:active :is(img,.utility-face,.load,.cargo-blink,.tracking-blink,.pulse),
 .ship-hud-root :is(.legacy-buttons,.flight-mining-control,.legacy-moon-drill) .legacy-button:enabled:hover:active::before,
 .ship-hud-root :is(.legacy-buttons,.flight-mining-control,.legacy-moon-drill) .legacy-button:enabled:hover:active::after { translate: 0 2px; }
 .ship-hud-root .fighter-toggle[aria-pressed="true"]::before {
@@ -131,7 +144,7 @@ export const LEGACY_CONTROL_STYLE = HUD_OPTIONS_STYLE + COMPASS_STYLE + SENSOR_F
 }
 .ship-hud-root .legacy-buttons .legacy-button[aria-pressed="true"]::before { content: ""; opacity: .6; }
 .ship-hud-root .legacy-button :is(.load,.cargo-blink,.tracking-blink) { opacity: 0; }
-.ship-hud-root .legacy-button :is(.cargo-blink,.tracking-blink) { background: #fff; mix-blend-mode: screen; }
+.ship-hud-root .legacy-button :is(.cargo-blink,.tracking-blink) { background: #fff; mix-blend-mode: plus-lighter; }
 .ship-hud-root .health-readout { position: absolute; top: 22px; right: 755px; left: calc(606px - var(--hud-left-room, 600px)); min-width: max-content; max-width: 200px; margin-left: auto; font-size: var(--eve-small, 12px); line-height: 15px;
   text-align: right; color: #efefef; font-family: var(--font-small); white-space: nowrap; }
 .ship-hud-root .health-readout > div::after { content: ""; display: inline-block; vertical-align: middle;
@@ -244,14 +257,24 @@ export class LegacyHudControls {
 
   get cameraButton(): HTMLButtonElement { return this.cameras.get("orbit")!; }
 
-  private button(parent: HTMLElement, x: number, y: number, name: string, path: string | null, click: (event: MouseEvent) => void,
+  private button(position: UtilityButton | readonly [number, number], name: string, path: string | null, click: (event: MouseEvent) => void,
     clickSound = "ui_button_soft4_play"): HTMLButtonElement {
     const b = document.createElement("button");
     b.type = "button";
     b.className = "legacy-button";
     b.dataset.name = name;
-    b.style.left = x + "px";
-    b.style.top = y + "px";
+    const utility = typeof position === "string";
+    const parent = utility ? this.buttons : this.root;
+    if (utility) {
+      Object.assign(b.style, utilityPosition(position));
+      const face = document.createElement("span");
+      face.className = "utility-face";
+      face.setAttribute("aria-hidden", "true");
+      b.append(face);
+    } else {
+      b.style.left = position[0] + "px";
+      b.style.top = position[1] + "px";
+    }
     b.setAttribute("aria-label", name);
     if (path) {
       const img = document.createElement("img");
@@ -337,7 +360,7 @@ export class LegacyHudControls {
     this.root.append(this.buttons);
     cameraChoices.forEach(({ mode, command, name, path }, i) => {
       const icon = ["Grid", "Orbit", "FirstPerson"][i];
-      const b = this.button(this.buttons, 0, 16 + 32 * i, name, ship + "iconcamera" + icon!.toLowerCase() + ".png", () => this.onCommand(command));
+      const b = this.button(mode, name, ship + "iconcamera" + icon!.toLowerCase() + ".png", () => this.onCommand(command));
       b.dataset.uiPointer = HUD_POINTERS[mode];
       this.cameras.set(mode, b);
       this.tip(b, () => this.word(path) ?? name, command, () => {
@@ -362,7 +385,7 @@ export class LegacyHudControls {
         run: () => this.onCommand(TRACK_COMMAND),
       }], this.cameraButton);
     });
-    this.cargo = this.button(this.buttons, 28, 0, "Holds & Bays", icons + "44_32_10.png", () =>
+    this.cargo = this.button("cargo", "Holds & Bays", icons + "44_32_10.png", () =>
       this.onCommand("OpenCargoHoldOfActiveShip"));
     this.cargo.dataset.uiPointer = HUD_POINTERS.cargo;
     this.load.className = "load";
@@ -389,13 +412,13 @@ export class LegacyHudControls {
       hideLabelShortcutTooltip();
       this.onDropOnCargo(e.dataTransfer, e.shiftKey);
     });
-    const tactical = this.tacticalButton = this.button(this.buttons, 28, 32, "Tactical overlay", icons + "44_32_42.png",
+    const tactical = this.tacticalButton = this.button("overlay", "Tactical overlay", icons + "44_32_42.png",
       () => this.tacticalOverlay.toggle());
     tactical.dataset.uiPointer = HUD_POINTERS.tacticalOverlay;
     this.tip(tactical, () => this.tacticalOverlay.active
       ? this.word("UI/Inflight/HideTacticalOverview") ?? "Hide Tactical Overlay"
       : this.word("UI/Inflight/ShowTacticalOverlay") ?? "Show Tactical Overlay", "CmdToggleTacticalOverlay");
-    const scan: HTMLButtonElement = this.scannerButton = this.button(this.buttons, 28, 64, "Scanner", "/client-res/ui/texture/classes/sensorsuite/radar.png",
+    const scan: HTMLButtonElement = this.scannerButton = this.button("scanner", "Scanner", "/client-res/ui/texture/classes/sensorsuite/radar.png",
       e => { if (e.detail === 0) this.scanner.open(scan); });
     scan.dataset.uiPointer = HUD_POINTERS.scanner;
     scan.classList.add("scanner");
@@ -416,33 +439,33 @@ export class LegacyHudControls {
       text: this.word("Tooltips/Hud/Scanners_description") ?? "Select a scanner or open the solar system map. Press and drag to choose a tool, or click to keep the menu open.",
       color: "rgb(153,153,153)",
     }], { wrap: true });
-    this.autopilot = this.button(this.buttons, 28, 96, "Autopilot", icons + "44_32_12.png", () => this.onCommand("CmdToggleAutopilot"));
+    this.autopilot = this.button("autopilot", "Autopilot", icons + "44_32_12.png", () => this.onCommand("CmdToggleAutopilot"));
     this.autopilot.dataset.uiPointer = HUD_POINTERS.autopilot;
     this.tip(this.autopilot, () => this.autopilot.getAttribute("aria-pressed") === "true"
       ? this.word("UI/Inflight/DeactivateAutopilot") ?? "Deactivate Autopilot"
       : this.word("UI/Inflight/ActivateAutopilot") ?? "Activate Autopilot", "CmdToggleAutopilot");
-    for (const [name, command, icon, y] of [["Zoom in", "CmdZoomIn", 43, 16], ["Zoom out", "CmdZoomOut", 44, 48]] as const) {
-      const b = this.button(this.buttons, 56, y, name, icons + "44_32_" + icon + ".png", () => this.onCommand(command));
+    for (const [name, command, icon, button] of [["Zoom in", "CmdZoomIn", 43, "zoomIn"], ["Zoom out", "CmdZoomOut", 44, "zoomOut"]] as const) {
+      const b = this.button(button, name, icons + "44_32_" + icon + ".png", () => this.onCommand(command));
       b.classList.add("zoom");
       b.setAttribute("data-window-zoom", "");
       this.tip(b, () => this.word(command === "CmdZoomIn" ? "UI/Inflight/ZoomIn" : "UI/Inflight/ZoomOut") ?? name, command);
     }
 
-    const safety = this.button(this.root, 520, 10, "Safety", null, () => {
+    const safety = this.button([520, 10], "Safety", null, () => {
       if (safety.getAttribute("aria-expanded") === "true") return;
       this.onSafetySelector(safety.getBoundingClientRect(), safety);
     }, "ui_expand_play");
     safety.dataset.uiPointer = HUD_POINTERS.safety;
     this.safety = new LegacySafetyButton(safety, () => this.wordWith);
 
-    this.release = this.button(this.root, 547, 127, "Release control", null,
+    this.release = this.button([547, 127], "Release control", null,
       () => this.onCommand("ReleaseControl"));
     this.release.hidden = true;
     this.release.dataset.uiPointer = HUD_POINTERS.release;
     this.release.classList.add("release");
     this.tip(this.release, () => this.releaseLabel());
 
-    const switcher = this.fighterButton = this.button(this.root, 658, 142, "Toggle fighter controls",
+    const switcher = this.fighterButton = this.button([658, 142], "Toggle fighter controls",
       "/client-res/ui/texture/classes/shipui/fighters/togglemodules_up.png", () => this.fighters?.toggle());
     switcher.hidden = true;
     switcher.dataset.uiPointer = HUD_POINTERS.fighters;
@@ -459,7 +482,7 @@ export class LegacyHudControls {
     });
     this.off.push(this.placement.bind(this.root, cap, ctrl => this.fighters?.selectShip(ctrl)));
 
-    const gear: HTMLButtonElement = this.button(this.root, 659, 164, "HUD options", icons + "73_16_50.png", () => this.options(gear), "ui_expand_play");
+    const gear: HTMLButtonElement = this.button([659, 164], "HUD options", icons + "73_16_50.png", () => this.options(gear), "ui_expand_play");
     gear.classList.add("options");
     gear.setAttribute("aria-haspopup", "menu");
     gear.setAttribute("aria-expanded", "false");

@@ -39,10 +39,10 @@ export const SCANNER_STYLE = `
 .hud-scanner-menu .action-label:empty { display: none; }
 .hud-scanner-menu kbd { flex: none; padding: 0 6px; min-width: 20px; background: #262626;
   color: #ccc; font: 400 14px/18px 'EVE Sans Neue','Segoe UI',sans-serif; white-space: nowrap; }
-.ship-hud-root .legacy-button.scanner::after { position: absolute; content: ""; inset: 3px;
-  background: url("${tex}classes/sensorsuite/radar_sweep.png") center / contain no-repeat; opacity: .65; }
-.ship-hud-root .legacy-button.scanner:enabled:hover::after { animation: scanner-sweep 2s linear infinite; }
-@keyframes scanner-sweep { to { transform: rotate(360deg); } }
+.ship-hud-root .legacy-button.scanner::after {
+  position: absolute; inset: 2px; z-index: 2; content: ""; pointer-events: none;
+  background: url("${tex}classes/sensorsuite/radar_sweep.png") center / contain no-repeat;
+}
 `;
 
 // RadialMenuShipUI uses a 118 px wheel with 49 px buttons and 5 px of padding
