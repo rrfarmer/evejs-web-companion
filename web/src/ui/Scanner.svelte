@@ -329,7 +329,7 @@
     </div>
     <div class="ps-bottom">
       <div class="ps-state">
-        <ProbePaletteStatus {ops} {flow} {store} {typeNames} />
+        <ProbePaletteStatus {ops} {flow} {store} {typeNames} override={() => void run(() => flow.setProbeLifetime())} />
         <span class="ps-gap"></span>
         {#if ops?.probes.length && ops.performance}
           <ProbeBonuses performance={ops.performance} {flow} {store} />

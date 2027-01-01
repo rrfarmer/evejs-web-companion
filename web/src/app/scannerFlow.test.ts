@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 
 import { createAppFlow } from "./flow.ts";
 import { createClientStore } from "../store/clientStore.ts";
+import { ROLE_QA } from "../bridge/gmWrites.ts";
 import type { EventSourceLike } from "./api.ts";
 
 function json(body: unknown, status = 200): Response {
@@ -301,6 +302,57 @@ test("probe recovery uses live surface distance for both the palette and an indi
   assert.deepEqual(recoveries, [[12], [11, 12]]);
   stop();
   assert.deepEqual(cues, ["msg_newscan_probe_recover_play", "msg_newscan_probe_recover_play"]);
+});
+
+test("probe duration accepts seconds only for the current QA pilot and hull", async () => {
+  const writes: unknown[] = [];
+  const fetch: typeof globalThis.fetch = async (input, init) => {
+    if (String(input) === "/api/bridge/scanner/state") return json(operationsEnvelope());
+    if (String(input) === CALL) {
+      const { service, method, args } = JSON.parse(String(init?.body));
+      if (method === "GetFullState") return json(scanAnswer());
+      if (service === "scanMgr" && method === "QAOverrideProbeExpiry") {
+        writes.push(args);
+        return json({ ok: true, service, method, result: null, notifications: [] });
+      }
+    }
+    throw new Error(`Unexpected scanner request ${input}`);
+  };
+  const store = createClientStore();
+  const board = (shipID = 9001, system = SYSTEM_A) => store.apply({
+    type: "flight/status", status: { ...flightIn(system).flight, shipID, shipTypeID: 601, shipIsCapsule: false, shipMode: null },
+  });
+  const enter = (role: string) => {
+    store.apply({ type: "character/online", character: {
+      characterID: 90000001, characterName: "Synthetic Pilot", stationID: null, structureID: null,
+      solarSystemID: SYSTEM_A, corporationID: 98000001, role,
+    }, station: null });
+    board();
+  };
+  const flow = createAppFlow(store, { fetch });
+  enter("0");
+  await flow.setProbeLifetime();
+  assert.equal(flow.quantityAsked.get(), null);
+  for (const invalidate of [() => board(9002), () => board(9001, SYSTEM_B), () => enter("0"), null]) {
+    enter(String(ROLE_QA));
+    const action = flow.setProbeLifetime();
+    const prompt = flow.quantityAsked.get();
+    assert.ok(prompt);
+    assert.deepEqual([prompt.min, prompt.max, prompt.value], [30, 7200, 30]);
+    if (invalidate) {
+      invalidate();
+      assert.equal(flow.quantityAsked.get(), null);
+      flow.answerQuantity(prompt.n, 45);
+    } else flow.answerQuantity(prompt.n, null);
+    await action;
+    flow.answerQuantity(prompt.n, 45);
+    assert.equal(flow.quantityAsked.get(), null);
+    assert.deepEqual(writes, []);
+  }
+  const action = flow.setProbeLifetime();
+  flow.answerQuantity(flow.quantityAsked.get()!.n, 45);
+  await action;
+  assert.deepEqual(writes, [[45_000]]);
 });
 
 test("Pinpoint launch plays once after a successful debit and stays quiet on refusal", async () => {

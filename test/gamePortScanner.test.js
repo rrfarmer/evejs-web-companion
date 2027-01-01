@@ -32,6 +32,19 @@ const probe = (probeID, more = {}) => keyVal({ probeID: BigInt(probeID), typeID:
 const told = (method, ...args) => ({ method, args });
 const states = (scanner) => scanner.probes().map((each) => [each.probeID, each.state]);
 
+test("lifetime applies to inactive probes too and cannot recreate a removed probe", () => {
+  const scanner = createPilotScanner({ typeAttribute });
+  const now = 134359490166880000n;
+  for (const id of [41, 42, 43]) scanner.feed(told("OnNewProbe", probe(id, { expiry: now })));
+  scanner.feed(told("OnProbeStateChanged", 42, PROBE_STATE.INACTIVE));
+  scanner.feed(told("OnRemoveProbe", 43));
+  for (const invalid of [29_999, 30_000.5, 7_200_001, NaN]) scanner.overrideExpiry(now, invalid);
+  assert.deepEqual(scanner.probes().map(p => p.expiry), [now, now]);
+  scanner.overrideExpiry(now, 30_000);
+  assert.deepEqual(scanner.probes().map(p => [p.probeID, p.expiry]), [[41, now + 300_000_000n], [42, now + 300_000_000n]]);
+  assert.deepEqual(scanner.activeProbes().map(p => p.probeID), [41]);
+});
+
 function fittedScanner() {
   const table = {
     30488: { 1371: 44, 1372: 0.125 },

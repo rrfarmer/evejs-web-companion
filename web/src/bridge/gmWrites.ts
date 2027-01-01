@@ -4,6 +4,8 @@
 
 import type { Ask } from "./ask.ts";
 
+/** carbon/common/script/sys/serviceConst.py ROLE_QA for scanner QA controls. */
+export const ROLE_QA = 4503599627370496n;
 /** carbon/common/script/sys/serviceConst.py ROLE_GML (33) and ROLE_WORLDMOD (63): the roles a GM's buttons go by. */
 export const ROLE_GML = 18014398509481984n;
 export const ROLE_WORLDMOD = 4096n;

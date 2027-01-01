@@ -5889,6 +5889,8 @@ function createGamePortPilots({
       entry.scanner.moving(probeIDs);
     } else if (method === "RecoverProbes") {
       entry.scanner.moving(list(result).map(Number).filter(Number.isFinite));
+    } else if (method === "QAOverrideProbeExpiry") {
+      entry.scanner.overrideExpiry(filetime(entry.clock.simTime()), args[0]);
     } else if (method === "DestroyProbe") {
       entry.scanner.removed(Number(args[0]));
     } else if (method === "SetActivityState") {

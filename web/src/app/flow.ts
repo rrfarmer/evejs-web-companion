@@ -1400,7 +1400,7 @@ import { activityIDOf, averagePrices, createJobReckoner, type JobReckoner, type 
 import { connectJob, decodeFacilityPlaces, disconnectJob, installJob, jobDump, jobPlaces, matchPlace, monitoredAs, type FacilityPlace, type Monitored } from "../bridge/industryMonitor.ts";
 import { NO_OPTIONAL_MATERIAL } from "../bridge/industryReckonings.mjs";
 import { giveUpOffice, impoundReleaseCost, quoteOffice, rentOffice, type DockedIn } from "../bridge/officeWrites.ts";
-import { hasGmMenu, runSlashCommand } from "../bridge/gmWrites.ts";
+import { hasGmMenu, ROLE_QA, runSlashCommand, sessionHasRole } from "../bridge/gmWrites.ts";
 import { rackGmCommands, type RackGmCommand } from "../bridge/rackGm.ts";
 import { IntDict, hashedSetOrder, intDictOf, intDictOrder, strDictOrder, tupleHashOf, wholeHashOf } from "../bridge/py27DictOrder.ts";
 import { hudSettingNow, setSlotOrder, slotOrderOf } from "../store/hudSettings.ts";
@@ -3228,6 +3228,8 @@ export interface AppFlow {
   recoverScannerProbes(): Promise<void>;
   /** Reconnect the session character's lost probes, then refresh scanner state. */
   reconnectScannerProbes(): Promise<void>;
+  /** Operator action on the probe icon. The quantity prompt takes seconds. */
+  setProbeLifetime(): Promise<void>;
   /** The solar system map's probe move (RegisterProbeMove): each idle probe given its destination, then the scanner read again. */
   moveScannerProbes(moves: readonly { probeID: number; destination?: readonly [number, number, number]; rangeStep?: number | undefined }[]): Promise<void>;
   /** The probe menu's Scan Range: the chosen probes given a range step (1 to 8), then the scanner read again. */
@@ -16212,6 +16214,24 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
 
   function reconnectScannerProbes(): Promise<void> {
     return runScannerAction(async () => scannerWrites.reconnect(await api.loadScannerOperations(callOptions), scannerShip()));
+  }
+
+  async function setProbeLifetime(): Promise<void> {
+    const sameHull = hullSession();
+    const system = store.flight.get().status?.solarSystemID;
+    const current = () => {
+      const status = store.flight.get().status;
+      return sameHull() && !!system && status?.inSpace === true && status.solarSystemID === system &&
+        sessionHasRole(store.station.get().online?.role, ROLE_QA);
+    };
+    const seconds = await askQuantity({
+      min: 30, max: 7200, value: 30, caption: "Set probe duration in seconds",
+      hintLabel: "UI/Common/SetQtyBetween", hint: "From 30 to 7,200.", hintArgs: { min: "30", max: "7,200" },
+    }, current);
+    if (seconds === null || !current()) return;
+    await runScannerAction(async () => {
+      await bridgeDo("scanMgr", "QAOverrideProbeExpiry", [seconds * 1000]);
+    });
   }
 
   function moveScannerProbes(moves: readonly { probeID: number; destination?: readonly [number, number, number]; rangeStep?: number | undefined }[]): Promise<void> {
@@ -46835,6 +46855,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     analyzeScannerSignatures,
     recoverScannerProbes,
     reconnectScannerProbes,
+    setProbeLifetime,
     moveScannerProbes,
     setProbeRangeStep,
     recoverChosenProbes,

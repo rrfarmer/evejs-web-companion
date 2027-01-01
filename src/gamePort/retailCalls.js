@@ -2731,6 +2731,7 @@ const RETAIL_CALLS = Object.freeze({
   ),
   "scanMgr.DestroyProbe": same(`${SCAN_SVC}:266`, "DestroyProbe(probeID)"),
   "scanMgr.ReconnectToLostProbes": same(`${SCAN_SVC}:279`, "no arguments"),
+  "scanMgr.QAOverrideProbeExpiry": same(`${SCAN_SVC}:350`, "QAOverrideProbeExpiry(duration) in milliseconds"),
   "scanMgr.SetActivityState": reshaped(
     `${SCAN_SVC}:426`,
     (args, kwargs) => ({ args: [list(args[0]), ...args.slice(1)], kwargs }),

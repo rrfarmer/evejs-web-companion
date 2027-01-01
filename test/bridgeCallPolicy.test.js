@@ -215,6 +215,9 @@ test("the page's calls that are made on an object of the service's own say what 
   // page's own since 2026-10-13. The scan manager's other calls are their routes' still.
   assert.deepEqual([objectOfPageCall("scanMgr", "GetFullState"), objectOfPageCall("scanMgr", "RequestScans"), objectOfPageCall("scanMgr", "GetSystemScanMgr")], ["scanManager", "scanManager", null]);
   assert.deepEqual([objectOfPageCall("scanMgr", "RecoverProbes"), objectOfPageCall("scanMgr", "ReconnectToLostProbes"), objectOfPageCall("scanMgr", "DestroyProbe"), objectOfPageCall("dogmaIM", "LaunchProbes")], ["scanManager", "scanManager", null, null]);
+  assert.equal(objectOfPageCall("scanMgr", "QAOverrideProbeExpiry"), "scanManager");
+  assert.equal(isPageWritePair("scanMgr", "QAOverrideProbeExpiry"), true);
+  assert.equal(isBridgeWritePair("scanMgr", "QAOverrideProbeExpiry"), true);
   // A planet's object is one of many, and the call says which. The scan manager is the session's own: nothing is said.
   const { pageNamesTheObject } = require("../src/bridgeCallPolicy");
   // A fleet by its number is named, as a planet is; the pilot's own fleet is not.

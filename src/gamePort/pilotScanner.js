@@ -254,6 +254,12 @@ function createPilotScanner({ typeAttribute = () => null } = {}) {
     probes: () => [...probes.values()].map(copy),
     probeMetadata: probeID => metadata.get(probes.get(probeID)) ?? [],
     performanceFor,
+    // scanSvc updates the local tracker only after the bound call succeeds.
+    overrideExpiry(now, durationMs) {
+      if (!Number.isSafeInteger(durationMs) || durationMs < 30_000 || durationMs > 7_200_000) return;
+      const expiry = now + BigInt(durationMs) * 10_000n;
+      for (const probe of probes.values()) probe.expiry = expiry;
+    },
     /** GetActiveProbes: the ones that are not inactive. */
     activeProbes: () => [...probes.values()].filter((probe) => probe.state !== PROBE_STATE.INACTIVE).map(copy),
     /** GetProbesForScanning: the idle ones. */

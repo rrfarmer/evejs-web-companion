@@ -2913,6 +2913,43 @@ test("what the scan service does after its own calls is done here: probes moving
   assert.deepEqual(session.boundCalls.filter((call) => call.objectID === "N=1:77").map((call) => call.method), ["RequestScans", "RequestScans", "RequestScans", "ConeScan"]);
 });
 
+test("only an accepted bound QA order changes the probe countdown on the simulation clock", async () => {
+  let refuse = true;
+  const hand = handTicked();
+  const built = build(
+    { ...IN_SPACE, answers: {
+      ...IN_SPACE.answers,
+      "bound:GetAllInfo": () => probeAnswer("GetAllInfo in space"),
+      "scanMgr.GetSystemScanMgr": boundObject("N=1:77"),
+      "bound:QAOverrideProbeExpiry": () => {
+        if (refuse) throw sessionError("GAME_CALL_REFUSED", "InsufficientPrivileges");
+        return null;
+      },
+    } },
+    { ...hand.options, ...scannerStatics, now: () => DOGMA_T_MS, allowed: new Set([
+      "scanMgr.GetSystemScanMgr", "scanMgr.QAOverrideProbeExpiry", "dogmaIM.MachoBindObject", "dogmaIM.GetAllInfo",
+    ]) },
+  );
+  const { bridgeSessionID: handle } = await built.pilots.selectCharacter([PILOT, null, true], null, FIELDS);
+  probeNotes("launch").forEach((event) => built.session.notify(event.method, event.args));
+  const expiries = async () => (await built.pilots.readScannerState(handle, WHOSE)).scanner.probes.map(probe => BigInt(probe.expiry));
+  const { boundHandle } = await built.pilots.bindObject("scanMgr", "GetSystemScanMgr", [], null, WHOSE, handle);
+  const change = ms => built.pilots.callBoundMethod("scanMgr", "QAOverrideProbeExpiry", [ms], null, WHOSE, handle, boundHandle);
+  const before = await expiries();
+  assert.equal(before.length, 4);
+  await assert.rejects(change(30_000), { code: "CALL_FAILED", message: /InsufficientPrivileges/ });
+  assert.deepEqual(await expiries(), before);
+  refuse = false;
+  await change(30_000);
+  const after = await expiries();
+  assert.notDeepEqual(after, before);
+  assert.equal(new Set(after).size, 1);
+  await change(7_200_000);
+  assert.deepEqual(await expiries(), after.map(ticks => ticks + 7_170_000n * 10_000n));
+  assert.deepEqual(built.session.boundCalls.filter(call => call.method === "QAOverrideProbeExpiry").map(call => call.args),
+    [[30_000], [30_000], [7_200_000]]);
+});
+
 test("a recall moves the probes the server answers with, and a destroyed probe is dropped", async () => {
   const [first, second, third, fourth] = probeFlight.probeIDs;
   const answers = { RecoverProbes: { type: "list", items: [BigInt(first), BigInt(third)] }, DestroyProbe: null };
