@@ -1303,6 +1303,7 @@ import {
   type ScannerShip,
 } from "../bridge/scannerWrites.ts";
 import { analysisCue, type ProbeAudioCue } from "../play/probePalette.ts";
+import { probeAnalysis, probeArrivals, type ProbeAnalysis, type ProbeSiteArrival } from "../scanner/probeSweep.ts";
 import { INITIAL_FORMATION, PINPOINT_FORMATION, addProbeToFormation, centerOf, createFormation, removeProbeFromFormation, type FormationState } from "../bridge/probeFormations.ts";
 import { surfaceDistanceMeters } from "../space/overview.ts";
 import { scannerStateFromRead, type ScannerOperationsSnapshot } from "../scanner/scannerCenter.ts";
@@ -4945,6 +4946,8 @@ export interface AppFlow {
   readonly agencySeasonCompletedReward: ReadableSignal<AgencySeasonReward | null>;
   readonly agencyVanguardCompleted: ReadableSignal<number>;
   readonly notificationCue: ReadableSignal<NotificationCue | null>;
+  readonly probeAnalysis: ReadableSignal<ProbeAnalysis | null>;
+  readonly probeSiteArrival: ReadableSignal<ProbeSiteArrival | null>;
   claimAgencySeasonReward(seasonID: number, kind: "challenge" | "goal", id: number): Promise<NonNullable<ReturnType<typeof decodeAgencySeasonProgress>>>;
   agencyFleetUp(): Promise<{ readonly ads: readonly FleetAdvert[]; readonly jumps: Readonly<Record<string, number | null>>; readonly noRoute: Readonly<Record<string, string>>;
     readonly nowTicks: bigint; readonly fleetID: number | null; readonly isBoss: boolean; readonly registered: boolean } | null>;
@@ -7154,6 +7157,8 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
   const agencySeasonCompletedReward = createSignal<AgencySeasonReward | null>(null);
   const agencyVanguardCompleted = createSignal(0);
   const notificationCue = createSignal<NotificationCue | null>(null, () => false);
+  const activeProbeAnalysis = createSignal<ProbeAnalysis | null>(null);
+  const probeSiteArrival = createSignal<ProbeSiteArrival | null>(null);
   const seasonProgressNotices = new Set([
     "OnChallengeProgressUpdate", "OnChallengeRewardsGranted", "OnChallengeCompleted", "OnChallengeExpired",
     "OnSeasonalPointsUpdated", "OnSeasonalGoalCompleted", "OnSeasonalGoalsReset", "OnSeasonOmegaRewardsClaimed",
@@ -8532,6 +8537,8 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     corpWalletSharesGeneration++;
     // scanSvc.OnSessionReset: the scan handlers, and their results, are the last character's; and so is the formation.
     probeResultsBySystem.clear();
+    activeProbeAnalysis.set(null);
+    probeSiteArrival.set(null);
     moonSurvey.reset();
     probeFormation = INITIAL_FORMATION;
     probesInFormation = new Set();
@@ -9985,6 +9992,8 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
         siteRevision++;
         store.apply({ type: "scanner/sites", solarSystemID: at, scan: { status: "ready", value: next } });
         publishSites(at, next);
+        const ids = probeArrivals(held, next, method);
+        if (ids.length) probeSiteArrival.set({ solarSystemID: at, ids });
       } else if (previous.loaded || previous.loading) {
         // A delta without a baseline requires a fresh read.
         scheduleScannerRefresh();
@@ -10004,6 +10013,8 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     // ends every repair it began. So does the page.
     if (sessionNames?.some((name) => GODMA_SESSION_NAMES.has(name))) {
       hackBoard.set(null);
+      activeProbeAnalysis.set(null);
+      probeSiteArrival.set(null);
       pendingOverloads.reset();
       void moduleRepairs.endAll();
     }
@@ -10232,6 +10243,13 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     if (method !== null && scannerSnapshotNotifications.has(method)) {
       const cue = analysisCue(method);
       if (cue) notificationCue.set(cue);
+      if (method === "OnSystemScanStarted") {
+        activeProbeAnalysis.set(probeAnalysis(store.flight.get().status?.solarSystemID ?? null,
+          Number(unwrapLong(args[1])), store.space.get().snapshot?.timeDilation, Date.now()));
+      } else if (method === "OnSystemScanStopped" || method === "OnSystemScanDone" ||
+        method === "OnScannerInfoRemoved" || method === "OnScannerDisconnected") {
+        activeProbeAnalysis.set(null);
+      }
       // scanHandler.OnSystemScanStopped: the scan's results registered, and the absent targets' cleared.
       if (method === "OnSystemScanStopped") probeScanStopped(args as readonly JsonValue[]);
       scheduleScannerRefresh();
@@ -47537,6 +47555,8 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     agencySeasonCompletedReward: readonlySignal(agencySeasonCompletedReward),
     agencyVanguardCompleted: readonlySignal(agencyVanguardCompleted),
     notificationCue: readonlySignal(notificationCue),
+    probeAnalysis: readonlySignal(activeProbeAnalysis),
+    probeSiteArrival: readonlySignal(probeSiteArrival),
     claimAgencySeasonReward,
     agencyAsteroidBelts,
     agencyTriglavianStandings,

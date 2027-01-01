@@ -258,8 +258,31 @@ test("game-port signal updates beat a slower probe rack and never make an extra 
   ]);
   await new Promise<void>(done => setImmediate(done));
   assert.equal(store.scanner.get().operations, ops);
+  assert.equal(flow.probeSiteArrival.get(), null);
+  const arrivals: unknown[] = [];
+  const unsubscribe = flow.probeSiteArrival.subscribe(event => { if (event) arrivals.push(event); });
+  const none = { type: "objectex1", header: [{ type: "token", value: "__builtin__.set" }, [{ type: "list", items: [] }]] };
+  emit("OnSignalTrackerSignatureUpdate", [SYSTEM_B, changed, none]);
+  emit("OnSignalTrackerSignatureUpdate", [SYSTEM_A, changed, none]);
+  emit("OnSignalTrackerSignatureUpdate", [SYSTEM_A, changed, none]);
+  emit("OnSignalTrackerSignatureUpdate", [SYSTEM_A, emptyDict, removed]);
+  assert.deepEqual(arrivals, [{ solarSystemID: SYSTEM_A, ids: ["ZVM-318"] }]);
+  unsubscribe();
   assert.equal(reads, 1);
   assert.deepEqual(registrations, [{ service: "scanMgr", method: "SignalTrackerRegister", args: [], kwargs: null, pilot: true, confirm: true }]);
+  // Movement and idle notices do not start an analysis. Only the server's
+  // analysis phase carries the duration for the probe sweep.
+  const phases: (number | null)[] = [];
+  const stop = flow.probeAnalysis.subscribe(event => phases.push(event?.duration ?? null));
+  emit("OnProbeStateChanged", [9002, 3]);
+  emit("OnSystemScanStarted", [0, 4800, emptyDict]);
+  assert.equal(flow.probeAnalysis.get()?.solarSystemID, SYSTEM_A);
+  emit("OnSystemScanStopped", [emptyDict, { type: "list", items: [] }, { type: "list", items: [] }]);
+  emit("OnSystemScanStarted", [0, 5700, emptyDict]);
+  emit("OnScannerInfoRemoved", []);
+  stop();
+  assert.deepEqual(phases, [null, 4800, null, 5700, null]);
+  await new Promise<void>(done => setImmediate(done));
 });
 
 test("probe recovery uses live surface distance for both the palette and an individual probe", async () => {

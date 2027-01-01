@@ -9592,19 +9592,29 @@
   .fly-windows :global(.ps-retail td) { overflow: hidden; text-overflow: ellipsis; }
   .fly-windows :global(.ps-retail .ps-overflow :is(th, td):nth-child(6)) { position: sticky; right: 0; background-color: #10151b; z-index: 1; }
   /* ScanResultNew rows 20 high in the client (gridcheck: 348 x 20 under a 16 px header) */
-  .fly-windows :global(.ps-row) { height: 20px; background-image: linear-gradient(90deg, color-mix(in srgb, var(--cert) 35%, black) var(--base),
-    color-mix(in srgb, var(--cert) 50%, black) var(--base) calc(var(--base) + var(--change)), transparent 0);
-    background-size: 100% 2px; background-repeat: no-repeat; background-position: bottom; }
+  .fly-windows :global(.ps-row) { height: 20px; background-image: linear-gradient(90deg,
+    color-mix(in srgb, var(--bar-hue) 35%, black) var(--base),
+    color-mix(in srgb, var(--bar-hue) var(--tail-light), black) var(--base) var(--signal), transparent var(--signal));
+    background-size: 100% 2px; background-repeat: no-repeat; background-position: left bottom; }
   .fly-windows :global(.ps-row td) { padding: 0 4px; white-space: nowrap; height: 20px; line-height: 20px; }
   .fly-windows :global(.ps-row td:nth-child(3)) { padding: 0 1px; }
   .fly-windows :global(.ps-retail th:nth-child(3) .ps-sort) { padding-left: 1px; }
   .fly-windows :global(.ps-row) { cursor: default; }
   .fly-windows :global(.ps-row.ps-selected) { background-color: rgba(255, 255, 255, 0.14); }
+  .fly-windows :global(.ps-row.ps-arrived) { background-color: color-mix(in srgb, var(--theme-alert, #ff9d38) 28%, transparent); }
   .fly-windows :global(.ps-ic) { width: 16px; padding: 0 !important; }
   .fly-windows :global(.ps-result-icon) { display: block; width: 16px; height: 16px; background: var(--cert, #fff);
     -webkit-mask: var(--icon) center / 16px 16px no-repeat; mask: var(--icon) center / 16px 16px no-repeat; }
-  .fly-windows :global(.ps-warp) { display: block; margin-left: auto; background: none; border: 0; padding: 0; width: 22px; height: 20px; min-height: 0; cursor: pointer; }
-  .fly-windows :global(.ps-warp img) { width: 20px; height: 20px; display: block; }
+  .fly-windows :global(.ps-warp) { position: relative; display: block; margin-left: auto; background: none; border: 0; padding: 0; width: 22px; height: 20px; min-height: 0; cursor: pointer; }
+  .fly-windows :global(.ps-warp img) { position: relative; width: 20px; height: 20px; display: block; }
+  /* ButtonIcon.Blink(3) sends a duration in seconds, with a single wave. */
+  .fly-windows :global(.ps-warp::before) { content: ""; position: absolute; inset: 0; pointer-events: none;
+    opacity: 0; background: var(--theme-focus-bright, #8fd0e6);
+    mask: url(/client-res/ui/texture/classes/buttonicon/mouseenter.png) center / 100% 100% no-repeat; }
+  @media (prefers-reduced-motion: no-preference) {
+    .fly-windows :global(.ps-warp::before) { animation: ps-warp-wave 3s ease-in-out; }
+  }
+  @keyframes ps-warp-wave { 0%, 100% { opacity: 0; } 50% { opacity: 0.9; } }
   .fly-windows :global(.ps-retail) { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
   .fly-windows :global(.ps-retail > :is(table, p, .error, .filter-panel)) { flex: 0 0 100%; }
   .fly-windows :global(.ps-retail > .ps-caption) { font-size: 14px; margin-right: auto; padding-left: 2px; }

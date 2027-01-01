@@ -5,7 +5,8 @@
   import { probePopupOrigin, probeResultMenu } from "./probeResultMenu.ts";
   import { fleetWarpCommands } from "./fleetWarpCommands.ts";
   import { playUiEvent } from "../play/uiAudio.ts";
-  import { resultColor } from "../bridge/probeResults.ts";
+  import type { SvelteSet } from "svelte/reactivity";
+  import { probeSignalStyle, revealSignal } from "../play/probeSignal.ts";
   import ProbeResultTooltip from "./ProbeResultTooltip.svelte";
   import { PROBE_INFO_LABELS, PROBE_TOOL_TYPES } from "../play/probeResultInfo.ts";
   import {
@@ -48,7 +49,7 @@
   import { noticeBoard } from "./notices.ts";
   import { scrollListHomeEnd } from "./scrollColumnFit.ts";
 
-  let { store, flow }: { store: ClientStore; flow: AppFlow } = $props();
+  let { store, flow, highlights }: { store: ClientStore; flow: AppFlow; highlights?: SvelteSet<string> } = $props();
   // svelte-ignore state_referenced_locally
   const warpDistance = flow.warpDistance;
   // svelte-ignore state_referenced_locally
@@ -228,7 +229,7 @@
     const events = new AbortController();
     const options = { signal: events.signal };
     node.addEventListener("mouseenter", enter, options);
-    node.addEventListener("mouseleave", leave, options);
+    node.addEventListener("mouseleave", () => { highlights?.delete(id); leave(); }, options);
     node.addEventListener("mouseover", warp, options);
     node.addEventListener("pointerdown", hide, options);
     node.addEventListener("focus", focus, options);
@@ -540,9 +541,10 @@
         <tbody>
           {#each rows as row (row.id)}
             <tr class:ps-row={retail} class:ps-selected={retail && $selectedSites.has(row.id)} use:previewSite={row.id}
+              class:ps-arrived={retail && highlights?.has(row.id)} use:revealSignal={retail ? held.scanNumber : null}
               onclick={retail ? (event) => clickSite(event, row.id) : undefined}
               ondblclick={retail ? (event) => focusSite(event, row.id) : undefined}
-              style={retail ? `--cert: ${resultColor(row.certainty)}; --base: ${Math.min(row.certainty, row.prevCertainty) * 100}%; --change: ${Math.abs(row.certainty - row.prevCertainty) * 100}%` : undefined}
+              style={retail ? probeSignalStyle(row.certainty, row.prevCertainty) : undefined}
               tabindex={retail ? -1 : undefined}
               onkeydown={retail ? (event) => { if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) openSiteMenu(event, row); else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "c") { event.preventDefault(); event.stopPropagation(); void copyResults(); } else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "a") { event.preventDefault(); event.stopPropagation(); setSelectedSites(rows.map((x) => x.id)); } else if (event.key === "Home" || event.key === "End") { event.preventDefault(); event.stopPropagation(); scrollListHomeEnd(event.currentTarget as HTMLElement, event.key === "End"); } else if (event.key === "ArrowUp" || event.key === "ArrowDown") { event.preventDefault(); event.stopPropagation(); browse(event.key === "ArrowUp", event.shiftKey, event.currentTarget as HTMLElement); } } : undefined}
               oncontextmenu={retail ? (event) => openSiteMenu(event, row) : undefined}>

@@ -14,6 +14,7 @@
   import { PINPOINT_FORMATION, SPREAD_FORMATION } from "../bridge/probeFormations.ts";
   import ScannerCenter from "./ScannerCenter.svelte";
   import ProbeScanResults from "./ProbeScanResults.svelte";
+  import ProbeResultsSweep from "./ProbeResultsSweep.svelte";
   import ScannerProbes from "./ScannerProbes.svelte";
   import {
     ABYSSAL_SCAN_QUESTION,
@@ -318,15 +319,17 @@
 {/if}
 {#if retail}
   <div class="ps-window" data-ui-pointer={SCANNER_POINTERS.probe} class:compact={$psCompact && !embedded}>
-    <div class="ps-results">
-      {#if actionError}<div role="alert" class="ps-error">{actionError}</div>{/if}
-      {#if $scanner.probeResults === null}
-        <!-- Before a scan: the filter row's caption (ScanResults) and the scroll's hint (NoScanResults) -->
-        <div class="ps-filter">{word("UI/Inflight/Scanner/ScanResults", "Scan Results")}</div>
-        <p class="ps-none">{word("UI/Inflight/Scanner/NoScanResults", "No scan results")}</p>
-      {/if}
-      <ProbeScanResults {store} {flow} />
-    </div>
+    <ProbeResultsSweep {flow} system={$scanner.solarSystemID}>
+      {#snippet children(highlights)}
+        {#if actionError}<div role="alert" class="ps-error">{actionError}</div>{/if}
+        {#if $scanner.probeResults === null}
+          <!-- Before a scan: the filter row's caption (ScanResults) and the scroll's hint (NoScanResults) -->
+          <div class="ps-filter">{word("UI/Inflight/Scanner/ScanResults", "Scan Results")}</div>
+          <p class="ps-none">{word("UI/Inflight/Scanner/NoScanResults", "No scan results")}</p>
+        {/if}
+        <ProbeScanResults {store} {flow} {highlights} />
+      {/snippet}
+    </ProbeResultsSweep>
     <div class="ps-bottom">
       <div class="ps-state">
         <ProbePaletteStatus {ops} {flow} {store} {typeNames} override={() => void run(() => flow.setProbeLifetime())} />
