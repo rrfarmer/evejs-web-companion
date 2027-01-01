@@ -238,6 +238,7 @@
   import { nameKey } from "../store/names.ts";
   import { sendMusicEvent, securitySwitch, combatSwitch } from "../play/music.ts";
   import { gfx, onGfx, setGfx } from "../play/gfxSettings.ts";
+  import { fontShadowPreferences } from "../play/fontShadow.ts";
   import ErrorBoundary from "./ErrorBoundary.svelte";
   import { MIN_H, MIN_W, openWindow, closeWindow, focusWindow, focusedId as frontWindow, moveWindow, placeOnDesktop, toggleMinimize, type RegisteredPlace, type WinState } from "./desktop.ts";
   import { joinStacks, members, parseStacks, placeStack, splitStack, stackable, stackMinimum, stackRect, stackViews, stepStack, type WindowStacks } from "../play/windowStacks.ts";
@@ -5964,6 +5965,20 @@
   });
   const hudOffset = $derived(view?.legacyHud?.placement.offset);
   $effect(() => view?.legacyHud?.placement.setPilot($station?.online?.characterID ?? null));
+  const labelPreferences = fontShadowPreferences();
+  const textPilot = $derived(stage === "game" ? $station?.online?.characterID ?? null : null);
+  let textShadow = $state(true);
+  $effect(() => { textShadow = labelPreferences.read(textPilot); });
+  function setTextShadow(enabled: boolean) {
+    if (!textPilot) return;
+    labelPreferences.set(textPilot, enabled);
+    textShadow = enabled;
+  }
+  $effect(() => {
+    if (!textPilot || !textShadow) return;
+    document.body.classList.add("eve-text-shadow");
+    return () => document.body.classList.remove("eve-text-shadow");
+  });
   let buffBarWidth = $state(0);
   const hudReadout = hudSetting("showReadout");
   let sides = $state(neocomSideOffset());
@@ -8718,7 +8733,7 @@
   <ErrorBoundary name="Hacking"><HackingWindow {session} /></ErrorBoundary>
   <Toasts />
   {#if systemMenu}
-    <ErrorBoundary name="System menu"><SystemMenu store={session.store} flow={session.flow} {hyperNetAvailable} onClose={() => (systemMenu = false)} inSpace={!docked}
+    <ErrorBoundary name="System menu"><SystemMenu store={session.store} flow={session.flow} {hyperNetAvailable} {textShadow} {setTextShadow} onClose={() => (systemMenu = false)} inSpace={!docked}
       onSafeLogoff={() => startSafeLogoff()}
       onLogOff={() => void logOffDocked()} onQuit={() => void quitGame()} /></ErrorBoundary>
   {/if}

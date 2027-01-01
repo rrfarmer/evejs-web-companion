@@ -210,16 +210,14 @@
   </div>
   {#if !compact}
     <div class="ip-main loc-body">
-      {#if !showNearest}
-      {:else if docked && dockedAt}
+      {#if showNearest && docked && dockedAt}
         <button type="button" class="evelink" title={word("UI/Generic/CurrentStation", "Current Station")} onclick={() => showInfo({ kind: "spaceObject", itemID: dockedAt, typeID: null })}>{$station.station?.stationName ?? resolvedName($names.resolved, "evelocation", dockedAt, "")}</button>
-      {:else if nearest}
+      {:else if showNearest && nearest}
         <button type="button" class="evelink" title={word("UI/Neocom/Nearest", "Nearest")} onclick={() => showInfo({ kind: "spaceObject", itemID: nearest!.itemID, typeID: nearest!.typeID })}>{nearest.name || resolvedName($names.resolved, "evelocation", nearest.itemID, "")}</button>
       {/if}
-      {#if !showSovereignty}
-      {:else if factionID}
+      {#if showSovereignty && factionID}
         <div class="loc-sov">{#if SMALL_ICONS[factionID]}<span class="loc-sov-icon"><img alt="" src={clientTexture(`res:/ui/texture/icons/75_32_${SMALL_ICONS[factionID]}.png`)} /></span>{/if}<button type="button" class="evelink" onclick={() => showInfo({ kind: "faction", factionID: factionID! })}>{resolvedName($names.resolved, "faction", factionID, "")}</button></div>
-      {:else if isWormhole}
+      {:else if showSovereignty && isWormhole}
         <div class="loc-sov">{word("UI/Neocom/Unclaimable", "Unclaimable")}</div>
       {/if}
     </div>

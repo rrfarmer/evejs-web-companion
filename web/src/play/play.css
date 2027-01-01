@@ -38,6 +38,11 @@
 
 html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); font: 13px/1.35 var(--font); overflow: hidden; }
 #play { position: fixed; inset: 0; }
+
+/* EveLabel and TextCustom both use the standard offset. Explicit shadows on
+   combat messages and brackets take precedence over the inherited value. */
+body.eve-text-shadow { text-shadow: 1px 1px 0 rgb(0 0 0 / 60%); }
+:where(body.eve-text-shadow) :where(button, input, textarea, select) { text-shadow: inherit; }
 button { font: inherit; color: inherit; }
 
 /* ── login and character select ─────────────────────────────────────────── */
@@ -624,7 +629,7 @@ button { font: inherit; color: inherit; }
   border: 0; overflow: hidden; white-space: nowrap; }
 .ov .ov-table thead { background: transparent; }
 .ov .ov-table td { height: 24px; box-sizing: border-box; padding: 0 8px; border: 0; overflow: hidden; text-overflow: clip; color: #fff;
-  text-shadow: 0 1px 1px rgba(0, 0, 0, 0.6); }
+  text-shadow: inherit; }
 /* OverviewLabel: its text limited to the column less COLUMNMARGIN a side (measurer.limit = columnWidth), so a long name
    stops 8 px short of the next column rather than at its edge */
 .ov .ov-table td:not(.ov-icon) { overflow: clip; overflow-clip-margin: content-box; }

@@ -292,7 +292,7 @@
 <style>
   /* the side panels (the live client, gridcheck g264 / g283): the Neocom 48 wide, then TOTOP the crimewatch TimerContainer
      (top 12, 32 high, padBottom 6 - there with no timer too) and under it the InfoPanelContainer at (48, 50) */
-  .ip-container { position: absolute; left: 48px; top: 50px; width: 312px; z-index: 15; pointer-events: none; display: flex; flex-direction: column; text-shadow: 0 1px 2px #000, 0 0 4px #0009; }
+  .ip-container { position: absolute; left: 48px; top: 50px; width: 312px; z-index: 15; pointer-events: none; display: flex; flex-direction: column; }
   .ip-container.scroll { overflow-y: auto; overflow-x: hidden; scrollbar-width: thin; }
   .ip-container > * { flex-shrink: 0; }
   .ip-container > .ip-iconbar { order: -1; }

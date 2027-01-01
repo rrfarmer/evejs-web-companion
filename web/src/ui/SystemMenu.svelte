@@ -26,7 +26,8 @@
   import type { AppFlow } from "../app/flow.ts";
   import type { ClientStore } from "../store/clientStore.ts";
 
-  let { store, flow, onClose, inSpace = false, hyperNetAvailable = false, onSafeLogoff, onLogOff, onQuit }: { store: ClientStore; flow: AppFlow; onClose: () => void;
+  let { store, flow, onClose, textShadow, setTextShadow, inSpace = false, hyperNetAvailable = false, onSafeLogoff, onLogOff, onQuit }: { store: ClientStore; flow: AppFlow; onClose: () => void;
+    textShadow: boolean; setTextShadow: (enabled: boolean) => void;
     inSpace?: boolean; hyperNetAvailable?: boolean; onSafeLogoff?: () => void; onLogOff?: () => void; onQuit?: () => void } = $props();
   const safeLogoffRunning = flow.safeLogoff;
   // svelte-ignore state_referenced_locally
@@ -90,6 +91,7 @@
     centerLeft: `${P}DisplaySetup/CameraCenterSliderLeft`, centerRight: `${P}DisplaySetup/CameraCenterSliderRight`,
     centerDefault: `${P}DisplaySetup/CameraCenterSliderCenteredValue`,
     centerLeftValue: `${P}DisplaySetup/CameraCenterSliderLeftValue`, centerRightValue: `${P}DisplaySetup/CameraCenterSliderRightValue`,
+    general: "UI/SystemMenu/GeneralSettings/General/Header", textShadow: "UI/SystemMenu/GeneralSettings/TextShadowOption",
     windowAppearance: "UI/SystemMenu/GeneralSettings/WindowAppearance", windowBlur: "UI/SystemMenu/GeneralSettings/General/EnableWindowBlur",
     blurDisabledHint: "UI/SystemMenu/GeneralSettings/WindowBlurDisabledHint", transparency: "UI/SystemMenu/GeneralSettings/Transparency", transparencyLight: "UI/SystemMenu/GeneralSettings/TransparencyLightMode",
     transparencyHint: "UI/SystemMenu/GeneralSettings/Tooltips/TransparencyHint", transparencyLightHint: "UI/SystemMenu/GeneralSettings/Tooltips/LightTransparencyHint",
@@ -325,10 +327,11 @@
               onchange={(ev) => setGfx({ [e.key]: ev.currentTarget.checked } as Partial<GfxSettings>)} /> {word(e.label, e.own)}</label>
           {/each}
         {:else if panel === "generic"}
-          <!-- ConstructWindowAppearanceSection: the blur (disabled at low shader quality), the transparency slider of
-               the blur's setting or the no-blur one -->
-          <!-- GetTooltipSection: General Tooltips Delay (tooltipDelayGeneric 5 to 3005, None to Long) -->
-          <h3 class="first">{word("UI/SystemMenu/GeneralSettings/TooltipsHeader", "Tooltips")}</h3>
+          <h3 class="first">{word(WORDS.general, "General")}</h3>
+          <label class="sm-check"><input type="checkbox" name="global_font_shadow_enabled"
+            checked={textShadow} onchange={ev => setTextShadow(ev.currentTarget.checked)} />
+            {word(WORDS.textShadow, "Text shadow")}</label>
+          <h3>{word("UI/SystemMenu/GeneralSettings/TooltipsHeader", "Tooltips")}</h3>
           <div class="sm-slider">
             <span>{word("UI/SystemMenu/GeneralSettings/Tooltips/GeneralTooltipsDelay", "General Tooltips Delay")}</span>
             <small>{word("UI/SystemMenu/GeneralSettings/Tooltips/NoTooltipsDelay", "None")}</small>
