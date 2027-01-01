@@ -334,6 +334,7 @@ import { ATTRIBUTE_DIFFICULTY_TIER, ATTRIBUTE_WEATHER_ID, DEFAULT_GAME_MODE_SETT
 import type { PocketTimer } from "../bridge/pocketTimer.ts";
 import { createPocketTimerFlow } from "./pocketTimerFlow.ts";
 import { createGateLockFlow, GATE_LOCK_API, type GateLock } from "./gateLockFlow.ts";
+import { createManualGateJump, type GateVisit } from "./manualGateJump.ts";
 import { DEFAULT_ACTIVE_RESULT_FILTERS, EMPTY_RESULTS_HISTORY, type CustomResultFilter, clearResults, decodeScanStopped, heldResult, injectResults, lastResults, registerResults, sitesAsProbeResults, type ResultFilterSettings, type ResultsHistory } from "../bridge/probeResults.ts";
 import { decodeObjectives } from "../bridge/missionObjectives.ts";
 import { decodeClientMission, pageObjectives, pageOnMissionChange, type ClientMission } from "../bridge/missionPage.ts";
@@ -1578,6 +1579,8 @@ export interface AppFlowOptions {
   readonly effectSimNow?: () => number | undefined;
   /** Surface distance from the current ballpark. A probe off grid has no ball. */
   readonly liveProbeDistance?: (itemID: number) => number | null;
+  /** A reciprocal stargate link and own ball mass on the current grid. */
+  readonly liveStargate?: (gateID: number) => GateVisit | null;
   /** The active pilot's saved behavior, sent before a drone launch in flight. */
   readonly droneSettingsFor?: (characterID: number) => { readonly aggressive: boolean; readonly focusFire: boolean };
   /**
@@ -2177,7 +2180,7 @@ export interface SaidDialog {
    * A question the client puts with Yes and No (uiconst.YESNO), or with OK and Cancel (uiconst.OKCANCEL), answered by
    * AppFlow.answerDialog (Yes and OK true); else OK alone.
    */
-  readonly answers?: "yesno" | "okcancel";
+  readonly answers?: "yesno" | "okcancel" | "ok";
   /** An explicit native default, such as No for a swap or OK for the first Academy claim. */
   readonly defaultAnswer?: "no" | "ok";
   /** An explicit prompt_player_fsd_dialog suppress argument, where the dialog is suppressable. */
@@ -16502,7 +16505,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
   // prompt_player_fsd_dialog(..., uiconst.YESNO): the dialog put up with Yes and No, and the client waiting on the
   // answer; true on Yes. With uiconst.OKCANCEL (answers "okcancel"): OK and Cancel, true on OK.
   const dialogAnswers = new Map<number, (yes: boolean) => void>();
-  function askDialog(dialog: string, values: JsonValue | null, fallback: string, answers: "yesno" | "okcancel" = "yesno", prompt: Pick<SaidDialog, "defaultAnswer" | "suppressAnswer" | "bodyMarkup" | "pilotInControl"> = {}): Promise<boolean> {
+  function askDialog(dialog: string, values: JsonValue | null, fallback: string, answers: NonNullable<SaidDialog["answers"]> = "yesno", prompt: Pick<SaidDialog, "defaultAnswer" | "suppressAnswer" | "bodyMarkup" | "pilotInControl"> = {}): Promise<boolean> {
     // Each offer and self-destruct prompt applies only to the ship and session that raised it.
     const alwaysAsk = prompt.pilotInControl || dialog === "JumpCloneInstallationOffered" ||
       dialog === "InsureShipAlreadyInsured" || dialog === "ConfirmSelfDestruct" || dialog === "ConfirmSelfDestructCapsule" || dialog === "ConfirmAbortSelfDestruct";
@@ -23175,6 +23178,44 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
   /** Read the pilot's flight before calling GetShipAccess().Jettison on its ship. */
   async function jettisonNow(itemIDs: readonly number[]): Promise<JettisonOutcome> {
     return jettisonCall(bridgeDo, async () => decodeFlightStatus((await api.getFlightStatus(callOptions)).flight), itemIDs);
+  }
+
+  const liveGate = options.gamePortStreamOnly && options.liveStargate;
+  const confirmGate = liveGate ? createManualGateJump({
+    visit: liveGate,
+    tariffs: () => api.loadGateTariffs(callOptions),
+    warFactionID: () => store.station.get().online?.warFactionID ?? null,
+    restricted: gateLocks.isRestricted,
+    lock: () => gateLocks.lock.get(),
+    serverNow,
+    firstWarning: () => {
+      const key = "emanation_lock_first_warning_shown";
+      if (charUiSetting(key) === "1") return false;
+      setCharUiSetting(key, "1");
+      return true;
+    },
+    names: async (kind, ids) => {
+      const known = store.names.get().resolved;
+      const missing = ids.filter(id => !known[nameKey(kind, id)]);
+      const read = missing.length ? (await api.resolveNames(missing.map(id => ({ kind, id })), callOptions)).names : {};
+      return ids.map(id => read[nameKey(kind, id)] || known[nameKey(kind, id)] || String(id));
+    },
+    ask: askDialog, say: sayDialog,
+  }) : undefined;
+
+  async function manualJump(gateID: number, destinationGateID = 0) {
+    const far = destinationGateID || (liveGate && liveGate(gateID)?.destinationGateID) || 0;
+    if (confirmGate) {
+      const current = callOptions.captureRequestGuard!();
+      const navigation = systemNavigation;
+      const accepted = await confirmGate(gateID, far, () => {
+        current();
+        return navigation === systemNavigation;
+      });
+      current();
+      if (!accepted || navigation !== systemNavigation) return;
+    }
+    await runFlightStep("Jump", () => jumpStep(gateID, far));
   }
 
   /** Jumps through a stargate by the page's own call (bridge/placeChanges.ts, the client's JumpThroughGate), between two reads of the flight. */
@@ -38676,6 +38717,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
           if (!toStation) notificationCue.set("msg_AutoPilotApproaching_play");
         }
       },
+      confirmGate,
       jump: async (fromGateID, toGateID, throughJumpGate) => {
         await (throughJumpGate === true ? jumpGateStep(fromGateID) : jumpStep(fromGateID, toGateID));
       },
@@ -48182,11 +48224,9 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
 
     stopSpacePolling,
 
-    async jump(fromGateID, toGateID) {
-      await runFlightStep("Jump", () => jumpStep(fromGateID, toGateID));
-    },
+    jump: manualJump,
     async stargateJump(gateID) {
-      await navigateSystemTo(gateID, GATE_ACTIVATION_RANGE_M, () => runFlightStep("Jump", () => jumpStep(gateID, 0)));
+      await navigateSystemTo(gateID, GATE_ACTIVATION_RANGE_M, () => manualJump(gateID));
     },
     enterWormhole,
     async wormholePolarization(endpointID) {

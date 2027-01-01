@@ -180,6 +180,7 @@ import { JUMP_BRIDGE_GROUP, type JumpBridgeSlim } from "../bridge/jumpBridgePane
 import { THROUGH_PORTAL, inPortalRange, samePortalOrder, type PortalOrder } from "./fleetPortal.ts";
 import { IN_WARP_HINT_LABEL } from "../bridge/gateActivation.ts";
 import { TRAVEL, travelKind, travelOffer } from "./gateTravel.ts";
+import type { GateVisit } from "../app/manualGateJump.ts";
 import { ENTER_WORMHOLE_LABEL } from "../bridge/placeChanges.ts";
 import { hasJumpPolarization, POLARIZED_LABEL, polarizationTime, type WormholePolarization } from "./wormholePolarization.ts";
 import { activateCargoTarget, FITTING_SERVICE_LABEL, OPEN_CARGO_ICON, OPEN_CARGO_LABEL, SCOOP_CARGO_LABEL, selectedCargo, spaceServices } from "./containerInteraction.ts";
@@ -5532,6 +5533,19 @@ export class SpaceView {
     if (!scanGridReady(this.live.hello, this.live.readyHull.get(), this.snapshot?.ship?.itemID ?? null)) return null;
     const probe = this.snapshot?.entities.find(e => e.itemID === itemID && !e.isMoribund);
     return probe ? this.distanceTo(probe) : null;
+  }
+
+  /** The gate's reciprocal jump and the fitted mass come from this grid.
+   * A gate from an earlier park must never supply a new ship's price. */
+  stargateVisit(itemID: number): GateVisit | null {
+    const shipID = this.snapshot?.ship?.itemID;
+    const systemID = this.live.hello?.solarSystemID;
+    if (!shipID || !systemID || !scanGridReady(this.live.hello, this.live.readyHull.get(), shipID)) return null;
+    const gate = this.snapshot?.entities.find(e => e.itemID === itemID && !e.isMoribund);
+    if (!gate?.typeID || !gate.jumpSystemID || !gate.destinationGateID || gate.groupID !== 10) return null;
+    const mass = this.live.park.ballpark.ball(shipID)?.mass;
+    return { shipID, systemID, typeID: gate.typeID, mass: typeof mass === "number" ? mass : 0,
+      destinationGateID: gate.destinationGateID, destinationSystemID: gate.jumpSystemID };
   }
 
   /** The context menu open on something in space (menusvc.CelestialMenu as a right-click shows it). */

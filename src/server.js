@@ -15377,6 +15377,12 @@ app.get("/api/client-data/jump-bridge-attributes/:typeID", requireAuth, async (r
   } catch (error) { next(error); }
 });
 
+app.get("/api/client-data/stargate-tolls", requireAuth, async (_req, res, next) => {
+  try {
+    res.json({ ok: true, tariffs: await clientBuiltData.table("stargateTolls") });
+  } catch (error) { next(error); }
+});
+
 // Type lists expand groups and categories and apply exclusions. This route also serves industry's manufacturable set.
 app.get("/api/client-data/type-list/:listID", requireAuth, async (req, res, next) => {
   try {

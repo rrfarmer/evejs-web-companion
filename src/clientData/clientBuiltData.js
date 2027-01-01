@@ -198,6 +198,7 @@ const TABLES = Object.freeze({
   typeDogma: Object.freeze({ loader: "typeDogmaLoader", resource: "res:/staticdata/typedogma.fsdbinary", rowsOnly: true }),
   dscanMineable: Object.freeze({ loader: "spaceComponentsByTypeLoader", resource: "res:/staticdata/spacecomponentsbytype.fsdbinary", attribute: "mineable", rowsOnly: true }),
   jumpBridges: Object.freeze({ loader: "spaceComponentsByTypeLoader", resource: "res:/staticdata/spacecomponentsbytype.fsdbinary", attribute: "structureJumpBridge", rowsOnly: true }),
+  stargateTolls: Object.freeze({ loader: "spaceComponentsByTypeLoader", resource: "res:/staticdata/spacecomponentsbytype.fsdbinary", attribute: "alignmentBasedToll" }),
   npcAttackFlags: Object.freeze({ loader: "spaceComponentsByTypeLoader", resource: "res:/staticdata/spacecomponentsbytype.fsdbinary", attribute: "enforceCriminalFlag" }),
   typeChargeGroups: Object.freeze({ loader: "typeDogmaLoader", resource: "res:/staticdata/typedogma.fsdbinary", attribute: "chargeGroups" }),
   // Full raw effect vectors in native OUTER loader order for static indexes;

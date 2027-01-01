@@ -2338,6 +2338,7 @@
     const s = createSession({
       gamePortStreamOnly: true, droneSettingsFor, effectSimNow: () => live?.effectSimNow(),
       liveProbeDistance: id => view?.probeDistanceTo(id) ?? null,
+      liveStargate: id => view?.stargateVisit(id) ?? null,
     });
     try {
       await s.flow.login(username.trim(), password);

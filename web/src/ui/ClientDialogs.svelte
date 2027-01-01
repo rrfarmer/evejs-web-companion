@@ -768,7 +768,7 @@
     // (And the words a dialog's numeric distance and ISK are written in: questions.ts, writeDistance and writeIsk.)
     flow.requestWords([
       ...wordsLabels(parts, client), ...$said.map(typeKey), ...$said.map(audioKey), ...$said.map((one) => suppressKey(one.dialog)), ...Object.keys(OWN_TITLES), ...NUMERIC_WORD_LABELS,
-      ...Object.keys(ANSWER_WORDS), DO_NOT_SHOW_AGAIN_LABEL, DO_NOT_ASK_AGAIN_LABEL,
+      ...Object.keys(ANSWER_WORDS), "UI/Common/Buttons/Close", DO_NOT_SHOW_AGAIN_LABEL, DO_NOT_ASK_AGAIN_LABEL,
       ...($said.some(one => one.pilotInControl) ? ["UI/Station/PilotInControl", "UI/Commands/TakeStructureControl", "UI/Generic/Cancel"] : []),
     ]);
     const refs = wordsNameRefs(parts, client);
@@ -793,7 +793,7 @@
     // Any real local type, including an unsupported one, overrides the fallback.
     const type = $words.templates[key] ?? one.fallbackType ?? null;
     // A question waits on its answer: a box, whatever its type.
-    if (one.answers === "yesno" || one.answers === "okcancel") return { said: one, kind: "box", type };
+    if (one.answers !== undefined) return { said: one, kind: "box", type };
     if (type === null) return { said: one, kind: "box", type: null };
     return { said: one, kind: BOX_TYPES.has(type) ? "box" : STRIP_TYPES.has(type) ? "strip" : "none", type };
   }));
@@ -877,7 +877,7 @@
     const shownBox = box;
     if (shownBox === null) return;
     if (keepTicked && answerKept(shownBox.suppress, answer)) flow.keepDialogAnswer(shownBox.said.dialog, answer);
-    if (answer === "ok" && shownBox.said.answers !== "okcancel") flow.dismissDialog(shownBox.said.n);
+    if (answer === "ok" && shownBox.said.answers === undefined) flow.dismissDialog(shownBox.said.n);
     else flow.answerDialog(shownBox.said.n, answer === "yes" || answer === "ok");
   }
 
@@ -2020,7 +2020,9 @@
           <button type="button" onclick={() => answerBox("no")}>{wordOf("UI/Common/Buttons/Cancel", "Cancel")}</button>
         {:else}
           <button type="button" use:focusDefault={inFront ? box.said.n : null}
-            onclick={() => answerBox("ok")}>{wordOf("UI/Common/Buttons/OK", "OK")}</button>
+            onclick={() => answerBox("ok")}>
+            {box.said.dialog === "CantJumpEmanationLockedToAnotherGate" ? wordOf("UI/Common/Buttons/Close", "Close") : wordOf("UI/Common/Buttons/OK", "OK")}
+          </button>
         {/if}
       </span>
     </div>

@@ -335,6 +335,8 @@ export interface AutopilotDeps {
    * structureJumpBridgeMgr.CmdJumpThroughStructureStargate, as the client's autopilot jumps one (autopilot.py 349).
    */
   jump(fromGateID: number, toGateID: number, throughJumpGate?: boolean): Promise<void>;
+  /** Menu navigation uses the character's jump checks at the gate. */
+  confirmGate?(fromGateID: number, toGateID: number, current: () => boolean): Promise<boolean>;
   dock(stationID: number): Promise<void>;
   sleep(ms: number): Promise<void>;
   now(): number;
@@ -1024,6 +1026,16 @@ export function createAutopilot(deps: AutopilotDeps): AutopilotController {
     return token === runToken && memory.status === "running";
   }
 
+  function abort(): void {
+    if (memory.status === "running" || memory.status === "paused") {
+      memory.status = "aborted";
+      memory.phase = "Aborted";
+      memory.action = null;
+      runToken += 1;
+      emit();
+    }
+  }
+
   async function issue(action: AutopilotAction, sys: number, token: number): Promise<void> {
     if (!isCurrent(token)) {
       return;
@@ -1066,6 +1078,11 @@ export function createAutopilot(deps: AutopilotDeps): AutopilotController {
           memory.settleTicks = SETTLE_APPROACH;
           break;
         case "jump":
+          if (plan?.navigation && !action.throughJumpGate && deps.confirmGate) {
+            const approved = await deps.confirmGate(action.fromGateID, action.toGateID, () => isCurrent(token));
+            if (!isCurrent(token)) return;
+            if (!approved) { abort(); return; }
+          }
           await deps.jump(action.fromGateID, action.toGateID, action.throughJumpGate === true);
           if (!isCurrent(token)) return;
           memory.jumpedFromSystem = sys;
@@ -1615,15 +1632,7 @@ export function createAutopilot(deps: AutopilotDeps): AutopilotController {
         emit();
       }
     },
-    abort(): void {
-      if (memory.status === "running" || memory.status === "paused") {
-        memory.status = "aborted";
-        memory.phase = "Aborted";
-        memory.action = null;
-        runToken += 1;
-        emit();
-      }
-    },
+    abort,
     tick,
     run,
     snapshot,

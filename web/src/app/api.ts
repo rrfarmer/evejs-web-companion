@@ -7,6 +7,7 @@
 // in its cookie-session store and attaches it to bridge calls itself.
 
 import { isPlayerItemID } from "../nav/waypoints.ts";
+import { readGateTariffs } from "../bridge/stargateToll.ts";
 import { BridgeCallError, callMethod, refusalOfBody } from "../bridge/callMethod.ts";
 import type { Ask } from "../bridge/ask.ts";
 import { EFFECT_BY_ABILITY, type FighterAbilitySlot } from "../bridge/dogma/fighters.ts";
@@ -6067,6 +6068,10 @@ export async function loadAgentPlaces(options: ApiOptions = {}): Promise<{ reado
 export async function loadContributionMethods(options: ApiOptions = {}): Promise<Readonly<Record<string, { readonly titleID?: number; readonly descriptionID?: number; readonly icon?: string; readonly unit?: number; readonly progressDescriptionID?: number; readonly rewardingDescriptionID?: number; readonly contentTags?: readonly string[] }>> | null> {
   const data = await getJson("/api/client-data/contribution-methods", options);
   return data.available && data.methods && typeof data.methods === "object" ? data.methods as Record<string, { titleID?: number; descriptionID?: number; icon?: string; unit?: number; progressDescriptionID?: number; rewardingDescriptionID?: number; contentTags?: string[] }> : null;
+}
+
+export async function loadGateTariffs(options: ApiOptions = {}) {
+  return readGateTariffs((await getJson("/api/client-data/stargate-tolls", options)).tariffs);
 }
 
 export interface JumpBridgeAttributes {

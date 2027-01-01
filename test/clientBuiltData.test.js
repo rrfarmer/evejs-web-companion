@@ -47,6 +47,17 @@ function client({ printed = JSON.stringify(MISSIONS), index = INDEX, fails = nul
   });
   return { data, runs, read, errors, release: () => release && release() };
 }
+test("manual stargate quotes read the installed alignment component once for all gates", async () => {
+  const index = "res:/staticData/spaceComponentsByType.fsdbinary,aa/components,ffff,100,25\n";
+  const rows = { 77918: { minCost: 10000, alignmentRestrictionList: [500011, 500010] } };
+  const { data, runs } = client({ index, printed: JSON.stringify(rows) });
+  assert.deepEqual(await data.table("stargateTolls"), rows);
+  assert.deepEqual(await data.table("stargateTolls"), rows);
+  assert.equal(runs.length, 1);
+  assert.equal(runs[0].loader, "spaceComponentsByTypeLoader");
+  assert.equal(runs[0].attribute, "alignmentBasedToll");
+});
+
 test("NPC penalties use the installed enforcement component and keep criminal priority", async () => {
   const index = "res:/staticData/spaceComponentsByType.fsdbinary,aa/components,ffff,100,25\n";
   const { data, runs } = client({ index, printed: JSON.stringify({

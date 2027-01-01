@@ -210,6 +210,7 @@ export function locationKind(id: number): NameKind {
   if (id >= 10_000_000 && id < 20_000_000) return "region";
   if (id >= 20_000_000 && id < 30_000_000) return "constellation";
   if (id >= 30_000_000 && id < 40_000_000) return "system";
+  if (id >= 50_000_000 && id < 60_000_000) return "evelocation";
   if (id >= 60_000_000 && id < 64_000_000) return "station";
   return "structure";
 }

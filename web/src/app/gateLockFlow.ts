@@ -141,5 +141,5 @@ export function createGateLockFlow(options: {
     replace(null);
   }
 
-  return { lock: readonlySignal(lock), enterSystem, notice, reset };
+  return { lock: readonlySignal(lock), enterSystem, notice, reset, isRestricted: (systemID: number) => systems?.has(systemID) === true };
 }
