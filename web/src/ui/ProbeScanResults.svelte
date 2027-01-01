@@ -6,6 +6,8 @@
   import { fleetWarpCommands } from "./fleetWarpCommands.ts";
   import { playUiEvent } from "../play/uiAudio.ts";
   import { resultColor } from "../bridge/probeResults.ts";
+  import ProbeResultTooltip from "./ProbeResultTooltip.svelte";
+  import { PROBE_INFO_LABELS, PROBE_TOOL_TYPES } from "../play/probeResultInfo.ts";
   import {
     MIN_RESULT_WIDTH, PROBE_COLUMNS, fitProbeColumns, loadProbeLayout, nextProbeSort,
     resizeProbeColumn, saveProbeLayout, sortedProbeRows, type ProbeLayout, type Resizable,
@@ -69,12 +71,13 @@
   onMount(() => {
     void flow.loadSpaceSnapshot().catch(() => {});
     flow.startSpacePolling();
-    return () => { siteMenu.close(); flow.stopSpacePolling(); };
+    return () => { closeHint(); siteMenu.close(); flow.stopSpacePolling(); };
   });
 
   $effect(() => {
     flow.requestWords([
       ...PROBE_RESULT_WORD_LABELS, "UI/Common/EntriesCopied",
+      ...(retail ? PROBE_INFO_LABELS : []),
       ...STANDARD_RESULT_FILTERS.map((each) => each.label),
       ...["DeleteFilter", "TooManyFilters"].flatMap((dialog) => [`dialog:${dialog}/title`, `dialog:${dialog}/body`, suppressableKey(dialog)]),
       DO_NOT_ASK_AGAIN_LABEL,
@@ -84,6 +87,7 @@
   $effect(() => {
     const results = held?.results ?? [];
     const refs: Array<{ kind: NameKind; id: number }> = [];
+    if (retail && results.length) for (const id of PROBE_TOOL_TYPES) refs.push({ kind: "type", id });
     const messages: string[] = [];
     for (const result of results) {
       const site = result.scanGroupID === SCAN_GROUP.signatures || result.scanGroupID === SCAN_GROUP.anomalies;
@@ -180,25 +184,56 @@
   // The docked and floating palettes address the same space view. A removed
   // row can disappear under the pointer without delivering mouseleave.
   const flightView = getContext<(() => SpaceView | null) | undefined>("flightSpaceView");
+  let explanation = $state.raw<{ anchor: HTMLTableRowElement; id: string } | null>(null);
+  let hintTimer: ReturnType<typeof setTimeout> | undefined;
+  function holdHint(): void { clearTimeout(hintTimer); }
+  function closeHint(): void { holdHint(); explanation = null; }
+  function leaveHint(): void { holdHint(); hintTimer = setTimeout(closeHint, 190); }
+  const hintResult = $derived(explanation && split?.shown.find(r => r.id === explanation?.id));
+  const hintRow = $derived(explanation && rows.find(r => r.id === explanation?.id));
   function previewSite(node: HTMLTableRowElement, id: string) {
     if (!retail) return;
     let owner: SpaceView | null = null;
+    let pending: ReturnType<typeof setTimeout> | undefined;
+    const cancel = () => clearTimeout(pending);
+    const hide = () => {
+      cancel();
+      if (explanation?.anchor === node) closeHint();
+    };
+    const show = () => {
+      cancel();
+      pending = setTimeout(() => {
+        if (!node.isConnected || node.querySelector("button:hover")) return;
+        holdHint();
+        explanation = { anchor: node, id };
+      }, 550);
+    };
+    const focus = () => { if (node.matches(":focus-visible")) show(); };
     const enter = () => {
       void playUiEvent("ui_button_soft2_play");
       owner = flightView?.() ?? null;
       owner?.highlightProbeResult(id);
+      show();
     };
     const leave = () => {
       owner?.highlightProbeResult(null);
       owner = null;
+      cancel();
+      if (explanation?.anchor === node) leaveHint();
     };
-    node.addEventListener("mouseenter", enter);
-    node.addEventListener("mouseleave", leave);
-    return { destroy() {
-      node.removeEventListener("mouseenter", enter);
-      node.removeEventListener("mouseleave", leave);
-      leave();
-    } };
+    const warp = (e: MouseEvent) => {
+      if ((e.target as HTMLElement).closest("button")) hide();
+      else if ((e.relatedTarget as Element | null)?.closest?.("button")) show();
+    };
+    const events = new AbortController();
+    const options = { signal: events.signal };
+    node.addEventListener("mouseenter", enter, options);
+    node.addEventListener("mouseleave", leave, options);
+    node.addEventListener("mouseover", warp, options);
+    node.addEventListener("pointerdown", hide, options);
+    node.addEventListener("focus", focus, options);
+    node.addEventListener("blur", () => { cancel(); if (explanation?.anchor === node) leaveHint(); }, options);
+    return { destroy() { events.abort(); leave(); hide(); } };
   }
   function clickSite(event: MouseEvent, id: string): void {
     if ((event.target as HTMLElement).closest("button")) return;
@@ -512,10 +547,10 @@
               onkeydown={retail ? (event) => { if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) openSiteMenu(event, row); else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "c") { event.preventDefault(); event.stopPropagation(); void copyResults(); } else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "a") { event.preventDefault(); event.stopPropagation(); setSelectedSites(rows.map((x) => x.id)); } else if (event.key === "Home" || event.key === "End") { event.preventDefault(); event.stopPropagation(); scrollListHomeEnd(event.currentTarget as HTMLElement, event.key === "End"); } else if (event.key === "ArrowUp" || event.key === "ArrowDown") { event.preventDefault(); event.stopPropagation(); browse(event.key === "ArrowUp", event.shiftKey, event.currentTarget as HTMLElement); } } : undefined}
               oncontextmenu={retail ? (event) => openSiteMenu(event, row) : undefined}>
               {#if retail}<td class="ps-ic"><span class="ps-result-icon" style={`--icon: url(/client-res/${row.icon})`}></span></td>{/if}
-              <td class="num" title={row.distance === null ? undefined : fmtDist(row.distance)}>{row.distance === null ? "" : fmtDist(row.distance)}</td>
-              <td title={row.id}>{row.id}</td>
-              <td title={row.name}>{row.name}</td>
-              <td title={row.group}>{row.group}</td>
+              <td class="num" title={retail || row.distance === null ? undefined : fmtDist(row.distance)}>{row.distance === null ? "" : fmtDist(row.distance)}</td>
+              <td title={retail ? undefined : row.id}>{row.id}</td>
+              <td title={retail ? undefined : row.name}>{row.name}</td>
+              <td title={retail ? undefined : row.group}>{row.group}</td>
               <td class="num">
                 {#if retail && row.isPerfect && accurateIDs.has(row.id) && row.distance !== null && row.distance > MIN_WARP_DISTANCE}
                   <button type="button" class="ps-warp" onkeydown={activateKey} aria-label={`${word(PROBE_RESULT_LABELS.warpTo) ?? "Warp To"} ${row.id}`} title={word(PROBE_RESULT_LABELS.warpTo) ?? "Warp To"} onclick={() => warpTo(row.id, defaultWarp)}><img alt="" src="/client-res/ui/texture/icons/44_32_18.png" /></button>
@@ -565,6 +600,10 @@
           {/each}
         </tbody>
       </table>
+      {#if retail && explanation && hintResult && hintRow}
+        <ProbeResultTooltip anchor={explanation.anchor} result={hintResult} row={hintRow} {wording} {flow}
+          hold={holdHint} leave={leaveHint} close={closeHint} />
+      {/if}
     {/if}
     {#if actionError !== null}
       <p class="error">{actionError}</p>

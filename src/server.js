@@ -15549,15 +15549,18 @@ app.get("/api/client-data/lp-corporations", requireAuth, async (req, res, next) 
   } catch (error) { next(error); }
 });
 
-// Dungeon archetypes' title messages (evearchetypes.GetArchetypeTitle), for the ids asked (?ids=33,34). `available`
-// false where the client's data could not be read.
+// Message IDs from the local archetype table. The scanner uses descriptions for special combat sites.
 app.get("/api/client-data/archetype-titles", requireAuth, async (req, res, next) => {
   try {
     const ids = String(req.query.ids || "").split(",").map(Number).filter((id) => Number.isSafeInteger(id) && id > 0).slice(0, 200);
     const table = await clientBuiltData.table("archetypes");
-    const titles = {};
-    for (const id of ids) { const row = table && table[id]; titles[id] = row && typeof row.titleID === "number" ? row.titleID : null; }
-    res.json({ ok: true, available: table !== null, titles });
+    const titles = {}, descriptions = {};
+    for (const id of ids) {
+      const row = table && table[id];
+      titles[id] = row && typeof row.titleID === "number" ? row.titleID : null;
+      descriptions[id] = row && typeof row.descriptionID === "number" ? row.descriptionID : null;
+    }
+    res.json({ ok: true, available: table !== null, titles, descriptions });
   } catch (error) { next(error); }
 });
 

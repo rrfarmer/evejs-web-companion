@@ -6760,10 +6760,19 @@ export async function loadConcordRates(options: ApiOptions = {}): Promise<unknow
   return data.available ? data.concordRates : null;
 }
 
-/** GET /api/client-data/archetype-titles: each archetype's title message id (null where none). */
-export async function loadArchetypeTitles(ids: readonly number[], options: ApiOptions = {}): Promise<Readonly<Record<string, number | null>>> {
+/** Local archetype messages. Keep titles usable with an older companion that lacks descriptions. */
+type ArchetypeMessages = Readonly<Record<string, number | null>>;
+export async function loadArchetypeMessages(ids: readonly number[], options: ApiOptions = {}):
+    Promise<{ titles: ArchetypeMessages; descriptions: ArchetypeMessages }> {
   const data = await getJson(`/api/client-data/archetype-titles?ids=${ids.join(",")}`, options);
-  return data.titles && typeof data.titles === "object" ? data.titles as Record<string, number | null> : {};
+  return {
+    titles: data.titles && typeof data.titles === "object" ? data.titles as ArchetypeMessages : {},
+    descriptions: data.descriptions && typeof data.descriptions === "object" ? data.descriptions as ArchetypeMessages : {},
+  };
+}
+
+export async function loadArchetypeTitles(ids: readonly number[], options: ApiOptions = {}): Promise<Readonly<Record<string, number | null>>> {
+  return (await loadArchetypeMessages(ids, options)).titles;
 }
 
 export async function loadAchievementCatalogue(options: ApiOptions = {}): Promise<AchievementCatalogue> {

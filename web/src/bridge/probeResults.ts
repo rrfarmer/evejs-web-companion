@@ -53,7 +53,7 @@ export const SCAN_GROUP_LABELS: Readonly<Record<number, string>> = Object.freeze
 });
 
 /** explorationSites.EXPLORATION_SITE_TYPES, by the site's strength attribute (dogma/const.py). */
-const SITE_TYPE = Object.freeze({ ore: 211, gas: 209, relic: 210, data: 208, wormhole: 1908, combat: 1136 });
+export const SITE_TYPE = Object.freeze({ ore: 211, gas: 209, relic: 210, data: 208, wormhole: 1908, combat: 1136 });
 export const SITE_TYPE_LABELS: Readonly<Record<number, string>> = Object.freeze({
   [SITE_TYPE.ore]: "UI/Inflight/Scanner/OreSite",
   [SITE_TYPE.gas]: "UI/Inflight/Scanner/GasSite",
@@ -63,11 +63,12 @@ export const SITE_TYPE_LABELS: Readonly<Record<number, string>> = Object.freeze(
   [SITE_TYPE.combat]: "UI/Inflight/Scanner/CombatSite",
 });
 /** explorationSites.COMBAT_GROUP_NAMES_BY_ARCHETYPE (eve/common/lib/appConst.py's archetypes). */
-const COMBAT_GROUP_LABELS: Readonly<Record<number, string>> = Object.freeze({
+export const COMBAT_GROUP_LABELS: Readonly<Record<number, string>> = Object.freeze({
   70: "UI/Inflight/Scanner/HomefrontOperationSite",
   33: "UI/Inflight/Scanner/FactionalWarfareSite", 34: "UI/Inflight/Scanner/FactionalWarfareSite",
   35: "UI/Inflight/Scanner/FactionalWarfareSite", 36: "UI/Inflight/Scanner/FactionalWarfareSite",
   68: "UI/Inflight/Scanner/FactionalWarfareSite",
+  83: "UI/Inflight/Scanner/FactionalWarfareSite",
   72: "UI/Inflight/Scanner/InsurgencySite", 73: "UI/Inflight/Scanner/InsurgencySite", 74: "UI/Inflight/Scanner/InsurgencySite",
   75: "UI/Inflight/Scanner/InsurgencySite", 76: "UI/Inflight/Scanner/InsurgencySite", 77: "UI/Inflight/Scanner/InsurgencySite",
   78: "UI/Inflight/Scanner/InsurgencySite", 79: "UI/Inflight/Scanner/InsurgencySite",

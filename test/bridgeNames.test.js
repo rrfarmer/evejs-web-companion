@@ -750,6 +750,17 @@ test("POST /api/words says when there is no client to read, and needs a login", 
   assert.equal(anonymous.response.status, 401);
 });
 
+test("the local archetype lookup keeps title-only callers and supplies scanner description IDs", async () => {
+  const { baseUrl } = await startTestServer({ clientBuiltData: {
+    async table(key) { assert.equal(key, "archetypes"); return { 83: { titleID: 71, descriptionID: 72 }, 70: { titleID: 73 } }; },
+  } });
+  const path = "/api/client-data/archetype-titles?ids=83,70,101,0,bad";
+  assert.equal((await apiRequest(baseUrl, path, { authenticated: false })).response.status, 401);
+  const { payload } = await apiRequest(baseUrl, path);
+  assert.deepEqual(payload.titles, { 83: 71, 70: 73, 101: null });
+  assert.deepEqual(payload.descriptions, { 83: 72, 70: null, 101: null });
+});
+
 // --- 4. GET /api/client-data/missions/:missionID: a mission as the client's own data has it -----
 
 function fakeClientBuiltData(rows, available = true) {
