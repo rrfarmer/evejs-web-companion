@@ -142,6 +142,7 @@ import { bracketIcon, bracketLabelsLeft, hasBracketData, loadBrackets } from "./
 import { BracketUpdates, bracketRow } from "./bracketRows.ts";
 import { sensorOrders, sensorWarpTarget, siteCorners, siteDisplay, visibleSensorLocations, type SensorLocation, type SensorMark } from "./sensorSites.ts";
 import { SensorSweep } from "./sensorSweep.ts";
+import { SensorSky } from "./sensorSky.ts";
 import { sensorAudio } from "./sensorAudio.ts";
 import { sensorPreferences, type SensorPreferences } from "./sensorPreferences.ts";
 import { PROXIMITY_TRAP_RANGES } from "./proximityTraps.ts";
@@ -782,6 +783,7 @@ export class SpaceView {
   private tactical: { key: string; group: THREE.Group; ranges: TacticalRanges; labels: HTMLElement; places: { el: HTMLElement; at: THREE.Vector3 }[]; connectors: THREE.Mesh; velocity: THREE.Mesh; action: THREE.LineSegments; navBrackets: HTMLDivElement[]; maps: THREE.Texture[]; anchors: THREE.Mesh } | null = null;
   private readonly sensorSounds = sensorAudio();
   private readonly sensorSweep = new SensorSweep(this.sensorSounds.cue);
+  private readonly sensorSky = new SensorSky();
   /** The pointer's place on the page (the sensor overlay's mouse tracking), and the site its sound is on. */
   private pointerAt: { x: number; y: number; target: EventTarget | null } | null = null;
   private readonly bracketEls = new Map<number, HTMLDivElement>();
@@ -2582,6 +2584,7 @@ export class SpaceView {
     this.setCombatView(false);
     this.speedOrders.cancel();
     this.sensorSweep.reset();
+    this.sensorSky.dispose();
     this.sensorSounds.pointAt(null);
     this.moduleTargetOrders.clear();
     this.moduleLink.hover(null);
@@ -5749,6 +5752,8 @@ export class SpaceView {
     const direction = this.camera.getWorldDirection(new THREE.Vector3());
     const sweep = this.sensorSweep.advance(simMs - this.live.park.timeAdjusted, ready,
       on && !this.actions.controllingStructure?.(), ego, direction, visibleSites);
+    const hideSky = this.snapshot?.ship?.mode === "WARP" || document.body.classList.contains("companion-ui-hidden");
+    this.sensorSky.update(this.scene, ready && ego ? this.sensorSweep.sky(hideSky) : null);
     const seen = new Set<string>();
     for (const s of visibleSites) {
       if (!on && !sweep) break;

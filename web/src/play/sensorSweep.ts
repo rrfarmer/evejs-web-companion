@@ -5,6 +5,9 @@ const TAU = 2 * Math.PI;
 const GRACE = 5;
 const CYCLE = 8;
 const END = GRACE + CYCLE;
+const SKY_FADE = .25;
+
+export interface SkySwipe { readonly angle: number; readonly opacity: number; }
 
 export interface SensorSweepFrame {
   readonly elapsed: number;
@@ -30,13 +33,27 @@ export class SensorSweep {
   private pending = true;
   private scan: {
     start: number; viewAngle: number; elapsed: number; delays: Map<string, number>;
-    played: Set<string>; found: boolean;
+    played: Set<string>; found: boolean; skyStopped: boolean;
   } | null = null;
   private readonly play: (name: string) => void;
 
   constructor(play: (name: string) => void) { this.play = play; }
 
   get running() { return this.scan !== null && this.scan.elapsed < END; }
+
+  /** The scanner backdrop fades for a quarter second beyond the compass.
+   * Warp and Hide UI stop this pass without changing the marker or result clock. */
+  sky(suppressed: boolean): SkySwipe | null {
+    const s = this.scan;
+    if (!s || s.elapsed < GRACE || s.elapsed >= END + SKY_FADE) return null;
+    if (suppressed) s.skyStopped = true;
+    if (s.skyStopped) return null;
+    const elapsed = s.elapsed - GRACE;
+    return {
+      angle: s.viewAngle + TAU * Math.min(1, elapsed / CYCLE),
+      opacity: Math.min(1, elapsed / SKY_FADE, (END + SKY_FADE - s.elapsed) / SKY_FADE),
+    };
+  }
 
   reset(): void {
     if (this.running) this.play("ui_scanner_stop");
@@ -55,7 +72,7 @@ export class SensorSweep {
       if (!enabled) return null;
       this.scan = {
         start: simMs, viewAngle: Math.atan2(camera.x, -camera.z), elapsed: 0,
-        delays: new Map(), played: new Set(), found: false,
+        delays: new Map(), played: new Set(), found: false, skyStopped: false,
       };
       this.play("ui_scanner_start");
     }
