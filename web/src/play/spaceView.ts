@@ -146,6 +146,7 @@ import { sensorOrders, sensorWarpTarget, siteCorners, visibleSensorLocations, ty
 import { SensorSweep } from "./sensorSweep.ts";
 import { createSensorBracket, DepartingSites, showSensorBracket } from "./sensorBracket.ts";
 import { SensorSky } from "./sensorSky.ts";
+import { RouteSky } from "./routeSky.ts";
 import { sensorAudio } from "./sensorAudio.ts";
 import { sensorPreferences, type SensorPreferences } from "./sensorPreferences.ts";
 import { PROXIMITY_TRAP_RANGES } from "./proximityTraps.ts";
@@ -532,6 +533,8 @@ export interface SpaceActions {
   abandonLoot?(itemID: number, all: boolean): void;
   /** starmap GetDestinationPath()[0] and GetWaypoints()[0], for the route's colour on its gate or station. */
   routeNext?(): { nextSystemID: number | null; firstWaypoint: number | null };
+  routeInSpace?(): readonly number[] | undefined;
+  routeMap?(): Promise<import("../app/api.ts").StarMapData>;
   /** npcs.client.entitystandings.get_standing_between_npc_and_player: the pilot's standing (with its skill bonus) with the NPC owner's faction. */
   npcStanding?(ownerID: number | null): number;
   /** fleetSvc's broadcasts on a thing in space (Target, HealTarget to the bubble; WarpTo, AlignTo, JumpTo to the system). */
@@ -792,6 +795,7 @@ export class SpaceView {
   private readonly sensorSounds = sensorAudio();
   private readonly sensorSweep = new SensorSweep(this.sensorSounds.cue);
   private readonly sensorSky = new SensorSky();
+  private readonly routeSky = new RouteSky();
   /** The pointer's place on the page (the sensor overlay's mouse tracking), and the site its sound is on. */
   private pointerAt: { x: number; y: number; target: EventTarget | null } | null = null;
   private readonly bracketEls = new Map<number, HTMLDivElement>();
@@ -2607,6 +2611,7 @@ export class SpaceView {
     this.sensorSweep.reset();
     this.departingSites.clear();
     this.sensorSky.dispose();
+    this.routeSky.dispose();
     this.sensorSounds.pointAt(null);
     this.moduleTargetOrders.clear();
     this.moduleLink.hover(null);
@@ -8022,11 +8027,12 @@ export class SpaceView {
         depthEffects: () => gfx().shaderQuality === 3, shadows: this.spaceShadows,
         warpBackground: {
           active: () => this.warpTunnel.hasBackgroundDistortion(),
-          contains: (root) => root === this.warpTunnel.object || root === this.starfieldObj ||
+          contains: (root) => root === this.warpTunnel.object || root === this.starfieldObj || root === this.routeSky.object ||
             ["planet", "moon", "sun"].includes(root.userData.kind),
         },
       });
       const simDt = dt * (this.options.flightSnapshot?.()?.timeDilation ?? 1);
+      this.routeSky.update(this.scene, systemID, this.actions.routeInSpace?.(), this.actions.routeMap, this.renderer.domElement, simDt);
       const environment = this.observatoryEnvironment.sample(ego ? snap?.entities ?? [] : [], origin, eye, simDt, rendering.postProcess, systemID);
       let scattering = false;
       const wantsScattering = (m: THREE.Material) => m.visible && m.userData.cloudFogScattering &&

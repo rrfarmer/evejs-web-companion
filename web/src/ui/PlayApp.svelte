@@ -7107,6 +7107,8 @@
       fleetID: () => s.store.fleet.get().fleet?.fleetID ?? null,
       abandonLoot: (itemID, all) => void s.flow.abandonLoot(itemID, all).catch(() => {}),
       routeNext: () => routeNextNow,
+      routeInSpace: () => s.flow.hudRoute.get()?.systems,
+      routeMap: () => s.flow.loadStarMap(),
       npcStanding,
       // BroadcastState: each broadcast on a thing holds for FLEETBROADCASTTIMEOUT (15 s) from when it was heard
       currentBroadcasts: () => fedBroadcasts(s).items(Date.now()),

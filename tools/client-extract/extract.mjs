@@ -2391,6 +2391,7 @@ async function main() {
     const textures = {};
     for (const [name, res] of Object.entries({ star: "res:/Texture/Particle/mapStarNew5.dds", heat: "res:/Texture/Particle/mapStarNewHeat.dds", iconAtlas: "res:/Texture/Particle/MapStaticDataCircles_01h.dds",
       line: "res:/UI/Texture/classes/LineSet/lineSegment.dds", lineOverlay: "res:/UI/Texture/classes/MapView/lineSegmentConstellation.dds",
+      route: "res:/Texture/Global/lineSolid.dds", routeOverlay: "res:/UI/Texture/Planet/link.dds",
       tube: "res:/Texture/Particle/disk.dds", extra: "res:/Texture/Particle/circleScalingOpacity25.dds",
       convoys: "res:/Texture/Particle/mapStatData_Circle_vanguard_nemesis.dds" })) {
       textures[name] = rf.has(res) ? copyRes(rf, res, outRoot) : null;
@@ -2406,7 +2407,7 @@ async function main() {
       writeExtracted(path.join(outRoot, "starmap-abstract.json"), JSON.stringify(out));
       abstract = "/client-assets/starmap-abstract.json";
     }
-    writeExtracted(path.join(outRoot, "starmap.json"), JSON.stringify({ starMapBuild: 5, textures, abstract }));
+    writeExtracted(path.join(outRoot, "starmap.json"), JSON.stringify({ starMapBuild: 6, textures, abstract }));
     console.log("starmap.json");
   }
   for (const guid of args.fx) {

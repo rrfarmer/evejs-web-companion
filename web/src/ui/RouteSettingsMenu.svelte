@@ -9,7 +9,7 @@
 <script lang="ts">
   // The route info panel's header menu (infoPanels/infoPanelRoute.InfoPanelRoute.GetSettingsMenu), in its order:
   // AutopilotActive (disabled docked; autoPilot SetOn / SetOff), ShowRoutePathInSpace (the user's routeVisualizationEnabled,
-  // on by default - routeVisualizer.ToggleRouteVisualization; kept here, the page drawing no route in space),
+  // on by default - routeVisualizer.ToggleRouteVisualization, shared with the space scene),
   // the route types cbPreferShorter / cbPreferSafer / cbPreferRisky (SetAutopilotRouteType), the security penalty slider
   // 1-100 ("lblSecurityPenelity %i", set on release), a space, IncludeJumpGates, cbAdvoidPodkill,
   // cbAvoidTriglavianTales, cbAvoidEdencomSystems, cbAdvoidSystemsOnList (each warning as it is turned on - flow's
@@ -22,6 +22,7 @@
   import type { AppFlow } from "../app/flow.ts";
   import { plainText } from "../bridge/clientWords.ts";
   import { clickDisableAutopilotAtEachWaypoint, disableAutopilotAtEachWaypoint } from "../app/autopilotStopAtEachWaypoint.ts";
+  import { routeVisualization, toggleRoutePath } from "../play/routeVisualization.ts";
   import {
     AVOIDANCE_TICKS, OFFERED_ROUTE_TYPES, PENALTY_RANGE, ROUTE_SETTING_WORD_LABELS, avoidanceTickOn, avoidingSystems, includingJumpGates,
     penaltyOf, penaltyWords, routeSettingWords, routeTypeOf,
@@ -51,12 +52,6 @@
   let penalty = $state(penaltyOf(flow.autopilotSettings()));
   $effect(() => { penalty = penaltyOf($kept); });
   let searchText = $state("");
-  const ROUTE_PATH_KEPT = "companion-user-ui:routeVisualizationEnabled";
-  let showRoutePath = $state((() => { try { return localStorage.getItem(ROUTE_PATH_KEPT) !== "0"; } catch { return true; } })());
-  function toggleRoutePath(): void {
-    showRoutePath = !showRoutePath;
-    try { localStorage.setItem(ROUTE_PATH_KEPT, showRoutePath ? "1" : "0"); } catch { /* kept this page's life */ }
-  }
 </script>
 
 <div class="rs-menu" role="menu" tabindex="-1">
@@ -68,7 +63,7 @@
   <hr />
   <label class:disabled={docked}><input type="checkbox" checked={$autopilotOn} disabled={docked}
     onchange={(e) => { if (e.currentTarget.checked) void flow.activateAutopilot(); else flow.deactivateAutopilot(); }} /> {word(M + "AutopilotActive", "Autopilot Active")}</label>
-  <label><input type="checkbox" checked={showRoutePath} onchange={toggleRoutePath} /> {word(M + "ShowRoutePathInSpace", "Show route path in space")}</label>
+  <label><input type="checkbox" checked={$routeVisualization} onchange={toggleRoutePath} /> {word(M + "ShowRoutePathInSpace", "Show route path in space")}</label>
   {#each OFFERED_ROUTE_TYPES as routeType (routeType)}
     <label><input type="radio" name="ip-route-type" checked={routeTypeOf(settings) === routeType} onchange={() => flow.setAutopilotRouteType(routeType)} />
       {routeSettingWords(routeType as "shortest" | "safe" | "unsafe", text)}</label>

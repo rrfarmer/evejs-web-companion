@@ -47,7 +47,7 @@ const GENERATED = new Map([
   ["/sofMaterials.json", ["--sof-materials"]],
   ["/ammoColors.json", ["--ammo-colors"]],
   ["/asteroidRules.json", ["--asteroid-rules"]],
-  ["/starmap.json", ["--star-map", '"starMapBuild":5']],
+  ["/starmap.json", ["--star-map", '"starMapBuild":6']],
 ]);
 const UPWELL_HANGAR_MODELS = new Set(["25235", "25568", "25605"]);
 // Modular hangar ship size class 3. Refresh only these cached hulls for the display_offset locator.
