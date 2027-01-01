@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { CapacitorLayers, capacitorBlinkCell, capacitorLayout } from "./legacyCapacitor.ts";
+import { CapacitorLayers, LegacyCapacitorSample, capacitorBlinkCell, capacitorLayout } from "./legacyCapacitor.ts";
+import { ShipHealthSounds } from "./shipHealthSounds.ts";
+import { CAPACITOR, capacitorChanged, initialShipAlertState } from "../ui/shipAlert.ts";
 import { overshot } from "./hudAnimation.ts";
 
 type Ring = { columns: number; charge: number };
@@ -37,6 +39,51 @@ test("the capacitor glow tracks the row, changes column and disappears at both l
   assert.deepEqual(at(.50), { rotation: 180, top: 0, width: 13 });
   assert.deepEqual(at(.52), { rotation: 157.5, top: 15, width: 7 });
   assert.deepEqual(at(.99), { rotation: 0, top: 5, width: 11 });
+});
+
+test("the ring and warning share one rounded reading every 500 ms, even with a faster frame rate", () => {
+  const meter = new LegacyCapacitorSample();
+  const events: string[] = [];
+  const sounds = new ShipHealthSounds(event => events.push(event));
+  let alert = initialShipAlertState();
+  const read = (ms: number, ratio: number) => {
+    meter.update(42, 1000, ratio, ms);
+    const level = meter.level!;
+    assert.equal(level, meter.layout.proportion);
+    sounds.ship(null, null, null, level, {});
+    if (alert.oldDamage[CAPACITOR] !== level) alert = capacitorChanged(alert, level, ms, {});
+    return [level, events.length, alert.startTimes[CAPACITOR]];
+  };
+  assert.deepEqual(read(0, .8), [.8, 0, null]);
+  assert.deepEqual(read(499, .2), [.8, 0, null]);
+  assert.deepEqual(read(500, .304), [.30, 1, null]);
+  assert.deepEqual(read(990, .291), [.30, 1, null]);
+  assert.deepEqual(read(1000, .296), [.30, 1, null]);
+  assert.deepEqual(read(1500, .294), [.29, 1, 1500]);
+  assert.deepEqual(read(2000, .288), [.29, 1, 1500]);
+  assert.deepEqual(read(2500, .306), [.31, 1, 1500]);
+  assert.deepEqual(read(3000, .302), [.30, 2, 1500]);
+  assert.deepEqual(events, ["ui_notify_negative_04_play", "ui_notify_negative_04_play"]);
+});
+
+test("unknown charge stays silent and a new hull or a new capacity refreshes the sample immediately", () => {
+  const meter = new LegacyCapacitorSample();
+  assert.equal(meter.level, null);
+  meter.update(42, null, .25, 0);
+  assert.equal(meter.level, null);
+  meter.update(42, 800, null, 1);
+  assert.equal(meter.level, null);
+  meter.update(42, 800, .567, 12);
+  assert.equal(meter.level, .57);
+  meter.update(43, 800, .399, 13);
+  assert.equal(meter.level, .4);
+  meter.update(43, 600, .6, 14);
+  assert.equal(meter.level, .6);
+  assert.equal(meter.layout.columns, 12);
+  meter.update(43, 600, NaN, 600);
+  assert.equal(meter.level, null);
+  meter.update(43, 600, 0, 601);
+  assert.equal(meter.level, 0);
 });
 
 test("a late capacity starts one clockwise sweep while subsequent charge changes keep its phase", () => {

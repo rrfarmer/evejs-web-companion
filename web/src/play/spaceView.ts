@@ -7886,9 +7886,7 @@ export class SpaceView {
     const capacitor = this.options.rack?.capacitor?.();
     const cap = capacitor?.ratio ?? ego?.capacitorRatio ?? null;
     this.stanceButtons?.update(ego?.itemID ?? null);
-    // ShipAlertController.OnCapacitorChange hears CapacitorCore.Update's ScatterEvent: the HUD's own charge on its 500 ms pump
-    const alertCap = this.shipHud instanceof NewShipHud ? (this.shipHud.capacitorShown ?? cap) : cap;
-    this.updateShipAlerts(ego, alertCap, performance.now());
+    if (!ego) this.updateShipAlerts(ego, null, simMs);
     this.updateIndication(snap, performance.now());
     if (ego) {
       const speed = singleLength(ego.velocity);
@@ -7910,9 +7908,11 @@ export class SpaceView {
         // them: the app's space snapshot, not this view's park)
         ...(() => { const h = this.options.rack?.heat?.(); return { heatLow: h?.low, heatMed: h?.mid, heatHi: h?.high }; })(),
       });
-    const safetyLevel = this.actions.safetyLevel?.() ?? null;
-    if (this.shipHud instanceof ShipHud) this.shipHud.setSafetyLevel(safetyLevel, this.actions.safetyLockReason?.() ?? null);
-    else this.shipHud.setSafetyLevel(safetyLevel);
+      // Charge sampling uses wall time. Alert windows advance with simulation time.
+      this.updateShipAlerts(ego, this.shipHud.capacitorShown, simMs);
+      const safetyLevel = this.actions.safetyLevel?.() ?? null;
+      if (this.shipHud instanceof ShipHud) this.shipHud.setSafetyLevel(safetyLevel, this.actions.safetyLockReason?.() ?? null);
+      else this.shipHud.setSafetyLevel(safetyLevel);
       // the cargo indicator's holds, as the mining read keeps them: read once for each ship flown (the client's
       // HoldTracker reads the ship's holds as it loads), then kept by the item notices
       if (this.holdsReadFor !== ego.itemID) {

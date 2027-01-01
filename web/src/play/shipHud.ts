@@ -38,7 +38,7 @@ import { moduleElapsed, type ModuleWindow } from "../bridge/moduleTiming.ts";
 import { gfx } from "./gfxSettings.ts";
 import { hudColor, hudHueMask, hudTint, tintDamageCells, type HudRgb } from "./hudColors.ts";
 import { speedDial } from "./legacySpeed.ts";
-import { capacitorBlinkCell, capacitorLayout, CapacitorLayers } from "./legacyCapacitor.ts";
+import { capacitorBlinkCell, capacitorLayout, CapacitorLayers, LegacyCapacitorSample } from "./legacyCapacitor.ts";
 import { fadeOldRack, RackReveal } from "./legacyRackMotion.ts";
 import { rackInventoryDrop, type RackInventoryDrop } from "../bridge/rackCharges.ts";
 import { HUD_SLOT_DRAG_TYPE, startRackDrag } from "./rackDrag.ts";
@@ -422,12 +422,10 @@ export class ShipHud extends LegacyHudControls {
   private readonly capLayers = new CapacitorLayers<ReturnType<typeof capacitorLayout> & {
     full: HTMLCanvasElement; shadow: HTMLCanvasElement; empty: HTMLCanvasElement;
   }>();
-  private capShip: number | null = null;
+  private readonly capSample = new LegacyCapacitorSample();
   private colorMask = hudHueMask(gfx());
   private capDirty = true;
-  private capRatio: number | null = null;
-  private capMax: number | null = null;
-  private lastCapRead = -Infinity;
+  get capacitorShown(): number | null { return this.capSample.level; }
 
   private readonly needle: HTMLDivElement;
   private readonly speedLabel: HTMLDivElement;
@@ -620,7 +618,6 @@ export class ShipHud extends LegacyHudControls {
       this.colorMask = nextMask;
       for (const gauge of this.gauges) gauge.drawn = NaN;
       this.capDirty = true;
-      this.lastCapRead = -Infinity;
     }
     const now = performance.now();
     const ship = s.shipID ?? null;
@@ -634,17 +631,9 @@ export class ShipHud extends LegacyHudControls {
 
     if (this.gauges.some(g => g.drawn !== g.morph.shown)) this.drawGauges();
 
-    // CapacitorContainer.UpdateThread: every 500 ms
-    if (this.capShip !== ship) {
-      this.capShip = ship;
-      this.capDirty = true;
-    }
-    if (this.capDirty || now - this.lastCapRead >= 500 || s.capacitorMax !== this.capMax) {
-      this.lastCapRead = now;
-      this.capRatio = s.capacitorRatio;
-      this.capMax = s.capacitorMax;
-      this.drawCapacitor(now);
-    } else if (this.capLayers.animating) this.drawCapacitor(now);
+    if (this.capSample.shipID !== ship) this.capDirty = true;
+    const sampled = this.capSample.update(ship, s.capacitorMax, s.capacitorRatio, now);
+    if (sampled || this.capDirty || this.capLayers.animating) this.drawCapacitor(now);
 
     for (const h of this.heat) {
       const value = h.rack === "low" ? s.heatLow : h.rack === "med" ? s.heatMed : s.heatHi;
@@ -702,7 +691,7 @@ export class ShipHud extends LegacyHudControls {
   private drawCapacitor(now = performance.now()): void {
     const ctx = this.capCtx, cell = this.capCellTex, glowTex = this.capGlowTex;
     if (ctx.isContextLost?.() || !cell || !glowTex) return;
-    const layout = capacitorLayout(this.capMax, this.capRatio);
+    const layout = this.capSample.layout;
     const current = this.capLayers.current;
     if (this.capDirty || layout.columns !== current?.columns || layout.proportion !== current?.proportion) {
       const resetBlink = this.capDirty || layout.columns !== current?.columns;
@@ -712,7 +701,7 @@ export class ShipHud extends LegacyHudControls {
       const glow = (k: number) => COLOR_DARK_ORANGE[k]! * (1 - proportion) + charged[k]! * proportion;
       // Approximate the local glow by adding it to the cell's own gray.
       const bright = (k: number) => Math.min(1, .125 + glow(k));
-      this.capLayers.set(this.capShip, {
+      this.capLayers.set(this.capSample.shipID, {
         ...layout,
         full: tinted(cell, [bright(0), bright(1), bright(2), 1]),
         shadow: tinted(cell, [0, 0, 0, .5]),

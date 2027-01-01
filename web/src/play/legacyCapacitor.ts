@@ -16,6 +16,28 @@ export function capacitorLayout(maximum: number | null, ratio: number | null) {
   };
 }
 
+/** CapacitorContainer reads charge every half second. Graphics refreshes can
+ * redraw the cells between samples without changing the warning thresholds. */
+export class LegacyCapacitorSample {
+  private lastRead = -Infinity;
+  private maximum: number | null = null;
+  shipID: number | null = null;
+  layout = capacitorLayout(null, null);
+  level: number | null = null;
+
+  update(shipID: number | null, maximum: number | null, ratio: number | null, now: number): boolean {
+    const available = maximum !== null && maximum > 0 && Number.isFinite(maximum) && ratio !== null && Number.isFinite(ratio);
+    if (shipID === this.shipID && maximum === this.maximum && now - this.lastRead < 500 &&
+        !(available && this.level === null)) return false;
+    this.lastRead = now;
+    this.maximum = maximum;
+    this.shipID = shipID;
+    this.layout = capacitorLayout(maximum, ratio);
+    this.level = available ? this.layout.proportion : null;
+    return true;
+  }
+}
+
 /** The additive glow follows the last charged cell, including its column rotation. */
 export function capacitorBlinkCell({ blink, degrees }: ReturnType<typeof capacitorLayout>) {
   if (blink === null) return null;
