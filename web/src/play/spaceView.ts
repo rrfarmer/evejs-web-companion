@@ -1538,7 +1538,14 @@ export class SpaceView {
       const effect = Number(args[1] ?? 3);
       if (effect === 2) this.targetBar.markMiningDepleted(Number(args[0]));
       // (an explosion: the target lost 'Exploding' - anim_death in the target bar)
-      if (effect === 3 || effect === 1) this.targetBar.markExploded(Number(args[0]));
+      if (effect === 3 || effect === 1) {
+        const id = Number(args[0]);
+        this.targetBar.markExploded(id);
+        if (this.flightCamera.mode === "orbit" && this.trackedObjective === id && !this.chasing && gfx().explosionEffectsEnabled) {
+          const entity = this.snapshot?.entities.find(e => e.itemID === id);
+          if (entity) this.flightCamera.orbitTracking.exploded(id, entity.position);
+        }
+      }
       if (mark?.userData.ordinaryWormhole && (effect === 3 || effect === 1)) mark.userData.wormholeTerminal = this.live.resets;
     }
     // a ball blown up (TerminalPlayDestructionEffect -> spaceObject.Explode): with Ship Explosions on, one of its type's
@@ -7462,6 +7469,7 @@ export class SpaceView {
     if (gridReset || hullChanged) {
       this.flightCamera.transit.stop(this.camera, this.controls.target);
       this.flightCamera.orbitFraming.reset();
+      this.flightCamera.orbitTracking.reset();
     }
     if ((gridReset || hullChanged) && this.flightCamera.tactical.detached) this.focusOn(null);
     if (gridReset && this.seenSystem !== systemID) this.damageDealers.clear();
@@ -7802,7 +7810,15 @@ export class SpaceView {
         const target = this.trackedObjective;
         const mark = typeof target === "number" && seen.has(target) ? this.marks.get(target) : null;
         const site = typeof target === "number" ? null : this.currentSite(target)?.position;
-        const point = site ? new THREE.Vector3(site[0] - origin.x, site[1] - origin.y, origin.z - site[2]) : mark?.position;
+        let point = site ? new THREE.Vector3(site[0] - origin.x, site[1] - origin.y, origin.z - site[2]) : mark?.position;
+        if (!point && typeof target === "number" && this.flightCamera.mode === "orbit" && settings.explosionEffectsEnabled &&
+            !gridReset && !hullChanged) {
+          // The wreck can arrive with RemoveBalls before the separate terminal event.
+          const wreck = this.marks.has(target) ? snap?.entities.find(e =>
+            e.groupID === 186 && Number(this.live.park.slimItems.get(e.itemID)?.get("launcherID")) === target) : undefined;
+          point = this.flightCamera.orbitTracking.afterRemoval(target, origin, this.live.simNow(),
+            wreck?.position, this.collectionExplosions.modelSwitchAt(target)) ?? undefined;
+        }
         if (!point) {
           this.trackedObjective = null;
           this.distanceZoom.cancel();

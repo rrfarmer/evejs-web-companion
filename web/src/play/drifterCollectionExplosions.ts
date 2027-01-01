@@ -72,6 +72,11 @@ export class DrifterCollectionExplosions {
     return globalStart;
   }
 
+  modelSwitchAt(id: number): number | undefined {
+    const explosion = this.active.get(id);
+    if (explosion?.data) return explosion.at + explosion.data.delayMs + explosion.data.modelSwitchDelayMs;
+  }
+
   holdModel(id: number, model: Object3D): boolean {
     const explosion = this.active.get(id);
     if (!explosion) return false;
