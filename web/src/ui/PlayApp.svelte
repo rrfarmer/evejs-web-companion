@@ -5981,11 +5981,17 @@
     window.addEventListener(NEOCOM_POSITION_CHANGED, update);
     return () => window.removeEventListener(NEOCOM_POSITION_CHANGED, update);
   });
+  const droneFrame = $derived(wins.find(w => w.id === "drones" && !w.minimized));
+  const autoDrones = $derived(!!droneFrame && followsDesktop.drones && !windowFlags("drones").locked);
+  const watchFrame = $derived(wins.find(w => w.id === "watchlist" && !w.minimized));
+  const autoWatch = $derived(!!watchFrame && followsDesktop.watchlist && !windowFlags("watchlist").locked);
   const sideLayout = $derived(sidePanelDefaults({
     width: viewportWidth || innerWidth, height: viewportHeight || innerHeight, ...sides,
   }, spaceViewActive && view?.legacyHud ? {
     offset: $hudOffset ?? 0, top: $hudTop, readout: $hudReadout, effects: buffBarWidth,
     fighters: !!fighterWin && $showFighterHud && !$detachedFighterHud, timers: timersShown,
+    watchlist: autoWatch ? panelBounds(watchFrame) : undefined,
+    drones: autoDrones ? panelBounds(droneFrame) : undefined,
   } : null));
   $effect(() => {
     if (!followsDesktop.chat || windowFlags("chat").locked) return;
@@ -6005,8 +6011,6 @@
   });
   // Leave space for the first effect even when the bar is empty, so the
   // windows on narrow screens stay put as the first cycle starts and stops.
-  const droneFrame = $derived(wins.find(w => w.id === "drones" && !w.minimized));
-  const watchFrame = $derived(wins.find(w => w.id === "watchlist" && !w.minimized));
   const watchColumns = $derived(watchlistPanel?.columnCount() ?? 1);
   function panelBounds(win: WindowRect | undefined) {
     return win && { left: win.x, top: win.y, width: win.w, height: win.h };
@@ -6015,8 +6019,6 @@
     const space = view;
     if (!space?.legacyHud || !spaceViewActive) return;
     const chat = sideLayout.chat;
-    const autoDrones = !!droneFrame && followsDesktop.drones && !windowFlags("drones").locked;
-    const autoWatch = !!watchFrame && followsDesktop.watchlist && !windowFlags("watchlist").locked;
     const bounds = space.layoutActionPanels(tubeCount > 0, $hudTop, ($hudOffset ?? 0) + Math.max(24, buffBarWidth / 2), {
       drones: autoDrones,
       watchlist: autoWatch ? watchColumns : undefined,

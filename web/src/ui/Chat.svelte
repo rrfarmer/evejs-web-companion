@@ -727,7 +727,9 @@
   function dragDivider(event: PointerEvent, key: "memberListWidth" | "inputHeight"): void {
     if (event.button !== 0) return;
     event.preventDefault();
-    const handle = event.currentTarget as HTMLElement, from = view[key], tall = key === "inputHeight";
+    const handle = event.currentTarget as HTMLElement, tall = key === "inputHeight";
+    // A short flight window may cap the saved height. Start at the visible divider.
+    const from = tall ? handle.parentElement?.offsetHeight ?? view[key] : view[key];
     const start = tall ? event.clientY : event.clientX;
     const [least, most] = tall ? [30, 96] : [50, 200];
     handle.setPointerCapture(event.pointerId);
@@ -918,7 +920,17 @@
   :global(.fly-windows .win[data-win="chat"] > .win-body > :not(.chat)) { pointer-events: auto; }
   :global(.fly-windows .win.win-collapsed[data-win="chat"] > .win-body) { display: block; height: 32px; }
   :global(.fly-windows .win.win-collapsed[data-win="chat"]) .chat-main { display: none; }
-  :global(.fly-windows .win.win-collapsed[data-win="chat"]) .chat { min-height: 0; }
+  /* Local can share the left column with fleet windows. Preserve the tabs,
+     a scrollable message row and the draft without changing the saved split. */
+  :global(.fly-windows) .chat { min-height: 0; }
+  :global(.fly-windows) .chat-error { min-height: 0; overflow-y: auto; }
+  :global(.fly-windows) .send-box {
+    max-height: max(30px, 100% - 46px);
+    container: chat-input / size;
+  }
+  @container chat-input (height < 40px) {
+    .send-box textarea { padding-block: 3px; }
+  }
   /* the chat's own small windows (ChatWordFilters, ChatHiddenMessages), as a compact client window */
   :global(.chat-dialog) { box-sizing: border-box; width: min(380px, calc(100vw - 2rem)); margin: auto; padding: 0 16px 16px; background: rgba(10, 13, 15, 0.97); border: 1px solid rgba(255, 255, 255, 0.1); color: rgba(255, 255, 255, 0.75); font-size: 14px; }
   :global(.chat-dialog::backdrop) { background: transparent; }

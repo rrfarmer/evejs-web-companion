@@ -20,6 +20,8 @@ interface SideHud {
   effects: number;
   fighters: boolean;
   timers?: boolean;
+  watchlist?: PanelBounds;
+  drones?: PanelBounds;
 }
 
 function actionWidth(desktop: Desktop) {
@@ -76,6 +78,15 @@ export function sidePanelDefaults(desktop: Desktop, hud: SideHud | null) {
       chatReserve = reserve(x + w);
       bottom = Math.max(120, height - (chatReserve || 16));
       infoBottom -= aboveInfo;
+    }
+    // An automatic fleet window may share the left column. Keep the chat
+    // input, one scrollable system header and any timers above it.
+    for (const panel of [hud.watchlist, hud.drones]) {
+      if (!panel) continue;
+      if (panel.left < left + column) infoBottom = Math.min(infoBottom, panel.top);
+      if (panel.left < x + w && panel.left + panel.width > x && panel.top >= timerTop + 28 + PANEL_GAP + 120) {
+        bottom = Math.min(bottom, panel.top);
+      }
     }
     // The icon strip, search, location and route take 164 px before compaction.
     top = Math.min(infoTop + 164 + PANEL_GAP, Math.max(0, bottom - 120));
@@ -221,7 +232,8 @@ function intersects(a: PanelBounds, b: PanelBounds | null) {
 export function flightPanelDefaults(
   desktop: Desktop, hudTop: boolean, carrier: boolean, effectEdge: number, panels: FlightPanels,
 ) {
-  const layout = (opts: FlightPanels) => automaticPanels(desktop, hudTop, carrier, effectEdge, opts);
+  const layout = (opts: FlightPanels) => fitShortPanels(desktop, hudTop, carrier, opts,
+    automaticPanels(desktop, hudTop, carrier, effectEdge, opts));
   const { placedDrones, placedWatchlist } = panels;
   let bounds = layout(panels);
   if (placedDrones && intersects(placedDrones, bounds.watchlist)) {
@@ -361,6 +373,56 @@ function automaticPanels(
     drones.top = y + watchH;
   } else if (rightWatch) watchlist = place(watchW, watchH, y + droneH, end);
   return { selected, overview, targetLeft, drones, watchlist };
+}
+
+/** Fall back to two rows only when the ordinary stack would cover another
+ * window. A short desktop with a fighter tray can have just 248 px left. */
+function fitShortPanels(
+  desktop: Desktop, hudTop: boolean, carrier: boolean, panels: FlightPanels, bounds: ReturnType<typeof automaticPanels>,
+) {
+  const { selected, overview, drones, watchlist, targetLeft } = bounds;
+  if (![selected, overview].some(p => intersects(p, drones) || intersects(p, watchlist)) &&
+      !(drones && intersects(drones, watchlist))) return bounds;
+
+  const rack = targetHudHeight(carrier, !!panels.effects);
+  const required = 128 + (drones ? 120 : 76);
+  const margin = Math.min(16, desktop.height - rack - required);
+  if (margin < 8) return bounds;
+  const top = hudTop ? rack : margin;
+  const end = desktop.height - (hudTop ? margin : rack);
+  const right = desktop.width - (desktop.right ?? 0) - 16;
+  const bottomRight = hudTop ? Math.min(right, desktop.width - 80) : right;
+  const left = Math.min(selected.left, right - 256 - 128);
+  const watchWidth = !watchlist ? 0 : panels.watchlist === 2 ? 400 : 256;
+  const droneWidth = drones ? 240 : 0;
+  if (left - TARGET_ANCHOR_GAP - targetLeft >= MAX_TARGET_WIDTH &&
+      bottomRight - watchWidth - droneWidth >= (desktop.left ?? 0)) {
+    const h = Math.min(138, end - top - (drones ? 120 : 76));
+    const watchTop = Math.max(top + h, Math.min(end - 76, top + 164));
+    return {
+      targetLeft,
+      selected: { left, top, width: 256, height: h },
+      overview: { left: left + 256, top, width: right - left - 256, height: h },
+      drones: drones && { left: bottomRight - droneWidth, top: top + h, width: droneWidth, height: Math.min(156, end - top - h) },
+      watchlist: watchlist && { left: bottomRight - droneWidth - watchWidth, top: watchTop, width: watchWidth, height: Math.min(160, end - watchTop) },
+    };
+  }
+
+  // At 800 × 600 the wide Watch List and Drones fit under separate columns.
+  // Leave at least one control row in Selected Item and one member in Watch List.
+  const edge = bottomRight - watchWidth - PANEL_GAP;
+  const side = desktop.left ?? 0;
+  const droneLeft = Math.max(side, Math.min(side + 16, edge - 240));
+  const w = Math.min(CHAT_MIN_WIDTH, edge - droneLeft);
+  const h = Math.min(selected.height, end - top - 128 - 76);
+  if (!drones || !watchlist || w < 240 || h < 92) return bounds;
+  return {
+    targetLeft,
+    selected: { ...selected, top, height: h },
+    overview: { left: selected.left, top: top + h, width: selected.width, height: 128 },
+    drones: { left: droneLeft, top: end - 120, width: w, height: 120 },
+    watchlist: { left: bottomRight - watchWidth, top: top + h + 128, width: watchWidth, height: end - top - h - 128 },
+  };
 }
 
 /** The expanded panel the pilot just chose stays open. Other panels compact in

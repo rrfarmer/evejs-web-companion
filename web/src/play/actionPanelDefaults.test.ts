@@ -328,6 +328,63 @@ test("ten targets and two rows of fighter controls clear the automatic panels on
   }
 });
 
+test("the wide Watch List makes room for the Local input and minimising it releases the space", () => {
+  const d = { width: 800, height: 600, left: 48 };
+  const hud = { top: true, fighters: false, offset: -132, effects: 0, readout: false };
+  const before = sidePanelDefaults(d, hud);
+  const { watchlist, drones } = flightPanelDefaults(d, true, false, -108, { watchlist: 2, drones: true });
+  assert.ok(watchlist && drones);
+  const shown = sidePanelDefaults(d, { ...hud, watchlist, drones });
+  assert.equal(shown.chat.y + shown.chat.h, watchlist.top);
+  assert.ok(shown.chat.h >= 120 && shown.chat.h < before.chat.h);
+  assert.deepEqual(sidePanelDefaults(d, { ...hud, drones }), before);
+});
+
+test("a short carrier cockpit can put Drones under Local and both watch columns under Overview", () => {
+  for (const top of [false, true]) {
+    const d = { width: 800, height: 600, left: 48 };
+    const { selected, overview, drones, watchlist } = flightPanelDefaults(d, top, true, -132, { drones: true, watchlist: 2 });
+    assert.ok(drones && watchlist);
+    assert.equal(selected.top + selected.height, overview.top);
+    assert.equal(overview.top + overview.height, watchlist.top);
+    assert.ok(drones.left + drones.width < watchlist.left);
+    assert.ok(selected.height >= 92 && overview.height >= 128 && drones.height >= 120 && watchlist.height >= 74);
+  }
+});
+
+test("short automatic panels keep their title bars, chat and status timers separate", () => {
+  for (const [width, height] of [[800, 600], [900, 560], [960, 540], [1024, 600]] as const) {
+    for (const side of [48, -48, 64, -64]) for (const top of [false, true]) for (const fighters of [false, true]) {
+      const right = Math.max(0, -side);
+      const d = { width, height, left: Math.max(0, side), right };
+      const offset = hudHorizontalOffset(0, width, d, fighters);
+      for (const effects of [0, 88]) for (const count of [1, 2] as const) for (const open of [false, true]) {
+        const hud = { offset, top, fighters, effects, readout: false, timers: true };
+        const c = sidePanelDefaults(d, hud).chat;
+        const b = flightPanelDefaults(d, top, fighters, offset + Math.max(24, effects / 2), {
+          drones: open, watchlist: count, chatRight: c.x + c.w, chatTop: c.y, effects: !!effects,
+        });
+        const { selected, overview, watchlist, drones } = b;
+        assert.ok(watchlist && watchlist.height >= 74 && watchlist.width >= (count === 2 ? 400 : 256));
+        assert.ok(!open || drones && drones.width >= 240 && drones.height >= 120);
+        assert.ok(selected.height >= 92 && selected.width >= 256 && overview.width >= 128 && overview.height >= 128);
+        const { chat, info, timerTop, timerLeft } = sidePanelDefaults(d, { ...hud, watchlist, drones: drones ?? undefined });
+        assert.ok(chat.h >= 120 && chat.w >= 260 && info.top + 28 <= chat.y - 8);
+        assert.equal(chat.x + chat.w, c.x + c.w);
+        const panels = [selected, overview, watchlist, ...(drones ? [drones] : []),
+          { left: chat.x, top: chat.y, width: chat.w, height: chat.h },
+          { left: timerLeft, top: timerTop, width: 92, height: 28 },
+          { left: info.left, top: info.top, width: info.width, height: Math.min(info.bottom, chat.y - 8) - info.top }];
+        for (const [i, rect] of panels.entries()) {
+          assert.ok(rect.left >= d.left && rect.left + rect.width <= width - right);
+          assert.ok(rect.height >= 28 && rect.top >= 0 && rect.top + rect.height <= height);
+          assert.ok(panels.slice(i + 1).every(p => separate(rect, p)), JSON.stringify(panels));
+        }
+      }
+    }
+  }
+});
+
 test("one and two watch columns leave the chat, overview, drones and legacy rack reachable", () => {
   for (const width of [800, 900, 1024, 1200, 1360, 1920]) for (const height of [720, 768, 900, 1080]) {
     for (const side of [48, -64]) for (const top of [false, true]) for (const fighters of [false, true]) {
